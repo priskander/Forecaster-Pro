@@ -12,7 +12,11 @@ export type AuditAction =
   | 'RECEIPT_EDITED'
   | 'RECEIPT_DELETED'
   | 'TEMPLATE_UPDATED'
-  | 'ROLE_MODIFIED';
+  | 'ROLE_MODIFIED'
+  | 'CONTRACT_CREATED'
+  | 'CONTRACT_UPDATED'
+  | 'CONTRACT_DELETED'
+  | 'CONTRACT_TEMPLATE_UPDATED';
 
 export type DispatchChannel = 'Print' | 'PDF' | 'WhatsApp' | 'Email';
 
@@ -47,6 +51,19 @@ export interface AuditEventPayload {
   };
 }
 
+export interface TenantProfile {
+  id: string;
+  fullName: string;
+  nationalId: string;
+  idIssuePlace: string;
+  nationalityAR: string;
+  religionAR: string;
+  addressAR: string;
+  phone: string;
+  email: string;
+  updatedAt: string;
+}
+
 export interface PropertyUnit {
   id: string;
   code: string;
@@ -54,13 +71,24 @@ export interface PropertyUnit {
   nameAR: string;
   addressEN: string;
   addressAR: string;
+  unitNumber?: string;
+  floorNumber?: string;
+  usagePurposeAR?: string;
   unitType: 'Residential' | 'Commercial' | 'Villa' | 'Office';
   monthlyRent: number;
+  defaultSecurityDeposit?: number;
   currency: 'EGP' | 'USD' | 'SAR' | 'EUR';
   status: 'Occupied' | 'Vacant' | 'Maintenance';
+  tenantId?: string;
   tenantName: string;
   tenantPhone: string;
   tenantEmail: string;
+  tenantNationalId?: string;
+  tenantIdIssuePlace?: string;
+  tenantNationalityAR?: string;
+  tenantReligionAR?: string;
+  tenantAddressAR?: string;
+  inventoryItems?: string[];
 }
 
 export interface ReceiptCustomField {
@@ -94,6 +122,88 @@ export interface ReceiptTemplateConfig {
   footerNoteAR: string;
   labels: Record<string, BilingualLabel>;
   customFields: ReceiptCustomField[];
+  updatedAt: string;
+}
+
+export interface ContractClauseItem {
+  id: string;
+  order: number;
+  titleAR: string;
+  titleEN: string;
+  bodyAR: string;
+  enabled: boolean;
+}
+
+export interface LeaseContractTemplate {
+  headerTitleAR: string;
+  headerSubtitleAR: string;
+  legalNoticeAR: string;
+  lawReferenceAR: string;
+  defaultNotaryOffice: string;
+  defaultNotaryOfficial: string;
+  preambleAR: string;
+  terminationNoticePeriod: string;
+  lateGracePeriod: string;
+  clauses: ContractClauseItem[];
+  updatedAt: string;
+}
+
+export interface LeaseContractRecord {
+  id: string;
+  contractNumber: string;
+  propertyId: string;
+  tenantId?: string;
+  status: 'Draft' | 'Active' | 'Expired' | 'Terminated';
+  contractDay: string;
+  contractDate: string;
+  contractTime: string;
+  notaryOffice: string;
+  notaryOfficial: string;
+  headerTitleAR: string;
+  headerSubtitleAR: string;
+  legalNoticeAR: string;
+  lawReferenceAR: string;
+  preambleAR: string;
+  landlordSnapshot: {
+    nameAR: string;
+    nationalityAR: string;
+    religionAR: string;
+    addressAR: string;
+    nationalId: string;
+    phone: string;
+    instapayPhone: string;
+  };
+  tenantSnapshot: {
+    nameAR: string;
+    nationalityAR: string;
+    religionAR: string;
+    addressAR: string;
+    nationalId: string;
+    idIssuePlace: string;
+    phone: string;
+    email: string;
+  };
+  unitSnapshot: {
+    unitCode: string;
+    unitNumber: string;
+    floorNumber: string;
+    addressAR: string;
+    usagePurposeAR: string;
+    monthlyRent: number;
+    monthlyRentWords: string;
+    securityDeposit: number;
+    securityDepositWords: string;
+    currency: 'EGP' | 'USD' | 'SAR' | 'EUR';
+  };
+  startDate: string;
+  endDate: string;
+  leaseDuration: string;
+  terminationNoticePeriod: string;
+  lateGracePeriod: string;
+  inventoryItems: string[];
+  clauses: ContractClauseItem[];
+  createdAt: string;
+  createdBy: string;
   updatedAt: string;
 }
 
@@ -140,6 +250,11 @@ export interface PropertyReceipt {
 export interface LandlordProfile {
   nameEN: string;
   nameAR: string;
+  nationalId?: string;
+  nationalityAR?: string;
+  religionAR?: string;
+  addressAR?: string;
+  instapayPhone?: string;
   taxRegNo: string;
   contactPhone: string;
   contactEmail: string;
@@ -148,9 +263,12 @@ export interface LandlordProfile {
 export interface PropertyWorkspace {
   vaultId: string;
   landlord: LandlordProfile;
+  tenants?: TenantProfile[];
   properties: PropertyUnit[];
   receipts: PropertyReceipt[];
   template: ReceiptTemplateConfig;
+  contractTemplate?: LeaseContractTemplate;
+  contracts?: LeaseContractRecord[];
   updatedAt: string;
 }
 

@@ -1,12 +1,16 @@
 import type {
   AuditEventPayload,
   DispatchChannel,
+  LandlordProfile,
+  LeaseContractRecord,
+  LeaseContractTemplate,
   PrivilegeKey,
   PropertyReceipt,
   PropertyUnit,
   PropertyWorkspace,
   RbacDirectoryUser,
   ReceiptTemplateConfig,
+  TenantProfile,
   UserSession
 } from '../types/propertyReceipt';
 
@@ -91,6 +95,70 @@ export const propertyApi = {
       workspace: PropertyWorkspace;
       rbac: { roles: string[]; responsibilities: string[]; privileges: PrivilegeKey[] };
     }>('/api/property-suite/workspace', { method: 'GET' }, token);
+  },
+
+  updateLandlord(token: string, payload: Partial<LandlordProfile>) {
+    return requestJson<{ ok: boolean; landlord: LandlordProfile }>(
+      '/api/property-suite/landlord',
+      { method: 'PUT', body: JSON.stringify(payload) },
+      token
+    );
+  },
+
+  createTenant(token: string, payload: Partial<TenantProfile>) {
+    return requestJson<{ ok: boolean; tenant: TenantProfile }>(
+      '/api/property-suite/tenants',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    );
+  },
+
+  updateTenant(token: string, id: string, payload: Partial<TenantProfile>) {
+    return requestJson<{ ok: boolean; tenant: TenantProfile }>(
+      `/api/property-suite/tenants/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+      token
+    );
+  },
+
+  deleteTenant(token: string, id: string) {
+    return requestJson<{ ok: boolean; deletedId: string }>(
+      `/api/property-suite/tenants/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+      token
+    );
+  },
+
+  updateContractTemplate(token: string, payload: Partial<LeaseContractTemplate>) {
+    return requestJson<{ ok: boolean; contractTemplate: LeaseContractTemplate; auditEvent?: AuditEventPayload }>(
+      '/api/property-suite/contract-template',
+      { method: 'PUT', body: JSON.stringify(payload) },
+      token
+    );
+  },
+
+  createContract(token: string, payload: Partial<LeaseContractRecord>) {
+    return requestJson<{ ok: boolean; contract: LeaseContractRecord; auditEvent?: AuditEventPayload }>(
+      '/api/property-suite/contracts',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    );
+  },
+
+  updateContract(token: string, id: string, payload: Partial<LeaseContractRecord>) {
+    return requestJson<{ ok: boolean; contract: LeaseContractRecord; auditEvent?: AuditEventPayload }>(
+      `/api/property-suite/contracts/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+      token
+    );
+  },
+
+  deleteContract(token: string, id: string) {
+    return requestJson<{ ok: boolean; deletedId: string; auditEvent?: AuditEventPayload }>(
+      `/api/property-suite/contracts/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+      token
+    );
   },
 
   createProperty(token: string, payload: Partial<PropertyUnit>) {

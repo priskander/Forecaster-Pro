@@ -434,6 +434,10 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
                 <option value="RECEIPT_DISPATCHED">RECEIPT_DISPATCHED</option>
                 <option value="RECEIPT_EDITED">RECEIPT_EDITED</option>
                 <option value="RECEIPT_DELETED">RECEIPT_DELETED</option>
+                <option value="CONTRACT_CREATED">CONTRACT_CREATED</option>
+                <option value="CONTRACT_UPDATED">CONTRACT_UPDATED</option>
+                <option value="CONTRACT_DELETED">CONTRACT_DELETED</option>
+                <option value="CONTRACT_TEMPLATE_UPDATED">CONTRACT_TEMPLATE_UPDATED</option>
                 <option value="TEMPLATE_UPDATED">TEMPLATE_UPDATED</option>
                 <option value="ROLE_MODIFIED">ROLE_MODIFIED</option>
               </select>

@@ -7,6 +7,7 @@ import {
   Menu,
   Moon,
   Plus,
+  ScrollText,
   Settings2,
   ShieldCheck,
   Sun,
@@ -14,22 +15,28 @@ import {
 } from 'lucide-react';
 import { AdminControlPanel } from './components/AdminControlPanel';
 import { AuthScreen } from './components/AuthScreen';
+import { ContractsTermsWorkspace } from './components/ContractsTermsWorkspace';
 import { PortfolioOverview } from './components/PortfolioOverview';
 import { ReceiptWorkspace } from './components/ReceiptWorkspace';
 import { TemplateCustomizer } from './components/TemplateCustomizer';
 import { AuditLoggerService } from './services/auditLogger';
 import { propertyApi } from './services/propertyApi';
 import type {
+  LandlordProfile,
+  LeaseContractRecord,
+  LeaseContractTemplate,
   PropertyReceipt,
   PropertyUnit,
   PropertyWorkspace,
   RbacDirectoryUser,
   ReceiptTemplateConfig,
+  TenantProfile,
   UserSession
 } from './types/propertyReceipt';
+import { createDefaultContractTemplate } from './utils/contractTemplate';
 import { hasAnyPrivilege, hasPrivilege } from './utils/privileges';
 
-type ActiveTab = 'overview' | 'receipts' | 'template' | 'admin';
+type ActiveTab = 'overview' | 'receipts' | 'contracts' | 'template' | 'admin';
 
 export default function App() {
   const [token, setToken] = useState<string>('');
@@ -45,6 +52,7 @@ export default function App() {
 
   const [preselectedProperty, setPreselectedProperty] = useState<PropertyUnit | null>(null);
   const [createReceiptNonce, setCreateReceiptNonce] = useState(0);
+  const [createContractNonce, setCreateContractNonce] = useState(0);
 
   const [darkMode, setDarkMode] = useState<boolean>(() =>
     typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
@@ -187,6 +195,7 @@ export default function App() {
   const navItems: { id: ActiveTab; label: string; icon: React.ReactNode; visible: boolean }[] = [
     { id: 'overview', label: 'Portfolio & Units', icon: <LayoutDashboard className="w-4 h-4" />, visible: true },
     { id: 'receipts', label: 'Receipts & Ledger', icon: <FileText className="w-4 h-4" />, visible: true },
+    { id: 'contracts', label: 'Contracts & Terms', icon: <ScrollText className="w-4 h-4" />, visible: true },
     {
       id: 'template',
       label: 'Template Customizer',
@@ -266,6 +275,58 @@ export default function App() {
     setPreselectedProperty(unit);
     setActiveTab('receipts');
     setCreateReceiptNonce(n => n + 1);
+  };
+
+  const handleQuickDraftContractFromProperty = (unit: PropertyUnit) => {
+    setPreselectedProperty(unit);
+    setActiveTab('contracts');
+    setCreateContractNonce(n => n + 1);
+  };
+
+  const handleLandlordUpdated = (nextLandlord: LandlordProfile) => {
+    setWorkspace(prev => (prev ? { ...prev, landlord: nextLandlord } : prev));
+  };
+
+  const handleTenantAdded = (tenant: TenantProfile) => {
+    setWorkspace(prev => (prev ? { ...prev, tenants: [tenant, ...(prev.tenants || [])] } : prev));
+  };
+
+  const handleTenantUpdated = (tenant: TenantProfile) => {
+    setWorkspace(prev =>
+      prev
+        ? { ...prev, tenants: (prev.tenants || []).map(t => (t.id === tenant.id ? tenant : t)) }
+        : prev
+    );
+  };
+
+  const handleTenantDeleted = (id: string) => {
+    setWorkspace(prev =>
+      prev ? { ...prev, tenants: (prev.tenants || []).filter(t => t.id !== id) } : prev
+    );
+  };
+
+  const handleContractTemplateSaved = (nextTpl: LeaseContractTemplate) => {
+    setWorkspace(prev => (prev ? { ...prev, contractTemplate: nextTpl } : prev));
+  };
+
+  const handleContractCreated = (contract: LeaseContractRecord) => {
+    setWorkspace(prev =>
+      prev ? { ...prev, contracts: [contract, ...(prev.contracts || [])] } : prev
+    );
+  };
+
+  const handleContractUpdated = (contract: LeaseContractRecord) => {
+    setWorkspace(prev =>
+      prev
+        ? { ...prev, contracts: (prev.contracts || []).map(c => (c.id === contract.id ? contract : c)) }
+        : prev
+    );
+  };
+
+  const handleContractDeleted = (id: string) => {
+    setWorkspace(prev =>
+      prev ? { ...prev, contracts: (prev.contracts || []).filter(c => c.id !== id) } : prev
+    );
   };
 
   const sidebarContent = (
@@ -377,14 +438,14 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[260px] shrink-0 sticky top-0 h-screen">
+      <aside className="no-print hidden lg:block w-[260px] shrink-0 sticky top-0 h-screen">
         {sidebarContent}
       </aside>
 
       {/* Mobile Slide-Over Sidebar */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-50 lg:hidden bg-slate-950/60 flex"
+          className="no-print fixed inset-0 z-50 lg:hidden bg-slate-950/60 flex"
           onClick={() => setMobileMenuOpen(false)}
         >
           <div className="w-[270px] h-full" onClick={e => e.stopPropagation()}>
@@ -396,7 +457,7 @@ export default function App() {
       {/* Main Viewport */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Bar Contract */}
-        <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <header className="no-print sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -449,7 +510,7 @@ export default function App() {
 
         {/* Non-blocking Toast Banner */}
         {toast && (
-          <div className="px-4 sm:px-6 pt-4">
+          <div className="no-print px-4 sm:px-6 pt-4">
             <div
               className={`p-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
                 toast.type === 'success'
@@ -481,10 +542,12 @@ export default function App() {
               token={token}
               user={user}
               properties={workspace.properties}
+              tenants={workspace.tenants || []}
               receipts={workspace.receipts}
               onPropertyAdded={handlePropertyAdded}
               onPropertyUpdated={handlePropertyUpdated}
               onCreateReceiptForProperty={handleQuickIssueFromProperty}
+              onCreateContractForProperty={handleQuickDraftContractFromProperty}
               onNotify={notify}
             />
           ) : activeTab === 'receipts' ? (
@@ -499,6 +562,27 @@ export default function App() {
               onReceiptCreated={handleReceiptCreated}
               onReceiptUpdated={handleReceiptUpdated}
               onReceiptDeleted={handleReceiptDeleted}
+              onNotify={notify}
+            />
+          ) : activeTab === 'contracts' ? (
+            <ContractsTermsWorkspace
+              token={token}
+              user={user}
+              landlord={workspace.landlord}
+              tenants={workspace.tenants || []}
+              properties={workspace.properties}
+              contractTemplate={workspace.contractTemplate || createDefaultContractTemplate()}
+              contracts={workspace.contracts || []}
+              preselectedProperty={preselectedProperty}
+              triggerCreateNonce={createContractNonce}
+              onLandlordUpdated={handleLandlordUpdated}
+              onTenantAdded={handleTenantAdded}
+              onTenantUpdated={handleTenantUpdated}
+              onTenantDeleted={handleTenantDeleted}
+              onContractTemplateSaved={handleContractTemplateSaved}
+              onContractCreated={handleContractCreated}
+              onContractUpdated={handleContractUpdated}
+              onContractDeleted={handleContractDeleted}
               onNotify={notify}
             />
           ) : activeTab === 'template' && canCustomizeTemplate ? (

@@ -1,6 +1,19 @@
 import express from 'express';
 import crypto from 'crypto';
 import { GoogleGenAI, Type } from '@google/genai';
+import type {
+  ContractClauseItem,
+  LeaseContractRecord,
+  LeaseContractTemplate,
+  TenantProfile
+} from '../src/types/propertyReceipt.ts';
+import {
+  computeLeaseDurationAR,
+  createDefaultContractTemplate,
+  getArabicWeekday,
+  numberToArabicWords,
+  STANDARD_FURNISHED_INVENTORY_ITEMS
+} from '../src/utils/contractTemplate.ts';
 
 export type PropertyPrivilege =
   | 'receipt:create'
@@ -25,7 +38,11 @@ export type AuditAction =
   | 'RECEIPT_EDITED'
   | 'RECEIPT_DELETED'
   | 'TEMPLATE_UPDATED'
-  | 'ROLE_MODIFIED';
+  | 'ROLE_MODIFIED'
+  | 'CONTRACT_CREATED'
+  | 'CONTRACT_UPDATED'
+  | 'CONTRACT_DELETED'
+  | 'CONTRACT_TEMPLATE_UPDATED';
 
 export interface StandardizedAuditEvent {
   eventId: string;
@@ -50,13 +67,24 @@ export interface PropertyUnitRecord {
   nameAR: string;
   addressEN: string;
   addressAR: string;
+  unitNumber?: string;
+  floorNumber?: string;
+  usagePurposeAR?: string;
   unitType: 'Residential' | 'Commercial' | 'Villa' | 'Office';
   monthlyRent: number;
+  defaultSecurityDeposit?: number;
   currency: 'EGP' | 'USD' | 'SAR' | 'EUR';
   status: 'Occupied' | 'Vacant' | 'Maintenance';
+  tenantId?: string;
   tenantName: string;
   tenantPhone: string;
   tenantEmail: string;
+  tenantNationalId?: string;
+  tenantIdIssuePlace?: string;
+  tenantNationalityAR?: string;
+  tenantReligionAR?: string;
+  tenantAddressAR?: string;
+  inventoryItems?: string[];
 }
 
 export interface ReceiptCustomFieldConfig {
@@ -138,13 +166,21 @@ export interface PropertyWorkspaceData {
   landlord: {
     nameEN: string;
     nameAR: string;
+    nationalId?: string;
+    nationalityAR?: string;
+    religionAR?: string;
+    addressAR?: string;
+    instapayPhone?: string;
     taxRegNo: string;
     contactPhone: string;
     contactEmail: string;
   };
+  tenants?: TenantProfile[];
   properties: PropertyUnitRecord[];
   receipts: PropertyReceiptRecord[];
   template: ReceiptTemplateConfig;
+  contractTemplate?: LeaseContractTemplate;
+  contracts?: LeaseContractRecord[];
   updatedAt: string;
 }
 
@@ -176,7 +212,11 @@ const VALID_AUDIT_ACTIONS: AuditAction[] = [
   'RECEIPT_EDITED',
   'RECEIPT_DELETED',
   'TEMPLATE_UPDATED',
-  'ROLE_MODIFIED'
+  'ROLE_MODIFIED',
+  'CONTRACT_CREATED',
+  'CONTRACT_UPDATED',
+  'CONTRACT_DELETED',
+  'CONTRACT_TEMPLATE_UPDATED'
 ];
 
 export function resolveUserRbac(user: any): {
@@ -337,13 +377,22 @@ function createDefaultWorkspace(vaultId: string, includeDemoSeed: boolean = fals
       nameAR: 'برج إطلالة النيل — شقة 4B',
       addressEN: '14 Corniche El Nil, Maadi, Cairo',
       addressAR: '14 كورنيش النيل، المعادي، القاهرة',
+      unitNumber: '4B',
+      floorNumber: 'الرابع',
+      usagePurposeAR: 'كسكن عائلي',
       unitType: 'Residential',
       monthlyRent: 24000,
+      defaultSecurityDeposit: 24000,
       currency: 'EGP',
       status: 'Occupied',
+      tenantId: 'ten_demo_101',
       tenantName: 'Tarek El-Masry',
       tenantPhone: '+201001234567',
-      tenantEmail: 'tarek.elmasry@example.com'
+      tenantEmail: 'tarek.elmasry@example.com',
+      tenantNationalId: '29001011400123',
+      tenantNationalityAR: 'مصري الجنسية',
+      tenantAddressAR: '14 كورنيش النيل، المعادي، القاهرة',
+      inventoryItems: STANDARD_FURNISHED_INVENTORY_ITEMS.slice(0, 6)
     },
     {
       id: 'prop_pi_102',
@@ -352,13 +401,22 @@ function createDefaultWorkspace(vaultId: string, includeDemoSeed: boolean = fals
       nameAR: 'مكتب الزمالك التنفيذي 204',
       addressEN: '26th of July Corridor, Zamalek, Cairo',
       addressAR: 'محور 26 يوليو، الزمالك، القاهرة',
+      unitNumber: '204',
+      floorNumber: 'الثاني',
+      usagePurposeAR: 'كمقر إداري',
       unitType: 'Office',
       monthlyRent: 38500,
+      defaultSecurityDeposit: 38500,
       currency: 'EGP',
       status: 'Occupied',
+      tenantId: 'ten_demo_102',
       tenantName: 'Nourhan Consulting LLC',
       tenantPhone: '+201229876543',
-      tenantEmail: 'accounts@nourhan-consulting.example.com'
+      tenantEmail: 'accounts@nourhan-consulting.example.com',
+      tenantNationalId: '28905050100987',
+      tenantNationalityAR: 'مصري الجنسية',
+      tenantAddressAR: '26 يوليو، الزمالك، القاهرة',
+      inventoryItems: []
     },
     {
       id: 'prop_pi_103',
@@ -367,13 +425,45 @@ function createDefaultWorkspace(vaultId: string, includeDemoSeed: boolean = fals
       nameAR: 'فيلا النخيل 08 — القاهرة الجديدة',
       addressEN: 'Fifth Settlement, Sector 3, New Cairo',
       addressAR: 'التجمع الخامس، الحي الثالث، القاهرة الجديدة',
+      unitNumber: '08',
+      floorNumber: 'الأرضي والأول',
+      usagePurposeAR: 'كسكن عائلي',
       unitType: 'Villa',
       monthlyRent: 65000,
+      defaultSecurityDeposit: 65000,
       currency: 'EGP',
       status: 'Vacant',
       tenantName: '',
       tenantPhone: '',
-      tenantEmail: ''
+      tenantEmail: '',
+      inventoryItems: []
+    }
+  ];
+
+  const sampleTenants: TenantProfile[] = [
+    {
+      id: 'ten_demo_101',
+      fullName: 'طارق المصري (Tarek El-Masry)',
+      nationalId: '29001011400123',
+      idIssuePlace: 'المعادي - القاهرة',
+      nationalityAR: 'مصري الجنسية',
+      religionAR: '',
+      addressAR: '14 كورنيش النيل، المعادي، القاهرة',
+      phone: '+201001234567',
+      email: 'tarek.elmasry@example.com',
+      updatedAt: now
+    },
+    {
+      id: 'ten_demo_102',
+      fullName: 'نورهان للاستشارات (Nourhan Consulting)',
+      nationalId: '28905050100987',
+      idIssuePlace: 'الزمالك - القاهرة',
+      nationalityAR: 'مصري الجنسية',
+      religionAR: '',
+      addressAR: 'محور 26 يوليو، الزمالك، القاهرة',
+      phone: '+201229876543',
+      email: 'accounts@nourhan-consulting.example.com',
+      updatedAt: now
     }
   ];
 
@@ -452,13 +542,21 @@ function createDefaultWorkspace(vaultId: string, includeDemoSeed: boolean = fals
     landlord: {
       nameEN: 'Peter Iskander',
       nameAR: 'بيتر إسكندر',
+      nationalId: '',
+      nationalityAR: 'مصري الجنسية',
+      religionAR: '',
+      addressAR: '',
+      instapayPhone: '',
       taxRegNo: 'TRN-408-912-350',
       contactPhone: '+201000000000',
       contactEmail: 'office@peteriskander-estates.example.com'
     },
+    tenants: includeDemoSeed ? sampleTenants : [],
     properties: includeDemoSeed ? sampleProperties : [],
     receipts: includeDemoSeed ? sampleReceipts : [],
     template: createDefaultTemplate(),
+    contractTemplate: createDefaultContractTemplate(),
+    contracts: [],
     updatedAt: now
   };
 }
@@ -524,18 +622,69 @@ function mirrorPropertyToVault(db: any, vaultId: string, unit: PropertyUnitRecor
     name: unit.nameEN,
     nameAR: unit.nameAR,
     address: unit.addressEN,
+    addressAR: unit.addressAR,
+    unitNumber: unit.unitNumber || '',
+    floorNumber: unit.floorNumber || '',
+    usagePurposeAR: unit.usagePurposeAR || 'كسكن عائلي',
     unitType: unit.unitType,
     monthlyRent: unit.monthlyRent,
+    defaultSecurityDeposit: unit.defaultSecurityDeposit ?? unit.monthlyRent,
     currency: unit.currency,
     status: unit.status,
+    tenantId: unit.tenantId || '',
     tenantName: unit.tenantName,
     tenantPhone: unit.tenantPhone,
-    tenantEmail: unit.tenantEmail
+    tenantEmail: unit.tenantEmail,
+    tenantNationalId: unit.tenantNationalId || '',
+    tenantIdIssuePlace: unit.tenantIdIssuePlace || '',
+    tenantNationalityAR: unit.tenantNationalityAR || '',
+    tenantReligionAR: unit.tenantReligionAR || '',
+    tenantAddressAR: unit.tenantAddressAR || '',
+    inventoryItems: Array.isArray(unit.inventoryItems) ? unit.inventoryItems : []
   };
   if (idx >= 0) {
     vault.rentalProperties[idx] = { ...vault.rentalProperties[idx], ...record };
   } else {
     vault.rentalProperties.unshift(record);
+  }
+  vault.updatedAt = new Date().toISOString();
+}
+
+function mirrorContractToVault(db: any, vaultId: string, contract: LeaseContractRecord, removeOnly: boolean = false): void {
+  const cleanVaultId = (vaultId || 'shared-main-vault').trim().toLowerCase();
+  const vault = db.vaults?.[cleanVaultId];
+  if (!vault) return;
+  if (!Array.isArray(vault.rentalContracts)) vault.rentalContracts = [];
+  const idx = vault.rentalContracts.findIndex((c: any) => String(c?.id) === contract.id);
+
+  if (removeOnly) {
+    if (idx >= 0) {
+      vault.rentalContracts.splice(idx, 1);
+      vault.updatedAt = new Date().toISOString();
+    }
+    return;
+  }
+
+  const mirrored = {
+    id: contract.id,
+    contractNumber: contract.contractNumber,
+    propertyId: contract.propertyId,
+    property: `${contract.unitSnapshot.unitNumber ? `شقة ${contract.unitSnapshot.unitNumber} - ` : ''}${contract.unitSnapshot.addressAR || contract.unitSnapshot.unitCode}`,
+    tenantName: contract.tenantSnapshot.nameAR,
+    phone: contract.tenantSnapshot.phone,
+    email: contract.tenantSnapshot.email,
+    startDate: contract.startDate,
+    endDate: contract.endDate,
+    rentAmount: contract.unitSnapshot.monthlyRent,
+    deposit: contract.unitSnapshot.securityDeposit,
+    frequency: 'Monthly',
+    status: contract.status === 'Terminated' ? 'Terminated' : contract.status === 'Expired' ? 'Expired' : 'Active',
+    source: 'property-suite'
+  };
+  if (idx >= 0) {
+    vault.rentalContracts[idx] = { ...vault.rentalContracts[idx], ...mirrored };
+  } else {
+    vault.rentalContracts.unshift(mirrored);
   }
   vault.updatedAt = new Date().toISOString();
 }
@@ -594,6 +743,23 @@ function getOrCreateWorkspace(
     dirty = true;
   }
   const workspace: PropertyWorkspaceData = db.propertyWorkspaces[cleanVaultId];
+  if (!Array.isArray(workspace.tenants)) {
+    workspace.tenants = isDemoWorkspace ? createDefaultWorkspace(cleanVaultId, true).tenants : [];
+    dirty = true;
+  }
+  if (!workspace.contractTemplate) {
+    workspace.contractTemplate = createDefaultContractTemplate();
+    dirty = true;
+  }
+  if (!Array.isArray(workspace.contracts)) {
+    workspace.contracts = [];
+    dirty = true;
+  }
+  if (!workspace.landlord.nationalityAR) {
+    workspace.landlord.nationalityAR = 'مصري الجنسية';
+    dirty = true;
+  }
+
   if (!isDemoWorkspace) {
     const beforeProps = workspace.properties.length;
     workspace.properties = workspace.properties.filter(p => !DEMO_SAMPLE_PROPERTY_IDS.has(p.id));
@@ -609,6 +775,9 @@ function getOrCreateWorkspace(
     workspace.properties = seeded.properties;
     if (workspace.receipts.length === 0) {
       workspace.receipts = seeded.receipts;
+    }
+    if ((workspace.tenants || []).length === 0) {
+      workspace.tenants = seeded.tenants;
     }
     dirty = true;
   }
@@ -768,14 +937,55 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         nameAR: sanitizeSafeText(body.nameAR || nameEN, 140),
         addressEN: sanitizeSafeText(body.addressEN, 220),
         addressAR: sanitizeSafeText(body.addressAR, 220),
+        unitNumber: sanitizeSafeText(body.unitNumber || body.code || '', 30),
+        floorNumber: sanitizeSafeText(body.floorNumber, 60),
+        usagePurposeAR: sanitizeSafeText(body.usagePurposeAR || 'كسكن عائلي', 100),
         unitType: ['Residential', 'Commercial', 'Villa', 'Office'].includes(body.unitType) ? body.unitType : 'Residential',
         monthlyRent: sanitizeNumber(body.monthlyRent, 0),
+        defaultSecurityDeposit: body.defaultSecurityDeposit !== undefined
+          ? sanitizeNumber(body.defaultSecurityDeposit, 0)
+          : sanitizeNumber(body.monthlyRent, 0),
         currency: ['EGP', 'USD', 'SAR', 'EUR'].includes(body.currency) ? body.currency : 'EGP',
         status: ['Occupied', 'Vacant', 'Maintenance'].includes(body.status) ? body.status : 'Occupied',
+        tenantId: sanitizeSafeText(body.tenantId, 60),
         tenantName: sanitizeSafeText(body.tenantName, 120),
         tenantPhone: sanitizeSafeText(body.tenantPhone, 40),
-        tenantEmail: sanitizeSafeText(body.tenantEmail, 120)
+        tenantEmail: sanitizeSafeText(body.tenantEmail, 120),
+        tenantNationalId: sanitizeSafeText(body.tenantNationalId, 30),
+        tenantIdIssuePlace: sanitizeSafeText(body.tenantIdIssuePlace, 100),
+        tenantNationalityAR: sanitizeSafeText(body.tenantNationalityAR || 'مصري الجنسية', 60),
+        tenantReligionAR: sanitizeSafeText(body.tenantReligionAR, 60),
+        tenantAddressAR: sanitizeSafeText(body.tenantAddressAR, 220),
+        inventoryItems: Array.isArray(body.inventoryItems)
+          ? body.inventoryItems.slice(0, 60).map((i: unknown) => sanitizeSafeText(i, 240)).filter(Boolean)
+          : []
       };
+
+      // Auto-register tenant National ID record if entered on unit
+      if (unit.tenantName && unit.tenantNationalId) {
+        if (!Array.isArray(workspace.tenants)) workspace.tenants = [];
+        const existingTen = workspace.tenants.find(
+          t => t.id === unit.tenantId || (unit.tenantNationalId && t.nationalId === unit.tenantNationalId)
+        );
+        if (existingTen) {
+          unit.tenantId = existingTen.id;
+        } else {
+          const newTen: TenantProfile = {
+            id: 'ten_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex'),
+            fullName: unit.tenantName,
+            nationalId: unit.tenantNationalId,
+            idIssuePlace: unit.tenantIdIssuePlace || '',
+            nationalityAR: unit.tenantNationalityAR || 'مصري الجنسية',
+            religionAR: unit.tenantReligionAR || '',
+            addressAR: unit.tenantAddressAR || '',
+            phone: unit.tenantPhone,
+            email: unit.tenantEmail,
+            updatedAt: new Date().toISOString()
+          };
+          workspace.tenants.unshift(newTen);
+          unit.tenantId = newTen.id;
+        }
+      }
 
       workspace.properties.unshift(unit);
       workspace.updatedAt = new Date().toISOString();
@@ -802,13 +1012,26 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       if (body.nameAR !== undefined) target.nameAR = sanitizeSafeText(body.nameAR, 140);
       if (body.addressEN !== undefined) target.addressEN = sanitizeSafeText(body.addressEN, 220);
       if (body.addressAR !== undefined) target.addressAR = sanitizeSafeText(body.addressAR, 220);
+      if (body.unitNumber !== undefined) target.unitNumber = sanitizeSafeText(body.unitNumber, 30);
+      if (body.floorNumber !== undefined) target.floorNumber = sanitizeSafeText(body.floorNumber, 60);
+      if (body.usagePurposeAR !== undefined) target.usagePurposeAR = sanitizeSafeText(body.usagePurposeAR, 100);
       if (['Residential', 'Commercial', 'Villa', 'Office'].includes(body.unitType)) target.unitType = body.unitType;
       if (body.monthlyRent !== undefined) target.monthlyRent = sanitizeNumber(body.monthlyRent, 0);
+      if (body.defaultSecurityDeposit !== undefined) target.defaultSecurityDeposit = sanitizeNumber(body.defaultSecurityDeposit, 0);
       if (['EGP', 'USD', 'SAR', 'EUR'].includes(body.currency)) target.currency = body.currency;
       if (['Occupied', 'Vacant', 'Maintenance'].includes(body.status)) target.status = body.status;
+      if (body.tenantId !== undefined) target.tenantId = sanitizeSafeText(body.tenantId, 60);
       if (body.tenantName !== undefined) target.tenantName = sanitizeSafeText(body.tenantName, 120);
       if (body.tenantPhone !== undefined) target.tenantPhone = sanitizeSafeText(body.tenantPhone, 40);
       if (body.tenantEmail !== undefined) target.tenantEmail = sanitizeSafeText(body.tenantEmail, 120);
+      if (body.tenantNationalId !== undefined) target.tenantNationalId = sanitizeSafeText(body.tenantNationalId, 30);
+      if (body.tenantIdIssuePlace !== undefined) target.tenantIdIssuePlace = sanitizeSafeText(body.tenantIdIssuePlace, 100);
+      if (body.tenantNationalityAR !== undefined) target.tenantNationalityAR = sanitizeSafeText(body.tenantNationalityAR, 60);
+      if (body.tenantReligionAR !== undefined) target.tenantReligionAR = sanitizeSafeText(body.tenantReligionAR, 60);
+      if (body.tenantAddressAR !== undefined) target.tenantAddressAR = sanitizeSafeText(body.tenantAddressAR, 220);
+      if (Array.isArray(body.inventoryItems)) {
+        target.inventoryItems = body.inventoryItems.slice(0, 60).map((i: unknown) => sanitizeSafeText(i, 240)).filter(Boolean);
+      }
 
       workspace.updatedAt = new Date().toISOString();
       mirrorPropertyToVault(db, ctx.user.vaultId || 'shared-main-vault', target);
@@ -1646,6 +1869,553 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
     } catch (err: any) {
       console.error('[Gemini Receipt Assist Error]', err?.message || err);
       res.status(500).json({ ok: false, error: 'AI assistant request failed. Please try again.' });
+    }
+  });
+
+  // 11. Landlord Legal & National ID Profile
+  app.put('/api/property-suite/landlord', (req, res) => {
+    try {
+      const user = getAuthenticatedUser(req, res);
+      if (!user) return;
+      const rbac = resolveUserRbac(user);
+      if (
+        !rbac.privileges.includes('template:customize') &&
+        !rbac.privileges.includes('receipt:edit_data') &&
+        !rbac.privileges.includes('admin:manage_roles')
+      ) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Privilege Forbidden: Updating landlord profile requires template or edit privileges.'
+        });
+      }
+
+      const workspace = getOrCreateWorkspace(db, user.vaultId || 'shared-main-vault', saveDatabase, Boolean(user.isDemo));
+      const body = req.body || {};
+      workspace.landlord = {
+        ...workspace.landlord,
+        nameEN: sanitizeSafeText(body.nameEN ?? workspace.landlord.nameEN, 120) || workspace.landlord.nameEN,
+        nameAR: sanitizeSafeText(body.nameAR ?? workspace.landlord.nameAR, 140) || workspace.landlord.nameAR,
+        nationalId: sanitizeSafeText(body.nationalId ?? workspace.landlord.nationalId, 30),
+        nationalityAR: sanitizeSafeText(body.nationalityAR ?? workspace.landlord.nationalityAR ?? 'مصري الجنسية', 60),
+        religionAR: sanitizeSafeText(body.religionAR ?? workspace.landlord.religionAR, 60),
+        addressAR: sanitizeSafeText(body.addressAR ?? workspace.landlord.addressAR, 240),
+        instapayPhone: sanitizeSafeText(body.instapayPhone ?? workspace.landlord.instapayPhone, 40),
+        taxRegNo: sanitizeSafeText(body.taxRegNo ?? workspace.landlord.taxRegNo, 80),
+        contactPhone: sanitizeSafeText(body.contactPhone ?? workspace.landlord.contactPhone, 40),
+        contactEmail: sanitizeSafeText(body.contactEmail ?? workspace.landlord.contactEmail, 120)
+      };
+      workspace.updatedAt = new Date().toISOString();
+      saveDatabase(db);
+      res.json({ ok: true, landlord: workspace.landlord });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Failed to save landlord National ID profile.' });
+    }
+  });
+
+  // 12. Registered Tenants & National ID Directory
+  app.post('/api/property-suite/tenants', (req, res) => {
+    try {
+      const user = getAuthenticatedUser(req, res);
+      if (!user) return;
+      const rbac = resolveUserRbac(user);
+      if (!rbac.privileges.includes('receipt:create') && !rbac.privileges.includes('receipt:edit_data')) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Privilege Forbidden: Registering tenants requires receipt:create or receipt:edit_data.'
+        });
+      }
+
+      const workspace = getOrCreateWorkspace(db, user.vaultId || 'shared-main-vault', saveDatabase, Boolean(user.isDemo));
+      if (!Array.isArray(workspace.tenants)) workspace.tenants = [];
+      const body = req.body || {};
+      const fullName = sanitizeSafeText(body.fullName, 140);
+      if (!fullName) {
+        return res.status(400).json({ ok: false, error: 'Tenant full name is required.' });
+      }
+      const tenant: TenantProfile = {
+        id: 'ten_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex'),
+        fullName,
+        nationalId: sanitizeSafeText(body.nationalId, 30),
+        idIssuePlace: sanitizeSafeText(body.idIssuePlace, 100),
+        nationalityAR: sanitizeSafeText(body.nationalityAR || 'مصري الجنسية', 60),
+        religionAR: sanitizeSafeText(body.religionAR, 60),
+        addressAR: sanitizeSafeText(body.addressAR, 240),
+        phone: sanitizeSafeText(body.phone, 40),
+        email: sanitizeSafeText(body.email, 120),
+        updatedAt: new Date().toISOString()
+      };
+      workspace.tenants.unshift(tenant);
+      workspace.updatedAt = tenant.updatedAt;
+      saveDatabase(db);
+      res.status(201).json({ ok: true, tenant });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Failed to register tenant profile.' });
+    }
+  });
+
+  app.put('/api/property-suite/tenants/:id', (req, res) => {
+    try {
+      const user = getAuthenticatedUser(req, res);
+      if (!user) return;
+      const rbac = resolveUserRbac(user);
+      if (!rbac.privileges.includes('receipt:create') && !rbac.privileges.includes('receipt:edit_data')) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Privilege Forbidden: Updating tenants requires receipt:create or receipt:edit_data.'
+        });
+      }
+
+      const workspace = getOrCreateWorkspace(db, user.vaultId || 'shared-main-vault', saveDatabase, Boolean(user.isDemo));
+      const target = (workspace.tenants || []).find(t => t.id === req.params.id);
+      if (!target) {
+        return res.status(404).json({ ok: false, error: 'Tenant profile not found.' });
+      }
+      const body = req.body || {};
+      if (body.fullName !== undefined && sanitizeSafeText(body.fullName, 140)) target.fullName = sanitizeSafeText(body.fullName, 140);
+      if (body.nationalId !== undefined) target.nationalId = sanitizeSafeText(body.nationalId, 30);
+      if (body.idIssuePlace !== undefined) target.idIssuePlace = sanitizeSafeText(body.idIssuePlace, 100);
+      if (body.nationalityAR !== undefined) target.nationalityAR = sanitizeSafeText(body.nationalityAR, 60);
+      if (body.religionAR !== undefined) target.religionAR = sanitizeSafeText(body.religionAR, 60);
+      if (body.addressAR !== undefined) target.addressAR = sanitizeSafeText(body.addressAR, 240);
+      if (body.phone !== undefined) target.phone = sanitizeSafeText(body.phone, 40);
+      if (body.email !== undefined) target.email = sanitizeSafeText(body.email, 120);
+      target.updatedAt = new Date().toISOString();
+      workspace.updatedAt = target.updatedAt;
+      saveDatabase(db);
+      res.json({ ok: true, tenant: target });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Failed to update tenant profile.' });
+    }
+  });
+
+  app.delete('/api/property-suite/tenants/:id', (req, res) => {
+    try {
+      const ctx = requirePrivilege(req, res, 'receipt:edit_data');
+      if (!ctx) return;
+      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase, Boolean(ctx.user.isDemo));
+      const before = (workspace.tenants || []).length;
+      workspace.tenants = (workspace.tenants || []).filter(t => t.id !== req.params.id);
+      if (workspace.tenants.length === before) {
+        return res.status(404).json({ ok: false, error: 'Tenant profile not found.' });
+      }
+      workspace.updatedAt = new Date().toISOString();
+      saveDatabase(db);
+      res.json({ ok: true, deletedId: req.params.id });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Failed to delete tenant profile.' });
+    }
+  });
+
+  // 13. Editable Lease Contract Terms & Conditions Template
+  app.put('/api/property-suite/contract-template', (req, res) => {
+    try {
+      const ctx = requirePrivilege(req, res, 'template:customize');
+      if (!ctx) return;
+
+      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase, Boolean(ctx.user.isDemo));
+      const prevTemplate = workspace.contractTemplate || createDefaultContractTemplate();
+      const body = req.body || {};
+
+      const clauses: ContractClauseItem[] = Array.isArray(body.clauses) && body.clauses.length > 0
+        ? body.clauses.slice(0, 40).map((c: any, idx: number) => ({
+            id: sanitizeSafeText(c?.id || `clause_${idx + 1}`, 60),
+            order: idx + 1,
+            titleAR: sanitizeSafeText(c?.titleAR || `البند ${idx + 1}`, 120),
+            titleEN: sanitizeSafeText(c?.titleEN || `Clause ${idx + 1}`, 120),
+            bodyAR: sanitizeSafeText(c?.bodyAR, 4000),
+            enabled: c?.enabled !== false
+          }))
+        : prevTemplate.clauses;
+
+      const nextTemplate: LeaseContractTemplate = {
+        headerTitleAR: sanitizeSafeText(body.headerTitleAR || prevTemplate.headerTitleAR, 140),
+        headerSubtitleAR: sanitizeSafeText(body.headerSubtitleAR ?? prevTemplate.headerSubtitleAR, 160),
+        legalNoticeAR: sanitizeSafeText(body.legalNoticeAR ?? prevTemplate.legalNoticeAR, 160),
+        lawReferenceAR: sanitizeSafeText(body.lawReferenceAR ?? prevTemplate.lawReferenceAR, 200),
+        defaultNotaryOffice: sanitizeSafeText(body.defaultNotaryOffice ?? prevTemplate.defaultNotaryOffice, 140),
+        defaultNotaryOfficial: sanitizeSafeText(body.defaultNotaryOfficial ?? prevTemplate.defaultNotaryOfficial, 140),
+        preambleAR: sanitizeSafeText(body.preambleAR ?? prevTemplate.preambleAR, 400),
+        terminationNoticePeriod: sanitizeSafeText(body.terminationNoticePeriod || prevTemplate.terminationNoticePeriod, 80),
+        lateGracePeriod: sanitizeSafeText(body.lateGracePeriod || prevTemplate.lateGracePeriod, 80),
+        clauses,
+        updatedAt: new Date().toISOString()
+      };
+
+      workspace.contractTemplate = nextTemplate;
+      workspace.updatedAt = nextTemplate.updatedAt;
+
+      const auditEvent = appendStandardAuditEvent(
+        db,
+        ctx.user,
+        'CONTRACT_TEMPLATE_UPDATED',
+        `contract_template_${workspace.vaultId}`,
+        {
+          clausesCount: prevTemplate.clauses.length,
+          headerSubtitleAR: prevTemplate.headerSubtitleAR
+        },
+        {
+          clausesCount: nextTemplate.clauses.length,
+          headerSubtitleAR: nextTemplate.headerSubtitleAR
+        },
+        saveDatabase,
+        logAdminAction
+      );
+
+      res.json({ ok: true, contractTemplate: nextTemplate, auditEvent });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Failed to update contract terms & conditions.' });
+    }
+  });
+
+  // 14. Auto-Filled Lease Contracts CRUD
+  app.post('/api/property-suite/contracts', (req, res) => {
+    try {
+      const ctx = requirePrivilege(req, res, 'receipt:create');
+      if (!ctx) return;
+
+      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase, Boolean(ctx.user.isDemo));
+      if (!Array.isArray(workspace.contracts)) workspace.contracts = [];
+      const tpl = workspace.contractTemplate || createDefaultContractTemplate();
+      const body = req.body || {};
+
+      const property = workspace.properties.find(p => p.id === body.propertyId);
+      const tenant = (workspace.tenants || []).find(t => t.id === (body.tenantId || property?.tenantId));
+
+      const today = new Date().toISOString().slice(0, 10);
+      const contractDate = sanitizeSafeText(body.contractDate || today, 20);
+      const startDate = sanitizeSafeText(body.startDate || contractDate, 20);
+      const defaultEnd = new Date(`${startDate}T12:00:00`);
+      defaultEnd.setFullYear(defaultEnd.getFullYear() + 1);
+      defaultEnd.setDate(defaultEnd.getDate() - 1);
+      const endDate = sanitizeSafeText(body.endDate || defaultEnd.toISOString().slice(0, 10), 20);
+
+      const monthlyRent = sanitizeNumber(
+        body.unitSnapshot?.monthlyRent ?? body.monthlyRent ?? property?.monthlyRent ?? 0,
+        0
+      );
+      const securityDeposit = sanitizeNumber(
+        body.unitSnapshot?.securityDeposit ?? body.securityDeposit ?? property?.defaultSecurityDeposit ?? monthlyRent,
+        0
+      );
+      const currency = (['EGP', 'USD', 'SAR', 'EUR'].includes(body.unitSnapshot?.currency || property?.currency)
+        ? (body.unitSnapshot?.currency || property?.currency)
+        : 'EGP') as LeaseContractRecord['unitSnapshot']['currency'];
+      const currencyWord = currency === 'USD' ? 'دولار' : currency === 'SAR' ? 'ريال' : currency === 'EUR' ? 'يورو' : 'جنيه';
+
+      const landlordSnap = {
+        nameAR: sanitizeSafeText(body.landlordSnapshot?.nameAR || workspace.landlord.nameAR || workspace.landlord.nameEN, 140),
+        nationalityAR: sanitizeSafeText(body.landlordSnapshot?.nationalityAR || workspace.landlord.nationalityAR || 'مصري الجنسية', 60),
+        religionAR: sanitizeSafeText(body.landlordSnapshot?.religionAR ?? workspace.landlord.religionAR, 60),
+        addressAR: sanitizeSafeText(body.landlordSnapshot?.addressAR ?? workspace.landlord.addressAR, 240),
+        nationalId: sanitizeSafeText(body.landlordSnapshot?.nationalId ?? workspace.landlord.nationalId, 30),
+        phone: sanitizeSafeText(body.landlordSnapshot?.phone ?? workspace.landlord.contactPhone, 40),
+        instapayPhone: sanitizeSafeText(
+          body.landlordSnapshot?.instapayPhone ?? workspace.landlord.instapayPhone ?? workspace.landlord.contactPhone,
+          40
+        )
+      };
+
+      const tenantSnap = {
+        nameAR: sanitizeSafeText(
+          body.tenantSnapshot?.nameAR || tenant?.fullName || property?.tenantName || '',
+          140
+        ),
+        nationalityAR: sanitizeSafeText(
+          body.tenantSnapshot?.nationalityAR || tenant?.nationalityAR || property?.tenantNationalityAR || 'مصري الجنسية',
+          60
+        ),
+        religionAR: sanitizeSafeText(
+          body.tenantSnapshot?.religionAR ?? tenant?.religionAR ?? property?.tenantReligionAR ?? '',
+          60
+        ),
+        addressAR: sanitizeSafeText(
+          body.tenantSnapshot?.addressAR || tenant?.addressAR || property?.tenantAddressAR || '',
+          240
+        ),
+        nationalId: sanitizeSafeText(
+          body.tenantSnapshot?.nationalId || tenant?.nationalId || property?.tenantNationalId || '',
+          30
+        ),
+        idIssuePlace: sanitizeSafeText(
+          body.tenantSnapshot?.idIssuePlace ?? tenant?.idIssuePlace ?? property?.tenantIdIssuePlace ?? '',
+          100
+        ),
+        phone: sanitizeSafeText(
+          body.tenantSnapshot?.phone || tenant?.phone || property?.tenantPhone || '',
+          40
+        ),
+        email: sanitizeSafeText(
+          body.tenantSnapshot?.email || tenant?.email || property?.tenantEmail || '',
+          120
+        )
+      };
+
+      if (!tenantSnap.nameAR) {
+        return res.status(400).json({ ok: false, error: 'Tenant full name is required to create a lease contract.' });
+      }
+
+      const unitSnap = {
+        unitCode: sanitizeSafeText(body.unitSnapshot?.unitCode || property?.code || 'UNIT', 30),
+        unitNumber: sanitizeSafeText(body.unitSnapshot?.unitNumber || property?.unitNumber || property?.code || '', 30),
+        floorNumber: sanitizeSafeText(body.unitSnapshot?.floorNumber || property?.floorNumber || 'الأول', 60),
+        addressAR: sanitizeSafeText(body.unitSnapshot?.addressAR || property?.addressAR || property?.addressEN || '', 240),
+        usagePurposeAR: sanitizeSafeText(body.unitSnapshot?.usagePurposeAR || property?.usagePurposeAR || 'كسكن عائلي', 100),
+        monthlyRent,
+        monthlyRentWords: sanitizeSafeText(
+          body.unitSnapshot?.monthlyRentWords || numberToArabicWords(monthlyRent, currencyWord),
+          160
+        ),
+        securityDeposit,
+        securityDepositWords: sanitizeSafeText(
+          body.unitSnapshot?.securityDepositWords || numberToArabicWords(securityDeposit, currencyWord),
+          160
+        ),
+        currency
+      };
+
+      const clauses: ContractClauseItem[] = Array.isArray(body.clauses) && body.clauses.length > 0
+        ? body.clauses.slice(0, 40).map((c: any, idx: number) => ({
+            id: sanitizeSafeText(c?.id || `clause_${idx + 1}`, 60),
+            order: idx + 1,
+            titleAR: sanitizeSafeText(c?.titleAR || `البند ${idx + 1}`, 120),
+            titleEN: sanitizeSafeText(c?.titleEN || `Clause ${idx + 1}`, 120),
+            bodyAR: sanitizeSafeText(c?.bodyAR, 4000),
+            enabled: c?.enabled !== false
+          }))
+        : JSON.parse(JSON.stringify(tpl.clauses));
+
+      const inventoryItems: string[] = Array.isArray(body.inventoryItems)
+        ? body.inventoryItems.slice(0, 60).map((i: unknown) => sanitizeSafeText(i, 240)).filter(Boolean)
+        : Array.isArray(property?.inventoryItems)
+        ? [...property.inventoryItems]
+        : [];
+
+      const now = new Date().toISOString();
+      const seq = String(workspace.contracts.length + 1).padStart(4, '0');
+      const contract: LeaseContractRecord = {
+        id: 'ctr_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex'),
+        contractNumber: sanitizeSafeText(body.contractNumber || `LC-${new Date().getFullYear()}-${seq}`, 40),
+        propertyId: property?.id || sanitizeSafeText(body.propertyId || '', 60),
+        tenantId: tenant?.id || sanitizeSafeText(body.tenantId || '', 60),
+        status: ['Draft', 'Active', 'Expired', 'Terminated'].includes(body.status) ? body.status : 'Active',
+        contractDay: sanitizeSafeText(body.contractDay || getArabicWeekday(contractDate), 30),
+        contractDate,
+        contractTime: sanitizeSafeText(body.contractTime, 30),
+        notaryOffice: sanitizeSafeText(body.notaryOffice ?? tpl.defaultNotaryOffice, 140),
+        notaryOfficial: sanitizeSafeText(body.notaryOfficial ?? tpl.defaultNotaryOfficial, 140),
+        headerTitleAR: sanitizeSafeText(body.headerTitleAR || tpl.headerTitleAR, 140),
+        headerSubtitleAR: sanitizeSafeText(body.headerSubtitleAR ?? tpl.headerSubtitleAR, 160),
+        legalNoticeAR: sanitizeSafeText(body.legalNoticeAR ?? tpl.legalNoticeAR, 160),
+        lawReferenceAR: sanitizeSafeText(body.lawReferenceAR ?? tpl.lawReferenceAR, 200),
+        preambleAR: sanitizeSafeText(body.preambleAR || tpl.preambleAR, 400),
+        landlordSnapshot: landlordSnap,
+        tenantSnapshot: tenantSnap,
+        unitSnapshot: unitSnap,
+        startDate,
+        endDate,
+        leaseDuration: sanitizeSafeText(body.leaseDuration || computeLeaseDurationAR(startDate, endDate), 80),
+        terminationNoticePeriod: sanitizeSafeText(body.terminationNoticePeriod || tpl.terminationNoticePeriod, 80),
+        lateGracePeriod: sanitizeSafeText(body.lateGracePeriod || tpl.lateGracePeriod, 80),
+        inventoryItems,
+        clauses,
+        createdAt: now,
+        createdBy: String(ctx.user.name || ctx.user.email),
+        updatedAt: now
+      };
+
+      workspace.contracts.unshift(contract);
+      workspace.updatedAt = now;
+      mirrorContractToVault(db, ctx.user.vaultId || 'shared-main-vault', contract, false);
+
+      const auditEvent = appendStandardAuditEvent(
+        db,
+        ctx.user,
+        'CONTRACT_CREATED',
+        contract.id,
+        null,
+        {
+          contractNumber: contract.contractNumber,
+          unitCode: contract.unitSnapshot.unitCode,
+          tenantName: contract.tenantSnapshot.nameAR,
+          monthlyRent: contract.unitSnapshot.monthlyRent,
+          startDate: contract.startDate,
+          endDate: contract.endDate
+        },
+        saveDatabase,
+        logAdminAction
+      );
+
+      res.status(201).json({ ok: true, contract, auditEvent });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Failed to create lease contract.' });
+    }
+  });
+
+  app.put('/api/property-suite/contracts/:id', (req, res) => {
+    try {
+      const ctx = requirePrivilege(req, res, 'receipt:edit_data');
+      if (!ctx) return;
+
+      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase, Boolean(ctx.user.isDemo));
+      const existing = (workspace.contracts || []).find(c => c.id === req.params.id);
+      if (!existing) {
+        return res.status(404).json({ ok: false, error: 'Lease contract not found.' });
+      }
+
+      const beforeSnap = {
+        status: existing.status,
+        monthlyRent: existing.unitSnapshot.monthlyRent,
+        startDate: existing.startDate,
+        endDate: existing.endDate
+      };
+
+      const body = req.body || {};
+      if (['Draft', 'Active', 'Expired', 'Terminated'].includes(body.status)) existing.status = body.status;
+      if (body.contractDay !== undefined) existing.contractDay = sanitizeSafeText(body.contractDay, 30);
+      if (body.contractDate !== undefined) existing.contractDate = sanitizeSafeText(body.contractDate, 20);
+      if (body.contractTime !== undefined) existing.contractTime = sanitizeSafeText(body.contractTime, 30);
+      if (body.notaryOffice !== undefined) existing.notaryOffice = sanitizeSafeText(body.notaryOffice, 140);
+      if (body.notaryOfficial !== undefined) existing.notaryOfficial = sanitizeSafeText(body.notaryOfficial, 140);
+      if (body.headerTitleAR !== undefined) existing.headerTitleAR = sanitizeSafeText(body.headerTitleAR, 140);
+      if (body.headerSubtitleAR !== undefined) existing.headerSubtitleAR = sanitizeSafeText(body.headerSubtitleAR, 160);
+      if (body.legalNoticeAR !== undefined) existing.legalNoticeAR = sanitizeSafeText(body.legalNoticeAR, 160);
+      if (body.lawReferenceAR !== undefined) existing.lawReferenceAR = sanitizeSafeText(body.lawReferenceAR, 200);
+      if (body.preambleAR !== undefined) existing.preambleAR = sanitizeSafeText(body.preambleAR, 400);
+      if (body.startDate !== undefined) existing.startDate = sanitizeSafeText(body.startDate, 20);
+      if (body.endDate !== undefined) existing.endDate = sanitizeSafeText(body.endDate, 20);
+      if (body.leaseDuration !== undefined) existing.leaseDuration = sanitizeSafeText(body.leaseDuration, 80);
+      if (body.terminationNoticePeriod !== undefined) existing.terminationNoticePeriod = sanitizeSafeText(body.terminationNoticePeriod, 80);
+      if (body.lateGracePeriod !== undefined) existing.lateGracePeriod = sanitizeSafeText(body.lateGracePeriod, 80);
+
+      if (body.landlordSnapshot && typeof body.landlordSnapshot === 'object') {
+        existing.landlordSnapshot = {
+          nameAR: sanitizeSafeText(body.landlordSnapshot.nameAR ?? existing.landlordSnapshot.nameAR, 140),
+          nationalityAR: sanitizeSafeText(body.landlordSnapshot.nationalityAR ?? existing.landlordSnapshot.nationalityAR, 60),
+          religionAR: sanitizeSafeText(body.landlordSnapshot.religionAR ?? existing.landlordSnapshot.religionAR, 60),
+          addressAR: sanitizeSafeText(body.landlordSnapshot.addressAR ?? existing.landlordSnapshot.addressAR, 240),
+          nationalId: sanitizeSafeText(body.landlordSnapshot.nationalId ?? existing.landlordSnapshot.nationalId, 30),
+          phone: sanitizeSafeText(body.landlordSnapshot.phone ?? existing.landlordSnapshot.phone, 40),
+          instapayPhone: sanitizeSafeText(body.landlordSnapshot.instapayPhone ?? existing.landlordSnapshot.instapayPhone, 40)
+        };
+      }
+
+      if (body.tenantSnapshot && typeof body.tenantSnapshot === 'object') {
+        existing.tenantSnapshot = {
+          nameAR: sanitizeSafeText(body.tenantSnapshot.nameAR ?? existing.tenantSnapshot.nameAR, 140),
+          nationalityAR: sanitizeSafeText(body.tenantSnapshot.nationalityAR ?? existing.tenantSnapshot.nationalityAR, 60),
+          religionAR: sanitizeSafeText(body.tenantSnapshot.religionAR ?? existing.tenantSnapshot.religionAR, 60),
+          addressAR: sanitizeSafeText(body.tenantSnapshot.addressAR ?? existing.tenantSnapshot.addressAR, 240),
+          nationalId: sanitizeSafeText(body.tenantSnapshot.nationalId ?? existing.tenantSnapshot.nationalId, 30),
+          idIssuePlace: sanitizeSafeText(body.tenantSnapshot.idIssuePlace ?? existing.tenantSnapshot.idIssuePlace, 100),
+          phone: sanitizeSafeText(body.tenantSnapshot.phone ?? existing.tenantSnapshot.phone, 40),
+          email: sanitizeSafeText(body.tenantSnapshot.email ?? existing.tenantSnapshot.email, 120)
+        };
+      }
+
+      if (body.unitSnapshot && typeof body.unitSnapshot === 'object') {
+        const nextRent = body.unitSnapshot.monthlyRent !== undefined
+          ? sanitizeNumber(body.unitSnapshot.monthlyRent, 0)
+          : existing.unitSnapshot.monthlyRent;
+        const nextDeposit = body.unitSnapshot.securityDeposit !== undefined
+          ? sanitizeNumber(body.unitSnapshot.securityDeposit, 0)
+          : existing.unitSnapshot.securityDeposit;
+        const nextCurr = ['EGP', 'USD', 'SAR', 'EUR'].includes(body.unitSnapshot.currency)
+          ? body.unitSnapshot.currency
+          : existing.unitSnapshot.currency;
+        const currencyWord = nextCurr === 'USD' ? 'دولار' : nextCurr === 'SAR' ? 'ريال' : nextCurr === 'EUR' ? 'يورو' : 'جنيه';
+        existing.unitSnapshot = {
+          unitCode: sanitizeSafeText(body.unitSnapshot.unitCode ?? existing.unitSnapshot.unitCode, 30),
+          unitNumber: sanitizeSafeText(body.unitSnapshot.unitNumber ?? existing.unitSnapshot.unitNumber, 30),
+          floorNumber: sanitizeSafeText(body.unitSnapshot.floorNumber ?? existing.unitSnapshot.floorNumber, 60),
+          addressAR: sanitizeSafeText(body.unitSnapshot.addressAR ?? existing.unitSnapshot.addressAR, 240),
+          usagePurposeAR: sanitizeSafeText(body.unitSnapshot.usagePurposeAR ?? existing.unitSnapshot.usagePurposeAR, 100),
+          monthlyRent: nextRent,
+          monthlyRentWords: sanitizeSafeText(
+            body.unitSnapshot.monthlyRentWords || numberToArabicWords(nextRent, currencyWord),
+            160
+          ),
+          securityDeposit: nextDeposit,
+          securityDepositWords: sanitizeSafeText(
+            body.unitSnapshot.securityDepositWords || numberToArabicWords(nextDeposit, currencyWord),
+            160
+          ),
+          currency: nextCurr
+        };
+      }
+
+      if (Array.isArray(body.inventoryItems)) {
+        existing.inventoryItems = body.inventoryItems.slice(0, 60).map((i: unknown) => sanitizeSafeText(i, 240)).filter(Boolean);
+      }
+
+      if (Array.isArray(body.clauses) && body.clauses.length > 0) {
+        existing.clauses = body.clauses.slice(0, 40).map((c: any, idx: number) => ({
+          id: sanitizeSafeText(c?.id || `clause_${idx + 1}`, 60),
+          order: idx + 1,
+          titleAR: sanitizeSafeText(c?.titleAR || `البند ${idx + 1}`, 120),
+          titleEN: sanitizeSafeText(c?.titleEN || `Clause ${idx + 1}`, 120),
+          bodyAR: sanitizeSafeText(c?.bodyAR, 4000),
+          enabled: c?.enabled !== false
+        }));
+      }
+
+      existing.updatedAt = new Date().toISOString();
+      workspace.updatedAt = existing.updatedAt;
+      mirrorContractToVault(db, ctx.user.vaultId || 'shared-main-vault', existing, false);
+
+      const auditEvent = appendStandardAuditEvent(
+        db,
+        ctx.user,
+        'CONTRACT_UPDATED',
+        existing.id,
+        beforeSnap,
+        {
+          status: existing.status,
+          monthlyRent: existing.unitSnapshot.monthlyRent,
+          startDate: existing.startDate,
+          endDate: existing.endDate
+        },
+        saveDatabase,
+        logAdminAction
+      );
+
+      res.json({ ok: true, contract: existing, auditEvent });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Failed to update lease contract.' });
+    }
+  });
+
+  app.delete('/api/property-suite/contracts/:id', (req, res) => {
+    try {
+      const ctx = requirePrivilege(req, res, 'receipt:edit_data');
+      if (!ctx) return;
+
+      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase, Boolean(ctx.user.isDemo));
+      const idx = (workspace.contracts || []).findIndex(c => c.id === req.params.id);
+      if (idx === -1) {
+        return res.status(404).json({ ok: false, error: 'Lease contract not found.' });
+      }
+      const [removed] = (workspace.contracts || []).splice(idx, 1);
+      workspace.updatedAt = new Date().toISOString();
+      mirrorContractToVault(db, ctx.user.vaultId || 'shared-main-vault', removed, true);
+
+      const auditEvent = appendStandardAuditEvent(
+        db,
+        ctx.user,
+        'CONTRACT_DELETED',
+        removed.id,
+        {
+          contractNumber: removed.contractNumber,
+          tenantName: removed.tenantSnapshot.nameAR,
+          unitCode: removed.unitSnapshot.unitCode
+        },
+        null,
+        saveDatabase,
+        logAdminAction
+      );
+
+      res.json({ ok: true, deletedId: removed.id, auditEvent });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Failed to delete lease contract.' });
     }
   });
 }

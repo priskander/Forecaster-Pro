@@ -21,16 +21,21 @@
 }
 
 @media print {
-  body * {
+  @page {
+    size: A4;
+    margin: 10mm;
+  }
+
+  body:not([data-print-target="contract"]) * {
     visibility: hidden;
   }
 
-  #printable-receipt-sheet,
-  #printable-receipt-sheet * {
+  body:not([data-print-target="contract"]) #printable-receipt-sheet,
+  body:not([data-print-target="contract"]) #printable-receipt-sheet * {
     visibility: visible;
   }
 
-  #printable-receipt-sheet {
+  body:not([data-print-target="contract"]) #printable-receipt-sheet {
     position: fixed;
     inset: 0;
     width: 100%;
@@ -41,5 +46,34 @@
     color: #0f172a !important;
     border: none !important;
     box-shadow: none !important;
+  }
+
+  body[data-print-target="contract"] {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  body[data-print-target="contract"] .no-print {
+    display: none !important;
+  }
+
+  body[data-print-target="contract"] main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+
+  body[data-print-target="contract"] #printable-contract-sheet {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .contract-clause-block {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }

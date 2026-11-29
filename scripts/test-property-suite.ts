@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { hasAnyPrivilege, hasPrivilege } from '../src/utils/privileges.ts';
+import { interpolateContractBody, numberToArabicWords } from '../src/utils/contractTemplate.ts';
 import { AuditLoggerService } from '../src/services/auditLogger.ts';
 
 function assert(cond: boolean, name: string, detail?: string) {
@@ -414,6 +415,120 @@ async function main() {
       Boolean(mirroredTx && mirroredTx.type === 'income' && Number(mirroredTx.amount) === 31000),
       'Vault Integration: Paid receipt automatically mirrored into main account vault.transactions'
     );
+
+    // 3b. Lease Contract Terms & Conditions + National ID Auto-Fill tests
+    const updLandlordRes = await fetch(`${baseUrl}/api/property-suite/landlord`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookiePair },
+      body: JSON.stringify({
+        nameAR: 'بيتر رؤوف وجيه إسكندر',
+        nationalId: '28808020102511',
+        nationalityAR: 'مصري الجنسية',
+        religionAR: 'مسيحي الديانة',
+        addressAR: '17 ش مراد - ميدان الإسماعيلية - مصر الجديدة - القاهرة',
+        instapayPhone: '01272799407'
+      })
+    });
+    assert(updLandlordRes.ok, 'Landlord Registry: Saved Landlord National ID & address');
+
+    const regTenantRes = await fetch(`${baseUrl}/api/property-suite/tenants`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookiePair },
+      body: JSON.stringify({
+        fullName: 'أبو الحسن محمد علي عبد الحميد',
+        nationalId: '29306252500597',
+        idIssuePlace: 'مركز منفلوط',
+        nationalityAR: 'مصري الجنسية',
+        religionAR: 'مسلم الديانة',
+        addressAR: 'قطعة 6 بلوك 16087 بالحي الخامس - مدينة العبور - القليوبية',
+        phone: '+201099887766'
+      })
+    });
+    const regTenantJson: any = await regTenantRes.json();
+    assert(regTenantRes.status === 201 && regTenantJson.tenant?.id, 'Tenant Registry: Registered Tenant National ID record');
+
+    // Update Master Contract Terms & Conditions (Clause 15 + default notice period)
+    const tplRes = await fetch(`${baseUrl}/api/property-suite/contract-template`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookiePair },
+      body: JSON.stringify({
+        ...mergedWsJson.workspace.contractTemplate,
+        terminationNoticePeriod: 'شهرين',
+        clauses: mergedWsJson.workspace.contractTemplate.clauses.map((c: any) =>
+          c.id === 'clause_15'
+            ? { ...c, bodyAR: 'يلتزم المستأجر بدفع مبلغ صيانة العقار وقيمة فواتير المياه والكهرباء والغاز والإنترنت.' }
+            : c
+        )
+      })
+    });
+    assert(tplRes.ok, 'Contract Terms Editor: Updated master 17-clause contract template');
+
+    // Update unit with Apt #303, Floor, and Inventory, then auto-fill Contract
+    await fetch(`${baseUrl}/api/property-suite/properties/${encodeURIComponent(ownerPropId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookiePair },
+      body: JSON.stringify({
+        unitNumber: '303',
+        floorNumber: 'الثالث فوق الأرضي',
+        addressAR: 'قطعة 6 بلوك 16087 بالحي الخامس - مدينة العبور - القليوبية',
+        monthlyRent: 9000,
+        defaultSecurityDeposit: 9000,
+        inventoryItems: ['حجرة سفرة كاملة', 'غرفة نوم رئيسية بتكييف 2.25 حصان']
+      })
+    });
+
+    const createCtrRes = await fetch(`${baseUrl}/api/property-suite/contracts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookiePair },
+      body: JSON.stringify({
+        propertyId: ownerPropId,
+        tenantId: regTenantJson.tenant.id,
+        startDate: '2026-03-01',
+        endDate: '2027-02-28'
+      })
+    });
+    const createCtrJson: any = await createCtrRes.json();
+    const ctr = createCtrJson.contract;
+    assert(
+      createCtrRes.status === 201 &&
+      ctr?.landlordSnapshot?.nationalId === '28808020102511' &&
+      ctr?.tenantSnapshot?.nationalId === '29306252500597' &&
+      ctr?.unitSnapshot?.unitNumber === '303' &&
+      ctr?.unitSnapshot?.monthlyRentWords === numberToArabicWords(9000, 'جنيه') &&
+      ctr?.terminationNoticePeriod === 'شهرين',
+      'Contracts Auto-Fill: Generated contract populated Landlord ID, Tenant ID, Apt #303, Arabic rent words, and custom terms'
+    );
+
+    const renderedClause3 = interpolateContractBody(
+      ctr.clauses.find((c: any) => c.id === 'clause_3').bodyAR,
+      ctr
+    );
+    const renderedClause12 = interpolateContractBody(
+      ctr.clauses.find((c: any) => c.id === 'clause_12').bodyAR,
+      ctr
+    );
+    assert(
+      renderedClause3.includes('9,000') &&
+      renderedClause3.includes('01272799407') &&
+      renderedClause12.includes('حجرة سفرة كاملة'),
+      'Contract Interpolation: Populated Clause 3 Instapay/rent & Clause 12 inventory checklist accurately'
+    );
+
+    const vaultAfterCtrRes = await fetch(`${baseUrl}/api/cloud-sync/vault/${encodeURIComponent(vaultId)}`, {
+      headers: { Cookie: ownerCookiePair }
+    });
+    const vaultAfterCtrJson: any = await vaultAfterCtrRes.json();
+    assert(
+      Array.isArray(vaultAfterCtrJson.vault?.rentalContracts) &&
+      vaultAfterCtrJson.vault.rentalContracts.some((rc: any) => rc.id === ctr.id),
+      'Vault Integration: Generated lease contract mirrored into main account vault.rentalContracts'
+    );
+
+    const delCtrRes = await fetch(`${baseUrl}/api/property-suite/contracts/${encodeURIComponent(ctr.id)}`, {
+      method: 'DELETE',
+      headers: { Cookie: ownerCookiePair }
+    });
+    assert(delCtrRes.ok, 'Contracts: Deleted generated lease contract cleanly');
 
     // Logout clears cookie and revokes session
     const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {

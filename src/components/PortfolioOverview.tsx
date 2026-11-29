@@ -1,17 +1,20 @@
 import React, { useState } from 'react';
 import { Building2, Plus, Sparkles, X } from 'lucide-react';
 import { propertyApi } from '../services/propertyApi';
-import type { PropertyReceipt, PropertyUnit, UserSession } from '../types/propertyReceipt';
+import type { PropertyReceipt, PropertyUnit, TenantProfile, UserSession } from '../types/propertyReceipt';
+import { STANDARD_FURNISHED_INVENTORY_ITEMS } from '../utils/contractTemplate';
 import { hasPrivilege } from '../utils/privileges';
 
 interface PortfolioOverviewProps {
   token: string;
   user: UserSession;
   properties: PropertyUnit[];
+  tenants?: TenantProfile[];
   receipts: PropertyReceipt[];
   onPropertyAdded: (unit: PropertyUnit) => void;
   onPropertyUpdated: (unit: PropertyUnit) => void;
   onCreateReceiptForProperty: (unit: PropertyUnit) => void;
+  onCreateContractForProperty?: (unit: PropertyUnit) => void;
   onNotify: (type: 'success' | 'error', message: string) => void;
 }
 
@@ -19,10 +22,12 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   token,
   user,
   properties,
+  tenants = [],
   receipts,
   onPropertyAdded,
   onPropertyUpdated,
   onCreateReceiptForProperty,
+  onCreateContractForProperty,
   onNotify
 }) => {
   const canCreate = hasPrivilege(user, 'receipt:create');
@@ -40,13 +45,24 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   const [nameAR, setNameAR] = useState('');
   const [addressEN, setAddressEN] = useState('');
   const [addressAR, setAddressAR] = useState('');
+  const [unitNumber, setUnitNumber] = useState('');
+  const [floorNumber, setFloorNumber] = useState('');
+  const [usagePurposeAR, setUsagePurposeAR] = useState('كسكن عائلي');
   const [unitType, setUnitType] = useState<PropertyUnit['unitType']>('Residential');
   const [monthlyRent, setMonthlyRent] = useState('0');
+  const [defaultSecurityDeposit, setDefaultSecurityDeposit] = useState('0');
   const [currency, setCurrency] = useState<PropertyUnit['currency']>('EGP');
   const [status, setStatus] = useState<PropertyUnit['status']>('Occupied');
+  const [tenantId, setTenantId] = useState('');
   const [tenantName, setTenantName] = useState('');
   const [tenantPhone, setTenantPhone] = useState('');
   const [tenantEmail, setTenantEmail] = useState('');
+  const [tenantNationalId, setTenantNationalId] = useState('');
+  const [tenantIdIssuePlace, setTenantIdIssuePlace] = useState('');
+  const [tenantNationalityAR, setTenantNationalityAR] = useState('مصري الجنسية');
+  const [tenantReligionAR, setTenantReligionAR] = useState('');
+  const [tenantAddressAR, setTenantAddressAR] = useState('');
+  const [inventoryText, setInventoryText] = useState('');
 
   const paidTotal = receipts
     .filter(r => r.status === 'Paid')
@@ -65,13 +81,24 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
     setNameAR('');
     setAddressEN('');
     setAddressAR('');
+    setUnitNumber('');
+    setFloorNumber('');
+    setUsagePurposeAR('كسكن عائلي');
     setUnitType('Residential');
     setMonthlyRent('');
+    setDefaultSecurityDeposit('');
     setCurrency('EGP');
     setStatus('Occupied');
+    setTenantId('');
     setTenantName('');
     setTenantPhone('');
     setTenantEmail('');
+    setTenantNationalId('');
+    setTenantIdIssuePlace('');
+    setTenantNationalityAR('مصري الجنسية');
+    setTenantReligionAR('');
+    setTenantAddressAR('');
+    setInventoryText('');
     setShowModal(true);
   };
 
@@ -82,14 +109,39 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
     setNameAR(unit.nameAR);
     setAddressEN(unit.addressEN);
     setAddressAR(unit.addressAR);
+    setUnitNumber(unit.unitNumber || unit.code);
+    setFloorNumber(unit.floorNumber || '');
+    setUsagePurposeAR(unit.usagePurposeAR || 'كسكن عائلي');
     setUnitType(unit.unitType);
     setMonthlyRent(String(unit.monthlyRent));
+    setDefaultSecurityDeposit(String(unit.defaultSecurityDeposit ?? unit.monthlyRent ?? 0));
     setCurrency(unit.currency);
     setStatus(unit.status);
+    setTenantId(unit.tenantId || '');
     setTenantName(unit.tenantName);
     setTenantPhone(unit.tenantPhone);
     setTenantEmail(unit.tenantEmail);
+    setTenantNationalId(unit.tenantNationalId || '');
+    setTenantIdIssuePlace(unit.tenantIdIssuePlace || '');
+    setTenantNationalityAR(unit.tenantNationalityAR || 'مصري الجنسية');
+    setTenantReligionAR(unit.tenantReligionAR || '');
+    setTenantAddressAR(unit.tenantAddressAR || '');
+    setInventoryText((unit.inventoryItems || []).join('\n'));
     setShowModal(true);
+  };
+
+  const handleSelectRegisteredTenant = (selectedId: string) => {
+    setTenantId(selectedId);
+    const found = tenants.find(t => t.id === selectedId);
+    if (!found) return;
+    setTenantName(found.fullName);
+    setTenantPhone(found.phone);
+    setTenantEmail(found.email);
+    setTenantNationalId(found.nationalId);
+    setTenantIdIssuePlace(found.idIssuePlace);
+    setTenantNationalityAR(found.nationalityAR || 'مصري الجنسية');
+    setTenantReligionAR(found.religionAR || '');
+    setTenantAddressAR(found.addressAR || '');
   };
 
   const handleSaveProperty = async (e: React.FormEvent) => {
@@ -102,13 +154,27 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         nameAR,
         addressEN,
         addressAR,
+        unitNumber: unitNumber || code,
+        floorNumber,
+        usagePurposeAR,
         unitType,
         monthlyRent: Number(monthlyRent) || 0,
+        defaultSecurityDeposit: Number(defaultSecurityDeposit || monthlyRent) || 0,
         currency,
         status,
+        tenantId,
         tenantName,
         tenantPhone,
-        tenantEmail
+        tenantEmail,
+        tenantNationalId,
+        tenantIdIssuePlace,
+        tenantNationalityAR,
+        tenantReligionAR,
+        tenantAddressAR,
+        inventoryItems: inventoryText
+          .split('\n')
+          .map(line => line.trim())
+          .filter(Boolean)
       };
       if (editingUnit) {
         const res = await propertyApi.updateProperty(token, editingUnit.id, payload);
@@ -306,6 +372,15 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                           Issue Receipt
                         </button>
                       )}
+                      {canCreate && onCreateContractForProperty && (
+                        <button
+                          type="button"
+                          onClick={() => onCreateContractForProperty(unit)}
+                          className="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-semibold text-[11px] cursor-pointer"
+                        >
+                          Draft Contract
+                        </button>
+                      )}
                       {canEdit && (
                         <button
                           type="button"
@@ -331,7 +406,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           onClick={() => setShowModal(false)}
         >
           <div
-            className="w-full max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4"
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4"
             onClick={e => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -409,6 +484,41 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Apt / Unit No. (رقم الشقة)</label>
+                  <input
+                    type="text"
+                    value={unitNumber}
+                    onChange={e => setUnitNumber(e.target.value)}
+                    placeholder="303"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Floor (الدور)</label>
+                  <input
+                    dir="rtl"
+                    type="text"
+                    value={floorNumber}
+                    onChange={e => setFloorNumber(e.target.value)}
+                    placeholder="الثالث فوق الأرضي"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Usage Purpose (الغرض)</label>
+                  <input
+                    dir="rtl"
+                    type="text"
+                    value={usagePurposeAR}
+                    onChange={e => setUsagePurposeAR(e.target.value)}
+                    placeholder="كسكن عائلي"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
+                  />
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Address (English)</label>
@@ -420,12 +530,13 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Address (Arabic)</label>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Address (Arabic - عنوان العقار)</label>
                   <input
                     dir="rtl"
                     type="text"
                     value={addressAR}
                     onChange={e => setAddressAR(e.target.value)}
+                    placeholder="قطعة 6 بلوك 16087 بالحي الخامس - مدينة العبور - القليوبية"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                   />
                 </div>
@@ -444,6 +555,17 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                   />
                 </div>
                 <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Security Deposit (التأمين)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={defaultSecurityDeposit}
+                    onChange={e => setDefaultSecurityDeposit(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
+                  />
+                </div>
+                <div>
                   <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Currency</label>
                   <select
                     value={currency}
@@ -456,37 +578,142 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                     <option value="EUR">EUR</option>
                   </select>
                 </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Current Tenant</label>
-                  <input
-                    type="text"
-                    value={tenantName}
-                    onChange={e => setTenantName(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                  />
+              </div>
+
+              {/* Tenant Assignment & National ID Info */}
+              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3 bg-slate-50/50 dark:bg-slate-950/30">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold text-slate-800 dark:text-slate-200">
+                    Tenant &amp; National ID Details (for Auto-Fill Contracts)
+                  </p>
+                  {tenants.length > 0 && (
+                    <select
+                      value={tenantId}
+                      onChange={e => handleSelectRegisteredTenant(e.target.value)}
+                      className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    >
+                      <option value="">Pick Registered Tenant...</option>
+                      {tenants.map(t => (
+                        <option key={t.id} value={t.id}>
+                          {t.fullName} {t.nationalId ? `(${t.nationalId})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-slate-600 dark:text-slate-400 mb-1">Tenant Full Name</label>
+                    <input
+                      dir="rtl"
+                      type="text"
+                      value={tenantName}
+                      onChange={e => setTenantName(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-arabic"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 dark:text-slate-400 mb-1">Tenant National ID</label>
+                    <input
+                      type="text"
+                      value={tenantNationalId}
+                      onChange={e => setTenantNationalId(e.target.value)}
+                      placeholder="29306252500597"
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 dark:text-slate-400 mb-1">ID Issue Place</label>
+                    <input
+                      dir="rtl"
+                      type="text"
+                      value={tenantIdIssuePlace}
+                      onChange={e => setTenantIdIssuePlace(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-arabic"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-600 dark:text-slate-400 mb-1">Nationality &amp; Religion</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        dir="rtl"
+                        type="text"
+                        value={tenantNationalityAR}
+                        onChange={e => setTenantNationalityAR(e.target.value)}
+                        placeholder="مصري الجنسية"
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-arabic"
+                      />
+                      <input
+                        dir="rtl"
+                        type="text"
+                        value={tenantReligionAR}
+                        onChange={e => setTenantReligionAR(e.target.value)}
+                        placeholder="مسلم الديانة"
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-arabic"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 dark:text-slate-400 mb-1">Tenant ID Address (AR)</label>
+                    <input
+                      dir="rtl"
+                      type="text"
+                      value={tenantAddressAR}
+                      onChange={e => setTenantAddressAR(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-arabic"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-600 dark:text-slate-400 mb-1">Tenant Phone / WhatsApp</label>
+                    <input
+                      type="tel"
+                      value={tenantPhone}
+                      onChange={e => setTenantPhone(e.target.value)}
+                      placeholder="+2010..."
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-600 dark:text-slate-400 mb-1">Tenant Email</label>
+                    <input
+                      type="email"
+                      value={tenantEmail}
+                      onChange={e => setTenantEmail(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Tenant Phone / WhatsApp</label>
-                  <input
-                    type="tel"
-                    value={tenantPhone}
-                    onChange={e => setTenantPhone(e.target.value)}
-                    placeholder="+2010..."
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
-                  />
+              {/* Unit Furnishings & Inventory Checklist */}
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-semibold text-slate-600 dark:text-slate-400">
+                    Unit Furnishings &amp; Inventory (Clause 12 - one item per line)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setInventoryText(STANDARD_FURNISHED_INVENTORY_ITEMS.join('\n'))}
+                    className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Load Standard Furnished Checklist
+                  </button>
                 </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Tenant Email</label>
-                  <input
-                    type="email"
-                    value={tenantEmail}
-                    onChange={e => setTenantEmail(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                  />
-                </div>
+                <textarea
+                  dir="rtl"
+                  rows={3}
+                  value={inventoryText}
+                  onChange={e => setInventoryText(e.target.value)}
+                  placeholder="أدخل منقولات الشقة المفروشة سطر لكل بند..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
+                />
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
