@@ -275,7 +275,9 @@
     }
 
     // Dynamic classifier preview and subcategory control
-    const manualSubcat = document.getElementById('rental-pay-subcategory')?.value || 'Monthly Lease';
+    const manualSubcat = type === 'income'
+      ? 'Monthly Rent'
+      : (document.getElementById('rental-pay-subcategory')?.value || 'Monthly Lease');
     const classification = (typeof window.classifyFinancialTransaction === 'function')
       ? window.classifyFinancialTransaction({
           role: role,
@@ -283,7 +285,7 @@
           type: type,
           manualSubcategory: manualSubcat
         })
-      : { type, category: type === 'income' ? 'Investments' : 'Rent', subcategory: type === 'income' ? 'Rental Yield' : manualSubcat, icon: type === 'income' ? '📈' : '🏠' };
+      : { type, category: type === 'income' ? 'Rental Income' : 'Rent', subcategory: manualSubcat, icon: '🏠' };
 
     if (classBadge) {
       classBadge.innerHTML = `
@@ -394,18 +396,19 @@
 
     // Role and registration-method-based expert classification
     const role = (typeof window.getPropertyRole === 'function') ? window.getPropertyRole() : 'landlord';
+    const resolvedSubcat = requestedType === 'income' ? 'Monthly Rent' : manualSubcat;
     const classified = (typeof window.classifyFinancialTransaction === 'function')
       ? window.classifyFinancialTransaction({
           role: role,
           registrationMethod: 'rental_contract',
           type: requestedType,
-          manualSubcategory: manualSubcat
+          manualSubcategory: resolvedSubcat
         })
       : {
           type: requestedType,
-          category: requestedType === 'income' ? 'Investments' : 'Rent',
-          subcategory: requestedType === 'income' ? 'Rental Yield' : manualSubcat,
-          icon: requestedType === 'income' ? '📈' : '🏠'
+          category: requestedType === 'income' ? 'Rental Income' : 'Rent',
+          subcategory: resolvedSubcat,
+          icon: '🏠'
         };
 
     // Build the linked transaction entry

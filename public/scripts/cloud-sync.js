@@ -704,6 +704,7 @@
             if (typeof window.rpmLoad === 'function') window.rpmLoad();
             if (typeof window.rpmRenderDropdown === 'function') window.rpmRenderDropdown();
             if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+            if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') window.applyPropertyRoleToBudgetBlueprints();
             if (typeof window.renderVehicleManagement === 'function') window.renderVehicleManagement();
             if (typeof window.renderAllViews === 'function') window.renderAllViews();
           } finally {
@@ -916,6 +917,7 @@
           if (typeof window.loadRentalDatabase === 'function') window.loadRentalDatabase();
           if (typeof window.rpmLoad === 'function') window.rpmLoad();
           if (typeof window.rpmRenderDropdown === 'function') window.rpmRenderDropdown();
+          if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') window.applyPropertyRoleToBudgetBlueprints();
           if (typeof window.renderVehicleManagement === 'function') window.renderVehicleManagement();
           if (typeof window.renderAllViews === 'function') window.renderAllViews();
         } finally {

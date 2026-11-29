@@ -683,17 +683,37 @@
   const RENT_EXPENSE_ALLOCATION = { pct: 35, color: "#8b5cf6" };
   const RENT_INCOME_ALLOCATION = { pct: 15, color: "#8b5cf6" };
 
+  window.getAllocationCategoryForTxn = function(t) {
+    if (!t) return 'Others';
+    const rawCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(t.category) : (t.category || 'Others');
+    const cleanCat = (rawCat || 'Others').trim();
+    if (t.type === 'income') {
+      const lower = cleanCat.toLowerCase();
+      const subLower = String(t.subcategory || '').trim().toLowerCase();
+      if (
+        lower === 'rental income' ||
+        lower === 'rent' ||
+        t.source === 'property-suite' ||
+        (lower === 'investments' && (subLower === 'rental yield' || Boolean(t.contractId)))
+      ) {
+        return 'Rental Income';
+      }
+    }
+    return cleanCat || 'Others';
+  };
+
   window.applyPropertyRoleToBudgetBlueprints = function() {
     const role = window.getPropertyRole();
+    delete window.incomeAllocationBlueprint['Rent'];
     if (role === 'landlord') {
       delete window.expenseAllocationBlueprint['Rent'];
-      window.incomeAllocationBlueprint['Rent'] = RENT_INCOME_ALLOCATION;
+      window.incomeAllocationBlueprint['Rental Income'] = RENT_INCOME_ALLOCATION;
     } else if (role === 'both') {
       window.expenseAllocationBlueprint['Rent'] = RENT_EXPENSE_ALLOCATION;
-      window.incomeAllocationBlueprint['Rent'] = RENT_INCOME_ALLOCATION;
+      window.incomeAllocationBlueprint['Rental Income'] = RENT_INCOME_ALLOCATION;
     } else {
       window.expenseAllocationBlueprint['Rent'] = RENT_EXPENSE_ALLOCATION;
-      delete window.incomeAllocationBlueprint['Rent'];
+      delete window.incomeAllocationBlueprint['Rental Income'];
     }
   };
 
@@ -715,40 +735,42 @@
    * Expert Financial Classifier
    * Strictly categorizes transactions based on Property Role (Landlord, Tenant, Both)
    * and Registration Method (Rental Contract, Manual).
-   * 
+   *
    * Mapping Rules:
    * 1. Role: Landlord
-   *    - Rental Contract: Type: Income, Category: Investments, Subcategory: Rental Yield
+   *    - Rental Contract / Rental Income: Type: Income, Category: Rental Income, Subcategory: Monthly Rent (or selected)
    * 2. Role: Both
    *    - Rental Contract:
-   *      - Income: Category: Investments, Subcategory: Rental Yield
+   *      - Income: Category: Rental Income, Subcategory: Monthly Rent (or selected)
    *      - Expense: Category: Rent, Subcategory: to be chosen manually
-   * 3. Tenant Mode (Manual):
-   *    - Category/Type: Expenses, Category: Rent, Subcategory: to be chosen manually
+   * 3. Tenant Mode (Manual / Rental Contract):
+   *    - Expenses: Category: Rent, Subcategory: to be chosen manually
+   *    - Recorded Rental Income (e.g. Property Receipts / sublease): Category: Rental Income
    */
   window.classifyFinancialTransaction = function({ role, registrationMethod, type, manualSubcategory, existingCategory }) {
     const rawRole = (role || (typeof window.getPropertyRole === 'function' ? window.getPropertyRole() : 'tenant')).toLowerCase();
     const activeRole = (rawRole === 'landlord' || rawRole === 'both') ? rawRole : 'tenant';
     const method = (registrationMethod || 'manual').toLowerCase();
     const reqType = (type || 'expense').toLowerCase();
+    const incomeSub = (manualSubcategory && manualSubcategory !== 'Monthly Lease') ? manualSubcategory : 'Monthly Rent';
 
     // Rental Contract Registration Method
     if (method === 'rental_contract' || method === 'rental contract') {
       if (activeRole === 'landlord') {
         return {
           type: 'income',
-          category: 'Investments',
-          subcategory: 'Rental Yield',
-          icon: '📈'
+          category: 'Rental Income',
+          subcategory: incomeSub,
+          icon: '🏠'
         };
       }
       if (activeRole === 'both') {
         if (reqType === 'income') {
           return {
             type: 'income',
-            category: 'Investments',
-            subcategory: 'Rental Yield',
-            icon: '📈'
+            category: 'Rental Income',
+            subcategory: incomeSub,
+            icon: '🏠'
           };
         }
         // Expense for Both
@@ -759,7 +781,15 @@
           icon: '🏠'
         };
       }
-      // Tenant with rental contract: Expenses, Rent, Subcategory chosen manually
+      // Tenant with rental contract
+      if (reqType === 'income') {
+        return {
+          type: 'income',
+          category: 'Rental Income',
+          subcategory: incomeSub,
+          icon: '🏠'
+        };
+      }
       return {
         type: 'expense',
         category: 'Rent',
@@ -769,50 +799,48 @@
     }
 
     // Manual Registration Method
-    if (activeRole === 'tenant') {
-      // Tenant Mode (Manual): Category/Type: Expenses, Category: Rent, Subcategory: to be chosen manually (when registering rent)
-      const isRent = (existingCategory === 'Rent' || reqType === 'expense');
-      if (isRent && (existingCategory === 'Rent' || !existingCategory)) {
-        return {
-          type: 'expense',
-          category: 'Rent',
-          subcategory: manualSubcategory || 'Monthly Lease',
-          icon: '🏠'
-        };
-      }
-    } else if (activeRole === 'landlord') {
-      if (reqType === 'income' && (existingCategory === 'Investments' || existingCategory === 'Rent' || !existingCategory)) {
-        return {
-          type: 'income',
-          category: 'Investments',
-          subcategory: manualSubcategory || 'Rental Yield',
-          icon: '📈'
-        };
-      }
-    } else if (activeRole === 'both') {
-      if (reqType === 'income' && (existingCategory === 'Investments' || existingCategory === 'Rent' || !existingCategory)) {
-        return {
-          type: 'income',
-          category: 'Investments',
-          subcategory: manualSubcategory || 'Rental Yield',
-          icon: '📈'
-        };
-      }
-      if (reqType === 'expense' && (existingCategory === 'Rent' || !existingCategory)) {
-        return {
-          type: 'expense',
-          category: 'Rent',
-          subcategory: manualSubcategory || 'Monthly Lease',
-          icon: '🏠'
-        };
-      }
+    if (reqType === 'income' && (existingCategory === 'Rental Income' || existingCategory === 'Rent')) {
+      return {
+        type: 'income',
+        category: 'Rental Income',
+        subcategory: incomeSub,
+        icon: '🏠'
+      };
     }
 
+    if (reqType === 'income' && existingCategory === 'Investments') {
+      return {
+        type: 'income',
+        category: 'Investments',
+        subcategory: manualSubcategory || 'Stock Dividends',
+        icon: '📈'
+      };
+    }
+
+    if (reqType === 'expense' && (existingCategory === 'Rent' || (!existingCategory && activeRole !== 'landlord'))) {
+      return {
+        type: 'expense',
+        category: 'Rent',
+        subcategory: manualSubcategory || 'Monthly Lease',
+        icon: '🏠'
+      };
+    }
+
+    if (activeRole === 'landlord' && reqType === 'income' && !existingCategory) {
+      return {
+        type: 'income',
+        category: 'Rental Income',
+        subcategory: incomeSub,
+        icon: '🏠'
+      };
+    }
+
+    const fallbackCategory = existingCategory || (reqType === 'income' ? 'Rental Income' : 'Rent');
     return {
       type: reqType,
-      category: existingCategory || (reqType === 'income' ? 'Investments' : 'Rent'),
-      subcategory: manualSubcategory || (reqType === 'income' ? 'Rental Yield' : 'Monthly Lease'),
-      icon: reqType === 'income' ? '📈' : '🏠'
+      category: fallbackCategory,
+      subcategory: manualSubcategory || (reqType === 'income' ? incomeSub : 'Monthly Lease'),
+      icon: (fallbackCategory === 'Rental Income' || fallbackCategory === 'Rent') ? '🏠' : (reqType === 'income' ? '📈' : '🏷️')
     };
   };
 
@@ -902,6 +930,7 @@
     "Groceries": "🥦",
     "Utilities": "⚡",
     "Rent": "🏠",
+    "Rental Income": "🏠",
     "Entertainment": "🎬",
     "God Savings": "🙏",
     "Tobacco": "🚬",
@@ -925,6 +954,7 @@
     "Groceries": ["Fresh Produce", "Dairy & Eggs", "Meat & Poultry", "Bakery", "Beverages", "Snacks", "Pantry Essentials", "General Groceries"],
     "Utilities": ["Electricity", "Water", "Natural Gas", "Internet & Wi-Fi", "Mobile Phone", "Waste & Maintenance"],
     "Rent": ["Monthly Lease", "Building Maintenance", "Security Deposit", "Parking Space"],
+    "Rental Income": ["Monthly Rent", "Monthly Lease", "Security Deposit", "Utilities Settlement", "Maintenance Fee", "Contract Renewal"],
     "Entertainment": ["Dining Out & Cafes", "Streaming & Media", "Gaming", "Movies & Events", "Outings & Hobbies"],
     "God Savings": ["Charity & Donations", "Zakat / Sadaqah", "Tithe / Church Offering", "Community Aid"],
     "Tobacco": ["Cigarettes", "Vape / Pods", "Tobacco Supplies"],
@@ -1239,7 +1269,7 @@
   window.incomeCategoriesForPropertyRole = function() {
     const base = ["Salary", "Freelance", "Investments", "Gifts", "Others"];
     const role = window.getPropertyRole();
-    if (role === 'landlord' || role === 'both') return ["Rent", ...base];
+    if (role === 'landlord' || role === 'both') return ["Rental Income", ...base];
     return base;
   };
 
@@ -1793,13 +1823,13 @@
     });
   };
 
-  window.syncRentOptionForEdit = function(selectEl, shouldHaveRent) {
+  window.syncRentOptionForEdit = function(selectEl, shouldHaveRent, catValue = 'Rent') {
     if (!selectEl) return;
-    const existing = selectEl.querySelector('option[value="Rent"]');
+    const existing = selectEl.querySelector(`option[value="${catValue}"]`);
     if (shouldHaveRent && !existing) {
       const opt = document.createElement('option');
-      opt.value = 'Rent';
-      opt.textContent = 'Rent';
+      opt.value = catValue;
+      opt.textContent = catValue;
       selectEl.insertBefore(opt, selectEl.firstChild);
     } else if (!shouldHaveRent && existing) {
       existing.remove();
@@ -1826,7 +1856,7 @@
       document.getElementById('edit-income-modal').classList.add('hidden');
 
       const expCategorySelect = document.getElementById('edit-expense-category');
-      window.syncRentOptionForEdit(expCategorySelect, role !== 'landlord' || txn.category === 'Rent');
+      window.syncRentOptionForEdit(expCategorySelect, role !== 'landlord' || txn.category === 'Rent', 'Rent');
       if (expCategorySelect && txn.category && !expCategorySelect.querySelector(`option[value="${txn.category}"]`)) {
         const opt = document.createElement('option');
         opt.value = txn.category;
@@ -1848,7 +1878,7 @@
       document.getElementById('edit-expense-modal').classList.add('hidden');
 
       const incCategorySelect = document.getElementById('edit-income-category');
-      window.syncRentOptionForEdit(incCategorySelect, role === 'landlord' || role === 'both' || txn.category === 'Rent');
+      window.syncRentOptionForEdit(incCategorySelect, role === 'landlord' || role === 'both' || txn.category === 'Rental Income', 'Rental Income');
       if (incCategorySelect && txn.category && !incCategorySelect.querySelector(`option[value="${txn.category}"]`)) {
         const opt = document.createElement('option');
         opt.value = txn.category;
@@ -2401,7 +2431,7 @@
       const m = t.date.slice(0, 7);
       if (hasPriorHistorical && m >= targetExcludeMonth) return; // Exclude recent/target month
 
-      const cat = t.category || 'Others';
+      const cat = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (t.category || 'Others');
       const amt = parseFloat(t.amount) || 0;
 
       if (t.type === 'expense') {
@@ -2927,7 +2957,7 @@
     if (prevMonthStr) {
       (window.transactions || []).forEach(t => {
         if ((t.date || '').startsWith(prevMonthStr)) {
-          const cat = t.category || 'Others';
+          const cat = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (t.category || 'Others');
           const amt = parseFloat(t.amount) || 0;
           if (t.type === 'expense') prevMonthExpenses[cat] = (prevMonthExpenses[cat] || 0) + amt;
           if (t.type === 'income') prevMonthIncome[cat] = (prevMonthIncome[cat] || 0) + amt;
@@ -2943,11 +2973,11 @@
     scopedTxns.forEach(t => {
       const amt = parseFloat(t.amount) || 0;
       if (t.type === 'income') {
-        const cat = t.category || 'Others';
+        const cat = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (t.category || 'Others');
         incomeByCategory[cat] = (incomeByCategory[cat] || 0) + amt;
         totalRegisteredIncome += amt;
       } else if (t.type === 'expense') {
-        const cat = t.category || 'Others';
+        const cat = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (t.category || 'Others');
         expenseByCategory[cat] = (expenseByCategory[cat] || 0) + amt;
         totalRegisteredExpense += amt;
       }
@@ -2955,14 +2985,35 @@
 
     let totalForecastedIncome = 0;
     let totalForecastedExpense = 0;
+    const activePropertyRole = (typeof window.getPropertyRole === 'function') ? window.getPropertyRole() : 'tenant';
 
-    // 1. Monthly Income Target Proportions: Forecasted from historical data (excluding recent month)
+    // 1. Monthly Income Target Proportions: Blueprint categories + dynamically recorded income categories (e.g., Rental Income under any role)
     const histFinForecast = (typeof window.getHistoricalFinancialForecast === 'function')
       ? window.getHistoricalFinancialForecast(activeMonth)
       : null;
     const hasHistIncome = histFinForecast && histFinForecast.incNumMonths > 0 && histFinForecast.totalIncomeForecast > 0;
 
-    for (const [name, data] of Object.entries(window.incomeAllocationBlueprint)) {
+    const incomeEntriesToRender = Object.entries(window.incomeAllocationBlueprint || {});
+    const extraIncomeCats = new Set([
+      ...Object.keys(incomeByCategory),
+      ...Object.keys((histFinForecast && histFinForecast.incCategoryForecasts) || {})
+    ]);
+    extraIncomeCats.forEach(cat => {
+      if (Object.prototype.hasOwnProperty.call(window.incomeAllocationBlueprint || {}, cat)) return;
+      const hasRecordedOrForecast = (incomeByCategory[cat] || 0) > 0 || ((histFinForecast?.incCategoryForecasts?.[cat]) || 0) > 0;
+      if (hasRecordedOrForecast) {
+        incomeEntriesToRender.push([
+          cat,
+          {
+            pct: 0,
+            color: cat === 'Rental Income' ? '#8b5cf6' : '#0ea5e9',
+            isDynamic: true
+          }
+        ]);
+      }
+    });
+
+    for (const [name, data] of incomeEntriesToRender) {
       let forecasted = 0;
       let displayPct = data.pct;
       let forecastSource = '';
@@ -2971,6 +3022,16 @@
         forecasted = histFinForecast.incCategoryForecasts[name];
         displayPct = histFinForecast.incCategoryPercentages[name] || displayPct;
         forecastSource = `Hist ${displayPct}% (${histFinForecast.incNumMonths}m)`;
+        if (data.isDynamic && name === 'Rental Income' && activePropertyRole === 'tenant') {
+          forecastSource += ' • Role: Tenant';
+        }
+      } else if (data.isDynamic) {
+        forecasted = 0;
+        if (name === 'Rental Income' && activePropertyRole === 'tenant') {
+          forecastSource = 'Recorded • Role: Tenant';
+        } else {
+          forecastSource = 'Recorded • Unbudgeted';
+        }
       } else if (hasHistIncome && histFinForecast.totalIncomeForecast > 0) {
         forecasted = histFinForecast.totalIncomeForecast * (data.pct / 100);
         forecastSource = `Hist ${data.pct}%`;
@@ -2981,7 +3042,12 @@
 
       totalForecastedIncome += forecasted;
       const registered = incomeByCategory[name] || 0;
-      const pct = forecasted > 0 ? (registered / forecasted * 100) : 0;
+      const pct = forecasted > 0
+        ? (registered / forecasted * 100)
+        : (registered > 0 ? (totalRegisteredIncome > 0 ? (registered / totalRegisteredIncome * 100) : 100) : 0);
+      const pctLabel = forecasted > 0
+        ? `${pct.toFixed(0)}%`
+        : (registered > 0 ? `${pct.toFixed(0)}% of inc` : '0%');
       const prevAmt = prevMonthIncome[name] || 0;
       const diff = registered - prevAmt;
       let incTrend = '';
@@ -3004,7 +3070,7 @@
               <span class="text-[10px] text-slate-400 shrink-0 font-medium" title="${forecastSource}">(${forecastSource})</span>
             </div>
             <span class="text-[11px] font-bold ${pct >= 100 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'} font-mono shrink-0">
-              ${pct.toFixed(0)}%
+              ${pctLabel}
             </span>
           </div>
           <div class="flex items-center gap-1.5">
@@ -3021,7 +3087,7 @@
       `;
     }
 
-    // 2. Monthly Expense Quotas Blueprint: Forecasted from historical data (excluding recent month)
+    // 2. Monthly Expense Quotas Blueprint: Blueprint categories + dynamically recorded non-blueprint expenses
     const hasHistoricalExpenses = histFinForecast && histFinForecast.expNumMonths > 0 && histFinForecast.totalExpenseForecast > 0;
 
     const totalAllRegisteredIncome = (window.transactions || [])
@@ -3031,7 +3097,27 @@
       ? totalRegisteredIncome 
       : (window.budgetLimits.income > 0 ? window.budgetLimits.income : (totalAllRegisteredIncome > 0 ? totalAllRegisteredIncome : window.budgetLimits.expense));
 
-    for (const [name, data] of Object.entries(window.expenseAllocationBlueprint)) {
+    const expenseEntriesToRender = Object.entries(window.expenseAllocationBlueprint || {});
+    const extraExpenseCats = new Set([
+      ...Object.keys(expenseByCategory),
+      ...Object.keys((histFinForecast && histFinForecast.expCategoryForecasts) || {})
+    ]);
+    extraExpenseCats.forEach(cat => {
+      if (Object.prototype.hasOwnProperty.call(window.expenseAllocationBlueprint || {}, cat)) return;
+      const hasRecordedOrForecast = (expenseByCategory[cat] || 0) > 0 || ((histFinForecast?.expCategoryForecasts?.[cat]) || 0) > 0;
+      if (hasRecordedOrForecast) {
+        expenseEntriesToRender.push([
+          cat,
+          {
+            pct: 0,
+            color: cat === 'Rent' ? '#8b5cf6' : '#64748b',
+            isDynamic: true
+          }
+        ]);
+      }
+    });
+
+    for (const [name, data] of expenseEntriesToRender) {
       let forecasted = 0;
       let displayPct = data.pct;
       let forecastSource = '';
@@ -3040,6 +3126,9 @@
         forecasted = histFinForecast.expCategoryForecasts[name];
         displayPct = histFinForecast.expCategoryPercentages[name] || displayPct;
         forecastSource = `Hist ${displayPct}% (${histFinForecast.expNumMonths}m)`;
+      } else if (data.isDynamic) {
+        forecasted = 0;
+        forecastSource = (name === 'Rent' && activePropertyRole === 'landlord') ? 'Recorded • Role: Landlord' : 'Recorded • Unbudgeted';
       } else if (hasHistoricalExpenses && histFinForecast.totalExpenseForecast > 0) {
         forecasted = histFinForecast.totalExpenseForecast * (data.pct / 100);
         forecastSource = `Hist ${data.pct}%`;
@@ -3050,7 +3139,12 @@
 
       totalForecastedExpense += forecasted;
       const registered = expenseByCategory[name] || 0;
-      const pct = forecasted > 0 ? (registered / forecasted * 100) : 0;
+      const pct = forecasted > 0
+        ? (registered / forecasted * 100)
+        : (registered > 0 ? (totalRegisteredExpense > 0 ? (registered / totalRegisteredExpense * 100) : 100) : 0);
+      const pctLabel = forecasted > 0
+        ? `${pct.toFixed(0)}%`
+        : (registered > 0 ? `${pct.toFixed(0)}% of exp` : '0%');
       const isOver = registered > forecasted && forecasted > 0;
       const prevSpent = prevMonthExpenses[name] || 0;
       const diff = registered - prevSpent;
@@ -3074,7 +3168,7 @@
               <span class="text-[10px] text-slate-400 shrink-0 font-medium" title="${forecastSource}">(${forecastSource})</span>
             </div>
             <span class="text-[11px] font-bold ${isOver ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'} font-mono shrink-0">
-              ${pct.toFixed(0)}%
+              ${pctLabel}
             </span>
           </div>
           <div class="flex items-center gap-1.5">
@@ -3221,13 +3315,12 @@
 
     scopedTxns.forEach(t => {
       const amt = parseFloat(t.amount) || 0;
+      const cat = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (t.category || 'General');
       if (t.type === 'expense') {
         totalExpenses += amt;
-        const cat = t.category || 'General';
         expensesByCategory[cat] = (expensesByCategory[cat] || 0) + amt;
       } else if (t.type === 'income') {
         totalIncome += amt;
-        const cat = t.category || 'General';
         incomeByCategory[cat] = (incomeByCategory[cat] || 0) + amt;
       }
     });
@@ -4658,12 +4751,26 @@
 
     let alerts = [];
 
-    for (const [source, config] of Object.entries(window.incomeAllocationBlueprint)) {
+    const incActualsMap = {};
+    const expActualsMap = {};
+    (window.transactions || []).forEach(t => {
+      const cat = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (t.category || 'Others');
+      const amt = parseFloat(t.amount || 0);
+      if (t.type === 'income') incActualsMap[cat] = (incActualsMap[cat] || 0) + amt;
+      else if (t.type === 'expense') expActualsMap[cat] = (expActualsMap[cat] || 0) + amt;
+    });
+
+    const insightIncEntries = Object.entries(window.incomeAllocationBlueprint || {});
+    Object.keys(incActualsMap).forEach(cat => {
+      if (!Object.prototype.hasOwnProperty.call(window.incomeAllocationBlueprint || {}, cat) && incActualsMap[cat] > 0) {
+        insightIncEntries.push([cat, { pct: 0, color: cat === 'Rental Income' ? '#8b5cf6' : '#0ea5e9', isDynamic: true }]);
+      }
+    });
+
+    for (const [source, config] of insightIncEntries) {
       const calculatedBudget = window.budgetLimits.income * (config.pct / 100);
-      const actual = window.transactions
-        .filter(t => t.type === 'income' && t.category === source)
-        .reduce((sum, t) => sum + parseFloat(t.amount || 0), 0);
-      const percentAchieved = calculatedBudget > 0 ? ((actual / calculatedBudget) * 100).toFixed(0) : 0;
+      const actual = incActualsMap[source] || 0;
+      const percentAchieved = calculatedBudget > 0 ? ((actual / calculatedBudget) * 100).toFixed(0) : (actual > 0 ? 100 : 0);
       
       incomeList.innerHTML += `
         <div class="space-y-2 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-100 dark:border-slate-700 font-medium">
@@ -4672,11 +4779,11 @@
               <span class="w-3.5 h-3.5 rounded-md flex-shrink-0" style="background-color: ${config.color}"></span>
               <div>
                 <h5 class="text-sm font-bold text-slate-900 dark:text-white">${source}</h5>
-                <span class="text-[10px] uppercase font-semibold text-slate-404">Projection Split: ${config.pct}%</span>
+                <span class="text-[10px] uppercase font-semibold text-slate-404">${config.isDynamic ? 'Recorded Extra Category' : `Projection Split: ${config.pct}%`}</span>
               </div>
             </div>
             <div>
-              <span class="text-xs font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 rounded-md">Achieved: ${percentAchieved}%</span>
+              <span class="text-xs font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 rounded-md">${calculatedBudget > 0 ? `Achieved: ${percentAchieved}%` : 'Recorded'}</span>
             </div>
           </div>
 
@@ -4713,7 +4820,14 @@
       : null;
     const hasInsightsHist = insightsHistForecast && insightsHistForecast.numMonths > 0 && insightsHistForecast.totalHistoricalAvgExpense > 0;
 
-    for (const [category, config] of Object.entries(window.expenseAllocationBlueprint)) {
+    const insightExpEntries = Object.entries(window.expenseAllocationBlueprint || {});
+    Object.keys(expActualsMap).forEach(cat => {
+      if (!Object.prototype.hasOwnProperty.call(window.expenseAllocationBlueprint || {}, cat) && expActualsMap[cat] > 0) {
+        insightExpEntries.push([cat, { pct: 0, color: cat === 'Rent' ? '#8b5cf6' : '#64748b', isDynamic: true }]);
+      }
+    });
+
+    for (const [category, config] of insightExpEntries) {
       let calculatedBudgetLimit = 0;
       if (hasInsightsHist && (category in insightsHistForecast.categoryAverages)) {
         calculatedBudgetLimit = insightsHistForecast.categoryAverages[category];
@@ -4723,15 +4837,13 @@
         calculatedBudgetLimit = window.budgetLimits.expense * (config.pct / 100);
       }
 
-      const actualSpent = window.transactions
-        .filter(t => t.type === 'expense' && t.category === category)
-        .reduce((sum, t) => sum + parseFloat(t.amount || 0), 0);
-      const percentSpent = calculatedBudgetLimit > 0 ? ((actualSpent / calculatedBudgetLimit) * 100).toFixed(0) : 0;
+      const actualSpent = expActualsMap[category] || 0;
+      const percentSpent = calculatedBudgetLimit > 0 ? ((actualSpent / calculatedBudgetLimit) * 100).toFixed(0) : (actualSpent > 0 ? 100 : 0);
       
-      let statusBadge = `<span class="px-2 py-0.5 text-[10px] font-bold rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">On Track</span>`;
-      if (parseFloat(percentSpent) >= 100) {
+      let statusBadge = `<span class="px-2 py-0.5 text-[10px] font-bold rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">${calculatedBudgetLimit > 0 ? 'On Track' : 'Recorded'}</span>`;
+      if (calculatedBudgetLimit > 0 && parseFloat(percentSpent) >= 100) {
         statusBadge = `<span class="px-2 py-0.5 text-[10px] font-bold rounded-md bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300">Over Quota</span>`;
-      } else if (parseFloat(percentSpent) >= 80) {
+      } else if (calculatedBudgetLimit > 0 && parseFloat(percentSpent) >= 80) {
         statusBadge = `<span class="px-2 py-0.5 text-[10px] font-bold rounded-md bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300">Approaching Limit</span>`;
       }
 
@@ -4742,7 +4854,7 @@
               <span class="w-3.5 h-3.5 rounded-md flex-shrink-0" style="background-color: ${config.color}"></span>
               <div>
                 <h5 class="text-sm font-bold text-slate-900 dark:text-white">${category}</h5>
-                <span class="text-[10px] uppercase font-semibold text-slate-404">Dynamic Priority Weight: ${config.pct}%</span>
+                <span class="text-[10px] uppercase font-semibold text-slate-404">${config.isDynamic ? 'Recorded Extra Category' : `Dynamic Priority Weight: ${config.pct}%`}</span>
               </div>
             </div>
             <div>${statusBadge}</div>
@@ -4851,21 +4963,24 @@
     Object.keys(window.incomeAllocationBlueprint).forEach(k => incomeSourcesMap[k] = 0);
 
     window.transactions.forEach(t => {
-      const clean = window.cleanCategoryLabel ? window.cleanCategoryLabel(t.category) : t.category;
-      if (t.type === 'expense' && clean in expenseCategoriesMap) {
-        expenseCategoriesMap[clean] += parseFloat(t.amount);
-      } else if (t.type === 'income' && clean in incomeSourcesMap) {
-        incomeSourcesMap[clean] += parseFloat(t.amount);
+      const clean = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (window.cleanCategoryLabel ? window.cleanCategoryLabel(t.category) : t.category);
+      if (t.type === 'expense') {
+        expenseCategoriesMap[clean] = (expenseCategoriesMap[clean] || 0) + parseFloat(t.amount || 0);
+      } else if (t.type === 'income') {
+        incomeSourcesMap[clean] = (incomeSourcesMap[clean] || 0) + parseFloat(t.amount || 0);
       }
     });
 
-    const labels = Object.keys(window.expenseAllocationBlueprint);
+    const labels = [...new Set([
+      ...Object.keys(window.expenseAllocationBlueprint),
+      ...Object.keys(expenseCategoriesMap).filter(k => (expenseCategoriesMap[k] || 0) > 0)
+    ])];
     const actualSpentData = labels.map(lbl => expenseCategoriesMap[lbl] || 0);
     const totalAllIncome = (window.transactions || [])
       .filter(t => t.type === 'income')
       .reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0);
     const incomeBaseForLimits = totalAllIncome > 0 ? totalAllIncome : (window.budgetLimits.income || window.budgetLimits.expense || 3500);
-    const limitsData = labels.map(lbl => incomeBaseForLimits * (window.expenseAllocationBlueprint[lbl].pct / 100));
+    const limitsData = labels.map(lbl => incomeBaseForLimits * ((window.expenseAllocationBlueprint[lbl]?.pct || 0) / 100));
 
     if (window.performanceChartInstance) {
       window.performanceChartInstance.destroy();
@@ -4881,7 +4996,7 @@
           {
             label: 'Actual Spent (EGP)',
             data: actualSpentData,
-            backgroundColor: labels.map(lbl => window.expenseAllocationBlueprint[lbl].color),
+            backgroundColor: labels.map(lbl => window.expenseAllocationBlueprint[lbl]?.color || '#64748b'),
             borderRadius: 6,
             borderWidth: 0
           },

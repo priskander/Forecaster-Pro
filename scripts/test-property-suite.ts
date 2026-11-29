@@ -566,6 +566,148 @@ async function main() {
       'Demo Account: Property Management & Receipt Generator workspace holds the 3 sample units'
     );
 
+    // 5. Rental Income & Property Role (tenant / landlord / both) Business Logic + Monthly Allocations per Category
+    const vm = await import('vm');
+    const appCoreCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/app-core.js'), 'utf8');
+    const mockStorage = new Map<string, string>();
+    const elements: Record<string, any> = {};
+    const makeEl = (id: string) => {
+      if (!elements[id]) {
+        elements[id] = {
+          id,
+          value: '',
+          innerHTML: '',
+          innerText: '',
+          textContent: '',
+          className: '',
+          classList: {
+            add: () => {},
+            remove: () => {},
+            toggle: () => {},
+            contains: () => true
+          },
+          options: [],
+          selectedIndex: 0,
+          querySelector: () => null,
+          querySelectorAll: () => [],
+          appendChild: () => {},
+          insertBefore: () => {},
+          setAttribute: () => {},
+          removeAttribute: () => {}
+        };
+      }
+      return elements[id];
+    };
+    const sandbox: any = {
+      console,
+      Math,
+      Date,
+      JSON,
+      Number,
+      String,
+      Array,
+      Object,
+      Set,
+      Map,
+      RegExp,
+      parseFloat,
+      parseInt,
+      isNaN,
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      document: {
+        getElementById: (id: string) => makeEl(id),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        createElement: () => makeEl('tmp_' + Math.random()),
+        documentElement: { classList: { contains: () => false } }
+      },
+      localStorage: {
+        getItem: (k: string) => (mockStorage.has(k) ? mockStorage.get(k)! : null),
+        setItem: (k: string, v: string) => { mockStorage.set(k, String(v)); },
+        removeItem: (k: string) => { mockStorage.delete(k); }
+      }
+    };
+    sandbox.window = sandbox;
+    sandbox.window.addEventListener = () => {};
+    vm.runInNewContext(appCoreCode, sandbox);
+
+    const setRoleAndTxns = (role: 'landlord' | 'both' | 'tenant', txns: any[]) => {
+      mockStorage.set('forecaster_auth_user', JSON.stringify({ id: 'u_test', propertyRole: role }));
+      mockStorage.set('forecaster_profile_user', JSON.stringify({ propertyRole: role }));
+      mockStorage.set('pro_transactions', JSON.stringify(txns));
+      sandbox.transactions = txns;
+      sandbox.budgetLimits = { income: 50000, expense: 30000 };
+      sandbox.applyPropertyRoleToBudgetBlueprints();
+    };
+
+    const sampleRentalTxns = [
+      { id: 'tx_pm_1', date: '2026-10-05', category: 'Rental Income', subcategory: 'Monthly Rent', type: 'income', amount: 24000, source: 'property-suite' },
+      { id: 'tx_ctr_1', date: '2026-10-08', category: 'Investments', subcategory: 'Rental Yield', type: 'income', amount: 6000, contractId: 'ctr_1' },
+      { id: 'tx_rent_manual', date: '2026-10-10', category: 'Rent', type: 'income', amount: 3000 },
+      { id: 'tx_rent_exp', date: '2026-10-12', category: 'Rent', subcategory: 'Monthly Lease', type: 'expense', amount: 9000 }
+    ];
+
+    // 5a. Landlord role
+    setRoleAndTxns('landlord', sampleRentalTxns);
+    const llClass = sandbox.classifyFinancialTransaction({ role: 'landlord', registrationMethod: 'rental_contract', type: 'income' });
+    assert(llClass.type === 'income' && llClass.category === 'Rental Income', 'Classifier (Landlord): rental_contract income classifies as Rental Income');
+    assert(
+      Boolean(sandbox.incomeAllocationBlueprint['Rental Income']) && !sandbox.expenseAllocationBlueprint['Rent'],
+      'Blueprints (Landlord): Rental Income in incomeAllocationBlueprint and Rent removed from expenseAllocationBlueprint'
+    );
+    sandbox.renderDashboardBlueprintItems();
+    const llIncHtml = makeEl('blueprint-income-items').innerHTML;
+    assert(
+      llIncHtml.includes('Rental Income') && llIncHtml.includes('33,000.00'),
+      'Allocations (Landlord): Monthly Allocations aggregates all rental income (24k + 6k + 3k = 33,000.00) under Rental Income'
+    );
+
+    // 5b. Both role
+    setRoleAndTxns('both', sampleRentalTxns);
+    const bothInc = sandbox.classifyFinancialTransaction({ role: 'both', registrationMethod: 'rental_contract', type: 'income' });
+    const bothExp = sandbox.classifyFinancialTransaction({ role: 'both', registrationMethod: 'rental_contract', type: 'expense', manualSubcategory: 'Security Deposit' });
+    assert(
+      bothInc.category === 'Rental Income' && bothExp.category === 'Rent' && bothExp.subcategory === 'Security Deposit',
+      'Classifier (Both): routes rental income to Rental Income and rental expense to Rent'
+    );
+    assert(
+      Boolean(sandbox.incomeAllocationBlueprint['Rental Income']) && Boolean(sandbox.expenseAllocationBlueprint['Rent']),
+      'Blueprints (Both): tracks both Rental Income and Rent expense allocations'
+    );
+    sandbox.renderDashboardBlueprintItems();
+    assert(
+      makeEl('blueprint-income-items').innerHTML.includes('Rental Income') &&
+      makeEl('blueprint-income-items').innerHTML.includes('33,000.00') &&
+      makeEl('blueprint-expense-items').innerHTML.includes('Rent') &&
+      makeEl('blueprint-expense-items').innerHTML.includes('9,000.00'),
+      'Allocations (Both): renders both Rental Income (33,000.00) and Rent expense (9,000.00) in Monthly Allocations per Category'
+    );
+
+    // 5c. Tenant role
+    setRoleAndTxns('tenant', [{ id: 'tx_exp_only', date: '2026-10-12', category: 'Rent', type: 'expense', amount: 9000 }]);
+    assert(
+      !sandbox.incomeAllocationBlueprint['Rental Income'] && Boolean(sandbox.expenseAllocationBlueprint['Rent']),
+      'Blueprints (Tenant): omits Rental Income target quota when no rental income is recorded'
+    );
+    sandbox.renderDashboardBlueprintItems();
+    assert(
+      !makeEl('blueprint-income-items').innerHTML.includes('Rental Income') &&
+      makeEl('blueprint-expense-items').innerHTML.includes('9,000.00'),
+      'Allocations (Tenant without rental income): shows Rent expense only'
+    );
+
+    // Tenant WITH recorded rental income transactions (e.g. Property Suite Paid Receipt) -> must STILL appear in Monthly Allocations!
+    setRoleAndTxns('tenant', sampleRentalTxns);
+    sandbox.renderDashboardBlueprintItems();
+    const tenantIncWithReceipts = makeEl('blueprint-income-items').innerHTML;
+    assert(
+      tenantIncWithReceipts.includes('Rental Income') &&
+      tenantIncWithReceipts.includes('33,000.00') &&
+      tenantIncWithReceipts.includes('Role: Tenant'),
+      'Allocations (Tenant with recorded rental income): dynamically renders Rental Income (33,000.00) in Monthly Allocations per Category'
+    );
+
     console.log('\nALL PROPERTY SUITE & RBAC TESTS PASSED');
   } finally {
     srv.kill('SIGTERM');

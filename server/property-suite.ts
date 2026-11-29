@@ -711,6 +711,8 @@ function mirrorReceiptTransactionToVault(db: any, vaultId: string, receipt: Prop
     date: receipt.paymentDate,
     description: `${receipt.receiptNumber} — ${receipt.tenantName} (${receipt.unitCode})`,
     category: 'Rental Income',
+    subcategory: receipt.category || 'Monthly Rent',
+    icon: '🏠',
     type: 'income',
     amount: receipt.totalAmount,
     currency: receipt.currency,

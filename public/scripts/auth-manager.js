@@ -692,8 +692,20 @@
           }
         }
 
+        try {
+          const prof = JSON.parse(localStorage.getItem('forecaster_profile_user') || '{}');
+          prof.name = data.user.name;
+          prof.email = data.user.email;
+          prof.propertyRole = data.user.propertyRole || 'both';
+          localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
+        } catch (e) {}
+
         if (window.ForecasterCloudSync && data.user && data.user.vaultId) {
           window.ForecasterCloudSync.setVaultId(data.user.vaultId, false);
+        }
+
+        if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') {
+          window.applyPropertyRoleToBudgetBlueprints();
         }
 
         this.closeAuthModal();
@@ -708,7 +720,11 @@
         if (typeof window.rpmLoad === 'function') window.rpmLoad();
         if (typeof window.rpmRenderDropdown === 'function') window.rpmRenderDropdown();
         if (typeof window.renderVehicleManagement === 'function') window.renderVehicleManagement();
-        if (typeof window.renderAllViews === 'function') window.renderAllViews();
+        if (typeof window.refreshRentCategoryForPropertyRole === 'function') {
+          window.refreshRentCategoryForPropertyRole();
+        } else if (typeof window.renderAllViews === 'function') {
+          window.renderAllViews();
+        }
 
         if (typeof window.triggerToast === 'function') {
           window.triggerToast('Welcome to the Live Demo Account! Preloaded with demo fleet, stock, and ledger.', 'success');
@@ -3422,6 +3438,16 @@
             if (data && data.ok && data.user) {
               this._cookieSessionActive = true;
               localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
+              try {
+                const prof = JSON.parse(localStorage.getItem('forecaster_profile_user') || '{}');
+                prof.propertyRole = data.user.propertyRole || 'tenant';
+                localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
+              } catch (e) {}
+              if (typeof window.refreshRentCategoryForPropertyRole === 'function') {
+                window.refreshRentCategoryForPropertyRole();
+              } else if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') {
+                window.applyPropertyRoleToBudgetBlueprints();
+              }
               fetch('/api/auth/establish-session-cookie', {
                 method: 'POST',
                 credentials: 'same-origin',
@@ -3450,6 +3476,16 @@
               localStorage.removeItem('forecaster_explicit_logout');
               localStorage.setItem(AUTH_USER_KEY, JSON.stringify(cookieData.user));
               localStorage.setItem('forecaster_is_demo', cookieData.user.isDemo ? 'true' : 'false');
+              try {
+                const prof = JSON.parse(localStorage.getItem('forecaster_profile_user') || '{}');
+                prof.propertyRole = cookieData.user.propertyRole || 'tenant';
+                localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
+              } catch (e) {}
+              if (typeof window.refreshRentCategoryForPropertyRole === 'function') {
+                window.refreshRentCategoryForPropertyRole();
+              } else if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') {
+                window.applyPropertyRoleToBudgetBlueprints();
+              }
               if (window.ForecasterCloudSync && cookieData.user.vaultId) {
                 const currentVault = window.ForecasterCloudSync.getVaultId();
                 window.ForecasterCloudSync.setVaultId(cookieData.user.vaultId, false);
@@ -3465,6 +3501,9 @@
         } catch (e) {}
       }
 
+      if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') {
+        window.applyPropertyRoleToBudgetBlueprints();
+      }
       this.updateUI();
       if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.updateUI === 'function') {
         window.ForecasterCloudSync.updateUI(false);
