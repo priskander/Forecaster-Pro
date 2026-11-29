@@ -278,6 +278,121 @@ async function main() {
       'Audit Log Service: all 6 standardized actions recorded and accessible dynamically after privilege grant'
     );
 
+    // 3. Same-Account Cookie SSO & Vault Synchronization assertions
+    const regCookies = typeof (regRes.headers as any).getSetCookie === 'function'
+      ? (regRes.headers as any).getSetCookie()
+      : [regRes.headers.get('set-cookie') || ''];
+    const ownerCookieHeader = regCookies.find((c: string) => c.includes('fp_session='));
+    assert(Boolean(ownerCookieHeader && ownerCookieHeader.includes('HttpOnly')), 'Auth Cookie SSO: /api/auth/register sets HttpOnly fp_session cookie');
+    const ownerCookiePair = (ownerCookieHeader || '').split(';')[0];
+
+    // Fetch /api/auth/me and /api/property-suite/workspace using ONLY the cookie (no Authorization header)
+    const ssoMeRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Cookie: ownerCookiePair }
+    });
+    const ssoMeJson: any = await ssoMeRes.json();
+    assert(ssoMeRes.ok && ssoMeJson.user?.id === regJson.user.id, 'Cookie SSO: /api/auth/me authenticates via fp_session cookie alone');
+
+    const ssoWsRes = await fetch(`${baseUrl}/api/property-suite/workspace`, {
+      headers: { Cookie: ownerCookiePair }
+    });
+    assert(ssoWsRes.ok, 'Cookie SSO: /api/property-suite/workspace authenticates via fp_session cookie alone');
+
+    // Exchange Bearer token -> session cookie via /api/auth/establish-session-cookie
+    const estRes = await fetch(`${baseUrl}/api/auth/establish-session-cookie`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${clerkToken}` }
+    });
+    const estCookies = typeof (estRes.headers as any).getSetCookie === 'function'
+      ? (estRes.headers as any).getSetCookie()
+      : [estRes.headers.get('set-cookie') || ''];
+    const clerkCookiePair = (estCookies.find((c: string) => c.includes('fp_session=')) || '').split(';')[0];
+    assert(estRes.ok && Boolean(clerkCookiePair), 'Cookie SSO: /api/auth/establish-session-cookie issues fp_session cookie from Bearer token');
+    const clerkCookieMe = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Cookie: clerkCookiePair }
+    });
+    const clerkCookieMeJson: any = await clerkCookieMe.json();
+    assert(clerkCookieMe.ok && clerkCookieMeJson.user?.id === clerkId, 'Cookie SSO: Clerk cookie resolves to Clerk account');
+
+    // Push rental property + active contract to main Forecaster Pro vault, then verify import into Property Suite
+    const vaultId = regJson.user.vaultId;
+    const syncPushRes = await fetch(`${baseUrl}/api/cloud-sync/vault/${encodeURIComponent(vaultId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookiePair },
+      body: JSON.stringify({
+        rentalProperties: [
+          {
+            id: 'vault_prop_99',
+            name: 'Nile Tower Suite 12A',
+            code: 'NT-12A',
+            location: 'Maadi Corniche, Cairo',
+            unitType: 'Residential Apartment'
+          }
+        ],
+        rentalContracts: [
+          {
+            id: 'vault_rc_99',
+            propertyId: 'vault_prop_99',
+            tenantName: 'Hany Fouad',
+            rentAmount: 31000
+          }
+        ]
+      })
+    });
+    assert(syncPushRes.ok, 'Vault Integration: Pushed rental property & contract to account vault');
+
+    const mergedWsRes = await fetch(`${baseUrl}/api/property-suite/workspace`, {
+      headers: { Cookie: ownerCookiePair }
+    });
+    const mergedWsJson: any = await mergedWsRes.json();
+    const importedProp = (mergedWsJson.workspace?.properties || []).find(
+      (p: any) => p.id === 'vault_prop_99' || p.unitCode === 'NT-12A'
+    );
+    assert(
+      Boolean(importedProp && importedProp.tenantName === 'Hany Fouad' && importedProp.monthlyRent === 31000),
+      'Vault Integration: Existing vault rental property and tenant contract auto-imported into Property Suite'
+    );
+
+    // Issue a Paid receipt for the imported property and verify income transaction mirrors into vault.transactions
+    const paidMirrorRes = await fetch(`${baseUrl}/api/property-suite/receipts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookiePair },
+      body: JSON.stringify({
+        propertyId: importedProp.id,
+        tenantName: 'Hany Fouad',
+        baseRent: 31000,
+        utilitiesAmount: 0,
+        vatRate: 0,
+        paymentMethod: 'Bank Transfer',
+        status: 'Paid'
+      })
+    });
+    const paidMirrorJson: any = await paidMirrorRes.json();
+    assert(paidMirrorRes.status === 201 && paidMirrorJson.receipt?.id, 'Vault Integration: Issued Paid receipt via cookie session');
+
+    const vaultAfterRes = await fetch(`${baseUrl}/api/cloud-sync/vault/${encodeURIComponent(vaultId)}`, {
+      headers: { Cookie: ownerCookiePair }
+    });
+    const vaultAfterJson: any = await vaultAfterRes.json();
+    const mirroredTx = (vaultAfterJson.vault?.transactions || []).find(
+      (t: any) => t.id === `tx_${paidMirrorJson.receipt.id}`
+    );
+    assert(
+      Boolean(mirroredTx && mirroredTx.type === 'income' && Number(mirroredTx.amount) === 31000),
+      'Vault Integration: Paid receipt automatically mirrored into main account vault.transactions'
+    );
+
+    // Logout clears cookie and revokes session
+    const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Cookie: ownerCookiePair }
+    });
+    assert(logoutRes.ok, 'Auth Cookie SSO: Logout succeeded');
+    const meAfterLogout = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Cookie: ownerCookiePair }
+    });
+    assert(meAfterLogout.status === 401, 'Auth Cookie SSO: Revoked cookie rejected with HTTP 401 after logout');
+
     console.log('\nALL PROPERTY SUITE & RBAC TESTS PASSED');
   } finally {
     srv.kill('SIGTERM');

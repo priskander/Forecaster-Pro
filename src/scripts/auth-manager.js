@@ -156,8 +156,10 @@
       return getStoredToken();
     },
 
+    _cookieSessionActive: false,
+
     isLoggedIn: function() {
-      return !!(this.getUser() && this.getToken());
+      return !!(this.getUser() && (this.getToken() || this._cookieSessionActive));
     },
 
     isMainAdmin: function() {
@@ -335,6 +337,7 @@
 
         const res = await fetch('/api/auth/reset-password', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, temporaryPassword, newPassword })
         });
@@ -345,6 +348,7 @@
         }
 
         if (data.token && data.user) {
+          this._cookieSessionActive = true;
           localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
           localStorage.setItem(AUTH_TOKEN_KEY, data.token);
           localStorage.setItem('forecaster_is_demo', 'false');
@@ -468,6 +472,7 @@
         this.clearAuthErrors();
         const res = await fetch('/api/auth/login', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, password })
         });
@@ -477,6 +482,7 @@
           throw new Error(data.error || 'Login failed. Please check your credentials.');
         }
 
+        this._cookieSessionActive = true;
         localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
         localStorage.setItem(AUTH_TOKEN_KEY, data.token);
         localStorage.setItem('forecaster_is_demo', data.user.isDemo ? 'true' : 'false');
@@ -541,6 +547,7 @@
 
         const res = await fetch('/api/auth/register', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name, email, password, propertyRole })
         });
@@ -550,6 +557,7 @@
           throw new Error(data.error || 'Registration failed.');
         }
 
+        this._cookieSessionActive = true;
         localStorage.removeItem('forecaster_explicit_logout');
         localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
         localStorage.setItem(AUTH_TOKEN_KEY, data.token);
@@ -628,6 +636,7 @@
 
         const res = await fetch('/api/auth/demo-login', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' }
         });
         const data = await res.json();
@@ -635,6 +644,7 @@
           throw new Error(data.error || 'Failed to initialize demo account.');
         }
 
+        this._cookieSessionActive = true;
         localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
         localStorage.setItem(AUTH_TOKEN_KEY, data.token);
         localStorage.setItem('forecaster_is_demo', 'true');
@@ -701,14 +711,15 @@
     logout: async function() {
       try {
         const token = this.getToken();
-        if (token) {
-          await fetch('/api/auth/logout', {
-            method: 'POST',
-            keepalive: true,
-            headers: { 'Authorization': `Bearer ${token}` }
-          }).catch(() => {});
-        }
+        const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          keepalive: true,
+          credentials: 'same-origin',
+          headers
+        }).catch(() => {});
       } catch (e) {}
+      this._cookieSessionActive = false;
 
       localStorage.setItem('forecaster_explicit_logout', 'true');
       localStorage.removeItem(AUTH_USER_KEY);
@@ -3393,24 +3404,55 @@
       if (token) {
         try {
           const res = await fetch('/api/auth/me', {
+            credentials: 'same-origin',
             headers: { 'Authorization': `Bearer ${token}` }
           });
           if (res.ok) {
             const data = await res.json();
             if (data && data.ok && data.user) {
+              this._cookieSessionActive = true;
               localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
+              fetch('/api/auth/establish-session-cookie', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Authorization': `Bearer ${token}` }
+              }).catch(() => {});
               if (data.user.mustChangePassword) {
                 this.openChangePasswordModal();
               }
             }
           } else if (res.status === 401) {
             // Token expired or revoked: clear stale local session and require explicit login
+            this._cookieSessionActive = false;
             localStorage.removeItem(AUTH_USER_KEY);
             localStorage.removeItem(AUTH_TOKEN_KEY);
           }
         } catch (e) {
           // Offline mode
         }
+      } else {
+        try {
+          const cookieRes = await fetch('/api/auth/me', { credentials: 'same-origin' });
+          if (cookieRes.ok) {
+            const cookieData = await cookieRes.json();
+            if (cookieData && cookieData.ok && cookieData.user) {
+              this._cookieSessionActive = true;
+              localStorage.removeItem('forecaster_explicit_logout');
+              localStorage.setItem(AUTH_USER_KEY, JSON.stringify(cookieData.user));
+              localStorage.setItem('forecaster_is_demo', cookieData.user.isDemo ? 'true' : 'false');
+              if (window.ForecasterCloudSync && cookieData.user.vaultId) {
+                const currentVault = window.ForecasterCloudSync.getVaultId();
+                window.ForecasterCloudSync.setVaultId(cookieData.user.vaultId, false);
+                if (currentVault !== cookieData.user.vaultId) {
+                  await window.ForecasterCloudSync.pullVault(cookieData.user.vaultId, true);
+                }
+              }
+              if (cookieData.user.mustChangePassword) {
+                this.openChangePasswordModal();
+              }
+            }
+          }
+        } catch (e) {}
       }
 
       this.updateUI();

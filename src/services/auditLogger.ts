@@ -108,12 +108,16 @@ export class AuditLoggerService {
     }
 
     try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json'
+      };
+      if (token !== '__cookie__') {
+        headers.Authorization = `Bearer ${token}`;
+      }
       const res = await fetch(this.endpoint, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
+        credentials: 'same-origin',
+        headers,
         body: JSON.stringify(event)
       });
 
@@ -150,12 +154,16 @@ export class AuditLoggerService {
     // Flush oldest-first so chronological ordering is preserved
     for (const ev of [...queue].reverse()) {
       try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json'
+        };
+        if (token !== '__cookie__') {
+          headers.Authorization = `Bearer ${token}`;
+        }
         const res = await fetch(this.endpoint, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`
-          },
+          credentials: 'same-origin',
+          headers,
           body: JSON.stringify(ev)
         });
         if (res.ok) {
@@ -190,10 +198,14 @@ export class AuditLoggerService {
     const query = params.toString();
     const url = query ? `${this.endpoint}?${query}` : this.endpoint;
 
+    const headers: Record<string, string> = {};
+    if (token !== '__cookie__') {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
     const res = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${token}`
-      }
+      credentials: 'same-origin',
+      headers
     });
 
     const data = await res.json();

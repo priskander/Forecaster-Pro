@@ -579,7 +579,10 @@
         const headers = { 'Accept': 'application/json' };
         if (token) headers['Authorization'] = `Bearer ${token}`;
 
-        const res = await fetch(`/api/cloud-sync/vault/${encodeURIComponent(vaultId)}`, { headers });
+        const res = await fetch(`/api/cloud-sync/vault/${encodeURIComponent(vaultId)}`, {
+          credentials: 'same-origin',
+          headers
+        });
         if (!res.ok) {
           let errMsg = `HTTP ${res.status}`;
           try {
@@ -932,7 +935,10 @@
       const headers = { 'Accept': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      const res = await fetch(`/api/backup/export?vaultId=${encodeURIComponent(vaultId)}&module=${encodeURIComponent(moduleFilter)}`, { headers });
+      const res = await fetch(`/api/backup/export?vaultId=${encodeURIComponent(vaultId)}&module=${encodeURIComponent(moduleFilter)}`, {
+        credentials: 'same-origin',
+        headers
+      });
       if (!res.ok) throw new Error(`Backup export failed with HTTP ${res.status}`);
       const data = await res.json();
       return data.backup;
@@ -949,6 +955,7 @@
 
       const res = await fetch('/api/backup/validate', {
         method: 'POST',
+        credentials: 'same-origin',
         headers,
         body: JSON.stringify({ vaultId, backupData })
       });
@@ -975,6 +982,7 @@
 
       const res = await fetch('/api/backup/restore', {
         method: 'POST',
+        credentials: 'same-origin',
         headers,
         body: JSON.stringify({ vaultId, backupData, mode, selectedModules })
       });
@@ -994,11 +1002,12 @@
       const token = (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function')
         ? window.ForecasterAuth.getToken()
         : (localStorage.getItem('forecaster_auth_token') || '');
+      const hasSession = Boolean(token || (window.ForecasterAuth && typeof window.ForecasterAuth.isLoggedIn === 'function' && window.ForecasterAuth.isLoggedIn()));
       const role = (window.ForecasterAuth && typeof window.ForecasterAuth.getRole === 'function')
         ? window.ForecasterAuth.getRole()
         : null;
 
-      if (!token) {
+      if (!hasSession) {
         this._lastSyncError = 'Not signed in — data is saved in this browser only.';
         this.updateUI(false);
         if (showFeedback && typeof window.triggerToast === 'function') {
@@ -1041,12 +1050,13 @@
 
         const headers = {
           'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          'Authorization': `Bearer ${token}`
+          'Accept': 'application/json'
         };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
 
         const res = await fetch(`/api/cloud-sync/vault/${encodeURIComponent(vaultId)}`, {
           method: 'POST',
+          credentials: 'same-origin',
           headers,
           body: JSON.stringify(syncPayload)
         });
@@ -1117,6 +1127,7 @@
       const token = (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function')
         ? window.ForecasterAuth.getToken()
         : (localStorage.getItem('forecaster_auth_token') || '');
+      const hasSession = Boolean(token || (window.ForecasterAuth && typeof window.ForecasterAuth.isLoggedIn === 'function' && window.ForecasterAuth.isLoggedIn()));
       const role = (window.ForecasterAuth && typeof window.ForecasterAuth.getRole === 'function')
         ? window.ForecasterAuth.getRole()
         : null;
@@ -1128,7 +1139,7 @@
         if (syncing) {
           headerBadge.innerHTML = `<span class="inline-block w-2 h-2 rounded-full bg-blue-500 animate-ping mr-1.5"></span><span class="text-blue-600 dark:text-blue-400 font-bold">Syncing...</span>`;
           headerBadge.removeAttribute('title');
-        } else if (!token) {
+        } else if (!hasSession) {
           headerBadge.innerHTML = `<span class="inline-block w-2 h-2 rounded-full bg-amber-500 mr-1.5"></span><span class="text-amber-700 dark:text-amber-400 font-semibold">Local Only</span> <span class="text-slate-400 text-[10px]">(Sign in to sync)</span>`;
           headerBadge.title = 'Changes are stored only in this browser until you sign in.';
         } else if (this._lastSyncError) {
@@ -1152,7 +1163,7 @@
         if (syncing) {
           statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200';
           statusBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-blue-500 animate-ping"></span> Syncing with Cloud Database...';
-        } else if (!token) {
+        } else if (!hasSession) {
           statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800';
           statusBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-500"></span> Local Browser Only (Sign In to Cloud Sync)';
         } else if (this._lastSyncError) {
@@ -1210,8 +1221,9 @@
         const token = (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function')
           ? window.ForecasterAuth.getToken()
           : (localStorage.getItem('forecaster_auth_token') || '');
+        const hasSession = Boolean(token || (window.ForecasterAuth && typeof window.ForecasterAuth.isLoggedIn === 'function' && window.ForecasterAuth.isLoggedIn()));
 
-        if (!token) {
+        if (!hasSession) {
           this._lastPullError = 'Authentication required to pull cloud snapshots.';
           if (showFeedback && typeof window.triggerToast === 'function') {
             window.triggerToast(this._lastPullError, 'error');
@@ -1269,7 +1281,8 @@
         const token = (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function')
           ? window.ForecasterAuth.getToken()
           : (localStorage.getItem('forecaster_auth_token') || '');
-        if (!token) {
+        const hasSession = Boolean(token || (window.ForecasterAuth && typeof window.ForecasterAuth.isLoggedIn === 'function' && window.ForecasterAuth.isLoggedIn()));
+        if (!hasSession) {
           this.updateUI(false);
           return;
         }

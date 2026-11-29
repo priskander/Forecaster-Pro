@@ -35,6 +35,7 @@ export default function App() {
   const [token, setToken] = useState<string>('');
   const tokenRef = useRef<string>('');
   const [user, setUser] = useState<UserSession | null>(null);
+  const [checkingSession, setCheckingSession] = useState<boolean>(true);
   const [demoModeEnabled, setDemoModeEnabled] = useState(false);
 
   const [workspace, setWorkspace] = useState<PropertyWorkspace | null>(null);
@@ -110,6 +111,28 @@ export default function App() {
     [auditLogger, notify]
   );
 
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await propertyApi.fetchCurrentUser('__cookie__');
+        if (!cancelled && res?.ok && res.user) {
+          tokenRef.current = '__cookie__';
+          setToken('__cookie__');
+          setUser(res.user);
+          loadWorkspace('__cookie__');
+        }
+      } catch {
+        // Not signed in yet
+      } finally {
+        if (!cancelled) setCheckingSession(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadWorkspace]);
+
   const handleAuthenticated = (nextToken: string, nextUser: UserSession) => {
     tokenRef.current = nextToken;
     setToken(nextToken);
@@ -121,6 +144,10 @@ export default function App() {
     if (token) {
       await propertyApi.logout(token).catch(() => {});
     }
+    try {
+      window.localStorage.removeItem('forecaster_auth_user');
+      window.localStorage.removeItem('forecaster_auth_token');
+    } catch {}
     tokenRef.current = '';
     setToken('');
     setUser(null);
@@ -141,6 +168,17 @@ export default function App() {
       setActiveTab('overview');
     }
   }, [activeTab, canCustomizeTemplate, canAccessAdmin, user]);
+
+  if (checkingSession) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+        <div className="w-full max-w-md space-y-3">
+          <div className="h-8 rounded-xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
+          <div className="h-24 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
+        </div>
+      </div>
+    );
+  }
 
   if (!user || !token) {
     return <AuthScreen demoModeEnabled={demoModeEnabled} onAuthenticated={handleAuthenticated} />;
@@ -286,10 +324,15 @@ export default function App() {
 
         {/* Active Privileges Readout */}
         <div className="mx-1 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 space-y-2 text-xs">
-          <p className="font-semibold text-slate-800 dark:text-slate-200">Session Access</p>
+          <p className="font-semibold text-slate-800 dark:text-slate-200">Connected Account</p>
           <p className="text-[11px] text-slate-500">
             Role: <span className="font-semibold text-slate-800 dark:text-slate-200">{user.roles.join(', ')}</span>
           </p>
+          {user.vaultId && (
+            <p className="text-[10px] font-mono text-slate-500 truncate">
+              Vault: {user.vaultId}
+            </p>
+          )}
           <div className="pt-1 space-y-1">
             <p className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
               Granted Privileges ({user.privileges.length})
@@ -313,6 +356,12 @@ export default function App() {
           <p className="font-semibold text-slate-900 dark:text-white truncate">{user.name}</p>
           <p className="text-[11px] font-mono text-slate-500 truncate">{user.email}</p>
         </div>
+        <a
+          href="/"
+          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-center gap-1.5"
+        >
+          <span>Main Ledger App</span>
+        </a>
         <button
           type="button"
           onClick={handleLogout}
@@ -359,8 +408,12 @@ export default function App() {
             </button>
 
             <div className="flex items-center gap-2 text-xs truncate">
-              <span className="text-slate-400 hidden sm:inline">Peter Iskander Estates</span>
+              <a href="/" className="text-slate-500 hover:text-slate-900 dark:hover:text-white hidden sm:inline">
+                Forecaster Pro
+              </a>
               <span className="text-slate-300 hidden sm:inline">/</span>
+              <span className="text-slate-400 hidden md:inline">Peter Iskander Estates</span>
+              <span className="text-slate-300 hidden md:inline">/</span>
               <span className="font-bold text-sm text-slate-900 dark:text-white truncate">
                 {activeNavLabel}
               </span>

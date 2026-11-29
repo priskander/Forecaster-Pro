@@ -19,11 +19,15 @@ async function requestJson<T>(
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> | undefined)
   };
-  if (token) {
+  if (token && token !== '__cookie__') {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(url, { ...options, headers });
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    ...options,
+    headers
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data?.ok === false) {
     throw new Error(data?.error || `Request failed (${res.status})`);

@@ -1973,6 +1973,64 @@ function revokeUserSessions(userId: string): number {
   return count;
 }
 
+const SESSION_COOKIE_NAME = 'fp_session';
+
+function parseCookieHeader(cookieHeader: string | undefined): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!cookieHeader) return result;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      result[key] = decodeURIComponent(val);
+    } catch {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+function extractRequestToken(req: express.Request): string {
+  const authHeader = req.headers.authorization || '';
+  const bearer = authHeader.replace(/^Bearer\s+/i, '').trim();
+  if (bearer) return bearer;
+  const cookies = parseCookieHeader(req.headers.cookie);
+  return (cookies[SESSION_COOKIE_NAME] || '').trim();
+}
+
+function isHttpsContext(req: express.Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  return Boolean(req.secure || proto.includes('https'));
+}
+
+function setSessionCookie(req: express.Request, res: express.Response, token: string): void {
+  const secure = isHttpsContext(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${Math.floor(TOKEN_TTL_MS / 1000)}`,
+    secure ? 'SameSite=None' : 'SameSite=Lax'
+  ];
+  if (secure) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req: express.Request, res: express.Response): void {
+  const secure = isHttpsContext(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=0',
+    secure ? 'SameSite=None' : 'SameSite=Lax'
+  ];
+  if (secure) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
 function resolveTokenUser(token: string): UserRecord | null {
   const userId = getUserIdFromToken(token);
   if (!userId) return null;
@@ -1983,11 +2041,10 @@ function resolveTokenUser(token: string): UserRecord | null {
 }
 
 function getAuthenticatedUser(req: express.Request, res: express.Response): UserRecord | null {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+  const token = extractRequestToken(req);
 
   if (!token) {
-    res.status(401).json({ ok: false, error: 'Authentication required. Missing Bearer token.' });
+    res.status(401).json({ ok: false, error: 'Authentication required. Missing session token.' });
     return null;
   }
 
@@ -2339,6 +2396,7 @@ async function startServer() {
           revokeUserSessions(existing.id);
           const token = createSessionToken(existing.id);
           saveDatabase(db);
+          setSessionCookie(req, res, token);
 
           return res.status(200).json({
             ok: true,
@@ -2356,6 +2414,7 @@ async function startServer() {
               parentId: existing.parentId,
               vaultId: existing.vaultId,
               mustChangePassword: false,
+              ...resolveUserRbac(existing),
               createdAt: existing.createdAt
             }
           });
@@ -2415,6 +2474,7 @@ async function startServer() {
       const token = createSessionToken(userId);
 
       saveDatabase(db);
+      setSessionCookie(req, res, token);
 
       res.status(201).json({
         ok: true,
@@ -2561,6 +2621,7 @@ async function startServer() {
       const token = createSessionToken(user.id);
 
       saveDatabase(db);
+      setSessionCookie(req, res, token);
 
       res.json({
         ok: true,
@@ -2613,6 +2674,7 @@ async function startServer() {
 
       demoUser.lastLogin = new Date().toISOString();
       saveDatabase(db);
+      setSessionCookie(req, res, token);
 
       const rawDemoVault = db.vaults['demo-showcase-vault'] || null;
       const demoVault = rawDemoVault ? {
@@ -2817,6 +2879,7 @@ async function startServer() {
       logAdminAction(user.email, 'PASSWORD_RESET_COMPLETED', 'security', `Password successfully reset (single-use credential consumed; prior sessions revoked)`);
 
       saveDatabase(db);
+      setSessionCookie(req, res, token);
 
       const isMaster = !user.isDemo && (!!user.isMainAdmin || user.role === 'main_admin');
       res.json({
@@ -2835,6 +2898,7 @@ async function startServer() {
           parentId: user.parentId,
           vaultId: user.vaultId,
           mustChangePassword: false,
+          ...resolveUserRbac(user),
           createdAt: user.createdAt
         }
       });
@@ -2844,11 +2908,21 @@ async function startServer() {
     }
   });
 
+  // Bridge an active Bearer session into an HttpOnly same-origin session cookie
+  app.post('/api/auth/establish-session-cookie', (req, res) => {
+    const token = extractRequestToken(req);
+    const user = token ? resolveTokenUser(token) : null;
+    if (!user || !token) {
+      return res.status(401).json({ ok: false, error: 'Not authenticated' });
+    }
+    setSessionCookie(req, res, token);
+    res.json({ ok: true });
+  });
+
   // Get current user session
   app.get('/api/auth/me', (req, res) => {
     try {
-      const authHeader = req.headers.authorization || '';
-      const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+      const token = extractRequestToken(req);
 
       const user = resolveTokenUser(token);
       if (!user) {
@@ -3263,8 +3337,7 @@ async function startServer() {
   // Logout (Invalidates server-side session token immediately; optional allSessions revokes all user sessions)
   app.post('/api/auth/logout', (req, res) => {
     try {
-      const authHeader = req.headers.authorization || '';
-      const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+      const token = extractRequestToken(req);
       const allSessions = req.body?.allSessions === true;
 
       if (token && db.tokens && db.tokens[token]) {
@@ -3277,6 +3350,7 @@ async function startServer() {
         saveDatabase(db);
       }
 
+      clearSessionCookie(req, res);
       res.json({ ok: true, message: 'Logged out successfully' });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err.message });

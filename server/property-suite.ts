@@ -459,16 +459,138 @@ function createDefaultWorkspace(vaultId: string): PropertyWorkspaceData {
   };
 }
 
+function syncVaultRentalsIntoWorkspace(db: any, cleanVaultId: string, workspace: PropertyWorkspaceData): boolean {
+  const vault = db.vaults?.[cleanVaultId];
+  if (!vault) return false;
+  let changed = false;
+
+  const contracts: any[] = Array.isArray(vault.rentalContracts) ? vault.rentalContracts : [];
+  const rentalProps: any[] = Array.isArray(vault.rentalProperties) ? vault.rentalProperties : [];
+
+  for (const rp of rentalProps) {
+    if (!rp || typeof rp !== 'object' || !rp.id) continue;
+    const rpId = String(rp.id);
+    if (workspace.properties.some(p => p.id === rpId)) continue;
+
+    const matchingContract = contracts.find((c: any) => String(c.propertyId || '') === rpId && String(c.status || '').toLowerCase() === 'active')
+      || contracts.find((c: any) => String(c.propertyId || '') === rpId);
+    const label = sanitizeSafeText(rp.name || rp.title || rp.unit || rpId, 140);
+
+    workspace.properties.unshift({
+      id: rpId,
+      code: sanitizeSafeText(rp.code || rpId.slice(0, 10).toUpperCase(), 24),
+      nameEN: label,
+      nameAR: sanitizeSafeText(rp.nameAR || label, 140),
+      addressEN: sanitizeSafeText(rp.address || rp.city || '', 220),
+      addressAR: sanitizeSafeText(rp.addressAR || '', 220),
+      unitType: ['Residential', 'Commercial', 'Villa', 'Office'].includes(rp.unitType) ? rp.unitType : 'Residential',
+      monthlyRent: sanitizeNumber(matchingContract?.rentAmount ?? rp.defaultRent ?? rp.monthlyRent ?? 0, 0),
+      currency: ['EGP', 'USD', 'SAR', 'EUR'].includes(rp.currency) ? rp.currency : 'EGP',
+      status: matchingContract ? 'Occupied' : (['Occupied', 'Vacant', 'Maintenance'].includes(rp.status) ? rp.status : 'Vacant'),
+      tenantName: sanitizeSafeText(matchingContract?.tenantName || rp.tenantName || '', 120),
+      tenantPhone: sanitizeSafeText(matchingContract?.tenantPhone || rp.tenantPhone || '', 40),
+      tenantEmail: sanitizeSafeText(matchingContract?.tenantEmail || rp.tenantEmail || '', 120)
+    });
+    changed = true;
+  }
+
+  return changed;
+}
+
+function mirrorPropertyToVault(db: any, vaultId: string, unit: PropertyUnitRecord): void {
+  const cleanVaultId = (vaultId || 'shared-main-vault').trim().toLowerCase();
+  if (!db.vaults) db.vaults = {};
+  if (!db.vaults[cleanVaultId]) {
+    db.vaults[cleanVaultId] = {
+      vaultId: cleanVaultId,
+      updatedAt: new Date().toISOString(),
+      transactions: [],
+      accounts: [],
+      accountTransfers: [],
+      rentalProperties: [],
+      rentalContracts: []
+    };
+  }
+  const vault = db.vaults[cleanVaultId];
+  if (!Array.isArray(vault.rentalProperties)) vault.rentalProperties = [];
+  const idx = vault.rentalProperties.findIndex((p: any) => String(p?.id) === unit.id);
+  const record = {
+    id: unit.id,
+    code: unit.code,
+    name: unit.nameEN,
+    nameAR: unit.nameAR,
+    address: unit.addressEN,
+    unitType: unit.unitType,
+    monthlyRent: unit.monthlyRent,
+    currency: unit.currency,
+    status: unit.status,
+    tenantName: unit.tenantName,
+    tenantPhone: unit.tenantPhone,
+    tenantEmail: unit.tenantEmail
+  };
+  if (idx >= 0) {
+    vault.rentalProperties[idx] = { ...vault.rentalProperties[idx], ...record };
+  } else {
+    vault.rentalProperties.unshift(record);
+  }
+  vault.updatedAt = new Date().toISOString();
+}
+
+function mirrorReceiptTransactionToVault(db: any, vaultId: string, receipt: PropertyReceiptRecord, removeOnly: boolean = false): void {
+  const cleanVaultId = (vaultId || 'shared-main-vault').trim().toLowerCase();
+  const vault = db.vaults?.[cleanVaultId];
+  if (!vault) return;
+  if (!Array.isArray(vault.transactions)) vault.transactions = [];
+
+  const linkedTxId = `tx_${receipt.id}`;
+  const existingIdx = vault.transactions.findIndex((t: any) => String(t?.id) === linkedTxId);
+
+  if (removeOnly || receipt.status !== 'Paid') {
+    if (existingIdx >= 0) {
+      vault.transactions.splice(existingIdx, 1);
+      vault.updatedAt = new Date().toISOString();
+    }
+    return;
+  }
+
+  const txRecord = {
+    id: linkedTxId,
+    date: receipt.paymentDate,
+    description: `${receipt.receiptNumber} — ${receipt.tenantName} (${receipt.unitCode})`,
+    category: 'Rental Income',
+    type: 'income',
+    amount: receipt.totalAmount,
+    currency: receipt.currency,
+    source: 'property-suite',
+    receiptId: receipt.id
+  };
+
+  if (existingIdx >= 0) {
+    vault.transactions[existingIdx] = { ...vault.transactions[existingIdx], ...txRecord };
+  } else {
+    vault.transactions.unshift(txRecord);
+  }
+  vault.updatedAt = new Date().toISOString();
+}
+
 function getOrCreateWorkspace(db: any, vaultId: string, saveDatabase: (d: any) => boolean): PropertyWorkspaceData {
   if (!db.propertyWorkspaces) {
     db.propertyWorkspaces = {};
   }
   const cleanVaultId = (vaultId || 'shared-main-vault').trim().toLowerCase();
+  let dirty = false;
   if (!db.propertyWorkspaces[cleanVaultId]) {
     db.propertyWorkspaces[cleanVaultId] = createDefaultWorkspace(cleanVaultId);
+    dirty = true;
+  }
+  const workspace = db.propertyWorkspaces[cleanVaultId];
+  if (syncVaultRentalsIntoWorkspace(db, cleanVaultId, workspace)) {
+    dirty = true;
+  }
+  if (dirty) {
     saveDatabase(db);
   }
-  return db.propertyWorkspaces[cleanVaultId];
+  return workspace;
 }
 
 function sanitizeSafeText(val: unknown, maxLen: number = 500): string {
@@ -628,6 +750,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
 
       workspace.properties.unshift(unit);
       workspace.updatedAt = new Date().toISOString();
+      mirrorPropertyToVault(db, user.vaultId || 'shared-main-vault', unit);
       saveDatabase(db);
       res.status(201).json({ ok: true, property: unit });
     } catch (err: any) {
@@ -659,6 +782,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       if (body.tenantEmail !== undefined) target.tenantEmail = sanitizeSafeText(body.tenantEmail, 120);
 
       workspace.updatedAt = new Date().toISOString();
+      mirrorPropertyToVault(db, ctx.user.vaultId || 'shared-main-vault', target);
       saveDatabase(db);
       res.json({ ok: true, property: target });
     } catch (err: any) {
@@ -732,6 +856,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
 
       workspace.receipts.unshift(receipt);
       workspace.updatedAt = now;
+      mirrorReceiptTransactionToVault(db, ctx.user.vaultId || 'shared-main-vault', receipt, false);
 
       const auditEvent = appendStandardAuditEvent(
         db,
@@ -838,6 +963,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
 
       existing.updatedAt = new Date().toISOString();
       workspace.updatedAt = existing.updatedAt;
+      mirrorReceiptTransactionToVault(db, ctx.user.vaultId || 'shared-main-vault', existing, false);
 
       const afterSnapshot = {
         receiptNumber: existing.receiptNumber,
@@ -883,6 +1009,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
 
       const [removed] = workspace.receipts.splice(index, 1);
       workspace.updatedAt = new Date().toISOString();
+      mirrorReceiptTransactionToVault(db, ctx.user.vaultId || 'shared-main-vault', removed, true);
 
       const auditEvent = appendStandardAuditEvent(
         db,
