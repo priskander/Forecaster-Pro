@@ -1,8 +1,472 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Building2,
+  FileText,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Moon,
+  Plus,
+  Settings2,
+  ShieldCheck,
+  Sun,
+  X
+} from 'lucide-react';
+import { AdminControlPanel } from './components/AdminControlPanel';
+import { AuthScreen } from './components/AuthScreen';
+import { PortfolioOverview } from './components/PortfolioOverview';
+import { ReceiptWorkspace } from './components/ReceiptWorkspace';
+import { TemplateCustomizer } from './components/TemplateCustomizer';
+import { AuditLoggerService } from './services/auditLogger';
+import { propertyApi } from './services/propertyApi';
+import type {
+  PropertyReceipt,
+  PropertyUnit,
+  PropertyWorkspace,
+  RbacDirectoryUser,
+  ReceiptTemplateConfig,
+  UserSession
+} from './types/propertyReceipt';
+import { hasAnyPrivilege, hasPrivilege } from './utils/privileges';
+
+type ActiveTab = 'overview' | 'receipts' | 'template' | 'admin';
 
 export default function App() {
-  return <div></div>;
+  const [token, setToken] = useState<string>('');
+  const tokenRef = useRef<string>('');
+  const [user, setUser] = useState<UserSession | null>(null);
+  const [demoModeEnabled, setDemoModeEnabled] = useState(false);
+
+  const [workspace, setWorkspace] = useState<PropertyWorkspace | null>(null);
+  const [loadingWorkspace, setLoadingWorkspace] = useState(false);
+  const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [preselectedProperty, setPreselectedProperty] = useState<PropertyUnit | null>(null);
+  const [createReceiptNonce, setCreateReceiptNonce] = useState(0);
+
+  const [darkMode, setDarkMode] = useState<boolean>(() =>
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+  );
+
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  useEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
+
+  useEffect(() => {
+    propertyApi
+      .getSystemStatus()
+      .then(s => setDemoModeEnabled(Boolean(s.demoModeEnabled)))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('dark', darkMode);
+  }, [darkMode]);
+
+  const notify = useCallback((type: 'success' | 'error', message: string) => {
+    setToast({ type, message });
+    window.setTimeout(() => {
+      setToast(current => (current?.message === message ? null : current));
+    }, 4500);
+  }, []);
+
+  const auditLogger = useMemo(
+    () =>
+      new AuditLoggerService({
+        endpoint: '/api/audit-logs',
+        getToken: () => tokenRef.current
+      }),
+    []
+  );
+
+  const loadWorkspace = useCallback(
+    async (activeToken: string) => {
+      setLoadingWorkspace(true);
+      try {
+        const res = await propertyApi.fetchWorkspace(activeToken);
+        setWorkspace(res.workspace);
+        setUser(prev =>
+          prev
+            ? {
+                ...prev,
+                roles: res.rbac.roles,
+                responsibilities: res.rbac.responsibilities,
+                privileges: res.rbac.privileges
+              }
+            : prev
+        );
+        // Attempt background sync of any queued offline audit events
+        auditLogger.flushOfflineQueue().catch(() => {});
+      } catch (err: any) {
+        notify('error', err?.message || 'Unable to load landlord workspace.');
+      } finally {
+        setLoadingWorkspace(false);
+      }
+    },
+    [auditLogger, notify]
+  );
+
+  const handleAuthenticated = (nextToken: string, nextUser: UserSession) => {
+    tokenRef.current = nextToken;
+    setToken(nextToken);
+    setUser(nextUser);
+    loadWorkspace(nextToken);
+  };
+
+  const handleLogout = async () => {
+    if (token) {
+      await propertyApi.logout(token).catch(() => {});
+    }
+    tokenRef.current = '';
+    setToken('');
+    setUser(null);
+    setWorkspace(null);
+    setActiveTab('overview');
+  };
+
+  const canCreateReceipt = hasPrivilege(user, 'receipt:create');
+  const canCustomizeTemplate = hasPrivilege(user, 'template:customize');
+  const canAccessAdmin = hasAnyPrivilege(user, ['admin:manage_roles', 'audit:view']);
+
+  // Keep active tab valid if user's own privileges change dynamically
+  useEffect(() => {
+    if (!user) return;
+    if (activeTab === 'template' && !canCustomizeTemplate) {
+      setActiveTab('overview');
+    } else if (activeTab === 'admin' && !canAccessAdmin) {
+      setActiveTab('overview');
+    }
+  }, [activeTab, canCustomizeTemplate, canAccessAdmin, user]);
+
+  if (!user || !token) {
+    return <AuthScreen demoModeEnabled={demoModeEnabled} onAuthenticated={handleAuthenticated} />;
+  }
+
+  const navItems: { id: ActiveTab; label: string; icon: React.ReactNode; visible: boolean }[] = [
+    { id: 'overview', label: 'Portfolio & Units', icon: <LayoutDashboard className="w-4 h-4" />, visible: true },
+    { id: 'receipts', label: 'Receipts & Ledger', icon: <FileText className="w-4 h-4" />, visible: true },
+    {
+      id: 'template',
+      label: 'Template Customizer',
+      icon: <Settings2 className="w-4 h-4" />,
+      visible: canCustomizeTemplate
+    },
+    {
+      id: 'admin',
+      label: 'Admin Control Panel',
+      icon: <ShieldCheck className="w-4 h-4" />,
+      visible: canAccessAdmin
+    }
+  ];
+
+  const activeNavLabel = navItems.find(n => n.id === activeTab)?.label || 'Overview';
+
+  const handlePropertyAdded = (unit: PropertyUnit) => {
+    setWorkspace(prev => (prev ? { ...prev, properties: [unit, ...prev.properties] } : prev));
+  };
+
+  const handlePropertyUpdated = (unit: PropertyUnit) => {
+    setWorkspace(prev =>
+      prev
+        ? { ...prev, properties: prev.properties.map(p => (p.id === unit.id ? unit : p)) }
+        : prev
+    );
+  };
+
+  const handleReceiptCreated = (receipt: PropertyReceipt) => {
+    setWorkspace(prev => (prev ? { ...prev, receipts: [receipt, ...prev.receipts] } : prev));
+  };
+
+  const handleReceiptUpdated = (receipt: PropertyReceipt) => {
+    setWorkspace(prev =>
+      prev
+        ? { ...prev, receipts: prev.receipts.map(r => (r.id === receipt.id ? receipt : r)) }
+        : prev
+    );
+  };
+
+  const handleReceiptDeleted = (id: string) => {
+    setWorkspace(prev =>
+      prev ? { ...prev, receipts: prev.receipts.filter(r => r.id !== id) } : prev
+    );
+  };
+
+  const handleTemplateSaved = (nextTemplate: ReceiptTemplateConfig) => {
+    setWorkspace(prev =>
+      prev
+        ? {
+            ...prev,
+            template: nextTemplate,
+            landlord: {
+              ...prev.landlord,
+              nameEN: nextTemplate.landlordNameEN,
+              nameAR: nextTemplate.landlordNameAR
+            }
+          }
+        : prev
+    );
+  };
+
+  const handleCurrentUserUpdated = (updated: RbacDirectoryUser) => {
+    setUser(prev =>
+      prev
+        ? {
+            ...prev,
+            roles: updated.roles,
+            responsibilities: updated.responsibilities,
+            privileges: updated.privileges
+          }
+        : prev
+    );
+  };
+
+  const handleQuickIssueFromProperty = (unit: PropertyUnit) => {
+    setPreselectedProperty(unit);
+    setActiveTab('receipts');
+    setCreateReceiptNonce(n => n + 1);
+  };
+
+  const sidebarContent = (
+    <div className="flex flex-col h-full justify-between p-4 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
+      <div className="space-y-6">
+        {/* Landlord Brand */}
+        <div className="flex items-center justify-between gap-2 px-2 pt-1">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-slate-900 dark:bg-blue-600 text-white flex items-center justify-center shrink-0">
+              <Building2 className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                {workspace?.landlord?.nameEN || 'Peter Iskander'}
+              </p>
+              <p dir="rtl" className="font-arabic text-[11px] text-slate-500 truncate text-left">
+                {workspace?.landlord?.nameAR || 'بيتر إسكندر'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Navigation Links */}
+        <nav className="space-y-1">
+          {navItems
+            .filter(item => item.visible)
+            .map(item => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+        </nav>
+
+        {/* Active Privileges Readout */}
+        <div className="mx-1 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 space-y-2 text-xs">
+          <p className="font-semibold text-slate-800 dark:text-slate-200">Session Access</p>
+          <p className="text-[11px] text-slate-500">
+            Role: <span className="font-semibold text-slate-800 dark:text-slate-200">{user.roles.join(', ')}</span>
+          </p>
+          <div className="pt-1 space-y-1">
+            <p className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+              Granted Privileges ({user.privileges.length})
+            </p>
+            {user.privileges.length === 0 ? (
+              <p className="text-[11px] text-slate-500">Read-only session</p>
+            ) : (
+              <ul className="space-y-0.5 font-mono text-[10px] text-slate-600 dark:text-slate-400">
+                {user.privileges.map(p => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Footer Account Info */}
+      <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2 px-1">
+        <div className="text-xs">
+          <p className="font-semibold text-slate-900 dark:text-white truncate">{user.name}</p>
+          <p className="text-[11px] font-mono text-slate-500 truncate">{user.email}</p>
+        </div>
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-center gap-1.5 cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          <span>Sign Out</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:block w-[260px] shrink-0 sticky top-0 h-screen">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile Slide-Over Sidebar */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden bg-slate-950/60 flex"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <div className="w-[270px] h-full" onClick={e => e.stopPropagation()}>
+            {sidebarContent}
+          </div>
+        </div>
+      )}
+
+      {/* Main Viewport */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Bar Contract */}
+        <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+              aria-label="Open navigation"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-center gap-2 text-xs truncate">
+              <span className="text-slate-400 hidden sm:inline">Peter Iskander Estates</span>
+              <span className="text-slate-300 hidden sm:inline">/</span>
+              <span className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                {activeNavLabel}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setDarkMode(d => !d)}
+              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+              aria-label="Toggle theme"
+            >
+              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+
+            {canCreateReceipt && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPreselectedProperty(null);
+                  setActiveTab('receipts');
+                  setCreateReceiptNonce(n => n + 1);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Receipt</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Non-blocking Toast Banner */}
+        {toast && (
+          <div className="px-4 sm:px-6 pt-4">
+            <div
+              className={`p-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
+                toast.type === 'success'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                  : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-800 dark:text-red-200'
+              }`}
+            >
+              <span>{toast.message}</span>
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                className="p-1 rounded hover:bg-black/5 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Workspace Content */}
+        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
+          {loadingWorkspace || !workspace ? (
+            <div className="space-y-4">
+              <div className="h-28 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
+              <div className="h-64 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
+            </div>
+          ) : activeTab === 'overview' ? (
+            <PortfolioOverview
+              token={token}
+              user={user}
+              properties={workspace.properties}
+              receipts={workspace.receipts}
+              onPropertyAdded={handlePropertyAdded}
+              onPropertyUpdated={handlePropertyUpdated}
+              onCreateReceiptForProperty={handleQuickIssueFromProperty}
+              onNotify={notify}
+            />
+          ) : activeTab === 'receipts' ? (
+            <ReceiptWorkspace
+              token={token}
+              user={user}
+              properties={workspace.properties}
+              receipts={workspace.receipts}
+              template={workspace.template}
+              preselectedProperty={preselectedProperty}
+              triggerCreateNonce={createReceiptNonce}
+              onReceiptCreated={handleReceiptCreated}
+              onReceiptUpdated={handleReceiptUpdated}
+              onReceiptDeleted={handleReceiptDeleted}
+              onNotify={notify}
+            />
+          ) : activeTab === 'template' && canCustomizeTemplate ? (
+            <TemplateCustomizer
+              token={token}
+              template={workspace.template}
+              sampleReceipt={workspace.receipts[0]}
+              onTemplateSaved={handleTemplateSaved}
+              onNotify={notify}
+            />
+          ) : activeTab === 'admin' && canAccessAdmin ? (
+            <AdminControlPanel
+              token={token}
+              user={user}
+              auditLogger={auditLogger}
+              onCurrentUserUpdated={handleCurrentUserUpdated}
+              onNotify={notify}
+            />
+          ) : null}
+        </main>
+      </div>
+    </div>
+  );
 }

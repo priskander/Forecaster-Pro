@@ -1,0 +1,1065 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Download,
+  Edit3,
+  Mail,
+  MessageCircle,
+  Plus,
+  Printer,
+  Search,
+  Sparkles,
+  Trash2,
+  X
+} from 'lucide-react';
+import { propertyApi } from '../services/propertyApi';
+import type {
+  DispatchChannel,
+  PropertyReceipt,
+  PropertyUnit,
+  ReceiptTemplateConfig,
+  UserSession
+} from '../types/propertyReceipt';
+import { hasPrivilege } from '../utils/privileges';
+import { ReceiptPreviewSheet } from './ReceiptPreviewSheet';
+
+interface ReceiptWorkspaceProps {
+  token: string;
+  user: UserSession;
+  properties: PropertyUnit[];
+  receipts: PropertyReceipt[];
+  template: ReceiptTemplateConfig;
+  preselectedProperty?: PropertyUnit | null;
+  triggerCreateNonce?: number;
+  onReceiptCreated: (receipt: PropertyReceipt) => void;
+  onReceiptUpdated: (receipt: PropertyReceipt) => void;
+  onReceiptDeleted: (id: string) => void;
+  onNotify: (type: 'success' | 'error', message: string) => void;
+}
+
+function buildSanitizedWhatsAppUrl(phone: string, text: string): string | null {
+  const digits = String(phone || '').replace(/[^\d]/g, '');
+  if (!digits || digits.length < 7) return null;
+  const url = new URL(`https://wa.me/${digits}`);
+  url.searchParams.set('text', text);
+  return url.toString();
+}
+
+function buildSanitizedMailtoUrl(email: string, subject: string, body: string): string | null {
+  const cleanEmail = String(email || '').trim();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) return null;
+  const params = new URLSearchParams({ subject, body });
+  return `mailto:${cleanEmail}?${params.toString()}`;
+}
+
+export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
+  token,
+  user,
+  properties,
+  receipts,
+  template,
+  preselectedProperty,
+  triggerCreateNonce,
+  onReceiptCreated,
+  onReceiptUpdated,
+  onReceiptDeleted,
+  onNotify
+}) => {
+  const canCreate = hasPrivilege(user, 'receipt:create');
+  const canEdit = hasPrivilege(user, 'receipt:edit_data');
+  const canDispatch = hasPrivilege(user, 'receipt:dispatch');
+
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | PropertyReceipt['status']>('ALL');
+  const [selectedId, setSelectedId] = useState<string>(receipts[0]?.id || '');
+
+  // Form Modal State
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingReceipt, setEditingReceipt] = useState<PropertyReceipt | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  // Gemini Assist State
+  const [smartPrompt, setSmartPrompt] = useState('');
+  const [aiWorking, setAiWorking] = useState(false);
+
+  // Dispatch / Confirm Modals
+  const [dispatchReceipt, setDispatchReceipt] = useState<PropertyReceipt | null>(null);
+  const [dispatchChannel, setDispatchChannel] = useState<DispatchChannel>('WhatsApp');
+  const [dispatchRecipient, setDispatchRecipient] = useState('');
+  const [copiedMsg, setCopiedMsg] = useState(false);
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<PropertyReceipt | null>(null);
+
+  // Receipt Form Fields
+  const [propertyId, setPropertyId] = useState('');
+  const [tenantName, setTenantName] = useState('');
+  const [tenantPhone, setTenantPhone] = useState('');
+  const [tenantEmail, setTenantEmail] = useState('');
+  const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
+  const [billingPeriod, setBillingPeriod] = useState('November 2026');
+  const [category, setCategory] = useState<PropertyReceipt['category']>('Monthly Rent');
+  const [paymentMethod, setPaymentMethod] = useState<PropertyReceipt['paymentMethod']>('Bank Transfer');
+  const [baseRent, setBaseRent] = useState('0');
+  const [utilitiesAmount, setUtilitiesAmount] = useState('0');
+  const [securityDepositAmount, setSecurityDepositAmount] = useState('0');
+  const [vatRate, setVatRate] = useState(String(template.showVatModule ? template.defaultVatPercent : 0));
+  const [currency, setCurrency] = useState<PropertyReceipt['currency']>('EGP');
+  const [status, setStatus] = useState<PropertyReceipt['status']>('Paid');
+  const [notesEN, setNotesEN] = useState('');
+  const [notesAR, setNotesAR] = useState('');
+  const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (receipts.length > 0 && !receipts.some(r => r.id === selectedId)) {
+      setSelectedId(receipts[0].id);
+    }
+  }, [receipts, selectedId]);
+
+  useEffect(() => {
+    if (triggerCreateNonce && triggerCreateNonce > 0 && canCreate) {
+      openCreateModal(preselectedProperty || undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [triggerCreateNonce]);
+
+  const selectedReceipt = useMemo(
+    () => receipts.find(r => r.id === selectedId) || receipts[0] || null,
+    [receipts, selectedId]
+  );
+
+  const filteredReceipts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return receipts.filter(r => {
+      if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
+      if (!q) return true;
+      return `${r.receiptNumber} ${r.tenantName} ${r.propertyNameEN} ${r.unitCode} ${r.billingPeriod}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [receipts, search, statusFilter]);
+
+  const applyPropertySelection = (unitId: string) => {
+    setPropertyId(unitId);
+    const match = properties.find(p => p.id === unitId);
+    if (match) {
+      if (!editingReceipt) {
+        setTenantName(match.tenantName || '');
+        setTenantPhone(match.tenantPhone || '');
+        setTenantEmail(match.tenantEmail || '');
+        setBaseRent(String(match.monthlyRent || 0));
+        setCurrency(match.currency || 'EGP');
+      }
+    }
+  };
+
+  const openCreateModal = (initialProperty?: PropertyUnit) => {
+    const defaultUnit = initialProperty || properties[0];
+    setEditingReceipt(null);
+    setSmartPrompt('');
+    setPropertyId(defaultUnit?.id || '');
+    setTenantName(defaultUnit?.tenantName || '');
+    setTenantPhone(defaultUnit?.tenantPhone || '');
+    setTenantEmail(defaultUnit?.tenantEmail || '');
+    setPaymentDate(new Date().toISOString().slice(0, 10));
+    setBillingPeriod(new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }));
+    setCategory('Monthly Rent');
+    setPaymentMethod('Bank Transfer');
+    setBaseRent(String(defaultUnit?.monthlyRent || 0));
+    setUtilitiesAmount('0');
+    setSecurityDepositAmount('0');
+    setVatRate(String(template.showVatModule ? template.defaultVatPercent : 0));
+    setCurrency(defaultUnit?.currency || 'EGP');
+    setStatus('Paid');
+    setNotesEN('');
+    setNotesAR('');
+    setCustomFieldValues({});
+    setFormOpen(true);
+  };
+
+  const openEditModal = (receipt: PropertyReceipt) => {
+    setEditingReceipt(receipt);
+    setSmartPrompt('');
+    setPropertyId(receipt.propertyId);
+    setTenantName(receipt.tenantName);
+    setTenantPhone(receipt.tenantPhone);
+    setTenantEmail(receipt.tenantEmail);
+    setPaymentDate(receipt.paymentDate);
+    setBillingPeriod(receipt.billingPeriod);
+    setCategory(receipt.category);
+    setPaymentMethod(receipt.paymentMethod);
+    setBaseRent(String(receipt.baseRent));
+    setUtilitiesAmount(String(receipt.utilitiesAmount));
+    setSecurityDepositAmount(String(receipt.securityDepositAmount));
+    setVatRate(String(receipt.vatRate));
+    setCurrency(receipt.currency);
+    setStatus(receipt.status);
+    setNotesEN(receipt.notesEN);
+    setNotesAR(receipt.notesAR);
+    setCustomFieldValues({ ...(receipt.customFieldValues || {}) });
+    setFormOpen(true);
+  };
+
+  const livePreviewTotals = useMemo(() => {
+    const b = Number(baseRent) || 0;
+    const u = template.showUtilitiesModule ? Number(utilitiesAmount) || 0 : 0;
+    const s = template.showSecurityDepositModule ? Number(securityDepositAmount) || 0 : 0;
+    const vr = template.showVatModule ? Number(vatRate) || 0 : 0;
+    const vat = Math.round((b + u) * (vr / 100) * 100) / 100;
+    const total = Math.round((b + u + s + vat) * 100) / 100;
+    return { vat, total };
+  }, [baseRent, utilitiesAmount, securityDepositAmount, vatRate, template]);
+
+  const handleGeminiSmartParse = async () => {
+    if (!smartPrompt.trim()) return;
+    setAiWorking(true);
+    try {
+      const res = await propertyApi.geminiAssist<{
+        propertyId?: string;
+        tenantName?: string;
+        baseRent?: number;
+        utilitiesAmount?: number;
+        securityDepositAmount?: number;
+        vatRate?: number;
+        paymentMethod?: PropertyReceipt['paymentMethod'];
+        category?: PropertyReceipt['category'];
+        billingPeriod?: string;
+        currency?: PropertyReceipt['currency'];
+        notesEN?: string;
+        notesAR?: string;
+      }>(token, 'parse_entry', smartPrompt.trim());
+
+      const ext = res.extracted;
+      if (ext) {
+        if (ext.propertyId && properties.some(p => p.id === ext.propertyId)) {
+          const matched = properties.find(p => p.id === ext.propertyId)!;
+          setPropertyId(matched.id);
+          setTenantPhone(matched.tenantPhone || tenantPhone);
+          setTenantEmail(matched.tenantEmail || tenantEmail);
+        }
+        if (ext.tenantName) setTenantName(ext.tenantName);
+        if (ext.baseRent !== undefined) setBaseRent(String(ext.baseRent));
+        if (ext.utilitiesAmount !== undefined) setUtilitiesAmount(String(ext.utilitiesAmount));
+        if (ext.securityDepositAmount !== undefined) setSecurityDepositAmount(String(ext.securityDepositAmount));
+        if (ext.vatRate !== undefined) setVatRate(String(ext.vatRate));
+        if (ext.paymentMethod && ['Bank Transfer', 'Instapay', 'Cash', 'Cheque', 'Card'].includes(ext.paymentMethod)) {
+          setPaymentMethod(ext.paymentMethod);
+        }
+        if (
+          ext.category &&
+          ['Monthly Rent', 'Security Deposit', 'Utilities Settlement', 'Maintenance Fee', 'Contract Renewal'].includes(ext.category)
+        ) {
+          setCategory(ext.category);
+        }
+        if (ext.billingPeriod) setBillingPeriod(ext.billingPeriod);
+        if (ext.currency && ['EGP', 'USD', 'SAR', 'EUR'].includes(ext.currency)) setCurrency(ext.currency);
+        if (ext.notesEN) setNotesEN(ext.notesEN);
+        if (ext.notesAR) setNotesAR(ext.notesAR);
+        onNotify('success', 'Extracted receipt fields from natural language.');
+      }
+    } catch (err: any) {
+      onNotify('error', err?.message || 'AI extraction failed.');
+    } finally {
+      setAiWorking(false);
+    }
+  };
+
+  const handleGeminiDraftNotes = async () => {
+    setAiWorking(true);
+    try {
+      const unit = properties.find(p => p.id === propertyId);
+      const summary = `Tenant: ${tenantName || 'Tenant'}, Property: ${unit?.nameEN || 'Unit'}, Period: ${billingPeriod}, Category: ${category}, Base Rent: ${baseRent} ${currency}, Utilities: ${utilitiesAmount}, Deposit: ${securityDepositAmount}`;
+      const res = await propertyApi.geminiAssist<{ notesEN?: string; notesAR?: string }>(
+        token,
+        'bilingual_notes',
+        summary
+      );
+      if (res.draft) {
+        if (res.draft.notesEN) setNotesEN(res.draft.notesEN);
+        if (res.draft.notesAR) setNotesAR(res.draft.notesAR);
+        onNotify('success', 'Drafted formal English & Arabic clauses.');
+      }
+    } catch (err: any) {
+      onNotify('error', err?.message || 'Unable to draft bilingual clauses.');
+    } finally {
+      setAiWorking(false);
+    }
+  };
+
+  const handleSaveReceipt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const payload: Partial<PropertyReceipt> = {
+        propertyId,
+        tenantName,
+        tenantPhone,
+        tenantEmail,
+        paymentDate,
+        billingPeriod,
+        category,
+        paymentMethod,
+        baseRent: Number(baseRent) || 0,
+        utilitiesAmount: template.showUtilitiesModule ? Number(utilitiesAmount) || 0 : 0,
+        securityDepositAmount: template.showSecurityDepositModule ? Number(securityDepositAmount) || 0 : 0,
+        vatRate: template.showVatModule ? Number(vatRate) || 0 : 0,
+        currency,
+        status,
+        notesEN,
+        notesAR,
+        customFieldValues
+      };
+
+      if (editingReceipt) {
+        const res = await propertyApi.updateReceipt(token, editingReceipt.id, payload);
+        onReceiptUpdated(res.receipt);
+        setSelectedId(res.receipt.id);
+        onNotify('success', `Updated receipt ${res.receipt.receiptNumber}.`);
+      } else {
+        const res = await propertyApi.createReceipt(token, payload);
+        onReceiptCreated(res.receipt);
+        setSelectedId(res.receipt.id);
+        onNotify('success', `Issued official receipt ${res.receipt.receiptNumber}.`);
+      }
+      setFormOpen(false);
+    } catch (err: any) {
+      onNotify('error', err?.message || 'Failed to save receipt.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDeleteTarget) return;
+    try {
+      await propertyApi.deleteReceipt(token, confirmDeleteTarget.id);
+      onReceiptDeleted(confirmDeleteTarget.id);
+      onNotify('success', `Deleted receipt ${confirmDeleteTarget.receiptNumber} and logged audit entry.`);
+      setConfirmDeleteTarget(null);
+    } catch (err: any) {
+      onNotify('error', err?.message || 'Failed to delete receipt.');
+    }
+  };
+
+  const handlePrintOrPdf = async (receipt: PropertyReceipt, channel: 'Print' | 'PDF') => {
+    if (!canDispatch) {
+      onNotify('error', 'Missing "receipt:dispatch" privilege.');
+      return;
+    }
+    try {
+      const res = await propertyApi.dispatchReceipt(token, receipt.id, channel, receipt.tenantName);
+      onReceiptUpdated(res.receipt);
+      const prevTitle = document.title;
+      document.title = `${receipt.receiptNumber}-${receipt.tenantName}`;
+      window.print();
+      window.setTimeout(() => {
+        document.title = prevTitle;
+      }, 400);
+      onNotify('success', `${channel} dispatch recorded for ${receipt.receiptNumber}.`);
+    } catch (err: any) {
+      onNotify('error', err?.message || `Failed to log ${channel} dispatch.`);
+    }
+  };
+
+  const openDispatchModal = (receipt: PropertyReceipt, channel: 'WhatsApp' | 'Email') => {
+    setDispatchReceipt(receipt);
+    setDispatchChannel(channel);
+    setDispatchRecipient(channel === 'WhatsApp' ? receipt.tenantPhone : receipt.tenantEmail);
+    setCopiedMsg(false);
+  };
+
+  const dispatchMessageText = useMemo(() => {
+    if (!dispatchReceipt) return '';
+    return (
+      `${template.landlordNameEN} / ${template.landlordNameAR}\n` +
+      `${template.headerTitleEN} — #${dispatchReceipt.receiptNumber}\n` +
+      `Tenant: ${dispatchReceipt.tenantName}\n` +
+      `Unit: ${dispatchReceipt.propertyNameEN} (${dispatchReceipt.unitCode})\n` +
+      `Period: ${dispatchReceipt.billingPeriod}\n` +
+      `Total Received: ${dispatchReceipt.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })} ${dispatchReceipt.currency}\n` +
+      `Status: ${dispatchReceipt.status}\n` +
+      (dispatchReceipt.notesAR ? `ملاحظات: ${dispatchReceipt.notesAR}` : '')
+    );
+  }, [dispatchReceipt, template]);
+
+  const handleRecordExternalDispatch = async () => {
+    if (!dispatchReceipt) return;
+    try {
+      const res = await propertyApi.dispatchReceipt(
+        token,
+        dispatchReceipt.id,
+        dispatchChannel,
+        dispatchRecipient
+      );
+      onReceiptUpdated(res.receipt);
+      onNotify('success', `Logged ${dispatchChannel} dispatch to ${dispatchRecipient || dispatchReceipt.tenantName}.`);
+      setDispatchReceipt(null);
+    } catch (err: any) {
+      onNotify('error', err?.message || 'Dispatch logging failed.');
+    }
+  };
+
+  const handleCopyDispatchMessage = async () => {
+    try {
+      await navigator.clipboard.writeText(dispatchMessageText);
+      setCopiedMsg(true);
+    } catch {
+      onNotify('error', 'Clipboard access denied.');
+    }
+  };
+
+  const waUrl = dispatchReceipt && dispatchChannel === 'WhatsApp'
+    ? buildSanitizedWhatsAppUrl(dispatchRecipient, dispatchMessageText)
+    : null;
+  const mailtoUrl = dispatchReceipt && dispatchChannel === 'Email'
+    ? buildSanitizedMailtoUrl(
+        dispatchRecipient,
+        `${template.landlordNameEN} — Receipt ${dispatchReceipt.receiptNumber}`,
+        dispatchMessageText
+      )
+    : null;
+
+  return (
+    <div className="space-y-6">
+      {/* Toolbar */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex flex-1 flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder="Search receipt #, tenant, or unit..."
+              className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
+          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-[11px] font-semibold">
+            {(['ALL', 'Paid', 'Pending', 'Overdue'] as const).map(st => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                  statusFilter === st
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {canCreate && (
+          <button
+            type="button"
+            onClick={() => openCreateModal()}
+            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Transaction &amp; Receipt</span>
+          </button>
+        )}
+      </div>
+
+      {/* Main Split View: Ledger Table + Live Bilingual Receipt */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        {/* Receipts Ledger */}
+        <div className="xl:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Saved Receipts ({filteredReceipts.length})
+            </h3>
+            <span className="text-[11px] font-mono text-slate-500">
+              {canEdit ? 'Edit Enabled' : 'Read / Append'}
+            </span>
+          </div>
+
+          {filteredReceipts.length === 0 ? (
+            <div className="p-8 text-center space-y-2.5">
+              <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">No matching receipts</p>
+              <p className="text-xs text-slate-500">
+                {canCreate
+                  ? 'Log a rental or utility transaction to generate an official bilingual receipt.'
+                  : 'No receipts match the current filter.'}
+              </p>
+              {canCreate && (
+                <button
+                  type="button"
+                  onClick={() => openCreateModal()}
+                  className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Log First Receipt
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[680px] overflow-y-auto">
+              {filteredReceipts.map(item => {
+                const isSelected = selectedReceipt?.id === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => setSelectedId(item.id)}
+                    className={`p-4 cursor-pointer transition-colors ${
+                      isSelected
+                        ? 'bg-blue-50/70 dark:bg-blue-950/30'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-mono font-bold text-slate-900 dark:text-white">
+                            {item.receiptNumber}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${
+                              item.status === 'Paid'
+                                ? 'border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                                : item.status === 'Overdue'
+                                ? 'border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
+                                : 'border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            {item.status}
+                          </span>
+                        </div>
+                        <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 mt-1">
+                          {item.tenantName}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {item.unitCode} • {item.billingPeriod}
+                        </p>
+                      </div>
+
+                      <div className="text-right">
+                        <p className="text-xs font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                          {item.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })} {item.currency}
+                        </p>
+                        <p className="text-[11px] font-mono text-slate-400 mt-0.5">{item.paymentDate}</p>
+                      </div>
+                    </div>
+
+                    {canEdit && (
+                      <div
+                        className="flex items-center justify-end gap-2 mt-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-800"
+                        onClick={e => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(item)}
+                          className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 flex items-center gap-1 cursor-pointer"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteTarget(item)}
+                          className="px-2 py-1 rounded-lg border border-red-200 dark:border-red-900 text-[11px] font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Live Bilingual Receipt Preview & Dispatch Bar */}
+        <div className="xl:col-span-7 space-y-4">
+          {selectedReceipt ? (
+            <>
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">
+                    Official Preview — {selectedReceipt.receiptNumber}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Dispatched {selectedReceipt.dispatchHistory?.length || 0} time(s)
+                  </p>
+                </div>
+
+                {canDispatch ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handlePrintOrPdf(selectedReceipt, 'Print')}
+                      className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>Print</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handlePrintOrPdf(selectedReceipt, 'PDF')}
+                      className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Save PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openDispatchModal(selectedReceipt, 'WhatsApp')}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>WhatsApp</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openDispatchModal(selectedReceipt, 'Email')}
+                      className="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>Email</span>
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-[11px] font-mono text-slate-500">
+                    Dispatch requires receipt:dispatch privilege
+                  </span>
+                )}
+              </div>
+
+              <ReceiptPreviewSheet receipt={selectedReceipt} template={template} />
+            </>
+          ) : (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center text-xs text-slate-500">
+              Select a receipt from the ledger to inspect or dispatch it.
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Create / Edit Receipt Modal */}
+      {formOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => setFormOpen(false)}
+        >
+          <div
+            className="w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 my-auto"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div>
+                <h4 className="text-base font-bold text-slate-900 dark:text-white">
+                  {editingReceipt ? `Edit Receipt ${editingReceipt.receiptNumber}` : 'Log Rental Transaction & Receipt'}
+                </h4>
+                <p className="text-[11px] text-slate-500">Landlord: {template.landlordNameEN} ({template.landlordNameAR})</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFormOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Gemini AI Smart Fill */}
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <span>Gemini Smart Fill (English or Arabic payment note)</span>
+                </span>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={smartPrompt}
+                  onChange={e => setSmartPrompt(e.target.value)}
+                  placeholder="e.g. Received 24,000 EGP Instapay from Tarek for Apt 4B November rent + 850 utilities"
+                  className="flex-1 px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                />
+                <button
+                  type="button"
+                  disabled={aiWorking || !smartPrompt.trim()}
+                  onClick={handleGeminiSmartParse}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-blue-600 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  {aiWorking ? 'Parsing...' : 'Auto-Fill Fields'}
+                </button>
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveReceipt} className="space-y-3.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Property / Unit</label>
+                  <select
+                    value={propertyId}
+                    onChange={e => applyPropertySelection(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  >
+                    {properties.map(p => (
+                      <option key={p.id} value={p.id}>
+                        {p.code} — {p.nameEN}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Tenant Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={tenantName}
+                    onChange={e => setTenantName(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Tenant WhatsApp / Phone</label>
+                  <input
+                    type="tel"
+                    value={tenantPhone}
+                    onChange={e => setTenantPhone(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Tenant Email</label>
+                  <input
+                    type="email"
+                    value={tenantEmail}
+                    onChange={e => setTenantEmail(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Payment Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={paymentDate}
+                    onChange={e => setPaymentDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Billing Period</label>
+                  <input
+                    type="text"
+                    required
+                    value={billingPeriod}
+                    onChange={e => setBillingPeriod(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Method</label>
+                  <select
+                    value={paymentMethod}
+                    onChange={e => setPaymentMethod(e.target.value as PropertyReceipt['paymentMethod'])}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  >
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Instapay">Instapay</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Cheque">Cheque</option>
+                    <option value="Card">Card</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Status</label>
+                  <select
+                    value={status}
+                    onChange={e => setStatus(e.target.value as PropertyReceipt['status'])}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  >
+                    <option value="Paid">Paid</option>
+                    <option value="Pending">Pending</option>
+                    <option value="Overdue">Overdue</option>
+                    <option value="Refunded">Refunded</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Base Rent ({currency})</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    value={baseRent}
+                    onChange={e => setBaseRent(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
+                  />
+                </div>
+                {template.showUtilitiesModule && (
+                  <div>
+                    <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Utilities ({currency})</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={utilitiesAmount}
+                      onChange={e => setUtilitiesAmount(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
+                    />
+                  </div>
+                )}
+                {template.showSecurityDepositModule && (
+                  <div>
+                    <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Security Deposit</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={securityDepositAmount}
+                      onChange={e => setSecurityDepositAmount(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
+                    />
+                  </div>
+                )}
+                {template.showVatModule && (
+                  <div>
+                    <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">VAT (%)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="50"
+                      step="0.1"
+                      value={vatRate}
+                      onChange={e => setVatRate(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Template Dynamic Custom Fields */}
+              {template.customFields.filter(f => f.enabled).length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  {template.customFields
+                    .filter(f => f.enabled)
+                    .map(field => (
+                      <div key={field.id}>
+                        <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                          {field.labelEN} / <span className="font-arabic">{field.labelAR}</span>
+                        </label>
+                        <input
+                          type={field.type}
+                          required={field.required}
+                          value={customFieldValues[field.key] || ''}
+                          onChange={e =>
+                            setCustomFieldValues(prev => ({
+                              ...prev,
+                              [field.key]: e.target.value
+                            }))
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                        />
+                      </div>
+                    ))}
+                </div>
+              )}
+
+              {/* Bilingual Notes + AI Draft Button */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-600 dark:text-slate-400">Bilingual Notes (EN / AR)</span>
+                  <button
+                    type="button"
+                    disabled={aiWorking}
+                    onClick={handleGeminiDraftNotes}
+                    className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>Draft with Gemini</span>
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <textarea
+                    rows={2}
+                    value={notesEN}
+                    onChange={e => setNotesEN(e.target.value)}
+                    placeholder="English remarks..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  />
+                  <textarea
+                    dir="rtl"
+                    rows={2}
+                    value={notesAR}
+                    onChange={e => setNotesAR(e.target.value)}
+                    placeholder="الملاحظات باللغة العربية..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <div className="font-mono text-xs tabular-nums">
+                  <span className="text-slate-500">VAT: {livePreviewTotals.vat.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+                  <span className="mx-2 text-slate-300">|</span>
+                  <span className="font-bold text-slate-900 dark:text-white">
+                    Total: {livePreviewTotals.total.toLocaleString('en-US', { minimumFractionDigits: 2 })} {currency}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFormOpen(false)}
+                    className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
+                  >
+                    {saving ? 'Saving...' : editingReceipt ? 'Save Changes' : 'Issue Official Receipt'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* WhatsApp / Email Dispatch Modal */}
+      {dispatchReceipt && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4"
+          onClick={() => setDispatchReceipt(null)}
+        >
+          <div
+            className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h4 className="text-base font-bold text-slate-900 dark:text-white">
+                Dispatch Receipt via {dispatchChannel}
+              </h4>
+              <button
+                type="button"
+                onClick={() => setDispatchReceipt(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  {dispatchChannel === 'WhatsApp' ? 'Recipient Phone (+Country Code)' : 'Recipient Email Address'}
+                </label>
+                <input
+                  type={dispatchChannel === 'Email' ? 'email' : 'tel'}
+                  value={dispatchRecipient}
+                  onChange={e => setDispatchRecipient(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-semibold text-slate-600 dark:text-slate-400">Message Preview</span>
+                  <button
+                    type="button"
+                    onClick={handleCopyDispatchMessage}
+                    className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedMsg ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedMsg ? 'Copied' : 'Copy Text'}</span>
+                  </button>
+                </div>
+                <pre className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 whitespace-pre-wrap font-sans text-xs text-slate-700 dark:text-slate-300">
+                  {dispatchMessageText}
+                </pre>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800 text-xs">
+              {waUrl && (
+                <a
+                  href={waUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={handleRecordExternalDispatch}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer"
+                >
+                  Send via WhatsApp &amp; Log
+                </a>
+              )}
+              {mailtoUrl && (
+                <a
+                  href={mailtoUrl}
+                  onClick={handleRecordExternalDispatch}
+                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer"
+                >
+                  Open Mail App
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={handleRecordExternalDispatch}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
+              >
+                {dispatchChannel === 'Email' ? 'Send Server Email & Log' : 'Record Dispatch in Audit Log'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Delete Confirmation Modal */}
+      {confirmDeleteTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4"
+          onClick={() => setConfirmDeleteTarget(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <h4 className="text-base font-bold text-slate-900 dark:text-white">
+              Delete Receipt {confirmDeleteTarget.receiptNumber}?
+            </h4>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              This removes receipt <span className="font-mono font-semibold">{confirmDeleteTarget.receiptNumber}</span> for{' '}
+              <span className="font-semibold">{confirmDeleteTarget.tenantName}</span> and logs an immutable{' '}
+              <span className="font-mono">RECEIPT_DELETED</span> audit entry.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteTarget(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold cursor-pointer"
+              >
+                Confirm Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

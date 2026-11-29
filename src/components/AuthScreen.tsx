@@ -1,0 +1,247 @@
+import React, { useState } from 'react';
+import { Building2, KeyRound, Lock, Mail, ShieldCheck, Sparkles, UserPlus } from 'lucide-react';
+import { propertyApi } from '../services/propertyApi';
+import type { UserSession } from '../types/propertyReceipt';
+
+interface AuthScreenProps {
+  demoModeEnabled: boolean;
+  onAuthenticated: (token: string, user: UserSession) => void;
+}
+
+export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthenticated }) => {
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try {
+      const response =
+        mode === 'login'
+          ? await propertyApi.login(email.trim(), password)
+          : await propertyApi.register(name.trim(), email.trim(), password);
+      onAuthenticated(response.token, response.user);
+    } catch (err: any) {
+      setError(err?.message || 'Authentication failed. Check your credentials and try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDemoSignIn = async () => {
+    setError(null);
+    setSubmitting(true);
+    try {
+      const response = await propertyApi.demoLogin();
+      onAuthenticated(response.token, response.user);
+    } catch (err: any) {
+      setError(err?.message || 'Demo login is unavailable.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-4 sm:p-8">
+      <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+        {/* Left Editorial Column */}
+        <div className="lg:col-span-5 bg-slate-900 text-slate-100 p-7 sm:p-9 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-slate-800">
+          <div className="space-y-6">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white shrink-0">
+                <Building2 className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-xs font-mono uppercase tracking-widest text-slate-400">Landlord Ledger</p>
+                <h1 className="text-lg font-bold tracking-tight text-white">Peter Iskander Estates</h1>
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-2">
+              <h2 className="text-2xl font-bold tracking-tight text-white leading-snug">
+                Bilingual Property &amp; Receipt Governance
+              </h2>
+              <p className="text-sm text-slate-300 leading-relaxed">
+                Issue verified English &amp; Arabic rental receipts, customize fee modules, dispatch tenant copies, and enforce role-based audit accountability.
+              </p>
+            </div>
+
+            <div className="space-y-3 pt-4 border-t border-slate-800 text-xs text-slate-300">
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <span>Dynamic privilege resolution across receipts, templates, dispatch &amp; administration.</span>
+              </div>
+              <div className="flex items-start gap-2.5">
+                <Sparkles className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+                <span>AI-assisted bilingual clause drafting and payment extraction.</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-8 text-[11px] font-mono text-slate-400 flex items-center justify-between">
+            <span>بيتر إسكندر لإدارة العقارات</span>
+            <a href="/" className="text-slate-300 hover:text-white underline underline-offset-4">
+              Ledger Home
+            </a>
+          </div>
+        </div>
+
+        {/* Right Authentication Form */}
+        <div className="lg:col-span-7 p-7 sm:p-10 flex flex-col justify-center">
+          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4 mb-6">
+            <div>
+              <h3 className="text-xl font-bold text-slate-900 dark:text-white">
+                {mode === 'login' ? 'Sign in to workspace' : 'Create landlord workspace'}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {mode === 'login'
+                  ? 'Access permissions resolve dynamically from your assigned account roles.'
+                  : 'Provisions a private workspace with Owner roles and audit trail integration.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl mb-5">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('login');
+                setError(null);
+              }}
+              className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                mode === 'login'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('register');
+                setError(null);
+              }}
+              className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                mode === 'register'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Register Account
+            </button>
+          </div>
+
+          {error && (
+            <div className="mb-4 p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs font-medium text-red-700 dark:text-red-300">
+              {error}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {mode === 'register' && (
+              <div>
+                <label htmlFor="auth-name" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Full Name
+                </label>
+                <div className="relative">
+                  <UserPlus className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="auth-name"
+                    type="text"
+                    required
+                    value={name}
+                    onChange={e => setName(e.target.value)}
+                    placeholder="e.g. Peter Iskander"
+                    className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="auth-email" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                Email Address
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  id="auth-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  placeholder="name@company.com"
+                  className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor="auth-password" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Password
+                </label>
+                {mode === 'register' && (
+                  <span className="text-[11px] text-slate-500">Min 8 chars, upper, lower, number, symbol</span>
+                )}
+              </div>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  id="auth-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  placeholder="Enter password"
+                  className="w-full pl-9 pr-16 py-2.5 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(v => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4" />
+              <span>{submitting ? 'Authenticating...' : mode === 'login' ? 'Sign In' : 'Create Workspace'}</span>
+            </button>
+          </form>
+
+          {demoModeEnabled && (
+            <div className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Interactive demo environment enabled
+              </span>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleDemoSignIn}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer whitespace-nowrap"
+              >
+                Explore Demo
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

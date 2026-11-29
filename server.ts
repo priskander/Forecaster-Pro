@@ -5,6 +5,11 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import nodemailer from 'nodemailer';
+import {
+  registerPropertySuiteRoutes,
+  resolveUserRbac,
+  type PropertyPrivilege
+} from './server/property-suite.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -135,6 +140,9 @@ interface UserRecord {
   resetTempPasswordSalt?: string;
   resetCredentialUsed?: boolean;
   propertyRole?: 'landlord' | 'tenant' | 'both';
+  roles?: string[];
+  responsibilities?: string[];
+  privileges?: PropertyPrivilege[];
   avatarUrl?: string;
   failedLoginAttempts?: number;
   lockoutUntil?: number;
@@ -345,6 +353,8 @@ interface CloudDatabase {
   outbox?: OutboxEmail[];
   systemConfig?: SystemConfig;
   auditLog?: AdminAuditLog[];
+  propertyWorkspaces?: Record<string, any>;
+  propertyAuditEvents?: any[];
 }
 
 // In-memory cache + atomic persistent disk store with snapshot recovery
@@ -2421,6 +2431,7 @@ async function startServer() {
           isPrimary: user.isPrimary,
           vaultId: user.vaultId,
           mustChangePassword: false,
+          ...resolveUserRbac(user),
           createdAt: user.createdAt
         }
       });
@@ -2570,6 +2581,7 @@ async function startServer() {
           parentId: user.parentId,
           vaultId: user.vaultId,
           mustChangePassword: !!user.mustChangePassword,
+          ...resolveUserRbac(user),
           createdAt: user.createdAt
         }
       });
@@ -2629,6 +2641,7 @@ async function startServer() {
           isDemo: true,
           vaultId: 'demo-showcase-vault',
           mustChangePassword: false,
+          ...resolveUserRbac(demoUser),
           createdAt: demoUser.createdAt
         },
         demoVault
@@ -2870,6 +2883,7 @@ async function startServer() {
           parentId: user.parentId,
           vaultId: user.vaultId,
           mustChangePassword: !!user.mustChangePassword,
+          ...resolveUserRbac(user),
           createdAt: user.createdAt,
           lastLogin: user.lastLogin
         }
@@ -3291,6 +3305,7 @@ async function startServer() {
           parentId: user.parentId,
           vaultId: user.vaultId,
           mustChangePassword: !!user.mustChangePassword,
+          ...resolveUserRbac(user),
           createdAt: user.createdAt
         }
       });
@@ -5648,7 +5663,21 @@ async function startServer() {
   }
 
   /* -------------------------------------------------------------------------
-   * LANDING PAGE ROUTE
+   * PROPERTY MANAGEMENT, RECEIPTS, AUDIT LOG & GEMINI ROUTES
+   * ------------------------------------------------------------------------- */
+  registerPropertySuiteRoutes(app, {
+    db,
+    saveDatabase,
+    getAuthenticatedUser,
+    logAdminAction,
+    hashPassword,
+    validateStrongPassword,
+    dispatchOutboundEmail,
+    isEmailTransportConfigured
+  });
+
+  /* -------------------------------------------------------------------------
+   * LANDING & PROPERTY MANAGEMENT SPA ROUTES
    * ------------------------------------------------------------------------- */
   app.get(['/landing', '/landing.html'], (req, res) => {
     if (isProductionEnv) {
@@ -5668,6 +5697,9 @@ async function startServer() {
    * VITE MIDDLEWARE / STATIC ASSETS
    * ------------------------------------------------------------------------- */
   if (isProductionEnv) {
+    app.get(['/property-management', '/property-management.html', '/receipts'], (req, res) => {
+      res.sendFile(path.resolve(DIST_DIR, 'property-management.html'));
+    });
     app.use(express.static(DIST_DIR));
     app.get('*', (req, res) => {
       res.sendFile(path.resolve(DIST_DIR, 'index.html'));
@@ -5680,6 +5712,21 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
+    app.get(['/property-management', '/property-management.html', '/receipts'], async (req, res, next) => {
+      try {
+        const pmPath = path.resolve(__dirname, 'property-management.html');
+        if (fs.existsSync(pmPath)) {
+          let html = fs.readFileSync(pmPath, 'utf-8');
+          html = await vite.transformIndexHtml(req.originalUrl, html);
+          return res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
+        }
+        next();
+      } catch (e) {
+        next(e);
+      }
+    });
+
     app.use(vite.middlewares);
 
     app.use('*', async (req, res, next) => {

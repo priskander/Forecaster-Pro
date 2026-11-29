@@ -53,6 +53,7 @@ export default defineConfig(() => {
         input: {
           main: path.resolve(__dirname, 'index.html'),
           landing: path.resolve(__dirname, 'landing.html'),
+          propertyManagement: path.resolve(__dirname, 'property-management.html'),
         },
       },
     },

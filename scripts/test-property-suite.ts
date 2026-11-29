@@ -1,0 +1,291 @@
+import { spawn } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { hasAnyPrivilege, hasPrivilege } from '../src/utils/privileges.ts';
+import { AuditLoggerService } from '../src/services/auditLogger.ts';
+
+function assert(cond: boolean, name: string, detail?: string) {
+  if (!cond) {
+    throw new Error(`ASSERTION FAILED [${name}]${detail ? `: ${detail}` : ''}`);
+  }
+  console.log(`PASS: ${name}`);
+}
+
+async function waitForServer(url: string, timeoutMs = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(`${url}/api/public/system-status`);
+      if (res.ok) return;
+    } catch {}
+    await new Promise(r => setTimeout(r, 200));
+  }
+  throw new Error('Timed out waiting for test server');
+}
+
+async function main() {
+  // 1. Unit tests for dynamic privileges (no email hardcoding)
+  const clerkUser = {
+    id: 'u_clerk_1',
+    name: 'Nadia Clerk',
+    roles: ['Leasing Coordinator'],
+    privileges: ['receipt:create', 'receipt:dispatch'] as any
+  };
+  assert(hasPrivilege(clerkUser, 'receipt:create'), 'Privileges: clerk can receipt:create');
+  assert(hasPrivilege(clerkUser, 'receipt:dispatch'), 'Privileges: clerk can receipt:dispatch');
+  assert(!hasPrivilege(clerkUser, 'receipt:edit_data'), 'Privileges: clerk cannot receipt:edit_data');
+  assert(!hasPrivilege(clerkUser, 'template:customize'), 'Privileges: clerk cannot template:customize');
+  assert(!hasPrivilege(clerkUser, 'admin:manage_roles'), 'Privileges: clerk cannot admin:manage_roles');
+  assert(!hasAnyPrivilege(clerkUser, ['admin:manage_roles', 'audit:view']), 'Privileges: hasAnyPrivilege returns false for admin panels');
+
+  // Ensure arbitrary email even matching landlord pattern has NO privileges if privileges array is empty
+  const spoofAttempt = {
+    id: 'u_spoof',
+    name: 'Spoof User',
+    email: 'PETER.W.BADIR@gmail.com',
+    roles: ['Viewer'],
+    privileges: [] as any
+  };
+  assert(!hasPrivilege(spoofAttempt, 'admin:manage_roles'), 'Privileges: never hardcoded to email address');
+
+  // 2. Unit test for AuditLoggerService offline queue + payload shape
+  const store = new Map<string, string>();
+  (globalThis as any).window = {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k)
+    }
+  };
+  let activeToken = '';
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-prop-suite-'));
+  const port = 3450 + Math.floor(Math.random() * 400);
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const dbFile = path.join(tmpDir, 'db.json');
+
+  const tsxBin = path.resolve(process.cwd(), 'node_modules', '.bin', 'tsx');
+  let srvLogs = '';
+  const srv = spawn(tsxBin, ['server.ts', '--port', String(port), '--host', '127.0.0.1'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      DB_FILE: dbFile,
+      DISABLE_HMR: 'true',
+      NODE_ENV: 'development',
+      INITIAL_ADMIN_EMAIL: 'admin.test@example.com',
+      INITIAL_ADMIN_PASSWORD: 'TestAdmin!Password123'
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  srv.stdout.on('data', d => { srvLogs += String(d); });
+  srv.stderr.on('data', d => { srvLogs += String(d); });
+
+  try {
+    await waitForServer(baseUrl);
+
+    // Check /property-management route
+    const pmPage = await fetch(`${baseUrl}/property-management`);
+    const pmHtml = await pmPage.text();
+    assert(pmPage.status === 200 && pmHtml.includes('id="root"'), 'SPA Route: /property-management returns HTTP 200 React mount');
+
+    // Offline AuditLoggerService queue test while unauthenticated
+    const logger = new AuditLoggerService({
+      endpoint: `${baseUrl}/api/audit-logs`,
+      getToken: () => activeToken
+    });
+    const offlineRes = await logger.logEvent({
+      actor: { id: 'offline_actor', name: 'Offline Clerk', roles: ['Leasing Coordinator'] },
+      action: 'RECEIPT_CREATED',
+      targetId: 'rcp_offline_1',
+      changes: { before: null, after: { receiptNumber: 'PI-OFF-1' } }
+    });
+    assert(
+      offlineRes.queuedOffline && !offlineRes.persistedRemote && logger.getOfflineQueue().length === 1,
+      'AuditLoggerService: queues standardized payload offline when unauthenticated'
+    );
+    assert(
+      Boolean(offlineRes.event.eventId && offlineRes.event.timestamp && offlineRes.event.actor.userId === 'offline_actor'),
+      'AuditLoggerService: builds exact standardized payload schema'
+    );
+
+    // Register Landlord Owner
+    const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Peter Iskander Workspace',
+        email: `owner.${Date.now()}@example.com`,
+        password: 'StrongLandlord!Pass99',
+        propertyRole: 'landlord'
+      })
+    });
+    const regJson: any = await regRes.json();
+    assert(regRes.status === 201 && regJson.ok && regJson.token, 'Auth: Landlord Owner registered');
+    assert(
+      Array.isArray(regJson.user.privileges) && regJson.user.privileges.includes('admin:manage_roles'),
+      'RBAC: Newly registered owner dynamically receives full privilege set'
+    );
+    activeToken = regJson.token;
+
+    // Flush queued offline audit event cleanly now that authenticated
+    const flushRes = await logger.flushOfflineQueue();
+    assert(flushRes.flushed === 1 && flushRes.remaining === 0, 'AuditLoggerService: flushes offline queue to backend');
+
+    // Fetch workspace
+    const wsRes = await fetch(`${baseUrl}/api/property-suite/workspace`, {
+      headers: { Authorization: `Bearer ${activeToken}` }
+    });
+    const wsJson: any = await wsRes.json();
+    assert(wsRes.ok && wsJson.workspace?.properties?.length >= 3, 'Workspace: seeded Peter Iskander portfolio returned');
+
+    // Create receipt -> edit -> dispatch -> customize template
+    const createRcpRes = await fetch(`${baseUrl}/api/property-suite/receipts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeToken}` },
+      body: JSON.stringify({
+        propertyId: wsJson.workspace.properties[0].id,
+        tenantName: 'Mina Habib',
+        tenantPhone: '+201012345678',
+        tenantEmail: 'mina@example.com',
+        baseRent: 24000,
+        utilitiesAmount: 500,
+        vatRate: 14,
+        paymentMethod: 'Instapay',
+        status: 'Paid'
+      })
+    });
+    const createRcpJson: any = await createRcpRes.json();
+    assert(
+      createRcpRes.status === 201 && createRcpJson.receipt?.vatAmount === 3430 && createRcpJson.receipt?.totalAmount === 27930,
+      'Receipts: server computes VAT (14%) and total accurately'
+    );
+
+    const rcpId = createRcpJson.receipt.id;
+    await fetch(`${baseUrl}/api/property-suite/receipts/${rcpId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeToken}` },
+      body: JSON.stringify({ utilitiesAmount: 1000 })
+    });
+    await fetch(`${baseUrl}/api/property-suite/receipts/${rcpId}/dispatch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeToken}` },
+      body: JSON.stringify({ channel: 'WhatsApp', recipient: '+201012345678' })
+    });
+    await fetch(`${baseUrl}/api/property-suite/template`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeToken}` },
+      body: JSON.stringify({
+        ...wsJson.workspace.template,
+        showVatModule: false
+      })
+    });
+
+    // Provision Leasing Clerk with restricted privileges (receipt:create, receipt:dispatch only)
+    const clerkEmail = `clerk.${Date.now()}@example.com`;
+    const provRes = await fetch(`${baseUrl}/api/property-suite/rbac/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeToken}` },
+      body: JSON.stringify({
+        name: 'Sarah Leasing Clerk',
+        email: clerkEmail,
+        password: 'ClerkStrong!Pass88',
+        roles: ['Leasing Coordinator'],
+        responsibilities: ['Issue and dispatch rent receipts'],
+        privileges: ['receipt:create', 'receipt:dispatch']
+      })
+    });
+    const provJson: any = await provRes.json();
+    assert(provRes.status === 201 && provJson.user?.id, 'Admin RBAC: Owner provisioned Leasing Clerk');
+    const clerkId = provJson.user.id;
+
+    // Login as Clerk
+    const clerkLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: clerkEmail, password: 'ClerkStrong!Pass88' })
+    });
+    const clerkLoginJson: any = await clerkLoginRes.json();
+    const clerkToken = clerkLoginJson.token;
+    assert(Boolean(clerkToken), 'Auth: Leasing Clerk logged in');
+
+    // Clerk CANNOT edit, delete, customize template, manage roles, or view audit logs
+    const clerkEdit = await fetch(`${baseUrl}/api/property-suite/receipts/${rcpId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${clerkToken}` },
+      body: JSON.stringify({ status: 'Overdue' })
+    });
+    assert(clerkEdit.status === 403, 'RBAC Server Enforcement: Clerk blocked from editing receipt (HTTP 403)');
+
+    const clerkTpl = await fetch(`${baseUrl}/api/property-suite/template`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${clerkToken}` },
+      body: JSON.stringify({ showVatModule: true })
+    });
+    assert(clerkTpl.status === 403, 'RBAC Server Enforcement: Clerk blocked from template customization (HTTP 403)');
+
+    const clerkAudit = await fetch(`${baseUrl}/api/audit-logs`, {
+      headers: { Authorization: `Bearer ${clerkToken}` }
+    });
+    assert(clerkAudit.status === 403, 'RBAC Server Enforcement: Clerk blocked from Audit Log history (HTTP 403)');
+
+    // Clerk CAN create a receipt
+    const clerkCreate = await fetch(`${baseUrl}/api/property-suite/receipts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${clerkToken}` },
+      body: JSON.stringify({
+        propertyId: wsJson.workspace.properties[0].id,
+        tenantName: 'Mina Habib',
+        baseRent: 24000,
+        paymentMethod: 'Cash'
+      })
+    });
+    assert(clerkCreate.status === 201, 'RBAC Server Enforcement: Clerk permitted to create receipt (HTTP 201)');
+
+    // Owner grants Clerk `audit:view` dynamically -> Clerk can now read audit logs
+    const grantRes = await fetch(`${baseUrl}/api/property-suite/rbac/users/${clerkId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeToken}` },
+      body: JSON.stringify({
+        roles: ['Leasing Coordinator', 'Junior Auditor'],
+        responsibilities: ['Issue receipts and inspect audit logs'],
+        privileges: ['receipt:create', 'receipt:dispatch', 'audit:view']
+      })
+    });
+    assert(grantRes.ok, 'Admin RBAC: Owner updated Clerk privileges dynamically');
+
+    // Delete initial receipt as Owner to verify RECEIPT_DELETED audit event
+    const delRes = await fetch(`${baseUrl}/api/property-suite/receipts/${rcpId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${activeToken}` }
+    });
+    assert(delRes.ok, 'Receipts: Owner deleted receipt (RECEIPT_DELETED logged)');
+
+    // Clerk fetches audit logs with updated privilege
+    const clerkAuditAfter = await fetch(`${baseUrl}/api/audit-logs`, {
+      headers: { Authorization: `Bearer ${clerkToken}` }
+    });
+    const clerkAuditJson: any = await clerkAuditAfter.json();
+    const recordedActions = new Set((clerkAuditJson.events || []).map((e: any) => e.action));
+    assert(
+      clerkAuditAfter.ok &&
+      recordedActions.has('RECEIPT_CREATED') &&
+      recordedActions.has('RECEIPT_DISPATCHED') &&
+      recordedActions.has('RECEIPT_EDITED') &&
+      recordedActions.has('RECEIPT_DELETED') &&
+      recordedActions.has('TEMPLATE_UPDATED') &&
+      recordedActions.has('ROLE_MODIFIED'),
+      'Audit Log Service: all 6 standardized actions recorded and accessible dynamically after privilege grant'
+    );
+
+    console.log('\nALL PROPERTY SUITE & RBAC TESTS PASSED');
+  } finally {
+    srv.kill('SIGTERM');
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+main().catch(err => {
+  console.error(err);
+  process.exit(1);
+});
