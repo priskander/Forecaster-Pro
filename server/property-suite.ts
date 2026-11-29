@@ -323,7 +323,11 @@ function createDefaultTemplate(): ReceiptTemplateConfig {
   };
 }
 
-function createDefaultWorkspace(vaultId: string): PropertyWorkspaceData {
+const DEMO_VAULT_ID = 'demo-showcase-vault';
+const DEMO_SAMPLE_PROPERTY_IDS = new Set(['prop_pi_101', 'prop_pi_102', 'prop_pi_103']);
+const DEMO_SAMPLE_RECEIPT_IDS = new Set(['rcp_pi_001', 'rcp_pi_002']);
+
+function createDefaultWorkspace(vaultId: string, includeDemoSeed: boolean = false): PropertyWorkspaceData {
   const now = new Date().toISOString();
   const sampleProperties: PropertyUnitRecord[] = [
     {
@@ -452,8 +456,8 @@ function createDefaultWorkspace(vaultId: string): PropertyWorkspaceData {
       contactPhone: '+201000000000',
       contactEmail: 'office@peteriskander-estates.example.com'
     },
-    properties: sampleProperties,
-    receipts: sampleReceipts,
+    properties: includeDemoSeed ? sampleProperties : [],
+    receipts: includeDemoSeed ? sampleReceipts : [],
     template: createDefaultTemplate(),
     updatedAt: now
   };
@@ -573,17 +577,42 @@ function mirrorReceiptTransactionToVault(db: any, vaultId: string, receipt: Prop
   vault.updatedAt = new Date().toISOString();
 }
 
-function getOrCreateWorkspace(db: any, vaultId: string, saveDatabase: (d: any) => boolean): PropertyWorkspaceData {
+function getOrCreateWorkspace(
+  db: any,
+  vaultId: string,
+  saveDatabase: (d: any) => boolean,
+  isDemoUser: boolean = false
+): PropertyWorkspaceData {
   if (!db.propertyWorkspaces) {
     db.propertyWorkspaces = {};
   }
   const cleanVaultId = (vaultId || 'shared-main-vault').trim().toLowerCase();
+  const isDemoWorkspace = isDemoUser || cleanVaultId === DEMO_VAULT_ID;
   let dirty = false;
   if (!db.propertyWorkspaces[cleanVaultId]) {
-    db.propertyWorkspaces[cleanVaultId] = createDefaultWorkspace(cleanVaultId);
+    db.propertyWorkspaces[cleanVaultId] = createDefaultWorkspace(cleanVaultId, isDemoWorkspace);
     dirty = true;
   }
-  const workspace = db.propertyWorkspaces[cleanVaultId];
+  const workspace: PropertyWorkspaceData = db.propertyWorkspaces[cleanVaultId];
+  if (!isDemoWorkspace) {
+    const beforeProps = workspace.properties.length;
+    workspace.properties = workspace.properties.filter(p => !DEMO_SAMPLE_PROPERTY_IDS.has(p.id));
+    if (workspace.properties.length !== beforeProps) dirty = true;
+
+    const beforeRcps = workspace.receipts.length;
+    workspace.receipts = workspace.receipts.filter(
+      r => !(DEMO_SAMPLE_RECEIPT_IDS.has(r.id) && r.createdBy === 'System Initializer')
+    );
+    if (workspace.receipts.length !== beforeRcps) dirty = true;
+  } else if (workspace.properties.length === 0) {
+    const seeded = createDefaultWorkspace(cleanVaultId, true);
+    workspace.properties = seeded.properties;
+    if (workspace.receipts.length === 0) {
+      workspace.receipts = seeded.receipts;
+    }
+    dirty = true;
+  }
+
   if (syncVaultRentalsIntoWorkspace(db, cleanVaultId, workspace)) {
     dirty = true;
   }
@@ -700,7 +729,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       const user = getAuthenticatedUser(req, res);
       if (!user) return;
       const vaultId = user.vaultId || 'shared-main-vault';
-      const workspace = getOrCreateWorkspace(db, vaultId, saveDatabase);
+      const workspace = getOrCreateWorkspace(db, vaultId, saveDatabase, Boolean(user.isDemo));
       const rbac = resolveUserRbac(user);
       res.json({
         ok: true,
@@ -725,7 +754,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         });
       }
 
-      const workspace = getOrCreateWorkspace(db, user.vaultId || 'shared-main-vault', saveDatabase);
+      const workspace = getOrCreateWorkspace(db, user.vaultId || 'shared-main-vault', saveDatabase, Boolean(user.isDemo));
       const body = req.body || {};
       const nameEN = sanitizeSafeText(body.nameEN, 140);
       if (!nameEN) {
@@ -762,7 +791,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
     try {
       const ctx = requirePrivilege(req, res, 'receipt:edit_data');
       if (!ctx) return;
-      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase);
+      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase, Boolean(ctx.user.isDemo));
       const target = workspace.properties.find(p => p.id === req.params.id);
       if (!target) {
         return res.status(404).json({ ok: false, error: 'Property unit not found.' });
@@ -796,7 +825,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       const ctx = requirePrivilege(req, res, 'receipt:create');
       if (!ctx) return;
 
-      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase);
+      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase, Boolean(ctx.user.isDemo));
       const body = req.body || {};
       const tenantName = sanitizeSafeText(body.tenantName, 120);
       if (!tenantName) {
@@ -888,7 +917,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       const ctx = requirePrivilege(req, res, 'receipt:edit_data');
       if (!ctx) return;
 
-      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase);
+      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase, Boolean(ctx.user.isDemo));
       const existing = workspace.receipts.find(r => r.id === req.params.id);
       if (!existing) {
         return res.status(404).json({ ok: false, error: 'Receipt not found.' });
@@ -1001,7 +1030,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       const ctx = requirePrivilege(req, res, 'receipt:edit_data');
       if (!ctx) return;
 
-      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase);
+      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase, Boolean(ctx.user.isDemo));
       const index = workspace.receipts.findIndex(r => r.id === req.params.id);
       if (index === -1) {
         return res.status(404).json({ ok: false, error: 'Receipt not found.' });
@@ -1040,7 +1069,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       const ctx = requirePrivilege(req, res, 'receipt:dispatch');
       if (!ctx) return;
 
-      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase);
+      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase, Boolean(ctx.user.isDemo));
       const receipt = workspace.receipts.find(r => r.id === req.params.id);
       if (!receipt) {
         return res.status(404).json({ ok: false, error: 'Receipt not found.' });
@@ -1121,7 +1150,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       const ctx = requirePrivilege(req, res, 'template:customize');
       if (!ctx) return;
 
-      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase);
+      const workspace = getOrCreateWorkspace(db, ctx.user.vaultId || 'shared-main-vault', saveDatabase, Boolean(ctx.user.isDemo));
       const prevTemplate = JSON.parse(JSON.stringify(workspace.template));
       const body = req.body || {};
 
@@ -1508,7 +1537,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
       });
 
-      const workspace = getOrCreateWorkspace(db, user.vaultId || 'shared-main-vault', saveDatabase);
+      const workspace = getOrCreateWorkspace(db, user.vaultId || 'shared-main-vault', saveDatabase, Boolean(user.isDemo));
 
       if (mode === 'parse_entry') {
         const promptText = sanitizeSafeText(req.body?.prompt, 1200);

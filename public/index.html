@@ -497,9 +497,6 @@
             <button type="button" class="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 transition flex items-center gap-2.5 cursor-pointer" onclick="switchView('accounts', document.querySelector('[onclick*=\'accounts\']')); window.ForecasterAuth.closeProfileDropdown()">
               <span>💳</span> Payment Accounts Manager
             </button>
-            <button type="button" class="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 transition flex items-center gap-2.5 cursor-pointer" onclick="window.openPropertyManagerModal(); window.ForecasterAuth.closeProfileDropdown()">
-              <span>🏢</span> Create Property / Unit
-            </button>
             <button type="button" class="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 transition flex items-center gap-2.5 cursor-pointer" onclick="openUnhideItemsModal(); window.ForecasterAuth.closeProfileDropdown()">
               <span>📦</span> Unhide Inventory / Medicines
             </button>
@@ -1715,7 +1712,7 @@
                 <div>
                   <div class="flex items-center justify-between mb-1">
                     <label class="block text-xs font-bold text-slate-505 dark:text-slate-404">Property / Unit</label>
-                    <button type="button" onclick="window.openPropertyManagerModal()" class="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">+ Add / Manage</button>
+                    <a href="/property-management" class="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline">+ Manage in Property Suite &rarr;</a>
                   </div>
                   <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="rental-property" required=""></select>
                 </div>

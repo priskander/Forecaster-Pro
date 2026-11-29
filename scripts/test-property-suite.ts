@@ -73,6 +73,7 @@ async function main() {
       DB_FILE: dbFile,
       DISABLE_HMR: 'true',
       NODE_ENV: 'development',
+      ENABLE_DEMO_MODE: 'true',
       INITIAL_ADMIN_EMAIL: 'admin.test@example.com',
       INITIAL_ADMIN_PASSWORD: 'TestAdmin!Password123'
     },
@@ -132,19 +133,51 @@ async function main() {
     const flushRes = await logger.flushOfflineQueue();
     assert(flushRes.flushed === 1 && flushRes.remaining === 0, 'AuditLoggerService: flushes offline queue to backend');
 
-    // Fetch workspace
+    // Fetch workspace for non-demo owner -> starts clean with 0 demo units
     const wsRes = await fetch(`${baseUrl}/api/property-suite/workspace`, {
       headers: { Authorization: `Bearer ${activeToken}` }
     });
     const wsJson: any = await wsRes.json();
-    assert(wsRes.ok && wsJson.workspace?.properties?.length >= 3, 'Workspace: seeded Peter Iskander portfolio returned');
+    assert(
+      wsRes.ok && wsJson.workspace?.properties?.length === 0 && wsJson.workspace?.receipts?.length === 0,
+      'Workspace: non-demo owner starts clean without demo sample units'
+    );
+
+    // Owner creates their own unit in Property Management & Receipt Generator
+    const createPropRes = await fetch(`${baseUrl}/api/property-suite/properties`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeToken}` },
+      body: JSON.stringify({
+        code: 'OWN-101',
+        nameEN: 'Heliopolis Owner Loft 101',
+        nameAR: 'لوفت مصر الجديدة 101',
+        addressEN: 'El-Korba, Heliopolis, Cairo',
+        unitType: 'Residential',
+        monthlyRent: 24000,
+        currency: 'EGP',
+        status: 'Occupied',
+        tenantName: 'Mina Habib',
+        tenantPhone: '+201012345678',
+        tenantEmail: 'mina@example.com'
+      })
+    });
+    const createPropJson: any = await createPropRes.json();
+    assert(createPropRes.status === 201 && createPropJson.property?.id, 'Properties: Owner created property unit in Property Suite');
+    const ownerPropId = createPropJson.property.id;
+
+    // Refresh workspace so owner sees the added unit and template
+    const wsAfterPropRes = await fetch(`${baseUrl}/api/property-suite/workspace`, {
+      headers: { Authorization: `Bearer ${activeToken}` }
+    });
+    const wsAfterPropJson: any = await wsAfterPropRes.json();
+    assert(wsAfterPropRes.ok && wsAfterPropJson.workspace?.properties?.length === 1, 'Workspace: Owner property persisted cleanly');
 
     // Create receipt -> edit -> dispatch -> customize template
     const createRcpRes = await fetch(`${baseUrl}/api/property-suite/receipts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeToken}` },
       body: JSON.stringify({
-        propertyId: wsJson.workspace.properties[0].id,
+        propertyId: ownerPropId,
         tenantName: 'Mina Habib',
         tenantPhone: '+201012345678',
         tenantEmail: 'mina@example.com',
@@ -234,7 +267,7 @@ async function main() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${clerkToken}` },
       body: JSON.stringify({
-        propertyId: wsJson.workspace.properties[0].id,
+        propertyId: ownerPropId,
         tenantName: 'Mina Habib',
         baseRent: 24000,
         paymentMethod: 'Cash'
@@ -392,6 +425,31 @@ async function main() {
       headers: { Cookie: ownerCookiePair }
     });
     assert(meAfterLogout.status === 401, 'Auth Cookie SSO: Revoked cookie rejected with HTTP 401 after logout');
+
+    // 4. Demo account holds the 3 sample units in BOTH demoVault & /api/property-suite/workspace
+    const demoRes = await fetch(`${baseUrl}/api/auth/demo-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' }
+    });
+    const demoJson: any = await demoRes.json();
+    assert(
+      demoRes.ok &&
+      Array.isArray(demoJson.demoVault?.rentalProperties) &&
+      demoJson.demoVault.rentalProperties.length === 3 &&
+      demoJson.demoVault.rentalProperties.some((p: any) => p.id === 'prop_pi_101'),
+      'Demo Account: demoVault contains the 3 sample property units'
+    );
+    const demoWsRes = await fetch(`${baseUrl}/api/property-suite/workspace`, {
+      headers: { Authorization: `Bearer ${demoJson.token}` }
+    });
+    const demoWsJson: any = await demoWsRes.json();
+    assert(
+      demoWsRes.ok &&
+      Array.isArray(demoWsJson.workspace?.properties) &&
+      demoWsJson.workspace.properties.length === 3 &&
+      demoWsJson.workspace.receipts.length >= 2,
+      'Demo Account: Property Management & Receipt Generator workspace holds the 3 sample units'
+    );
 
     console.log('\nALL PROPERTY SUITE & RBAC TESTS PASSED');
   } finally {

@@ -684,6 +684,12 @@
             window.budgetLimits = data.demoVault.budgetLimits;
             localStorage.setItem('pro_budget_limits', JSON.stringify(data.demoVault.budgetLimits));
           }
+          if (Array.isArray(data.demoVault.rentalProperties)) {
+            localStorage.setItem('pro_rental_properties_v1', JSON.stringify(data.demoVault.rentalProperties));
+          }
+          if (Array.isArray(data.demoVault.rentalContracts)) {
+            localStorage.setItem('pro_rental_contracts_v1', JSON.stringify(data.demoVault.rentalContracts));
+          }
         }
 
         if (window.ForecasterCloudSync && data.user && data.user.vaultId) {
@@ -697,6 +703,10 @@
         }
 
         if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+        if (typeof window.loadRentalDatabase === 'function') window.loadRentalDatabase();
+        if (typeof window.renderRentalManagement === 'function') window.renderRentalManagement();
+        if (typeof window.rpmLoad === 'function') window.rpmLoad();
+        if (typeof window.rpmRenderDropdown === 'function') window.rpmRenderDropdown();
         if (typeof window.renderVehicleManagement === 'function') window.renderVehicleManagement();
         if (typeof window.renderAllViews === 'function') window.renderAllViews();
 

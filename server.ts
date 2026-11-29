@@ -1733,6 +1733,78 @@ if (isDemoModeEnabled()) {
         txnId: 'exp_mnt_mnt_toyota_40k'
       }
     ],
+    rentalProperties: [
+      {
+        id: 'prop_pi_101',
+        code: 'NV-4B',
+        name: 'Nile View Residence — Apt 4B',
+        nameAR: 'برج إطلالة النيل — شقة 4B',
+        address: '14 Corniche El Nil, Maadi, Cairo',
+        unitType: 'Residential',
+        monthlyRent: 24000,
+        currency: 'EGP',
+        status: 'Occupied',
+        tenantName: 'Tarek El-Masry',
+        tenantPhone: '+201001234567',
+        tenantEmail: 'tarek.elmasry@example.com'
+      },
+      {
+        id: 'prop_pi_102',
+        code: 'ZM-OFF2',
+        name: 'Zamalek Executive Suite 204',
+        nameAR: 'مكتب الزمالك التنفيذي 204',
+        address: '26th of July Corridor, Zamalek, Cairo',
+        unitType: 'Office',
+        monthlyRent: 38500,
+        currency: 'EGP',
+        status: 'Occupied',
+        tenantName: 'Nourhan Consulting LLC',
+        tenantPhone: '+201229876543',
+        tenantEmail: 'accounts@nourhan-consulting.example.com'
+      },
+      {
+        id: 'prop_pi_103',
+        code: 'NC-V08',
+        name: 'New Cairo Palm Villa 08',
+        nameAR: 'فيلا النخيل 08 — القاهرة الجديدة',
+        address: 'Fifth Settlement, Sector 3, New Cairo',
+        unitType: 'Villa',
+        monthlyRent: 65000,
+        currency: 'EGP',
+        status: 'Vacant',
+        tenantName: '',
+        tenantPhone: '',
+        tenantEmail: ''
+      }
+    ],
+    rentalContracts: [
+      {
+        id: 'rc_demo_101',
+        propertyId: 'prop_pi_101',
+        property: 'Nile View Residence — Apt 4B',
+        tenantName: 'Tarek El-Masry',
+        phone: '+201001234567',
+        email: 'tarek.elmasry@example.com',
+        startDate: '2026-01-01',
+        endDate: '2027-12-31',
+        rentAmount: 24000,
+        frequency: 'Monthly',
+        status: 'Active'
+      },
+      {
+        id: 'rc_demo_102',
+        propertyId: 'prop_pi_102',
+        property: 'Zamalek Executive Suite 204',
+        tenantName: 'Nourhan Consulting LLC',
+        phone: '+201229876543',
+        email: 'accounts@nourhan-consulting.example.com',
+        startDate: '2026-03-01',
+        endDate: '2028-02-28',
+        rentAmount: 38500,
+        frequency: 'Monthly',
+        status: 'Active'
+      }
+    ],
     budgetLimits: { income: 3500, expense: 2000 }
   };
 }
@@ -1749,7 +1821,8 @@ const DEMO_SEED_IDS = new Set([
   'tx_init_1', 'tx_init_2', 'tx_init_3', 'tx_init_4', 'tx_init_5', 'tx_init_6', 'tx_init_7', 'tx_init_8',
   'tx_demo_1', 'tx_demo_2', 'tx_demo_3', 'tx_demo_4',
   'exp_mnt_mnt_toyota_40k', 'exp_fuel_fuel_toyota_1', 'exp_fuel_fuel_toyota_2', 'exp_fuel_fuel_elantra_1',
-  'exp_phm_omega', 'exp_phm_panadol', 'exp_phm_magnesium', 'exp_phm_catafast'
+  'exp_phm_omega', 'exp_phm_panadol', 'exp_phm_magnesium', 'exp_phm_catafast',
+  'prop_pi_101', 'prop_pi_102', 'prop_pi_103', 'rc_demo_101', 'rc_demo_102', 'rcp_pi_001', 'rcp_pi_002'
 ]);
 
 if (!db.vaults[DEFAULT_VAULT_ID]) {

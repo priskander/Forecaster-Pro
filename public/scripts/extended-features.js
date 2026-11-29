@@ -980,6 +980,27 @@
       anyChanged = true;
     }
 
+    const demoRentalPropIds = new Set(['prop_pi_101', 'prop_pi_102', 'prop_pi_103']);
+    const demoRentalContractIds = new Set(['rc_demo_101', 'rc_demo_102']);
+    try {
+      const curRentalProps = JSON.parse(localStorage.getItem('pro_rental_properties_v1') || '[]');
+      if (Array.isArray(curRentalProps) && curRentalProps.some(p => p && demoRentalPropIds.has(p.id))) {
+        const cleanedProps = curRentalProps.filter(p => p && !demoRentalPropIds.has(p.id));
+        localStorage.setItem('pro_rental_properties_v1', JSON.stringify(cleanedProps));
+        if (typeof window.rpmLoad === 'function') window.rpmLoad();
+        if (typeof window.rpmRenderDropdown === 'function') window.rpmRenderDropdown();
+        anyChanged = true;
+      }
+      const curRentalContracts = JSON.parse(localStorage.getItem('pro_rental_contracts_v1') || '[]');
+      if (Array.isArray(curRentalContracts) && curRentalContracts.some(c => c && demoRentalContractIds.has(c.id))) {
+        const cleanedContracts = curRentalContracts.filter(c => c && !demoRentalContractIds.has(c.id));
+        localStorage.setItem('pro_rental_contracts_v1', JSON.stringify(cleanedContracts));
+        if (typeof window.loadRentalDatabase === 'function') window.loadRentalDatabase();
+        if (typeof window.renderRentalManagement === 'function') window.renderRentalManagement();
+        anyChanged = true;
+      }
+    } catch (e) {}
+
     if (anyChanged) {
       if (typeof window.populateAccountSelects === 'function') {
         try { window.populateAccountSelects(); } catch (e) {}
