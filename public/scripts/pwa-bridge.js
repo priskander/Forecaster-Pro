@@ -29,10 +29,39 @@
   }
 
   // 2. Service Worker Registration
-  if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost')) {
+  if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    const swRefreshGuardKey = 'fp_sw_refresh_done_20261130';
+    let reloadTriggered = false;
+
+    const triggerOneTimeSwReload = function() {
+      if (reloadTriggered) return;
+      reloadTriggered = true;
+      try {
+        if (sessionStorage.getItem(swRefreshGuardKey)) return;
+        sessionStorage.setItem(swRefreshGuardKey, '1');
+      } catch (_) {}
+      window.location.reload();
+    };
+
+    navigator.serviceWorker.addEventListener('message', function(event) {
+      if (event && event.data && event.data.type === 'FP_SW_PURGED' && hadController) {
+        triggerOneTimeSwReload();
+      }
+    });
+
+    navigator.serviceWorker.addEventListener('controllerchange', function() {
+      if (hadController) {
+        triggerOneTimeSwReload();
+      }
+    });
+
     window.addEventListener('load', function() {
-      navigator.serviceWorker.register('/sw.js').then(function(reg) {
+      navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(function(reg) {
         console.log('[Forecaster PWA] Service Worker registered with scope:', reg.scope);
+        if (typeof reg.update === 'function') {
+          reg.update().catch(function() {});
+        }
       }).catch(function(err) {
         console.warn('[Forecaster PWA] Service Worker registration failed:', err);
       });

@@ -6167,10 +6167,18 @@ async function startServer() {
   /* -------------------------------------------------------------------------
    * LANDING & PROPERTY MANAGEMENT SPA ROUTES
    * ------------------------------------------------------------------------- */
+  const setDevNoStoreHeaders = (res: express.Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('Surrogate-Control', 'no-store');
+  };
+
   app.get(['/landing', '/landing.html'], (req, res) => {
     if (isProductionEnv) {
       return res.sendFile(path.resolve(DIST_DIR, 'landing.html'));
     }
+    setDevNoStoreHeaders(res);
     const candidateDist = path.resolve(DIST_DIR, 'landing.html');
     const candidateRoot = path.resolve(__dirname, 'landing.html');
     const file = fs.existsSync(candidateRoot) ? candidateRoot : candidateDist;
@@ -6193,8 +6201,21 @@ async function startServer() {
       res.sendFile(path.resolve(DIST_DIR, 'index.html'));
     });
   } else {
+    app.use((_req, res, next) => {
+      setDevNoStoreHeaders(res);
+      next();
+    });
+
     // Serve public directory assets directly so scripts, service workers, and static files return proper JS/MIME types
-    app.use(express.static(path.resolve(__dirname, 'public')));
+    // Disable index fallback in dev so Vite transforms the root index.html consistently.
+    app.use(express.static(path.resolve(__dirname, 'public'), {
+      index: false,
+      etag: false,
+      lastModified: false,
+      setHeaders: (res) => {
+        setDevNoStoreHeaders(res);
+      }
+    }));
 
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -6207,6 +6228,7 @@ async function startServer() {
         if (fs.existsSync(pmPath)) {
           let html = fs.readFileSync(pmPath, 'utf-8');
           html = await vite.transformIndexHtml(req.originalUrl, html);
+          setDevNoStoreHeaders(res);
           return res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
         }
         next();
@@ -6228,6 +6250,7 @@ async function startServer() {
         if (fs.existsSync(indexPath)) {
           let html = fs.readFileSync(indexPath, 'utf-8');
           html = await vite.transformIndexHtml(req.originalUrl, html);
+          setDevNoStoreHeaders(res);
           res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
         } else {
           next();
