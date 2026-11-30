@@ -5773,10 +5773,58 @@
         const isRnt = isAll || filter === 'rentals';
         const isSet = isAll || filter === 'settings';
 
-        let stockItems = local.stockData || A('pro_stock');
+        const rawStockItems = Array.isArray(local.stockData) ? local.stockData : A('pro_stock');
+        const rawPharmacyItems = Array.isArray(local.pharmacyData) ? local.pharmacyData : A('pro_pharmacy');
+        let stockItems = rawStockItems;
         if (filter === 'parts') {
-          stockItems = stockItems.filter(p => p && (p.itemType === 'vehicle-spare-part' || p.itemType === 'residential-spare-part' || p.category === 'Spare Parts'));
+          stockItems = rawStockItems.filter(p => p && (p.itemType === 'vehicle-spare-part' || p.itemType === 'residential-spare-part' || p.category === 'Spare Parts'));
         }
+
+        const mergeBackupCollectionsClient = (primary, secondary) => {
+          const map = new Map();
+          [...(Array.isArray(primary) ? primary : []), ...(Array.isArray(secondary) ? secondary : [])].forEach((item) => {
+            if (!item || typeof item !== 'object') return;
+            const key = item.id ? String(item.id) : (item.name ? `name:${String(item.name).trim().toLowerCase()}` : '');
+            if (!key) return;
+            const prev = map.get(key) || {};
+            map.set(key, { ...prev, ...item });
+          });
+          return Array.from(map.values());
+        };
+
+        const spareParts = mergeBackupCollectionsClient(
+          local.spareParts || A('pro_spare_parts'),
+          rawStockItems.filter(p => p && (p.itemType === 'vehicle-spare-part' || p.itemType === 'residential-spare-part' || p.category === 'Spare Parts'))
+        );
+        const hiddenItems = mergeBackupCollectionsClient(
+          local.hiddenItems || A('pro_hidden_items'),
+          [
+            ...rawStockItems.filter(p => p && p.isHidden === true),
+            ...rawPharmacyItems.filter(p => p && p.isHidden === true)
+          ]
+        );
+
+        const buildSafeUserProfileClient = (authUser, storedProfile) => {
+          const src = (storedProfile && typeof storedProfile === 'object' && !Array.isArray(storedProfile)) ? storedProfile : {};
+          const auth = (authUser && typeof authUser === 'object' && !Array.isArray(authUser)) ? authUser : {};
+          const merged = { ...src, ...auth };
+          if (!merged.id && !merged.email && !merged.name) return null;
+          const safe = {};
+          const blocked = new Set([
+            'password', 'passwordHash', 'passwordSalt', 'salt', 'hash',
+            'token', 'authToken', 'sessionToken', 'refreshToken', 'resetToken',
+            'secret', 'twoFactorSecret', 'apiKey'
+          ]);
+          Object.keys(merged).forEach((k) => {
+            if (!blocked.has(k) && merged[k] !== undefined) {
+              safe[k] = merged[k];
+            }
+          });
+          return Object.keys(safe).length > 0 ? safe : null;
+        };
+
+        const authUserObj = O('forecaster_auth_user', null);
+        const storedProfileObj = O('forecaster_profile_user', null);
 
         const envelopeModules = {
           financial: {
@@ -5793,7 +5841,9 @@
           },
           inventory: {
             stockData: (isInv || isPrt) ? stockItems : [],
-            pharmacyData: isInv ? (local.pharmacyData || A('pro_pharmacy')) : []
+            pharmacyData: isInv ? rawPharmacyItems : [],
+            spareParts: (isInv || isPrt) ? spareParts : [],
+            hiddenItems: (isInv || isPrt) ? hiddenItems : []
           },
           fleet: {
             vehicles: isFlt ? (local.vehicles || A('pro_vehicles')) : [],
@@ -5803,12 +5853,16 @@
           rentals: {
             properties: isRnt ? (local.rentalProperties || A('pro_rental_properties_v1')) : [],
             contracts: isRnt ? (local.rentalContracts || A('pro_rental_contracts_v1')) : [],
+            tenants: isRnt ? (local.rentalTenants || A('pro_rental_tenants_v1')) : [],
+            receipts: isRnt ? (local.rentalReceipts || A('pro_rental_receipts_v1')) : [],
+            depositDeductions: isRnt ? (local.rentalDepositDeductions || A('pro_rental_deposit_deductions_v1')) : [],
             notifications: isRnt ? (local.rentalNotifications || A('pro_rental_notifications_v1')) : [],
-            notificationConfig: isRnt ? (local.rentalNotificationConfig || O('pro_rental_notification_config_v1', {})) : null
+            notificationConfig: isRnt ? (local.rentalNotificationConfig || O('pro_rental_notification_config_v1', {})) : null,
+            suiteConfig: isRnt ? (local.rentalSuiteConfig || O('pro_rental_suite_config_v1', null)) : null
           },
           settings: {
             theme: isSet ? (localStorage.getItem('pro_theme') || 'system') : null,
-            userProfile: isSet ? O('forecaster_profile_user', null) : null,
+            userProfile: isSet ? buildSafeUserProfileClient(authUserObj, storedProfileObj) : null,
             notificationConfig: isSet ? O('pro_rental_notification_config_v1', {}) : null,
             autoSync: isSet ? (window.ForecasterCloudSync?.isAutoSync?.() ?? true) : true
           }
@@ -5821,11 +5875,16 @@
           envelopeModules.budgets.customCategories.length +
           envelopeModules.inventory.stockData.length +
           envelopeModules.inventory.pharmacyData.length +
+          envelopeModules.inventory.spareParts.length +
+          envelopeModules.inventory.hiddenItems.length +
           envelopeModules.fleet.vehicles.length +
           envelopeModules.fleet.fuels.length +
           envelopeModules.fleet.maint.length +
           envelopeModules.rentals.properties.length +
           envelopeModules.rentals.contracts.length +
+          envelopeModules.rentals.tenants.length +
+          envelopeModules.rentals.receipts.length +
+          envelopeModules.rentals.depositDeductions.length +
           envelopeModules.rentals.notifications.length;
 
         let localChecksum = '';
@@ -5842,8 +5901,8 @@
           appVersion: '2.5.0',
           exportedAt: new Date().toISOString(),
           organizationId: (window.ForecasterCloudSync?.getVaultId?.() || 'shared-main-vault'),
-          ownerEmail: (JSON.parse(localStorage.getItem('forecaster_auth_user') || 'null')?.email || ''),
-          ownerUserId: (JSON.parse(localStorage.getItem('forecaster_auth_user') || 'null')?.id || ''),
+          ownerEmail: (authUserObj?.email || ''),
+          ownerUserId: (authUserObj?.id || ''),
           moduleFilter: filter,
           checksum: localChecksum,
           summary: {
@@ -5854,29 +5913,21 @@
             customCategoriesCount: envelopeModules.budgets.customCategories.length,
             stockItemsCount: envelopeModules.inventory.stockData.length,
             pharmacyItemsCount: envelopeModules.inventory.pharmacyData.length,
+            sparePartsCount: envelopeModules.inventory.spareParts.length,
+            hiddenItemsCount: envelopeModules.inventory.hiddenItems.length,
             vehiclesCount: envelopeModules.fleet.vehicles.length,
             fuelLogsCount: envelopeModules.fleet.fuels.length,
             maintenanceLogsCount: envelopeModules.fleet.maint.length,
             rentalPropertiesCount: envelopeModules.rentals.properties.length,
             rentalContractsCount: envelopeModules.rentals.contracts.length,
+            rentalTenantsCount: envelopeModules.rentals.tenants.length,
+            rentalReceiptsCount: envelopeModules.rentals.receipts.length,
+            rentalDepositDeductionsCount: envelopeModules.rentals.depositDeductions.length,
             rentalNotificationsCount: envelopeModules.rentals.notifications.length,
+            rentalSuiteConfigSet: !!envelopeModules.rentals.suiteConfig,
             totalRecords
           },
-          modules: envelopeModules,
-          // Backward compatibility aliases
-          transactions: envelopeModules.financial.transactions,
-          accounts: envelopeModules.financial.accounts,
-          accountTransfers: envelopeModules.financial.transfers,
-          budgetLimits: envelopeModules.budgets.limits,
-          stockData: envelopeModules.inventory.stockData,
-          pharmacyData: envelopeModules.inventory.pharmacyData,
-          pro_vehicles: envelopeModules.fleet.vehicles,
-          pro_vehicle_fuel: envelopeModules.fleet.fuels,
-          pro_vehicle_maintenance: envelopeModules.fleet.maint,
-          pro_rental_properties_v1: envelopeModules.rentals.properties,
-          pro_rental_contracts_v1: envelopeModules.rentals.contracts,
-          pro_rental_notifications_v1: envelopeModules.rentals.notifications,
-          pro_rental_notification_config_v1: envelopeModules.rentals.notificationConfig
+          modules: envelopeModules
         };
       }
 
@@ -6045,9 +6096,9 @@
           const modulesConfig = [
             { key: 'financial', label: '💵 Financial (Ledger & Accounts)', subKeys: ['transactions', 'accounts', 'transfers'] },
             { key: 'budgets', label: '📊 Budgets & Allocations', subKeys: ['limits', 'customCategories'] },
-            { key: 'inventory', label: '💊 Inventory & Pharmacy', subKeys: ['stockData', 'pharmacyData'] },
+            { key: 'inventory', label: '💊 Inventory, Pharmacy & Spare Parts', subKeys: ['stockData', 'pharmacyData', 'spareParts', 'hiddenItems'] },
             { key: 'fleet', label: '🚗 Vehicle Fleet & Maintenance', subKeys: ['vehicles', 'fuels', 'maint'] },
-            { key: 'rentals', label: '🏠 Rental Contracts & Properties', subKeys: ['rentalProperties', 'rentalContracts', 'rentalNotifications'] },
+            { key: 'rentals', label: '🏠 Rental Contracts, Tenants & Properties', subKeys: ['rentalProperties', 'rentalContracts', 'rentalTenants', 'rentalReceipts', 'rentalDepositDeductions', 'rentalNotifications'] },
             { key: 'settings', label: '⚙️ Settings & User Preferences', subKeys: [] }
           ];
 

@@ -122,16 +122,43 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      let storedToken = '';
       try {
-        const res = await propertyApi.fetchCurrentUser('__cookie__');
+        storedToken = window.localStorage.getItem('forecaster_auth_token') || '';
+      } catch {}
+
+      try {
+        let res: { ok: boolean; user: UserSession } | null = null;
+        let activeTok = storedToken || '__cookie__';
+        try {
+          res = await propertyApi.fetchCurrentUser(activeTok);
+        } catch {
+          if (storedToken) {
+            res = await propertyApi.fetchCurrentUser('__cookie__');
+            activeTok = '__cookie__';
+          }
+        }
         if (!cancelled && res?.ok && res.user) {
-          tokenRef.current = '__cookie__';
-          setToken('__cookie__');
+          tokenRef.current = activeTok;
+          setToken(activeTok);
           setUser(res.user);
-          loadWorkspace('__cookie__');
+          try {
+            window.localStorage.setItem('forecaster_auth_user', JSON.stringify(res.user));
+            window.localStorage.setItem('forecaster_is_demo', res.user.isDemo ? 'true' : 'false');
+            window.localStorage.removeItem('forecaster_explicit_logout');
+            if (res.user.vaultId) {
+              window.localStorage.setItem('forecaster_cloud_vault_id', res.user.vaultId);
+            }
+          } catch {}
+          loadWorkspace(activeTok);
         }
       } catch {
-        // Not signed in yet
+        // Not signed in yet or session expired
+        try {
+          window.localStorage.removeItem('forecaster_auth_user');
+          window.localStorage.removeItem('forecaster_auth_token');
+          window.localStorage.removeItem('forecaster_is_demo');
+        } catch {}
       } finally {
         if (!cancelled) setCheckingSession(false);
       }
@@ -142,10 +169,22 @@ export default function App() {
   }, [loadWorkspace]);
 
   const handleAuthenticated = (nextToken: string, nextUser: UserSession) => {
-    tokenRef.current = nextToken;
-    setToken(nextToken);
+    const resolvedTok = nextToken || '__cookie__';
+    tokenRef.current = resolvedTok;
+    setToken(resolvedTok);
     setUser(nextUser);
-    loadWorkspace(nextToken);
+    try {
+      window.localStorage.removeItem('forecaster_explicit_logout');
+      window.localStorage.setItem('forecaster_auth_user', JSON.stringify(nextUser));
+      window.localStorage.setItem('forecaster_is_demo', nextUser.isDemo ? 'true' : 'false');
+      if (nextToken && nextToken !== '__cookie__') {
+        window.localStorage.setItem('forecaster_auth_token', nextToken);
+      }
+      if (nextUser.vaultId) {
+        window.localStorage.setItem('forecaster_cloud_vault_id', nextUser.vaultId);
+      }
+    } catch {}
+    loadWorkspace(resolvedTok);
   };
 
   const handleLogout = async () => {
@@ -153,8 +192,10 @@ export default function App() {
       await propertyApi.logout(token).catch(() => {});
     }
     try {
+      window.localStorage.setItem('forecaster_explicit_logout', 'true');
       window.localStorage.removeItem('forecaster_auth_user');
       window.localStorage.removeItem('forecaster_auth_token');
+      window.localStorage.removeItem('forecaster_is_demo');
     } catch {}
     tokenRef.current = '';
     setToken('');

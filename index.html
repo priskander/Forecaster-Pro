@@ -423,13 +423,13 @@
       </button>
 
       <!-- Logged-In Profile Avatar & Unified Dropdown Menu (Accessible on Phone, Tablet, Laptop, Desktop) -->
-      <div class="relative" id="header-profile-menu-wrap">
+      <div class="relative hidden" id="header-profile-menu-wrap">
         <button type="button" id="header-profile-btn" onclick="window.ForecasterAuth.toggleProfileDropdown(event)" class="flex items-center gap-2 p-1 pl-1.5 pr-2.5 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-blue-400 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700/80 transition shadow-xs focus:outline-none cursor-pointer" title="Account Profile & Quick Menu">
           <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-xs flex items-center justify-center shadow-xs" id="header-profile-avatar">
-            PB
+            FP
           </div>
           <div class="hidden md:block text-left leading-tight">
-            <div class="text-xs font-bold text-slate-900 dark:text-white truncate max-w-[100px]" id="header-profile-label">Peter B.</div>
+            <div class="text-xs font-bold text-slate-900 dark:text-white truncate max-w-[100px]" id="header-profile-label">Account</div>
             <div class="text-[9px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
               <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> Online
             </div>
@@ -442,14 +442,14 @@
           <!-- User Profile Banner -->
           <div class="p-4 bg-gradient-to-b from-slate-50 to-white dark:from-slate-800/90 dark:to-slate-800 flex items-center gap-3">
             <div class="w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0" id="dropdown-user-avatar">
-              PB
+              FP
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-1.5">
-                <h4 class="text-sm font-extrabold text-slate-900 dark:text-white truncate" id="dropdown-user-name">Guest User</h4>
+                <h4 class="text-sm font-extrabold text-slate-900 dark:text-white truncate" id="dropdown-user-name">Not signed in</h4>
                 <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Active Session"></span>
               </div>
-              <p class="text-xs text-slate-500 dark:text-slate-404 truncate" id="dropdown-user-email">Not signed in</p>
+              <p class="text-xs text-slate-500 dark:text-slate-404 truncate" id="dropdown-user-email">Sign in to sync your workspace</p>
               <div class="mt-1 flex flex-wrap items-center gap-1.5">
                 <span class="inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold border" id="dropdown-user-role">
                   Admin
@@ -542,7 +542,7 @@
       </div>
 
       <!-- Logged-Out Sign In / Register Button -->
-      <button type="button" id="header-login-btn" onclick="window.ForecasterAuth.openAuthModal('login')" class="hidden px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-1.5 cursor-pointer">
+      <button type="button" id="header-login-btn" onclick="window.ForecasterAuth.openAuthModal('login')" class="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-1.5 cursor-pointer">
         <span>👤</span> Sign In / Register
       </button>
 
@@ -1849,21 +1849,71 @@
         <div class="space-y-6 min-w-0">
           <!-- Register Vehicle -->
           <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
-            <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2"><span>🚗</span> Register Vehicle</h2>
-            <form class="space-y-4" id="vehicle-registration-form" onsubmit="handleVehicleRegistration(event)">
+            <div class="flex items-center justify-between gap-2">
+              <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2"><span>🚗</span> Register Vehicle</h2>
+              <button type="button" onclick="prefillVehicleFromLicensePhoto()" class="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 transition cursor-pointer" title="Populate Hyundai i30 Egyptian Registration License details">📋 Load License Card</button>
+            </div>
+            <form class="space-y-3.5" id="vehicle-registration-form" onsubmit="handleVehicleRegistration(event)">
               <input id="vehicle-edit-id" type="hidden"/>
               <div class="grid grid-cols-2 gap-3">
-                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Make</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-make" placeholder="Toyota" required=""/></div>
-                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Model</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-model" placeholder="Corolla" required=""/></div>
+                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Make</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-make" placeholder="Hyundai" required=""/></div>
+                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Model</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-model" placeholder="i30" required=""/></div>
               </div>
               <div class="grid grid-cols-2 gap-3">
-                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Year</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-year" max="2100" min="1900" placeholder="2024" required="" type="number"/></div>
-                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Plate / ID</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-plate" placeholder="ABC 1234" required=""/></div>
+                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Year</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-year" max="2100" min="1900" placeholder="2011" required="" type="number"/></div>
+                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Plate / ID (رقم اللوحة)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-plate" placeholder="د د ج 542" required=""/></div>
               </div>
               <div class="grid grid-cols-2 gap-3">
                 <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Current Odometer (km)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-odometer" min="0" placeholder="45000" required="" step="0.1" type="number"/></div>
                 <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Next Maintenance Odo (km)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-next-odometer" min="0" placeholder="50000" step="0.1" type="number"/></div>
               </div>
+
+              <div class="pt-2 border-t border-slate-100 dark:border-slate-700 space-y-3">
+                <div class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                  <span>🪪 Registration License Details</span>
+                  <span class="text-[10px] font-semibold text-blue-600 dark:text-blue-400">رخصة تسيير ملاكي</span>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Registered Owner (اسم المالك)</label>
+                  <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-owner-name" placeholder="بيتر رءوف وجية اسكندر" type="text"/>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Traffic Department / Unit (وحدة المرور)</label>
+                  <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-traffic-unit" placeholder="إدارة مرور القاهرة - وحدة مصر الجديدة" type="text"/>
+                </div>
+                <div class="grid grid-cols-3 gap-2">
+                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Shape (الشكل)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-body-type" placeholder="Hatchback" type="text"/></div>
+                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Color (اللون)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-color" placeholder="Silver" type="text"/></div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Fuel (الوقود)</label>
+                    <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-fuel-type">
+                      <option value="Petrol">Petrol (بنزين)</option>
+                      <option value="Diesel">Diesel (سولار)</option>
+                      <option value="Hybrid">Hybrid</option>
+                      <option value="Electric">Electric</option>
+                      <option value="Natural Gas">Natural Gas</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Engine CC (السعة)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-engine-cc" min="0" placeholder="1600" type="number"/></div>
+                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Cylinders (السلندرات)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-cylinders" min="1" max="16" placeholder="4" type="number"/></div>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Engine No. (رقم الموتور)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-engine-number" placeholder="4008" type="text"/></div>
+                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Chassis No. (رقم الشاسيه)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-chassis-number" placeholder="297916" type="text"/></div>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Compulsory Insurance Pool No. (مجمعة التأمين الإلزامي)</label>
+                  <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-insurance-number" placeholder="900000032015407" type="text"/>
+                </div>
+                <div class="grid grid-cols-3 gap-2">
+                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Issue Date</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-[11px] font-semibold" id="vehicle-license-issue" type="date"/></div>
+                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Expiry Date</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-[11px] font-semibold" id="vehicle-license-expiry" type="date"/></div>
+                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Inspection Yr</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-inspection-year" min="2000" max="2100" placeholder="2029" type="number"/></div>
+                </div>
+              </div>
+
               <div class="flex gap-2"><button class="flex-1 bg-blue-600 text-white font-bold p-3 rounded-xl hover:bg-blue-700 transition" id="vehicle-save-btn" type="submit">Register Vehicle</button><button class="px-4 bg-slate-100 dark:bg-slate-700 text-slate-707 dark:text-slate-200 font-bold rounded-xl" onclick="resetVehicleForm()" type="button">Clear</button></div>
             </form>
           </div>
@@ -1927,11 +1977,11 @@
               <table class="w-full text-left text-xs">
                 <thead>
                   <tr class="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-404 font-bold uppercase tracking-wider">
-                    <th class="py-2.5 px-2">Vehicle</th>
-                    <th class="py-2.5 px-2">Plate / ID</th>
-                    <th class="py-2.5 px-2">Current Odo</th>
-                    <th class="py-2.5 px-2">Next Maint Odo</th>
-                    <th class="py-2.5 px-2">Year</th>
+                    <th class="py-2.5 px-2">Vehicle &amp; Owner</th>
+                    <th class="py-2.5 px-2">Plate &amp; Traffic Unit</th>
+                    <th class="py-2.5 px-2">Engine &amp; Chassis</th>
+                    <th class="py-2.5 px-2">Odometer / Service</th>
+                    <th class="py-2.5 px-2">License &amp; Inspection</th>
                     <th class="py-2.5 px-2 text-center">Actions</th>
                   </tr>
                 </thead>

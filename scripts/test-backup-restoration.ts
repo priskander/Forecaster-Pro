@@ -100,10 +100,18 @@ async function runTests() {
     customCategories: ['Investments', 'Freelance'],
     stockData: [
       { id: 'stk_seed_1', name: 'Flour', category: 'Pantry', currentStock: 10, unit: 'kg' },
-      { id: 'part_seed_1', name: 'Oil Filter', category: 'Spare Parts', itemType: 'vehicle-spare-part', currentStock: 4, unit: 'pcs' }
+      { id: 'part_seed_1', name: 'Oil Filter', category: 'Spare Parts', itemType: 'vehicle-spare-part', currentStock: 4, unit: 'pcs' },
+      { id: 'stk_hidden_seed_1', name: 'Hidden Pantry Item', category: 'Pantry', currentStock: 0, unit: 'pcs', isHidden: true }
     ],
     pharmacyData: [
       { id: 'med_seed_1', name: 'Paracetamol 500mg', currentStock: 30, unit: 'sachets', schedule: 'after breakfast' }
+    ],
+    spareParts: [
+      { id: 'part_seed_1', name: 'Oil Filter', category: 'Spare Parts', itemType: 'vehicle-spare-part', currentStock: 4, unit: 'pcs' },
+      { id: 'part_seed_2', name: 'Cabin Air Filter', category: 'Spare Parts', itemType: 'vehicle-spare-part', currentStock: 2, unit: 'pcs' }
+    ],
+    hiddenItems: [
+      { id: 'stk_hidden_seed_1', name: 'Hidden Pantry Item', category: 'Pantry', currentStock: 0, unit: 'pcs', isHidden: true }
     ],
     vehicles: [
       { id: 'veh_seed_1', make: 'Toyota', model: 'Corolla', plate: 'ABC-123', year: 2022 }
@@ -120,7 +128,21 @@ async function runTests() {
     rentalContracts: [
       { id: 'cntr_seed_1', propertyId: 'prop_seed_1', tenantName: 'Alice Smith', rentAmount: 1200, startDate: '2026-01-01' }
     ],
+    rentalTenants: [
+      { id: 'ten_seed_1', name: 'Alice Smith', phone: '01000000001', unitId: 'prop_seed_1', rentAmount: 1200 }
+    ],
+    rentalReceipts: [
+      { id: 'rcpt_seed_1', receiptNumber: 'RCP-2026-001', tenantId: 'ten_seed_1', amount: 1200, date: '2026-11-01' }
+    ],
+    rentalDepositDeductions: [
+      { id: 'ded_seed_1', contractId: 'cntr_seed_1', amount: 150, reason: 'Painting repair', date: '2026-11-02' }
+    ],
     rentalNotifications: [],
+    rentalSuiteConfig: {
+      landlord: { fullName: 'Peter Iskander', mobile: '01272799407' },
+      template: { companyName: 'Peter Iskander Real Estate', showVat: false },
+      contractTemplate: { headerTitle: 'Furnished Lease Agreement' }
+    },
     userSettings: { theme: 'dark', autoSync: true }
   };
 
@@ -161,17 +183,49 @@ async function runTests() {
   assert(typeof mods?.budgets === 'object', 'Module Check', '2. Budgets & allocations structure exists');
   assert(Array.isArray(mods?.inventory?.stockData), 'Module Check', '3. Stock inventory array exists');
   assert(Array.isArray(mods?.inventory?.pharmacyData), 'Module Check', '3. Pharmacy medications array exists');
+  assert(Array.isArray(mods?.inventory?.spareParts), 'Module Check', '3. Spare parts inventory array exists');
+  assert(Array.isArray(mods?.inventory?.hiddenItems), 'Module Check', '3. Hidden items array exists');
   assert(Array.isArray(mods?.fleet?.vehicles), 'Module Check', '5. Vehicles array exists');
   assert(Array.isArray(mods?.fleet?.fuels), 'Module Check', '6. Fuel transactions array exists');
   assert(Array.isArray(mods?.fleet?.maint), 'Module Check', '7. Maintenance history array exists');
   assert(Array.isArray(mods?.rentals?.properties), 'Module Check', '8. Rental properties array exists');
   assert(Array.isArray(mods?.rentals?.contracts), 'Module Check', '8. Rental contracts array exists');
+  assert(Array.isArray(mods?.rentals?.tenants), 'Module Check', '8. Rental tenants array exists');
+  assert(Array.isArray(mods?.rentals?.receipts), 'Module Check', '8. Rental receipts array exists');
+  assert(Array.isArray(mods?.rentals?.depositDeductions), 'Module Check', '8. Rental deposit deductions array exists');
+  assert(typeof mods?.rentals?.suiteConfig === 'object' && mods?.rentals?.suiteConfig !== null, 'Module Check', '8. Rental suiteConfig object exists');
   assert(typeof mods?.settings === 'object', 'Module Check', '9. Notifications & settings structure exists');
+  assert(
+    mods?.settings?.userProfile !== null &&
+    typeof mods?.settings?.userProfile === 'object' &&
+    mods?.settings?.userProfile?.email === synthOwnerEmail &&
+    !('passwordHash' in mods.settings.userProfile) &&
+    !('salt' in mods.settings.userProfile) &&
+    !('token' in mods.settings.userProfile),
+    'Module Check',
+    '9. Active userProfile populated safely without secrets'
+  );
 
-  // Verify backward compatibility aliases at top level
-  assert(Array.isArray(envelope?.transactions), 'Legacy Compatibility', 'Top-level transactions alias preserved');
-  assert(Array.isArray(envelope?.stockData), 'Legacy Compatibility', 'Top-level stockData alias preserved');
-  assert(Array.isArray(envelope?.pro_vehicles), 'Legacy Compatibility', 'Top-level pro_vehicles alias preserved');
+  // Verify summary counters for newly added modules
+  assert(envelope?.summary?.sparePartsCount === mods?.inventory?.spareParts?.length && mods.inventory.spareParts.length >= 2, 'Summary Check', 'summary.sparePartsCount matches modules.inventory.spareParts');
+  assert(envelope?.summary?.hiddenItemsCount === mods?.inventory?.hiddenItems?.length && mods.inventory.hiddenItems.length >= 1, 'Summary Check', 'summary.hiddenItemsCount matches modules.inventory.hiddenItems');
+  assert(envelope?.summary?.rentalTenantsCount === mods?.rentals?.tenants?.length && mods.rentals.tenants.length >= 1, 'Summary Check', 'summary.rentalTenantsCount matches modules.rentals.tenants');
+  assert(envelope?.summary?.rentalReceiptsCount === mods?.rentals?.receipts?.length && mods.rentals.receipts.length >= 1, 'Summary Check', 'summary.rentalReceiptsCount matches modules.rentals.receipts');
+  assert(envelope?.summary?.rentalDepositDeductionsCount === mods?.rentals?.depositDeductions?.length && mods.rentals.depositDeductions.length >= 1, 'Summary Check', 'summary.rentalDepositDeductionsCount matches modules.rentals.depositDeductions');
+  assert(envelope?.summary?.rentalSuiteConfigSet === true, 'Summary Check', 'summary.rentalSuiteConfigSet is true');
+
+  // Verify duplicate root-level data arrays are NOT emitted in v2.0.0 Full Snapshot exports
+  const duplicateRootKeys = [
+    'transactions', 'accounts', 'accountTransfers', 'budgetLimits',
+    'stockData', 'pharmacyData', 'pro_vehicles', 'pro_vehicle_fuel',
+    'pro_vehicle_maintenance', 'pro_rental_properties_v1', 'pro_rental_contracts_v1',
+    'pro_rental_notifications_v1', 'pro_rental_notification_config_v1'
+  ];
+  assert(
+    duplicateRootKeys.every((k) => envelope?.[k] === undefined),
+    'Clean v2.0.0 Schema',
+    'No duplicate root-level data arrays present in v2.0.0 export'
+  );
 
   // ============================================================================
   // Test Category 2: Independent Modular Backups
@@ -922,6 +976,150 @@ async function runTests() {
     sandbox._pendingBackupData === null && confirmBtnState.disabled === true && restoreCalls === 0,
     'Integrity 9.12c',
     'Client blocks restore when server validation returns valid=false'
+  );
+
+  // ============================================================================
+  // Test Category 10: Complete Module Restore, Offline Clean Export, & Auth Persistence
+  // ============================================================================
+  console.log('\n--- Test Category 10: Complete Module Restore, Offline Clean Export & Auth Persistence ---');
+
+  // 10.1 Full v2.0.0 Restore Round-Trip with spareParts, hiddenItems, tenants, receipts, depositDeductions, suiteConfig, userProfile
+  const fullRoundTripRes = await request('/api/backup/restore', {
+    method: 'POST',
+    headers: testHeaders,
+    body: JSON.stringify({ vaultId: testVaultId, backupData: envelope, mode: 'replace', selectedModules: ['all'] })
+  });
+  assert(fullRoundTripRes.status === 200 && fullRoundTripRes.body?.ok === true, 'Full Snapshot Restore', 'Full v2.0.0 snapshot with all modules restored successfully');
+  const restoredVault = fullRoundTripRes.body?.vault;
+  assert(restoredVault?.spareParts?.some((p: any) => p.id === 'part_seed_2'), 'Full Snapshot Restore', 'spareParts restored intact');
+  assert(
+    restoredVault?.hiddenItems?.some((h: any) => h.id === 'stk_hidden_seed_1') &&
+    restoredVault?.stockData?.some((s: any) => s.id === 'stk_hidden_seed_1' && s.isHidden === true),
+    'Full Snapshot Restore',
+    'hiddenItems restored and isHidden flag synced onto inventory items'
+  );
+  assert(restoredVault?.rentalTenants?.some((t: any) => t.id === 'ten_seed_1'), 'Full Snapshot Restore', 'rentalTenants restored intact');
+  assert(restoredVault?.rentalReceipts?.some((r: any) => r.id === 'rcpt_seed_1'), 'Full Snapshot Restore', 'rentalReceipts restored intact');
+  assert(restoredVault?.rentalDepositDeductions?.some((d: any) => d.id === 'ded_seed_1'), 'Full Snapshot Restore', 'rentalDepositDeductions restored intact');
+  assert(restoredVault?.rentalSuiteConfig?.landlord?.fullName === 'Peter Iskander', 'Full Snapshot Restore', 'rentalSuiteConfig restored intact');
+  assert(restoredVault?.profileUser?.email === synthOwnerEmail, 'Full Snapshot Restore', 'Sanitized userProfile restored into vault');
+
+  // 10.2 Offline Client downloadBackupJSON() produces clean v2.0.0 envelope without duplicate root keys
+  let downloadedJsonStr = '';
+  const offlineStore = new Map<string, string>([
+    ['forecaster_auth_user', JSON.stringify({ id: 'u_offline_1', name: 'Offline Owner', email: 'offline@test.local', role: 'owner', vaultId: testVaultId })],
+    ['pro_stock', JSON.stringify([{ id: 'stk_off_1', name: 'Filter', category: 'Spare Parts', itemType: 'vehicle-spare-part', isHidden: true }])],
+    ['pro_rental_tenants_v1', JSON.stringify([{ id: 'ten_off_1', name: 'Tenant One' }])],
+    ['pro_rental_receipts_v1', JSON.stringify([{ id: 'rcp_off_1', receiptNumber: 'R-101', amount: 5000 }])],
+    ['pro_rental_deposit_deductions_v1', JSON.stringify([{ id: 'ded_off_1', amount: 250, reason: 'Cleaning' }])],
+    ['pro_rental_suite_config_v1', JSON.stringify({ landlord: { fullName: 'Peter Iskander' } })]
+  ]);
+  const offlineSandbox: any = {
+    console, JSON, Array, Object, Number, String, Boolean, Math, Date, Promise, Error, Set, Map, Uint8Array, TextEncoder,
+    crypto,
+    setTimeout, clearTimeout,
+    localStorage: {
+      getItem: (k: string) => offlineStore.get(k) ?? null,
+      setItem: (k: string, v: string) => offlineStore.set(k, String(v)),
+      removeItem: (k: string) => offlineStore.delete(k)
+    },
+    Blob: class MockBlob {
+      constructor(parts: any[]) { downloadedJsonStr = parts.join(''); }
+    },
+    URL: { createObjectURL: () => 'blob://mock', revokeObjectURL: () => {} },
+    document: {
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => ({ href: '', download: '', click: () => {}, remove: () => {} }),
+      body: { appendChild: () => {} }
+    },
+    addEventListener: () => {},
+    triggerToast: () => {}
+  };
+  offlineSandbox.window = offlineSandbox;
+  offlineSandbox.globalThis = offlineSandbox;
+  vm.runInNewContext(appCoreCode, offlineSandbox);
+  await offlineSandbox.downloadBackupJSON('all');
+  const offlineExport = downloadedJsonStr ? JSON.parse(downloadedJsonStr) : null;
+  assert(
+    offlineExport?.schemaVersion === '2.0.0' &&
+    offlineExport?.modules?.inventory?.spareParts?.length === 1 &&
+    offlineExport?.modules?.inventory?.hiddenItems?.length === 1 &&
+    offlineExport?.modules?.rentals?.tenants?.length === 1 &&
+    offlineExport?.modules?.rentals?.receipts?.length === 1 &&
+    offlineExport?.modules?.rentals?.depositDeductions?.length === 1 &&
+    offlineExport?.modules?.rentals?.suiteConfig?.landlord?.fullName === 'Peter Iskander' &&
+    offlineExport?.modules?.settings?.userProfile?.email === 'offline@test.local' &&
+    duplicateRootKeys.every((k) => offlineExport?.[k] === undefined),
+    'Offline Client Export',
+    'Client offline v2.0.0 Full Snapshot includes all missing modules, userProfile, and omits duplicate root arrays'
+  );
+
+  // 10.3 Auth Persistence on Reload & Non-Wiping Sign Out
+  const indexHtmlContent = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
+  const publicIndexHtmlContent = fs.readFileSync(path.resolve(process.cwd(), 'public/index.html'), 'utf-8');
+  assert(
+    !indexHtmlContent.includes('Guest User') && !indexHtmlContent.includes('Peter B.') &&
+    !publicIndexHtmlContent.includes('Guest User') && !publicIndexHtmlContent.includes('Peter B.'),
+    'Auth Persistence UI',
+    'index.html and public/index.html do not hardcode Guest User or stale fallback labels'
+  );
+
+  const authManagerCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/auth-manager.js'), 'utf-8');
+  const persistedUser = { id: 'u_persist_1', name: 'Peter Iskander', email: 'peter@test.local', role: 'owner', vaultId: 'vault_peter' };
+  const authStore = new Map<string, string>([
+    ['forecaster_auth_user', JSON.stringify(persistedUser)],
+    ['forecaster_auth_token', 'tok_persist_123'],
+    ['pro_transactions', JSON.stringify([{ id: 'tx_keep_1', amount: 100 }])],
+    ['pro_rental_properties_v1', JSON.stringify([{ id: 'prop_keep_1', title: 'Unit 303' }])],
+    ['pro_vehicles', JSON.stringify([{ id: 'veh_hyundai_i30_542', plate: 'د د ج 542' }])]
+  ]);
+  const authSandbox: any = {
+    console, JSON, Object, Array, Promise, Error, Date, Set,
+    setTimeout, clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    localStorage: {
+      getItem: (k: string) => authStore.get(k) ?? null,
+      setItem: (k: string, v: string) => authStore.set(k, String(v)),
+      removeItem: (k: string) => authStore.delete(k)
+    },
+    document: {
+      readyState: 'loading',
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => ({ id: '', className: '', innerHTML: '', appendChild: () => {}, remove: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} }, style: {} }),
+      body: { appendChild: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} } },
+      addEventListener: () => {}
+    },
+    addEventListener: () => {},
+    fetch: async () => { throw new Error('Simulated offline reload'); }
+  };
+  authSandbox.window = authSandbox;
+  authSandbox.globalThis = authSandbox;
+  vm.runInNewContext(authManagerCode, authSandbox);
+  await authSandbox.ForecasterAuth.init();
+  assert(
+    authSandbox.ForecasterAuth.isLoggedIn() === true &&
+    authSandbox.ForecasterAuth.getUser()?.email === 'peter@test.local' &&
+    authStore.get('forecaster_auth_token') === 'tok_persist_123',
+    'Auth Persistence Reload',
+    'Cached localStorage auth session persists across reload even when network verification is unavailable'
+  );
+
+  await authSandbox.ForecasterAuth.logout();
+  assert(
+    authSandbox.ForecasterAuth.isLoggedIn() === false &&
+    authStore.get('forecaster_explicit_logout') === 'true' &&
+    !authStore.has('forecaster_auth_user') &&
+    !authStore.has('forecaster_auth_token') &&
+    JSON.parse(authStore.get('pro_transactions') || '[]').length === 1 &&
+    JSON.parse(authStore.get('pro_rental_properties_v1') || '[]').length === 1 &&
+    JSON.parse(authStore.get('pro_vehicles') || '[]').length === 1,
+    'Non-Wiping Sign Out',
+    'Sign Out clears session tokens without wiping any stored pro_* workspace data'
   );
 
   // ============================================================================

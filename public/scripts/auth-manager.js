@@ -747,43 +747,11 @@
       } catch (e) {}
       this._cookieSessionActive = false;
 
+      // Clear ONLY authentication session markers; never wipe stored workspace or ledger data on Sign Out
       localStorage.setItem('forecaster_explicit_logout', 'true');
       localStorage.removeItem(AUTH_USER_KEY);
       localStorage.removeItem(AUTH_TOKEN_KEY);
-      localStorage.removeItem('forecaster_cloud_vault_id');
       localStorage.removeItem('forecaster_is_demo');
-
-      // Clear memory and local cache so the next visitor/account doesn't see logged-out data
-      window.transactions = [];
-      window.accounts = [];
-      window.accountTransfers = [];
-      window.budgetLimits = {};
-      window.stockData = [];
-      window.pharmacyData = [];
-      window.vehicles = [];
-      window.fuels = [];
-      window.maint = [];
-      localStorage.setItem('pro_transactions', JSON.stringify([]));
-      localStorage.setItem('pro_accounts', JSON.stringify([]));
-      localStorage.setItem('pro_account_transfers', JSON.stringify([]));
-      localStorage.setItem('pro_budget_limits', JSON.stringify({}));
-      localStorage.setItem('pro_stock', JSON.stringify([]));
-      localStorage.setItem('pro_pharmacy', JSON.stringify([]));
-      localStorage.setItem('pro_vehicles', JSON.stringify([]));
-      localStorage.setItem('pro_vehicle_fuel', JSON.stringify([]));
-      localStorage.setItem('pro_vehicle_maintenance', JSON.stringify([]));
-      localStorage.setItem('pro_rental_contracts_v1', JSON.stringify([]));
-      localStorage.setItem('pro_rental_properties_v1', JSON.stringify([]));
-      localStorage.removeItem('forecaster_cloud_pending_changes');
-      localStorage.removeItem('forecaster_cloud_last_sync_time');
-
-      if (typeof window.loadRentalDatabase === 'function') window.loadRentalDatabase();
-      if (typeof window.renderRentalManagement === 'function') window.renderRentalManagement();
-      if (typeof window.rpmLoad === 'function') window.rpmLoad();
-      if (typeof window.rpmRenderDropdown === 'function') window.rpmRenderDropdown();
-      if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
-      if (typeof window.renderVehicleManagement === 'function') window.renderVehicleManagement();
-      if (typeof window.renderAllViews === 'function') window.renderAllViews();
 
       if (window.ForecasterGitHubSync && typeof window.ForecasterGitHubSync.clearCredentials === 'function') {
         try {
@@ -801,7 +769,7 @@
       }
 
       if (typeof window.triggerToast === 'function') {
-        window.triggerToast('You have been signed out.', 'info');
+        window.triggerToast('You have been signed out. Local workspace data remains saved.', 'info');
       }
     },
 
@@ -3279,6 +3247,17 @@
         if (loginBtn) loginBtn.classList.remove('hidden');
         if (profileMenuWrap) profileMenuWrap.classList.add('hidden');
         if (subuserHint) subuserHint.classList.add('hidden');
+        if (avatarEl) {
+          avatarEl.className = 'w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-xs flex items-center justify-center shadow-xs shrink-0';
+          avatarEl.textContent = 'FP';
+        }
+        if (dropdownAvatar) {
+          dropdownAvatar.className = 'w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0';
+          dropdownAvatar.textContent = 'FP';
+        }
+        if (headerLabel) headerLabel.textContent = 'Account';
+        if (dropdownName) dropdownName.textContent = 'Not signed in';
+        if (dropdownEmail) dropdownEmail.textContent = 'Sign in to sync your workspace';
         const mainAdminBtn = document.getElementById('header-main-admin-btn');
         if (mainAdminBtn) {
           mainAdminBtn.classList.add('hidden');
@@ -3286,6 +3265,7 @@
         }
         this.syncSubUserMenuButton(false);
         this.syncMainAdminMenuButton(false);
+        this.applyRoleRestrictions(null);
       }
     },
 
@@ -3425,6 +3405,40 @@
 
     init: async function() {
       this.ensureModalsInjected();
+      // Hydrate header/profile UI synchronously from persisted localStorage before async verification
+      this.updateUI();
+
+      const applyAuthenticatedSession = async (userObj, activeToken) => {
+        this._cookieSessionActive = true;
+        localStorage.removeItem('forecaster_explicit_logout');
+        localStorage.setItem(AUTH_USER_KEY, JSON.stringify(userObj));
+        if (activeToken) {
+          localStorage.setItem(AUTH_TOKEN_KEY, activeToken);
+        }
+        localStorage.setItem('forecaster_is_demo', userObj.isDemo ? 'true' : 'false');
+        try {
+          const prof = JSON.parse(localStorage.getItem('forecaster_profile_user') || '{}');
+          prof.name = userObj.name || prof.name;
+          prof.email = userObj.email || prof.email;
+          prof.propertyRole = userObj.propertyRole || 'tenant';
+          localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
+        } catch (e) {}
+        if (typeof window.refreshRentCategoryForPropertyRole === 'function') {
+          window.refreshRentCategoryForPropertyRole();
+        } else if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') {
+          window.applyPropertyRoleToBudgetBlueprints();
+        }
+        if (window.ForecasterCloudSync && userObj.vaultId) {
+          const currentVault = window.ForecasterCloudSync.getVaultId();
+          window.ForecasterCloudSync.setVaultId(userObj.vaultId, false);
+          if (currentVault !== userObj.vaultId) {
+            await window.ForecasterCloudSync.pullVault(userObj.vaultId, true);
+          }
+        }
+        if (userObj.mustChangePassword) {
+          this.openChangePasswordModal();
+        }
+      };
 
       const token = this.getToken();
       if (token) {
@@ -3436,35 +3450,36 @@
           if (res.ok) {
             const data = await res.json();
             if (data && data.ok && data.user) {
-              this._cookieSessionActive = true;
-              localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
-              try {
-                const prof = JSON.parse(localStorage.getItem('forecaster_profile_user') || '{}');
-                prof.propertyRole = data.user.propertyRole || 'tenant';
-                localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
-              } catch (e) {}
-              if (typeof window.refreshRentCategoryForPropertyRole === 'function') {
-                window.refreshRentCategoryForPropertyRole();
-              } else if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') {
-                window.applyPropertyRoleToBudgetBlueprints();
-              }
+              await applyAuthenticatedSession(data.user, token);
               fetch('/api/auth/establish-session-cookie', {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: { 'Authorization': `Bearer ${token}` }
               }).catch(() => {});
-              if (data.user.mustChangePassword) {
-                this.openChangePasswordModal();
-              }
             }
           } else if (res.status === 401) {
-            // Token expired or revoked: clear stale local session and require explicit login
-            this._cookieSessionActive = false;
-            localStorage.removeItem(AUTH_USER_KEY);
-            localStorage.removeItem(AUTH_TOKEN_KEY);
+            // Bearer token expired or revoked: check same-origin cookie fallback once before clearing persisted auth
+            let recoveredFromCookie = false;
+            try {
+              const cookieFallbackRes = await fetch('/api/auth/me', { credentials: 'same-origin' });
+              if (cookieFallbackRes.ok) {
+                const fallbackData = await cookieFallbackRes.json();
+                if (fallbackData && fallbackData.ok && fallbackData.user) {
+                  localStorage.removeItem(AUTH_TOKEN_KEY);
+                  await applyAuthenticatedSession(fallbackData.user, '');
+                  recoveredFromCookie = true;
+                }
+              }
+            } catch (_) {}
+            if (!recoveredFromCookie) {
+              this._cookieSessionActive = false;
+              localStorage.removeItem(AUTH_USER_KEY);
+              localStorage.removeItem(AUTH_TOKEN_KEY);
+              localStorage.removeItem('forecaster_is_demo');
+            }
           }
         } catch (e) {
-          // Offline mode
+          // Preserve cached localStorage auth session when offline/reloading without network
         }
       } else {
         try {
@@ -3472,31 +3487,12 @@
           if (cookieRes.ok) {
             const cookieData = await cookieRes.json();
             if (cookieData && cookieData.ok && cookieData.user) {
-              this._cookieSessionActive = true;
-              localStorage.removeItem('forecaster_explicit_logout');
-              localStorage.setItem(AUTH_USER_KEY, JSON.stringify(cookieData.user));
-              localStorage.setItem('forecaster_is_demo', cookieData.user.isDemo ? 'true' : 'false');
-              try {
-                const prof = JSON.parse(localStorage.getItem('forecaster_profile_user') || '{}');
-                prof.propertyRole = cookieData.user.propertyRole || 'tenant';
-                localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
-              } catch (e) {}
-              if (typeof window.refreshRentCategoryForPropertyRole === 'function') {
-                window.refreshRentCategoryForPropertyRole();
-              } else if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') {
-                window.applyPropertyRoleToBudgetBlueprints();
-              }
-              if (window.ForecasterCloudSync && cookieData.user.vaultId) {
-                const currentVault = window.ForecasterCloudSync.getVaultId();
-                window.ForecasterCloudSync.setVaultId(cookieData.user.vaultId, false);
-                if (currentVault !== cookieData.user.vaultId) {
-                  await window.ForecasterCloudSync.pullVault(cookieData.user.vaultId, true);
-                }
-              }
-              if (cookieData.user.mustChangePassword) {
-                this.openChangePasswordModal();
-              }
+              await applyAuthenticatedSession(cookieData.user, '');
             }
+          } else if (cookieRes.status === 401) {
+            this._cookieSessionActive = false;
+            localStorage.removeItem(AUTH_USER_KEY);
+            localStorage.removeItem('forecaster_is_demo');
           }
         } catch (e) {}
       }
@@ -3568,7 +3564,11 @@
     window.ForecasterAuth.requestPasswordReset(email);
   };
 
-  window.addEventListener('DOMContentLoaded', () => {
+  if (typeof document !== 'undefined' && (!document.readyState || document.readyState === 'loading')) {
+    window.addEventListener('DOMContentLoaded', () => {
+      window.ForecasterAuth.init();
+    });
+  } else {
     window.ForecasterAuth.init();
-  });
+  }
 })();

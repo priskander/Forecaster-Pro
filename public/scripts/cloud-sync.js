@@ -28,13 +28,19 @@
     'pro_custom_subcategories',
     'pro_stock',
     'pro_pharmacy',
+    'pro_spare_parts',
+    'pro_hidden_items',
     'pro_vehicles',
     'pro_vehicle_fuel',
     'pro_vehicle_maintenance',
     'pro_rental_properties_v1',
     'pro_rental_contracts_v1',
+    'pro_rental_tenants_v1',
+    'pro_rental_receipts_v1',
+    'pro_rental_deposit_deductions_v1',
     'pro_rental_notifications_v1',
     'pro_rental_notification_config_v1',
+    'pro_rental_suite_config_v1',
     'pro_theme'
   ];
 
@@ -671,16 +677,28 @@
             window.pharmacyData = Array.isArray(remote.pharmacyData) ? remote.pharmacyData : [];
             localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
 
+            localStorage.setItem('pro_spare_parts', JSON.stringify(Array.isArray(remote.spareParts) ? remote.spareParts : []));
+            localStorage.setItem('pro_hidden_items', JSON.stringify(Array.isArray(remote.hiddenItems) ? remote.hiddenItems : []));
+
             localStorage.setItem('pro_vehicles', JSON.stringify(Array.isArray(remote.vehicles) ? remote.vehicles : []));
             localStorage.setItem('pro_vehicle_fuel', JSON.stringify(Array.isArray(remote.fuels) ? remote.fuels : []));
             localStorage.setItem('pro_vehicle_maintenance', JSON.stringify(Array.isArray(remote.maint) ? remote.maint : []));
 
-            // Rentals & Contracts
+            // Rentals, Tenants, Receipts, Deductions & Contracts
             if (Array.isArray(remote.rentalProperties)) {
               localStorage.setItem('pro_rental_properties_v1', JSON.stringify(remote.rentalProperties));
             }
             if (Array.isArray(remote.rentalContracts)) {
               localStorage.setItem('pro_rental_contracts_v1', JSON.stringify(remote.rentalContracts));
+            }
+            if (Array.isArray(remote.rentalTenants)) {
+              localStorage.setItem('pro_rental_tenants_v1', JSON.stringify(remote.rentalTenants));
+            }
+            if (Array.isArray(remote.rentalReceipts)) {
+              localStorage.setItem('pro_rental_receipts_v1', JSON.stringify(remote.rentalReceipts));
+            }
+            if (Array.isArray(remote.rentalDepositDeductions)) {
+              localStorage.setItem('pro_rental_deposit_deductions_v1', JSON.stringify(remote.rentalDepositDeductions));
             }
             if (Array.isArray(remote.rentalNotifications)) {
               localStorage.setItem('pro_rental_notifications_v1', JSON.stringify(remote.rentalNotifications));
@@ -688,10 +706,16 @@
             if (remote.rentalNotificationConfig) {
               localStorage.setItem('pro_rental_notification_config_v1', JSON.stringify(remote.rentalNotificationConfig));
             }
+            if (remote.rentalSuiteConfig && typeof remote.rentalSuiteConfig === 'object') {
+              localStorage.setItem('pro_rental_suite_config_v1', JSON.stringify(remote.rentalSuiteConfig));
+            }
 
-            // User Settings
+            // User Settings & Sanitized Profile
             if (remote.userSettings && remote.userSettings.theme) {
               localStorage.setItem('pro_theme', remote.userSettings.theme);
+            }
+            if (remote.profileUser && typeof remote.profileUser === 'object') {
+              localStorage.setItem('forecaster_profile_user', JSON.stringify(remote.profileUser));
             }
 
             localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
@@ -740,6 +764,23 @@
     getLocalData: function() {
       const A = (k) => { try { const v = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
       const O = (k, def = null) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return (v && typeof v === 'object') ? v : def; } catch (e) { return def; } };
+      const mergeByKey = (primary, secondary) => {
+        const map = new Map();
+        [...(Array.isArray(primary) ? primary : []), ...(Array.isArray(secondary) ? secondary : [])].forEach((item) => {
+          if (!item || typeof item !== 'object') return;
+          const key = item.id ? String(item.id) : (item.name ? `name:${String(item.name).trim().toLowerCase()}` : '');
+          if (!key) return;
+          const prev = map.get(key) || {};
+          map.set(key, { ...prev, ...item });
+        });
+        return Array.from(map.values());
+      };
+
+      const stockItems = Array.isArray(window.stockData) ? window.stockData : A('pro_stock');
+      const pharmacyItems = Array.isArray(window.pharmacyData) ? window.pharmacyData : A('pro_pharmacy');
+      const spareFromStock = stockItems.filter((p) => p && (p.itemType === 'vehicle-spare-part' || p.itemType === 'residential-spare-part' || p.category === 'Spare Parts'));
+      const hiddenFromStock = stockItems.filter((p) => p && p.isHidden === true);
+      const hiddenFromPharm = pharmacyItems.filter((p) => p && p.isHidden === true);
 
       return {
         // 1. Financial
@@ -752,16 +793,22 @@
         allocationsMonth: localStorage.getItem('pro_allocations_month') || '',
         customCategories: A('pro_custom_categories'),
         customSubcategories: A('pro_custom_subcategories'),
-        // 3 & 4. Inventory & Stock & Spare Parts
-        stockData: Array.isArray(window.stockData) ? window.stockData : A('pro_stock'),
-        pharmacyData: Array.isArray(window.pharmacyData) ? window.pharmacyData : A('pro_pharmacy'),
+        // 3 & 4. Inventory, Stock, Spare Parts & Hidden Items
+        stockData: stockItems,
+        pharmacyData: pharmacyItems,
+        spareParts: mergeByKey(A('pro_spare_parts'), spareFromStock),
+        hiddenItems: mergeByKey(A('pro_hidden_items'), [...hiddenFromStock, ...hiddenFromPharm]),
         // 5, 6 & 7. Vehicles, Fuel, Maintenance
         vehicles: Array.isArray(window.vehicles) ? window.vehicles : A('pro_vehicles'),
         fuels: Array.isArray(window.fuels) ? window.fuels : A('pro_vehicle_fuel'),
         maint: Array.isArray(window.maint) ? window.maint : A('pro_vehicle_maintenance'),
-        // 8. Rental properties and contracts
+        // 8. Rental properties, contracts, tenants, receipts, deductions & suite config
         rentalProperties: A('pro_rental_properties_v1'),
         rentalContracts: A('pro_rental_contracts_v1'),
+        rentalTenants: A('pro_rental_tenants_v1'),
+        rentalReceipts: A('pro_rental_receipts_v1'),
+        rentalDepositDeductions: A('pro_rental_deposit_deductions_v1'),
+        rentalSuiteConfig: O('pro_rental_suite_config_v1', null),
         // 9. Notifications and user settings
         rentalNotifications: A('pro_rental_notifications_v1'),
         rentalNotificationConfig: O('pro_rental_notification_config_v1', {}),
@@ -836,7 +883,7 @@
         }
       }
 
-      // 5. Stock & Pharmacy
+      // 5. Stock, Pharmacy, Spare Parts & Hidden Items
       if (Array.isArray(remoteVault.stockData) && isDiff(window.stockData, remoteVault.stockData)) {
         window.stockData = remoteVault.stockData;
         localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
@@ -846,6 +893,22 @@
         window.pharmacyData = remoteVault.pharmacyData;
         localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
         changed = true;
+      }
+      if (Array.isArray(remoteVault.spareParts)) {
+        let curParts = [];
+        try { curParts = JSON.parse(localStorage.getItem('pro_spare_parts') || '[]'); } catch(e){}
+        if (isDiff(curParts, remoteVault.spareParts)) {
+          localStorage.setItem('pro_spare_parts', JSON.stringify(remoteVault.spareParts));
+          changed = true;
+        }
+      }
+      if (Array.isArray(remoteVault.hiddenItems)) {
+        let curHidden = [];
+        try { curHidden = JSON.parse(localStorage.getItem('pro_hidden_items') || '[]'); } catch(e){}
+        if (isDiff(curHidden, remoteVault.hiddenItems)) {
+          localStorage.setItem('pro_hidden_items', JSON.stringify(remoteVault.hiddenItems));
+          changed = true;
+        }
       }
 
       // 6. Vehicles & Fleet
@@ -874,7 +937,7 @@
         }
       }
 
-      // 7. Rentals & Contracts
+      // 7. Rentals, Contracts, Tenants, Receipts & Suite Config
       if (Array.isArray(remoteVault.rentalProperties)) {
         let curProps = [];
         try { curProps = JSON.parse(localStorage.getItem('pro_rental_properties_v1') || '[]'); } catch(e){}
@@ -891,6 +954,30 @@
           changed = true;
         }
       }
+      if (Array.isArray(remoteVault.rentalTenants)) {
+        let curTenants = [];
+        try { curTenants = JSON.parse(localStorage.getItem('pro_rental_tenants_v1') || '[]'); } catch(e){}
+        if (isDiff(curTenants, remoteVault.rentalTenants)) {
+          localStorage.setItem('pro_rental_tenants_v1', JSON.stringify(remoteVault.rentalTenants));
+          changed = true;
+        }
+      }
+      if (Array.isArray(remoteVault.rentalReceipts)) {
+        let curReceipts = [];
+        try { curReceipts = JSON.parse(localStorage.getItem('pro_rental_receipts_v1') || '[]'); } catch(e){}
+        if (isDiff(curReceipts, remoteVault.rentalReceipts)) {
+          localStorage.setItem('pro_rental_receipts_v1', JSON.stringify(remoteVault.rentalReceipts));
+          changed = true;
+        }
+      }
+      if (Array.isArray(remoteVault.rentalDepositDeductions)) {
+        let curDeductions = [];
+        try { curDeductions = JSON.parse(localStorage.getItem('pro_rental_deposit_deductions_v1') || '[]'); } catch(e){}
+        if (isDiff(curDeductions, remoteVault.rentalDepositDeductions)) {
+          localStorage.setItem('pro_rental_deposit_deductions_v1', JSON.stringify(remoteVault.rentalDepositDeductions));
+          changed = true;
+        }
+      }
       if (Array.isArray(remoteVault.rentalNotifications)) {
         let curNotifs = [];
         try { curNotifs = JSON.parse(localStorage.getItem('pro_rental_notifications_v1') || '[]'); } catch(e){}
@@ -904,6 +991,22 @@
         try { curConfig = JSON.parse(localStorage.getItem('pro_rental_notification_config_v1') || '{}'); } catch(e){}
         if (isDiff(curConfig, remoteVault.rentalNotificationConfig)) {
           localStorage.setItem('pro_rental_notification_config_v1', JSON.stringify(remoteVault.rentalNotificationConfig));
+          changed = true;
+        }
+      }
+      if (remoteVault.rentalSuiteConfig && typeof remoteVault.rentalSuiteConfig === 'object') {
+        let curSuiteCfg = null;
+        try { curSuiteCfg = JSON.parse(localStorage.getItem('pro_rental_suite_config_v1') || 'null'); } catch(e){}
+        if (isDiff(curSuiteCfg, remoteVault.rentalSuiteConfig)) {
+          localStorage.setItem('pro_rental_suite_config_v1', JSON.stringify(remoteVault.rentalSuiteConfig));
+          changed = true;
+        }
+      }
+      if (remoteVault.profileUser && typeof remoteVault.profileUser === 'object') {
+        let curProfile = null;
+        try { curProfile = JSON.parse(localStorage.getItem('forecaster_profile_user') || 'null'); } catch(e){}
+        if (isDiff(curProfile, remoteVault.profileUser)) {
+          localStorage.setItem('forecaster_profile_user', JSON.stringify(remoteVault.profileUser));
           changed = true;
         }
       }
@@ -1043,6 +1146,8 @@
             accountTransfers: fullLocal.accountTransfers,
             stockData: fullLocal.stockData,
             pharmacyData: fullLocal.pharmacyData,
+            spareParts: fullLocal.spareParts,
+            hiddenItems: fullLocal.hiddenItems,
             vehicles: fullLocal.vehicles,
             fuels: fullLocal.fuels,
             maint: fullLocal.maint

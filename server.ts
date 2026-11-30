@@ -183,13 +183,19 @@ interface VaultData {
   customSubcategories?: any[];
   stockData?: any[];
   pharmacyData?: any[];
+  spareParts?: any[];
+  hiddenItems?: any[];
   vehicles?: any[];
   fuels?: any[];
   maint?: any[];
   rentalProperties?: any[];
   rentalContracts?: any[];
+  rentalTenants?: any[];
+  rentalReceipts?: any[];
+  rentalDepositDeductions?: any[];
   rentalNotifications?: any[];
   rentalNotificationConfig?: any;
+  rentalSuiteConfig?: any;
   userSettings?: any;
   profileUser?: any;
 }
@@ -212,12 +218,18 @@ export interface ForecasterBackupEnvelope {
     customCategoriesCount: number;
     stockItemsCount: number;
     pharmacyItemsCount: number;
+    sparePartsCount: number;
+    hiddenItemsCount: number;
     vehiclesCount: number;
     fuelLogsCount: number;
     maintenanceLogsCount: number;
     rentalPropertiesCount: number;
     rentalContractsCount: number;
+    rentalTenantsCount: number;
+    rentalReceiptsCount: number;
+    rentalDepositDeductionsCount: number;
     rentalNotificationsCount: number;
+    rentalSuiteConfigSet: boolean;
     totalRecords: number;
   };
   modules: {
@@ -236,6 +248,8 @@ export interface ForecasterBackupEnvelope {
     inventory: {
       stockData: any[];
       pharmacyData: any[];
+      spareParts: any[];
+      hiddenItems: any[];
     };
     fleet: {
       vehicles: any[];
@@ -245,8 +259,12 @@ export interface ForecasterBackupEnvelope {
     rentals: {
       properties: any[];
       contracts: any[];
+      tenants: any[];
+      receipts: any[];
+      depositDeductions: any[];
       notifications: any[];
       notificationConfig?: any;
+      suiteConfig?: any;
     };
     settings: {
       theme?: string | null;
@@ -255,19 +273,6 @@ export interface ForecasterBackupEnvelope {
       autoSync?: boolean;
     };
   };
-  transactions?: any[];
-  accounts?: any[];
-  accountTransfers?: any[];
-  budgetLimits?: any;
-  stockData?: any[];
-  pharmacyData?: any[];
-  pro_vehicles?: any[];
-  pro_vehicle_fuel?: any[];
-  pro_vehicle_maintenance?: any[];
-  pro_rental_properties_v1?: any[];
-  pro_rental_contracts_v1?: any[];
-  pro_rental_notifications_v1?: any[];
-  pro_rental_notification_config_v1?: any;
 }
 
 export interface PlatformUpdateConfig {
@@ -1706,6 +1711,29 @@ if (isDemoModeEnabled()) {
       }
     ],
     vehicles: [
+      {
+        id: 'veh_hyundai_i30_542',
+        make: 'Hyundai',
+        model: 'i30',
+        year: 2011,
+        plate: 'د د ج 542',
+        ownerName: 'بيتر رءوف وجية اسكندر',
+        trafficUnit: 'إدارة مرور القاهرة - وحدة مصر الجديدة',
+        bodyType: 'Hatchback',
+        color: 'Silver',
+        fuelType: 'Petrol',
+        engineCc: 1600,
+        cylinders: 4,
+        engineNumber: '4008',
+        chassisNumber: '297916',
+        insuranceNumber: '900000032015407',
+        licenseIssueDate: '2026-02-28',
+        licenseExpiryDate: '2027-03-01',
+        inspectionYear: 2029,
+        odometer: 145000,
+        nextMaintenanceOdometer: 150000,
+        createdAt: '2026-02-28T10:00:00.000Z'
+      },
       { id: 'veh_toyota_corolla', make: 'Toyota', model: 'Corolla', year: 2024, plate: 'ABC 1234', odometer: 45250, nextMaintenanceOdometer: 50000, createdAt: '2026-08-01T10:00:00.000Z' },
       { id: 'veh_hyundai_elantra', make: 'Hyundai', model: 'Elantra', year: 2023, plate: 'XYZ 9876', odometer: 28400, nextMaintenanceOdometer: 30000, createdAt: '2026-08-05T12:00:00.000Z' }
     ],
@@ -1813,7 +1841,7 @@ if (isDemoModeEnabled()) {
 const DEFAULT_VAULT_ID = 'shared-main-vault';
 
 const DEMO_SEED_IDS = new Set([
-  'veh_toyota_corolla', 'veh_hyundai_elantra',
+  'veh_hyundai_i30_542', 'veh_toyota_corolla', 'veh_hyundai_elantra',
   'fuel_toyota_1', 'fuel_toyota_2', 'fuel_elantra_1',
   'mnt_toyota_40k',
   'part_engine_oil', 'part_oil_filter', 'part_brake_pads', 'stk_demo_1',
@@ -2087,7 +2115,7 @@ function setSessionCookie(req: express.Request, res: express.Response, token: st
     `Max-Age=${Math.floor(TOKEN_TTL_MS / 1000)}`,
     secure ? 'SameSite=None' : 'SameSite=Lax'
   ];
-  if (secure) parts.push('Secure');
+  if (secure) parts.push('Secure', 'Partitioned');
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
@@ -2100,7 +2128,7 @@ function clearSessionCookie(req: express.Request, res: express.Response): void {
     'Max-Age=0',
     secure ? 'SameSite=None' : 'SameSite=Lax'
   ];
-  if (secure) parts.push('Secure');
+  if (secure) parts.push('Secure', 'Partitioned');
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
@@ -3541,12 +3569,41 @@ async function startServer() {
     const user = requireVaultAccess(req, res, vaultId, 'read');
     if (!user) return;
 
-    const vault = db.vaults[vaultId] || {
+    const baseVault = db.vaults[vaultId] || {
       vaultId,
       updatedAt: new Date().toISOString(),
       transactions: [],
       accounts: [],
       accountTransfers: []
+    };
+    const propWs = db.propertyWorkspaces?.[vaultId];
+    const vault = {
+      ...baseVault,
+      spareParts: mergeBackupCollections(
+        Array.isArray(baseVault.spareParts) ? baseVault.spareParts : [],
+        (Array.isArray(baseVault.stockData) ? baseVault.stockData : []).filter(isSparePartRecord)
+      ),
+      hiddenItems: mergeBackupCollections(
+        Array.isArray(baseVault.hiddenItems) ? baseVault.hiddenItems : [],
+        [
+          ...(Array.isArray(baseVault.stockData) ? baseVault.stockData.filter((i: any) => i && i.isHidden) : []),
+          ...(Array.isArray(baseVault.pharmacyData) ? baseVault.pharmacyData.filter((i: any) => i && i.isHidden) : [])
+        ]
+      ),
+      rentalTenants: mergeBackupCollections(
+        Array.isArray(baseVault.rentalTenants) ? baseVault.rentalTenants : [],
+        Array.isArray(propWs?.tenants) ? propWs.tenants : []
+      ),
+      rentalReceipts: mergeBackupCollections(
+        Array.isArray(baseVault.rentalReceipts) ? baseVault.rentalReceipts : [],
+        Array.isArray(propWs?.receipts) ? propWs.receipts : []
+      ),
+      rentalDepositDeductions: Array.isArray(baseVault.rentalDepositDeductions) ? baseVault.rentalDepositDeductions : [],
+      rentalSuiteConfig: baseVault.rentalSuiteConfig || (propWs ? {
+        landlord: propWs.landlord,
+        template: propWs.template,
+        contractTemplate: propWs.contractTemplate
+      } : null)
     };
     res.json({ ok: true, vault });
   });
@@ -3643,6 +3700,18 @@ async function startServer() {
       if (Array.isArray(incoming.rentalContracts) && !stableEqual(incoming.rentalContracts, current.rentalContracts || [])) {
         return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify rental contracts.' });
       }
+      if (Array.isArray(incoming.rentalTenants) && !stableEqual(incoming.rentalTenants, current.rentalTenants || [])) {
+        return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify rental tenants.' });
+      }
+      if (Array.isArray(incoming.rentalReceipts) && !stableEqual(incoming.rentalReceipts, current.rentalReceipts || [])) {
+        return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify rental receipts.' });
+      }
+      if (Array.isArray(incoming.rentalDepositDeductions) && !stableEqual(incoming.rentalDepositDeductions, current.rentalDepositDeductions || [])) {
+        return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify deposit deductions.' });
+      }
+      if (incoming.rentalSuiteConfig !== undefined && !stableEqual(incoming.rentalSuiteConfig, current.rentalSuiteConfig)) {
+        return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify property suite configuration.' });
+      }
       if (incoming.userSettings !== undefined && !stableEqual(incoming.userSettings, current.userSettings)) {
         return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify organization settings.' });
       }
@@ -3659,6 +3728,9 @@ async function startServer() {
       }
       if (Array.isArray(incoming.stockData) && hasMissingExistingIds(sanitizeNonDemo(incoming.stockData), current.stockData || [])) {
         return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot delete inventory records.' });
+      }
+      if (Array.isArray(incoming.spareParts) && hasMissingExistingIds(sanitizeNonDemo(incoming.spareParts), current.spareParts || [])) {
+        return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot delete spare parts records.' });
       }
     }
 
@@ -3710,8 +3782,12 @@ async function startServer() {
       if (Array.isArray(incoming.customSubcategories)) current.customSubcategories = incoming.customSubcategories;
       if (Array.isArray(incoming.rentalProperties)) current.rentalProperties = incoming.rentalProperties;
       if (Array.isArray(incoming.rentalContracts)) current.rentalContracts = incoming.rentalContracts;
+      if (Array.isArray(incoming.rentalTenants)) current.rentalTenants = incoming.rentalTenants;
+      if (Array.isArray(incoming.rentalReceipts)) current.rentalReceipts = incoming.rentalReceipts;
+      if (Array.isArray(incoming.rentalDepositDeductions)) current.rentalDepositDeductions = incoming.rentalDepositDeductions;
       if (Array.isArray(incoming.rentalNotifications)) current.rentalNotifications = incoming.rentalNotifications;
       if (incoming.rentalNotificationConfig !== undefined) current.rentalNotificationConfig = incoming.rentalNotificationConfig;
+      if (incoming.rentalSuiteConfig !== undefined) current.rentalSuiteConfig = incoming.rentalSuiteConfig;
     }
 
     if (Array.isArray(incoming.stockData)) {
@@ -3721,6 +3797,14 @@ async function startServer() {
     if (Array.isArray(incoming.pharmacyData)) {
       const cleaned = sanitizeNonDemo(incoming.pharmacyData);
       current.pharmacyData = isMember ? mergeNonDestructive(current.pharmacyData || [], cleaned) : cleaned;
+    }
+    if (Array.isArray(incoming.spareParts)) {
+      const cleaned = sanitizeNonDemo(incoming.spareParts);
+      current.spareParts = isMember ? mergeNonDestructive(current.spareParts || [], cleaned) : cleaned;
+    }
+    if (Array.isArray(incoming.hiddenItems)) {
+      const cleaned = sanitizeNonDemo(incoming.hiddenItems);
+      current.hiddenItems = isMember ? mergeNonDestructive(current.hiddenItems || [], cleaned) : cleaned;
     }
     if (Array.isArray(incoming.vehicles)) {
       const cleaned = sanitizeNonDemo(incoming.vehicles);
@@ -3737,7 +3821,7 @@ async function startServer() {
 
     if (isOwnerOrAdmin) {
       if (incoming.userSettings !== undefined) current.userSettings = incoming.userSettings;
-      if (incoming.profileUser) current.profileUser = incoming.profileUser;
+      if (incoming.profileUser) current.profileUser = buildSafeUserProfile(user, incoming.profileUser);
     }
 
     current.updatedAt = new Date().toISOString();
@@ -3940,6 +4024,55 @@ async function startServer() {
     return crypto.timingSafeEqual(bufA, bufB);
   }
 
+  function isSparePartRecord(item: any): boolean {
+    return Boolean(
+      item &&
+      typeof item === 'object' &&
+      (item.itemType === 'vehicle-spare-part' || item.itemType === 'residential-spare-part' || item.category === 'Spare Parts')
+    );
+  }
+
+  function mergeBackupCollections(primary: any[], secondary: any[]): any[] {
+    const map = new Map<string, any>();
+    (Array.isArray(primary) ? primary : []).forEach((item, idx) => {
+      if (item && typeof item === 'object') {
+        const key = item.id ? String(item.id) : `__p_${idx}`;
+        map.set(key, item);
+      }
+    });
+    (Array.isArray(secondary) ? secondary : []).forEach((item, idx) => {
+      if (item && typeof item === 'object') {
+        const key = item.id ? String(item.id) : `__s_${idx}`;
+        if (!map.has(key)) {
+          map.set(key, item);
+        } else {
+          map.set(key, { ...item, ...map.get(key) });
+        }
+      }
+    });
+    return Array.from(map.values());
+  }
+
+  function buildSafeUserProfile(user: UserRecord, vaultProfileUser?: any) {
+    const p = isPlainObject(vaultProfileUser) ? vaultProfileUser : {};
+    const isMaster = !user.isDemo && (!!user.isMainAdmin || user.role === 'main_admin');
+    return {
+      id: user.id,
+      name: user.name || p.name || '',
+      email: user.email || p.email || '',
+      role: user.isDemo && (user.role === 'owner' || user.role === 'main_admin') ? 'manager' : (user.role || (user.isPrimary ? 'owner' : 'member')),
+      propertyRole: p.propertyRole || user.propertyRole || 'tenant',
+      tier: user.tier || 'Free Tier',
+      vaultId: user.vaultId,
+      isPrimary: user.isDemo ? false : !!user.isPrimary,
+      isMainAdmin: isMaster,
+      isDemo: !!user.isDemo,
+      avatarUrl: user.avatarUrl || p.avatarUrl || '',
+      createdAt: user.createdAt,
+      lastLogin: user.lastLogin
+    };
+  }
+
   const LEGACY_BACKUP_FLAT_KEYS = [
     'transactions', 'pro_transactions',
     'accounts', 'pro_accounts',
@@ -3951,11 +4084,17 @@ async function startServer() {
     'customSubcategories', 'pro_custom_subcategories',
     'stockData', 'pro_stock',
     'pharmacyData', 'pro_pharmacy',
+    'spareParts', 'pro_spare_parts',
+    'hiddenItems', 'pro_hidden_items',
     'vehicles', 'pro_vehicles',
     'fuels', 'pro_vehicle_fuel',
     'maint', 'pro_vehicle_maintenance',
     'rentalProperties', 'pro_rental_properties_v1',
     'rentalContracts', 'pro_rental_contracts_v1',
+    'rentalTenants', 'pro_rental_tenants_v1',
+    'rentalReceipts', 'pro_rental_receipts_v1',
+    'rentalDepositDeductions', 'pro_rental_deposit_deductions_v1',
+    'rentalSuiteConfig', 'pro_rental_suite_config_v1',
     'rentalNotifications', 'pro_rental_notifications_v1',
     'rentalNotificationConfig', 'pro_rental_notification_config_v1',
     'theme', 'pro_theme',
@@ -4019,6 +4158,24 @@ async function startServer() {
         }
         return { valid: true };
 
+      case 'spareParts':
+        if (!item.id || typeof item.id !== 'string' || !item.id.trim()) return { valid: false, reason: 'Missing or invalid spare part ID' };
+        if (!item.name || typeof item.name !== 'string' || !item.name.trim()) return { valid: false, reason: 'Spare part requires a name' };
+        if (item.quantity !== undefined && item.quantity !== null && (typeof item.quantity === 'boolean' || !Number.isFinite(Number(item.quantity)) || Number(item.quantity) < 0)) {
+          return { valid: false, reason: 'Spare part quantity must be a finite non-negative number' };
+        }
+        if (item.currentStock !== undefined && item.currentStock !== null && (typeof item.currentStock === 'boolean' || !Number.isFinite(Number(item.currentStock)) || Number(item.currentStock) < 0)) {
+          return { valid: false, reason: 'Spare part currentStock must be a finite non-negative number' };
+        }
+        return { valid: true };
+
+      case 'hiddenItems':
+        if (!item.id || typeof item.id !== 'string' || !item.id.trim()) return { valid: false, reason: 'Missing or invalid hidden item ID' };
+        if ((!item.name || typeof item.name !== 'string' || !item.name.trim()) && (!item.title || typeof item.title !== 'string' || !item.title.trim())) {
+          return { valid: false, reason: 'Hidden item requires a name or title' };
+        }
+        return { valid: true };
+
       case 'vehicles':
         if (!item.id || typeof item.id !== 'string' || !item.id.trim()) return { valid: false, reason: 'Missing or invalid vehicle ID' };
         if (!item.plate && !item.model && !item.name) return { valid: false, reason: 'Vehicle requires plate or model' };
@@ -4045,7 +4202,7 @@ async function startServer() {
 
       case 'rentalProperties':
         if (!item.id || typeof item.id !== 'string' || !item.id.trim()) return { valid: false, reason: 'Missing or invalid property ID' };
-        if (!item.title && !item.name && !item.address) return { valid: false, reason: 'Property requires title or address' };
+        if (!item.title && !item.name && !item.nameEN && !item.address && !item.addressEN) return { valid: false, reason: 'Property requires title or address' };
         return { valid: true };
 
       case 'rentalContracts':
@@ -4053,6 +4210,30 @@ async function startServer() {
         if (!item.propertyId || typeof item.propertyId !== 'string' || !item.propertyId.trim()) return { valid: false, reason: 'Contract requires propertyId' };
         if (item.rentAmount !== undefined && item.rentAmount !== null && (typeof item.rentAmount === 'boolean' || !Number.isFinite(Number(item.rentAmount)) || Number(item.rentAmount) < 0)) {
           return { valid: false, reason: 'Contract rentAmount must be a finite non-negative number' };
+        }
+        return { valid: true };
+
+      case 'rentalTenants':
+        if (!item.id || typeof item.id !== 'string' || !item.id.trim()) return { valid: false, reason: 'Missing or invalid tenant ID' };
+        if ((!item.fullName || typeof item.fullName !== 'string' || !item.fullName.trim()) && (!item.name || typeof item.name !== 'string' || !item.name.trim())) {
+          return { valid: false, reason: 'Tenant record requires fullName or name' };
+        }
+        return { valid: true };
+
+      case 'rentalReceipts':
+        if (!item.id || typeof item.id !== 'string' || !item.id.trim()) return { valid: false, reason: 'Missing or invalid receipt ID' };
+        if (!item.receiptNumber && !item.propertyId && !item.tenantName) {
+          return { valid: false, reason: 'Receipt requires receiptNumber, propertyId, or tenantName' };
+        }
+        if (item.totalAmount !== undefined && item.totalAmount !== null && (typeof item.totalAmount === 'boolean' || !Number.isFinite(Number(item.totalAmount)) || Number(item.totalAmount) < 0)) {
+          return { valid: false, reason: 'Receipt totalAmount must be a finite non-negative number' };
+        }
+        return { valid: true };
+
+      case 'rentalDepositDeductions':
+        if (!item.id || typeof item.id !== 'string' || !item.id.trim()) return { valid: false, reason: 'Missing or invalid deposit deduction ID' };
+        if (item.amount !== undefined && item.amount !== null && (typeof item.amount === 'boolean' || !Number.isFinite(Number(item.amount)) || Number(item.amount) < 0)) {
+          return { valid: false, reason: 'Deposit deduction amount must be a finite non-negative number' };
         }
         return { valid: true };
 
@@ -4153,11 +4334,15 @@ async function startServer() {
     const inventory = isGenuineLegacyV1
       ? {
           stockData: Array.isArray(raw.stockData) ? raw.stockData : (Array.isArray(raw.pro_stock) ? raw.pro_stock : []),
-          pharmacyData: Array.isArray(raw.pharmacyData) ? raw.pharmacyData : (Array.isArray(raw.pro_pharmacy) ? raw.pro_pharmacy : [])
+          pharmacyData: Array.isArray(raw.pharmacyData) ? raw.pharmacyData : (Array.isArray(raw.pro_pharmacy) ? raw.pro_pharmacy : []),
+          spareParts: Array.isArray(raw.spareParts) ? raw.spareParts : (Array.isArray(raw.pro_spare_parts) ? raw.pro_spare_parts : []),
+          hiddenItems: Array.isArray(raw.hiddenItems) ? raw.hiddenItems : (Array.isArray(raw.pro_hidden_items) ? raw.pro_hidden_items : [])
         }
       : {
           stockData: Array.isArray(m.inventory?.stockData) ? m.inventory.stockData : [],
-          pharmacyData: Array.isArray(m.inventory?.pharmacyData) ? m.inventory.pharmacyData : []
+          pharmacyData: Array.isArray(m.inventory?.pharmacyData) ? m.inventory.pharmacyData : [],
+          spareParts: Array.isArray(m.inventory?.spareParts) ? m.inventory.spareParts : [],
+          hiddenItems: Array.isArray(m.inventory?.hiddenItems) ? m.inventory.hiddenItems : []
         };
 
     const fleet = isGenuineLegacyV1
@@ -4176,14 +4361,22 @@ async function startServer() {
       ? {
           properties: Array.isArray(raw.rentalProperties) ? raw.rentalProperties : (Array.isArray(raw.pro_rental_properties_v1) ? raw.pro_rental_properties_v1 : []),
           contracts: Array.isArray(raw.rentalContracts) ? raw.rentalContracts : (Array.isArray(raw.pro_rental_contracts_v1) ? raw.pro_rental_contracts_v1 : []),
+          tenants: Array.isArray(raw.rentalTenants) ? raw.rentalTenants : (Array.isArray(raw.pro_rental_tenants_v1) ? raw.pro_rental_tenants_v1 : []),
+          receipts: Array.isArray(raw.rentalReceipts) ? raw.rentalReceipts : (Array.isArray(raw.pro_rental_receipts_v1) ? raw.pro_rental_receipts_v1 : []),
+          depositDeductions: Array.isArray(raw.rentalDepositDeductions) ? raw.rentalDepositDeductions : (Array.isArray(raw.pro_rental_deposit_deductions_v1) ? raw.pro_rental_deposit_deductions_v1 : []),
           notifications: Array.isArray(raw.rentalNotifications) ? raw.rentalNotifications : (Array.isArray(raw.pro_rental_notifications_v1) ? raw.pro_rental_notifications_v1 : []),
-          notificationConfig: raw.rentalNotificationConfig || raw.pro_rental_notification_config_v1 || null
+          notificationConfig: raw.rentalNotificationConfig || raw.pro_rental_notification_config_v1 || null,
+          suiteConfig: raw.rentalSuiteConfig || raw.pro_rental_suite_config_v1 || null
         }
       : {
           properties: Array.isArray(m.rentals?.properties) ? m.rentals.properties : [],
           contracts: Array.isArray(m.rentals?.contracts) ? m.rentals.contracts : [],
+          tenants: Array.isArray(m.rentals?.tenants) ? m.rentals.tenants : [],
+          receipts: Array.isArray(m.rentals?.receipts) ? m.rentals.receipts : [],
+          depositDeductions: Array.isArray(m.rentals?.depositDeductions) ? m.rentals.depositDeductions : [],
           notifications: Array.isArray(m.rentals?.notifications) ? m.rentals.notifications : [],
-          notificationConfig: m.rentals?.notificationConfig ?? null
+          notificationConfig: m.rentals?.notificationConfig ?? null,
+          suiteConfig: m.rentals?.suiteConfig ?? null
         };
 
     const settings = isGenuineLegacyV1
@@ -4222,11 +4415,40 @@ async function startServer() {
     const isRnt = isAll || filter === 'rentals';
     const isSet = isAll || filter === 'settings';
 
-    // Spare parts filter from stockData
-    let stockItems = Array.isArray(vault.stockData) ? vault.stockData : [];
-    if (filter === 'parts') {
-      stockItems = stockItems.filter(p => p && (p.itemType === 'vehicle-spare-part' || p.itemType === 'residential-spare-part' || p.category === 'Spare Parts'));
-    }
+    const rawStockData = Array.isArray(vault.stockData) ? vault.stockData : [];
+    const rawPharmacyData = Array.isArray(vault.pharmacyData) ? vault.pharmacyData : [];
+    const rawSpareParts = mergeBackupCollections(
+      Array.isArray(vault.spareParts) ? vault.spareParts : [],
+      rawStockData.filter(isSparePartRecord)
+    );
+    const rawHiddenItems = mergeBackupCollections(
+      Array.isArray(vault.hiddenItems) ? vault.hiddenItems : [],
+      [
+        ...rawStockData.filter(i => i && i.isHidden),
+        ...rawPharmacyData.filter(i => i && i.isHidden),
+        ...rawSpareParts.filter(i => i && i.isHidden)
+      ]
+    );
+
+    const stockItems = filter === 'parts'
+      ? rawStockData.filter(isSparePartRecord)
+      : rawStockData;
+
+    const propWs = db.propertyWorkspaces?.[vault.vaultId];
+    const rentalTenants = mergeBackupCollections(
+      Array.isArray(vault.rentalTenants) ? vault.rentalTenants : [],
+      Array.isArray(propWs?.tenants) ? propWs.tenants : []
+    );
+    const rentalReceipts = mergeBackupCollections(
+      Array.isArray(vault.rentalReceipts) ? vault.rentalReceipts : [],
+      Array.isArray(propWs?.receipts) ? propWs.receipts : []
+    );
+    const rentalDepositDeductions = Array.isArray(vault.rentalDepositDeductions) ? vault.rentalDepositDeductions : [];
+    const rentalSuiteConfig = vault.rentalSuiteConfig || (propWs ? {
+      landlord: propWs.landlord || null,
+      template: propWs.template || null,
+      contractTemplate: propWs.contractTemplate || null
+    } : null);
 
     const envelopeModules = {
       financial: {
@@ -4243,7 +4465,9 @@ async function startServer() {
       },
       inventory: {
         stockData: (isInv || isPrt) ? stockItems : [],
-        pharmacyData: isInv ? (Array.isArray(vault.pharmacyData) ? vault.pharmacyData : []) : []
+        pharmacyData: isInv ? rawPharmacyData : [],
+        spareParts: (isInv || isPrt) ? rawSpareParts : [],
+        hiddenItems: (isInv || isPrt) ? rawHiddenItems : []
       },
       fleet: {
         vehicles: isFlt ? (Array.isArray(vault.vehicles) ? vault.vehicles : []) : [],
@@ -4253,12 +4477,16 @@ async function startServer() {
       rentals: {
         properties: isRnt ? (Array.isArray(vault.rentalProperties) ? vault.rentalProperties : []) : [],
         contracts: isRnt ? (Array.isArray(vault.rentalContracts) ? vault.rentalContracts : []) : [],
+        tenants: isRnt ? rentalTenants : [],
+        receipts: isRnt ? rentalReceipts : [],
+        depositDeductions: isRnt ? rentalDepositDeductions : [],
         notifications: isRnt ? (Array.isArray(vault.rentalNotifications) ? vault.rentalNotifications : []) : [],
-        notificationConfig: isRnt ? (vault.rentalNotificationConfig || null) : null
+        notificationConfig: isRnt ? (vault.rentalNotificationConfig || null) : null,
+        suiteConfig: isRnt ? rentalSuiteConfig : null
       },
       settings: {
         theme: isSet ? (vault.userSettings?.theme || null) : null,
-        userProfile: isSet ? (vault.profileUser || null) : null,
+        userProfile: isSet ? buildSafeUserProfile(user, vault.profileUser) : null,
         notificationConfig: isSet ? (vault.rentalNotificationConfig || null) : null,
         autoSync: isSet ? (vault.userSettings?.autoSync ?? true) : true
       }
@@ -4271,11 +4499,16 @@ async function startServer() {
       envelopeModules.budgets.customCategories.length +
       envelopeModules.inventory.stockData.length +
       envelopeModules.inventory.pharmacyData.length +
+      envelopeModules.inventory.spareParts.length +
+      envelopeModules.inventory.hiddenItems.length +
       envelopeModules.fleet.vehicles.length +
       envelopeModules.fleet.fuels.length +
       envelopeModules.fleet.maint.length +
       envelopeModules.rentals.properties.length +
       envelopeModules.rentals.contracts.length +
+      envelopeModules.rentals.tenants.length +
+      envelopeModules.rentals.receipts.length +
+      envelopeModules.rentals.depositDeductions.length +
       envelopeModules.rentals.notifications.length;
 
     const summary = {
@@ -4286,12 +4519,18 @@ async function startServer() {
       customCategoriesCount: envelopeModules.budgets.customCategories.length,
       stockItemsCount: envelopeModules.inventory.stockData.length,
       pharmacyItemsCount: envelopeModules.inventory.pharmacyData.length,
+      sparePartsCount: envelopeModules.inventory.spareParts.length,
+      hiddenItemsCount: envelopeModules.inventory.hiddenItems.length,
       vehiclesCount: envelopeModules.fleet.vehicles.length,
       fuelLogsCount: envelopeModules.fleet.fuels.length,
       maintenanceLogsCount: envelopeModules.fleet.maint.length,
       rentalPropertiesCount: envelopeModules.rentals.properties.length,
       rentalContractsCount: envelopeModules.rentals.contracts.length,
+      rentalTenantsCount: envelopeModules.rentals.tenants.length,
+      rentalReceiptsCount: envelopeModules.rentals.receipts.length,
+      rentalDepositDeductionsCount: envelopeModules.rentals.depositDeductions.length,
       rentalNotificationsCount: envelopeModules.rentals.notifications.length,
+      rentalSuiteConfigSet: !!envelopeModules.rentals.suiteConfig,
       totalRecords
     };
 
@@ -4308,21 +4547,7 @@ async function startServer() {
       moduleFilter: filter,
       checksum,
       summary,
-      modules: envelopeModules,
-      // Backward compatibility top-level aliases
-      transactions: envelopeModules.financial.transactions,
-      accounts: envelopeModules.financial.accounts,
-      accountTransfers: envelopeModules.financial.transfers,
-      budgetLimits: envelopeModules.budgets.limits,
-      stockData: envelopeModules.inventory.stockData,
-      pharmacyData: envelopeModules.inventory.pharmacyData,
-      pro_vehicles: envelopeModules.fleet.vehicles,
-      pro_vehicle_fuel: envelopeModules.fleet.fuels,
-      pro_vehicle_maintenance: envelopeModules.fleet.maint,
-      pro_rental_properties_v1: envelopeModules.rentals.properties,
-      pro_rental_contracts_v1: envelopeModules.rentals.contracts,
-      pro_rental_notifications_v1: envelopeModules.rentals.notifications,
-      pro_rental_notification_config_v1: envelopeModules.rentals.notificationConfig
+      modules: envelopeModules
     };
 
     return envelope;
@@ -4352,11 +4577,16 @@ async function startServer() {
         ['customSubcategories', 'pro_custom_subcategories'],
         ['stockData', 'pro_stock'],
         ['pharmacyData', 'pro_pharmacy'],
+        ['spareParts', 'pro_spare_parts'],
+        ['hiddenItems', 'pro_hidden_items'],
         ['vehicles', 'pro_vehicles'],
         ['fuels', 'pro_vehicle_fuel'],
         ['maint', 'pro_vehicle_maintenance'],
         ['rentalProperties', 'pro_rental_properties_v1'],
         ['rentalContracts', 'pro_rental_contracts_v1'],
+        ['rentalTenants', 'pro_rental_tenants_v1'],
+        ['rentalReceipts', 'pro_rental_receipts_v1'],
+        ['rentalDepositDeductions', 'pro_rental_deposit_deductions_v1'],
         ['rentalNotifications', 'pro_rental_notifications_v1']
       ];
 
@@ -4436,6 +4666,28 @@ async function startServer() {
             integrityErrors.push({ module: 'modules.budgets', id: 'customSubcategories', code: 'MALFORMED_COLLECTION', reason: 'Expected array for "modules.budgets.customSubcategories".' });
           }
         }
+        if (isPlainObject(m.inventory)) {
+          if (m.inventory.spareParts !== undefined && !Array.isArray(m.inventory.spareParts)) {
+            integrityErrors.push({ module: 'modules.inventory', id: 'spareParts', code: 'MALFORMED_COLLECTION', reason: 'Expected array for "modules.inventory.spareParts".' });
+          }
+          if (m.inventory.hiddenItems !== undefined && !Array.isArray(m.inventory.hiddenItems)) {
+            integrityErrors.push({ module: 'modules.inventory', id: 'hiddenItems', code: 'MALFORMED_COLLECTION', reason: 'Expected array for "modules.inventory.hiddenItems".' });
+          }
+        }
+        if (isPlainObject(m.rentals)) {
+          if (m.rentals.tenants !== undefined && !Array.isArray(m.rentals.tenants)) {
+            integrityErrors.push({ module: 'modules.rentals', id: 'tenants', code: 'MALFORMED_COLLECTION', reason: 'Expected array for "modules.rentals.tenants".' });
+          }
+          if (m.rentals.receipts !== undefined && !Array.isArray(m.rentals.receipts)) {
+            integrityErrors.push({ module: 'modules.rentals', id: 'receipts', code: 'MALFORMED_COLLECTION', reason: 'Expected array for "modules.rentals.receipts".' });
+          }
+          if (m.rentals.depositDeductions !== undefined && !Array.isArray(m.rentals.depositDeductions)) {
+            integrityErrors.push({ module: 'modules.rentals', id: 'depositDeductions', code: 'MALFORMED_COLLECTION', reason: 'Expected array for "modules.rentals.depositDeductions".' });
+          }
+          if (m.rentals.suiteConfig !== undefined && m.rentals.suiteConfig !== null && !isPlainObject(m.rentals.suiteConfig)) {
+            integrityErrors.push({ module: 'modules.rentals', id: 'suiteConfig', code: 'MALFORMED_OBJECT', reason: 'Expected object or null for "modules.rentals.suiteConfig".' });
+          }
+        }
 
         // Verify SHA-256 checksum
         if (!suppliedChecksum) {
@@ -4478,13 +4730,19 @@ async function startServer() {
           { section: 'budgets', field: 'customSubcategories', aliases: ['customSubcategories', 'pro_custom_subcategories'] },
           { section: 'inventory', field: 'stockData', aliases: ['stockData', 'pro_stock'] },
           { section: 'inventory', field: 'pharmacyData', aliases: ['pharmacyData', 'pro_pharmacy'] },
+          { section: 'inventory', field: 'spareParts', aliases: ['spareParts', 'pro_spare_parts'] },
+          { section: 'inventory', field: 'hiddenItems', aliases: ['hiddenItems', 'pro_hidden_items'] },
           { section: 'fleet', field: 'vehicles', aliases: ['vehicles', 'pro_vehicles'] },
           { section: 'fleet', field: 'fuels', aliases: ['fuels', 'pro_vehicle_fuel'] },
           { section: 'fleet', field: 'maint', aliases: ['maint', 'pro_vehicle_maintenance'] },
           { section: 'rentals', field: 'properties', aliases: ['rentalProperties', 'pro_rental_properties_v1'] },
           { section: 'rentals', field: 'contracts', aliases: ['rentalContracts', 'pro_rental_contracts_v1'] },
+          { section: 'rentals', field: 'tenants', aliases: ['rentalTenants', 'pro_rental_tenants_v1'] },
+          { section: 'rentals', field: 'receipts', aliases: ['rentalReceipts', 'pro_rental_receipts_v1'] },
+          { section: 'rentals', field: 'depositDeductions', aliases: ['rentalDepositDeductions', 'pro_rental_deposit_deductions_v1'] },
           { section: 'rentals', field: 'notifications', aliases: ['rentalNotifications', 'pro_rental_notifications_v1'] },
           { section: 'rentals', field: 'notificationConfig', aliases: ['rentalNotificationConfig', 'pro_rental_notification_config_v1'] },
+          { section: 'rentals', field: 'suiteConfig', aliases: ['rentalSuiteConfig', 'pro_rental_suite_config_v1'] },
           { section: 'settings', field: 'theme', aliases: ['theme', 'pro_theme'] },
           { section: 'settings', field: 'userProfile', aliases: ['userProfile', 'forecaster_profile_user'] },
           { section: 'settings', field: 'notificationConfig', aliases: ['notificationConfig'] },
@@ -4530,11 +4788,16 @@ async function startServer() {
             customCatLen +
             modules.inventory.stockData.length +
             modules.inventory.pharmacyData.length +
+            modules.inventory.spareParts.length +
+            modules.inventory.hiddenItems.length +
             modules.fleet.vehicles.length +
             modules.fleet.fuels.length +
             modules.fleet.maint.length +
             modules.rentals.properties.length +
             modules.rentals.contracts.length +
+            modules.rentals.tenants.length +
+            modules.rentals.receipts.length +
+            modules.rentals.depositDeductions.length +
             modules.rentals.notifications.length;
 
           const countChecks: Array<[string, number]> = [
@@ -4544,11 +4807,16 @@ async function startServer() {
             ['customCategoriesCount', customCatLen],
             ['stockItemsCount', modules.inventory.stockData.length],
             ['pharmacyItemsCount', modules.inventory.pharmacyData.length],
+            ['sparePartsCount', modules.inventory.spareParts.length],
+            ['hiddenItemsCount', modules.inventory.hiddenItems.length],
             ['vehiclesCount', modules.fleet.vehicles.length],
             ['fuelLogsCount', modules.fleet.fuels.length],
             ['maintenanceLogsCount', modules.fleet.maint.length],
             ['rentalPropertiesCount', modules.rentals.properties.length],
             ['rentalContractsCount', modules.rentals.contracts.length],
+            ['rentalTenantsCount', modules.rentals.tenants.length],
+            ['rentalReceiptsCount', modules.rentals.receipts.length],
+            ['rentalDepositDeductionsCount', modules.rentals.depositDeductions.length],
             ['rentalNotificationsCount', modules.rentals.notifications.length],
             ['totalRecords', computedEnvelopeTotal]
           ];
@@ -4606,16 +4874,36 @@ async function startServer() {
       };
     }
 
+    const targetPropWs = db.propertyWorkspaces?.[targetVault.vaultId];
+    const existingSpareParts = mergeBackupCollections(
+      targetVault.spareParts || [],
+      (targetVault.stockData || []).filter(isSparePartRecord)
+    );
+    const existingHiddenItems = mergeBackupCollections(
+      targetVault.hiddenItems || [],
+      [
+        ...(targetVault.stockData || []).filter((i: any) => i && i.isHidden),
+        ...(targetVault.pharmacyData || []).filter((i: any) => i && i.isHidden)
+      ]
+    );
+    const existingTenants = mergeBackupCollections(targetVault.rentalTenants || [], targetPropWs?.tenants || []);
+    const existingReceipts = mergeBackupCollections(targetVault.rentalReceipts || [], targetPropWs?.receipts || []);
+
     auditCollection('financial', 'transactions', modules.financial.transactions, targetVault.transactions);
     auditCollection('financial', 'accounts', modules.financial.accounts, targetVault.accounts);
     auditCollection('financial', 'transfers', modules.financial.transfers, targetVault.accountTransfers);
     auditCollection('inventory', 'stockData', modules.inventory.stockData, targetVault.stockData || []);
     auditCollection('inventory', 'pharmacyData', modules.inventory.pharmacyData, targetVault.pharmacyData || []);
+    auditCollection('inventory', 'spareParts', modules.inventory.spareParts, existingSpareParts);
+    auditCollection('inventory', 'hiddenItems', modules.inventory.hiddenItems, existingHiddenItems);
     auditCollection('fleet', 'vehicles', modules.fleet.vehicles, targetVault.vehicles || []);
     auditCollection('fleet', 'fuels', modules.fleet.fuels, targetVault.fuels || []);
     auditCollection('fleet', 'maint', modules.fleet.maint, targetVault.maint || []);
     auditCollection('rentals', 'rentalProperties', modules.rentals.properties, targetVault.rentalProperties || []);
     auditCollection('rentals', 'rentalContracts', modules.rentals.contracts, targetVault.rentalContracts || []);
+    auditCollection('rentals', 'rentalTenants', modules.rentals.tenants, existingTenants);
+    auditCollection('rentals', 'rentalReceipts', modules.rentals.receipts, existingReceipts);
+    auditCollection('rentals', 'rentalDepositDeductions', modules.rentals.depositDeductions, targetVault.rentalDepositDeductions || []);
     auditCollection('rentals', 'rentalNotifications', modules.rentals.notifications, targetVault.rentalNotifications || []);
 
     let totalRecords = 0;
@@ -4791,26 +5079,79 @@ async function startServer() {
       }
     }
 
-    // 3. Inventory & Pharmacy Stock
+    // 3. Inventory, Pharmacy Stock, Spare Parts & Hidden Items
     applyCollection('stockData', 'stockData', modules.inventory.stockData, 'inventory');
     applyCollection('pharmacyData', 'pharmacyData', modules.inventory.pharmacyData, 'inventory');
+    if (shouldProcess('inventory') || shouldProcess('parts')) {
+      applyCollection('spareParts', 'spareParts', modules.inventory.spareParts || [], shouldProcess('parts') && !shouldProcess('inventory') ? 'parts' : 'inventory');
+      applyCollection('hiddenItems', 'hiddenItems', modules.inventory.hiddenItems || [], shouldProcess('parts') && !shouldProcess('inventory') ? 'parts' : 'inventory');
+      // Sync isHidden flags back to stockData / pharmacyData / spareParts when hiddenItems are present
+      const hiddenIdSet = new Set((targetVault.hiddenItems || []).map((h: any) => String(h?.id || '')).filter(Boolean));
+      if (hiddenIdSet.size > 0) {
+        (targetVault.stockData || []).forEach((item: any) => { if (item && hiddenIdSet.has(String(item.id))) item.isHidden = true; });
+        (targetVault.pharmacyData || []).forEach((item: any) => { if (item && hiddenIdSet.has(String(item.id))) item.isHidden = true; });
+        (targetVault.spareParts || []).forEach((item: any) => { if (item && hiddenIdSet.has(String(item.id))) item.isHidden = true; });
+      }
+    }
 
     // 4. Vehicles, Fuel & Maintenance
     applyCollection('vehicles', 'vehicles', modules.fleet.vehicles, 'fleet');
     applyCollection('fuels', 'fuels', modules.fleet.fuels, 'fleet');
     applyCollection('maint', 'maint', modules.fleet.maint, 'fleet');
 
-    // 5. Rental Properties & Contracts
+    // 5. Rental Properties, Contracts, Tenants, Receipts, Deposit Deductions & Suite Config
     applyCollection('rentalProperties', 'rentalProperties', modules.rentals.properties, 'rentals');
     applyCollection('rentalContracts', 'rentalContracts', modules.rentals.contracts, 'rentals');
+    applyCollection('rentalTenants', 'rentalTenants', modules.rentals.tenants || [], 'rentals');
+    applyCollection('rentalReceipts', 'rentalReceipts', modules.rentals.receipts || [], 'rentals');
+    applyCollection('rentalDepositDeductions', 'rentalDepositDeductions', modules.rentals.depositDeductions || [], 'rentals');
     applyCollection('rentalNotifications', 'rentalNotifications', modules.rentals.notifications, 'rentals');
-    if (shouldProcess('rentals') && modules.rentals.notificationConfig) {
-      targetVault.rentalNotificationConfig = modules.rentals.notificationConfig;
+    if (shouldProcess('rentals')) {
+      if (modules.rentals.notificationConfig) {
+        targetVault.rentalNotificationConfig = modules.rentals.notificationConfig;
+      }
+      if (modules.rentals.suiteConfig !== undefined && modules.rentals.suiteConfig !== null) {
+        targetVault.rentalSuiteConfig = mode === 'replace' || !targetVault.rentalSuiteConfig
+          ? modules.rentals.suiteConfig
+          : { ...targetVault.rentalSuiteConfig, ...modules.rentals.suiteConfig };
+      } else if (mode === 'replace') {
+        targetVault.rentalSuiteConfig = null;
+      }
+
+      // Propagate restored tenants, receipts, and suiteConfig into db.propertyWorkspaces when present
+      if (!db.propertyWorkspaces) db.propertyWorkspaces = {};
+      const propWs = db.propertyWorkspaces[targetVault.vaultId];
+      if (propWs) {
+        if (Array.isArray(targetVault.rentalTenants)) {
+          propWs.tenants = mode === 'replace'
+            ? [...targetVault.rentalTenants]
+            : mergeBackupCollections(targetVault.rentalTenants, propWs.tenants || []);
+        }
+        if (Array.isArray(targetVault.rentalReceipts)) {
+          propWs.receipts = mode === 'replace'
+            ? [...targetVault.rentalReceipts]
+            : mergeBackupCollections(targetVault.rentalReceipts, propWs.receipts || []);
+        }
+        if (targetVault.rentalSuiteConfig && isPlainObject(targetVault.rentalSuiteConfig)) {
+          if (isPlainObject(targetVault.rentalSuiteConfig.landlord)) {
+            propWs.landlord = { ...(propWs.landlord || {}), ...targetVault.rentalSuiteConfig.landlord };
+          }
+          if (isPlainObject(targetVault.rentalSuiteConfig.template)) {
+            propWs.template = { ...(propWs.template || {}), ...targetVault.rentalSuiteConfig.template };
+          }
+          if (isPlainObject(targetVault.rentalSuiteConfig.contractTemplate)) {
+            propWs.contractTemplate = { ...(propWs.contractTemplate || {}), ...targetVault.rentalSuiteConfig.contractTemplate };
+          }
+        }
+        propWs.updatedAt = new Date().toISOString();
+      }
     }
 
-    // 6. Settings & Profile
+    // 6. Settings & Profile (Sanitized so backed-up profile fields cannot escalate roles or inject secrets)
     if (shouldProcess('settings')) {
-      if (modules.settings.userProfile) targetVault.profileUser = modules.settings.userProfile;
+      if (modules.settings.userProfile) {
+        targetVault.profileUser = buildSafeUserProfile(user, modules.settings.userProfile);
+      }
       if (modules.settings.theme || modules.settings.autoSync !== null) {
         targetVault.userSettings = {
           ...(targetVault.userSettings || {}),

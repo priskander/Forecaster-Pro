@@ -698,7 +698,34 @@
   Object.defineProperty(window,'fuels',{get:()=>fuels,set:(f)=>{fuels=Array.isArray(f)?f:[];},configurable:true});
   Object.defineProperty(window,'maint',{get:()=>maint,set:(m)=>{maint=Array.isArray(m)?m:[];},configurable:true});
 
+  const ATTACHED_LICENSE_SAMPLE = {
+    make: 'Hyundai',
+    model: 'i30',
+    year: 2011,
+    plate: 'د د ج 542',
+    odometer: 145000,
+    nextMaintenanceOdometer: 150000,
+    ownerName: 'بيتر رءوف وجية اسكندر',
+    trafficUnit: 'إدارة مرور القاهرة - وحدة مصر الجديدة',
+    bodyType: 'Hatchback',
+    color: 'Silver',
+    fuelType: 'Petrol',
+    engineCapacityCc: 1600,
+    cylinders: 4,
+    engineNumber: '4008',
+    chassisNumber: '297916',
+    compulsoryInsuranceNumber: '900000032015407',
+    licenseIssueDate: '2026-02-28',
+    licenseExpiryDate: '2027-03-01',
+    technicalInspectionYear: 2029
+  };
+
   const SEED_VEHICLES = [
+    {
+      id: 'veh_hyundai_i30_542',
+      ...ATTACHED_LICENSE_SAMPLE,
+      createdAt: '2026-02-28T09:00:00.000Z'
+    },
     {
       id: 'veh_toyota_corolla',
       make: 'Toyota',
@@ -923,7 +950,7 @@
 
   window.cleanDemoDataIfNonDemo = function() {
     if (isDemoUser()) return;
-    const demoVehIds = new Set(['veh_toyota_corolla', 'veh_hyundai_elantra']);
+    const demoVehIds = new Set(['veh_hyundai_i30_542', 'veh_toyota_corolla', 'veh_hyundai_elantra']);
     const demoPartIds = new Set(['part_engine_oil', 'part_oil_filter', 'part_brake_pads', 'stk_demo_1']);
     const demoPharmacyIds = new Set(['phm_med_omega', 'phm_med_panadol', 'phm_med_magnesium', 'phm_med_catafast', 'phm_med_neurobion', 'phm_med_dolfen', 'stk_panadol']);
     const demoTxnIds = new Set([
@@ -1164,28 +1191,95 @@
     if(el) el.textContent=`Parts value: ${money(total)}`;
   };
 
+  window.prefillVehicleFromLicensePhoto = function(){
+    const s = ATTACHED_LICENSE_SAMPLE;
+    const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val ?? ''; };
+    setVal('vehicle-edit-id', '');
+    setVal('vehicle-make', s.make);
+    setVal('vehicle-model', s.model);
+    setVal('vehicle-year', s.year);
+    setVal('vehicle-plate', s.plate);
+    setVal('vehicle-odometer', s.odometer);
+    setVal('vehicle-next-odometer', s.nextMaintenanceOdometer);
+    setVal('vehicle-owner-name', s.ownerName);
+    setVal('vehicle-traffic-unit', s.trafficUnit);
+    setVal('vehicle-body-type', s.bodyType);
+    setVal('vehicle-color', s.color);
+    setVal('vehicle-fuel-type', s.fuelType);
+    setVal('vehicle-engine-cc', s.engineCapacityCc);
+    setVal('vehicle-cylinders', s.cylinders);
+    setVal('vehicle-engine-number', s.engineNumber);
+    setVal('vehicle-chassis-number', s.chassisNumber);
+    setVal('vehicle-insurance-number', s.compulsoryInsuranceNumber);
+    setVal('vehicle-license-issue', s.licenseIssueDate);
+    setVal('vehicle-license-expiry', s.licenseExpiryDate);
+    setVal('vehicle-inspection-year', s.technicalInspectionYear);
+    const saveBtn = document.getElementById('vehicle-save-btn');
+    if (saveBtn) saveBtn.textContent = 'Register Vehicle';
+    if (typeof window.triggerToast === 'function') {
+      window.triggerToast('Loaded Hyundai i30 license card details (د د ج 542). Review odometer & click Register Vehicle.', 'info');
+    }
+  };
+
   window.resetVehicleForm=function(){
     document.getElementById('vehicle-registration-form')?.reset();
     document.getElementById('vehicle-edit-id').value='';
     const nextOdoEl = document.getElementById('vehicle-next-odometer');
     if (nextOdoEl) nextOdoEl.value = '';
+    const fuelTypeEl = document.getElementById('vehicle-fuel-type');
+    if (fuelTypeEl) fuelTypeEl.value = 'Petrol';
     document.getElementById('vehicle-save-btn').textContent='Register Vehicle';
   };
 
   window.handleVehicleRegistration=function(e){
     e.preventDefault();
-    const make=document.getElementById('vehicle-make').value.trim(),model=document.getElementById('vehicle-model').value.trim(),year=Number(document.getElementById('vehicle-year').value),plate=document.getElementById('vehicle-plate').value.trim(),odo=Number(document.getElementById('vehicle-odometer').value),edit=document.getElementById('vehicle-edit-id').value;
+    const getStr = (id) => (document.getElementById(id)?.value || '').trim();
+    const make=getStr('vehicle-make'),model=getStr('vehicle-model'),year=Number(document.getElementById('vehicle-year').value),plate=getStr('vehicle-plate'),odo=Number(document.getElementById('vehicle-odometer').value),edit=getStr('vehicle-edit-id');
     const nextOdo=Number(document.getElementById('vehicle-next-odometer')?.value)||0;
+    const ownerName=getStr('vehicle-owner-name');
+    const trafficUnit=getStr('vehicle-traffic-unit');
+    const bodyType=getStr('vehicle-body-type');
+    const color=getStr('vehicle-color');
+    const fuelType=getStr('vehicle-fuel-type') || 'Petrol';
+    const engineCcRaw=getStr('vehicle-engine-cc');
+    const engineCapacityCc=engineCcRaw ? Number(engineCcRaw) : 0;
+    const cylRaw=getStr('vehicle-cylinders');
+    const cylinders=cylRaw ? Number(cylRaw) : 0;
+    const engineNumber=getStr('vehicle-engine-number');
+    const chassisNumber=getStr('vehicle-chassis-number');
+    const compulsoryInsuranceNumber=getStr('vehicle-insurance-number');
+    const licenseIssueDate=getStr('vehicle-license-issue');
+    const licenseExpiryDate=getStr('vehicle-license-expiry');
+    const inspRaw=getStr('vehicle-inspection-year');
+    const technicalInspectionYear=inspRaw ? Number(inspRaw) : 0;
+
     if(!make||!model||!plate||!Number.isFinite(year)||!Number.isFinite(odo)||odo<0){if (typeof window.triggerToast === 'function') window.triggerToast('Complete the vehicle fields with valid values.','error');return}
     const key=plate.replace(/\s+/g,'').toUpperCase();
     if(vehicles.some(v=>v.id!==edit&&String(v.plate).replace(/\s+/g,'').toUpperCase()===key)){if (typeof window.triggerToast === 'function') window.triggerToast('Duplicate License Plate / ID.','error');return}
+
+    const licenseMeta = {
+      ownerName,
+      trafficUnit,
+      bodyType,
+      color,
+      fuelType,
+      engineCapacityCc: Number.isFinite(engineCapacityCc) && engineCapacityCc > 0 ? engineCapacityCc : undefined,
+      cylinders: Number.isFinite(cylinders) && cylinders > 0 ? cylinders : undefined,
+      engineNumber,
+      chassisNumber,
+      compulsoryInsuranceNumber,
+      licenseIssueDate,
+      licenseExpiryDate,
+      technicalInspectionYear: Number.isFinite(technicalInspectionYear) && technicalInspectionYear > 0 ? technicalInspectionYear : undefined
+    };
+
     if(edit){
       const v=vget(edit);
       if(odo<Number(v.odometer||0)){if (typeof window.triggerToast === 'function') window.triggerToast('Odometer cannot move backwards.','error');return}
-      Object.assign(v,{make,model,year,plate,odometer:odo,nextMaintenanceOdometer:nextOdo});
+      Object.assign(v,{make,model,year,plate,odometer:odo,nextMaintenanceOdometer:nextOdo},licenseMeta);
       if (typeof window.triggerToast === 'function') window.triggerToast('Vehicle updated.','success');
     }else{
-      vehicles.push({id:'veh_'+Date.now()+Math.random().toString(36).slice(2,6),make,model,year,plate,odometer:odo,nextMaintenanceOdometer:nextOdo,createdAt:new Date().toISOString()});
+      vehicles.push(Object.assign({id:'veh_'+Date.now()+Math.random().toString(36).slice(2,6),make,model,year,plate,odometer:odo,nextMaintenanceOdometer:nextOdo,createdAt:new Date().toISOString()},licenseMeta));
       if (typeof window.triggerToast === 'function') window.triggerToast('Vehicle registered.','success');
     }
     save();window.resetVehicleForm();window.renderVehicleManagement();
@@ -1193,8 +1287,26 @@
 
   window.editVehicle=function(id){
     const v=vget(id);if(!v)return;
-    ['make','model','year','plate','odometer'].forEach(k=>{const el=document.getElementById('vehicle-'+k);if(el)el.value=v[k]});
-    const nextEl=document.getElementById('vehicle-next-odometer');if(nextEl)nextEl.value=v.nextMaintenanceOdometer||'';
+    const setVal=(domId,val)=>{const el=document.getElementById(domId);if(el)el.value=(val!==undefined&&val!==null)?val:'';};
+    setVal('vehicle-make', v.make);
+    setVal('vehicle-model', v.model);
+    setVal('vehicle-year', v.year);
+    setVal('vehicle-plate', v.plate);
+    setVal('vehicle-odometer', v.odometer);
+    setVal('vehicle-next-odometer', v.nextMaintenanceOdometer || '');
+    setVal('vehicle-owner-name', v.ownerName || '');
+    setVal('vehicle-traffic-unit', v.trafficUnit || '');
+    setVal('vehicle-body-type', v.bodyType || '');
+    setVal('vehicle-color', v.color || '');
+    setVal('vehicle-fuel-type', v.fuelType || 'Petrol');
+    setVal('vehicle-engine-cc', v.engineCapacityCc || '');
+    setVal('vehicle-cylinders', v.cylinders || '');
+    setVal('vehicle-engine-number', v.engineNumber || '');
+    setVal('vehicle-chassis-number', v.chassisNumber || '');
+    setVal('vehicle-insurance-number', v.compulsoryInsuranceNumber || '');
+    setVal('vehicle-license-issue', v.licenseIssueDate || '');
+    setVal('vehicle-license-expiry', v.licenseExpiryDate || '');
+    setVal('vehicle-inspection-year', v.technicalInspectionYear || '');
     document.getElementById('vehicle-edit-id').value=id;
     document.getElementById('vehicle-save-btn').textContent='Update Vehicle';
     document.getElementById('view-vehicles')?.scrollIntoView({behavior:'smooth',block:'start'});
@@ -1532,23 +1644,71 @@
       const search=(document.getElementById('vehicle-search')?.value||'').toLowerCase();
       const vb=document.getElementById('vehicle-register-body');
       if(vb){
-        const rows=(vehicles||[]).filter(v=>v && `${v.make||''} ${v.model||''} ${v.plate||''} ${v.year||''}`.toLowerCase().includes(search));
+        const rows=(vehicles||[]).filter(v=>v && `${v.make||''} ${v.model||''} ${v.plate||''} ${v.year||''} ${v.ownerName||''} ${v.trafficUnit||''} ${v.chassisNumber||''} ${v.engineNumber||''} ${v.compulsoryInsuranceNumber||''} ${v.color||''} ${v.bodyType||''}`.toLowerCase().includes(search));
         vb.innerHTML=rows.length?rows.map(v=>{
           const nextOdoVal=Number(v.nextMaintenanceOdometer||0);
           let nextOdoBadge='';
           if(nextOdoVal>0){
             const remaining=nextOdoVal-Number(v.odometer||0);
             if(remaining<=0){
-              nextOdoBadge=`<div class="font-bold text-rose-600 dark:text-rose-400">${nextOdoVal.toFixed(1)} km</div><span class="inline-block mt-0.5 text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300">Overdue by ${Math.abs(remaining).toFixed(0)} km</span>`;
+              nextOdoBadge=`<div class="text-[10px] font-bold text-rose-600 dark:text-rose-400">Next: ${nextOdoVal.toLocaleString()} km • Overdue ${Math.abs(remaining).toFixed(0)} km</div>`;
             }else if(remaining<=500){
-              nextOdoBadge=`<div class="font-bold text-amber-600 dark:text-amber-400">${nextOdoVal.toFixed(1)} km</div><span class="inline-block mt-0.5 text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">Due in ${remaining.toFixed(0)} km</span>`;
+              nextOdoBadge=`<div class="text-[10px] font-bold text-amber-600 dark:text-amber-400">Next: ${nextOdoVal.toLocaleString()} km • Due in ${remaining.toFixed(0)} km</div>`;
             }else{
-              nextOdoBadge=`<div class="font-bold text-slate-800 dark:text-slate-200">${nextOdoVal.toFixed(1)} km</div><span class="inline-block mt-0.5 text-[9px] font-semibold text-slate-404">in ${remaining.toFixed(0)} km</span>`;
+              nextOdoBadge=`<div class="text-[10px] font-semibold text-slate-404">Next: ${nextOdoVal.toLocaleString()} km (in ${remaining.toFixed(0)} km)</div>`;
             }
           }else{
-            nextOdoBadge=`<span class="text-slate-404 text-[11px] italic">Not set</span>`;
+            nextOdoBadge=`<div class="text-[10px] text-slate-404 italic">Service interval not set</div>`;
           }
-          return `<tr class="vehicle-register-row"><td class="py-3 px-2"><div class="font-bold text-slate-900 dark:text-white">${esc(v.make)} ${esc(v.model)}</div><div class="text-[10px] text-slate-404">${esc(v.id)}</div></td><td class="py-3 px-2 font-semibold">${esc(v.plate)}</td><td class="py-3 px-2 font-bold">${Number(v.odometer||0).toFixed(1)} km</td><td class="py-3 px-2">${nextOdoBadge}</td><td class="py-3 px-2">${esc(v.year)}</td><td class="py-3 px-2 text-center"><button onclick="editVehicle('${esc(v.id)}')" class="text-[10px] text-blue-600 font-bold">Edit</button><span class="text-slate-300 mx-1">|</span><button onclick="deleteVehicle('${esc(v.id)}')" class="text-[10px] text-rose-600 font-bold">Delete</button></td></tr>`;
+
+          let expiryBadge = '<span class="text-[10px] text-slate-404 italic">No license expiry</span>';
+          if (v.licenseExpiryDate) {
+            const expMs = new Date(v.licenseExpiryDate + 'T00:00:00').getTime();
+            const daysLeft = Number.isFinite(expMs) ? Math.ceil((expMs - Date.now()) / 86400000) : null;
+            if (daysLeft !== null && daysLeft < 0) {
+              expiryBadge = `<span class="inline-block text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300">Expired (${esc(v.licenseExpiryDate)})</span>`;
+            } else if (daysLeft !== null && daysLeft <= 30) {
+              expiryBadge = `<span class="inline-block text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">Expires in ${daysLeft}d (${esc(v.licenseExpiryDate)})</span>`;
+            } else {
+              expiryBadge = `<span class="inline-block text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">Exp: ${esc(v.licenseExpiryDate)}</span>`;
+            }
+          }
+
+          const specParts = [
+            v.bodyType ? esc(v.bodyType) : '',
+            v.color ? esc(v.color) : '',
+            v.engineCapacityCc ? `${esc(v.engineCapacityCc)} cc` : '',
+            v.cylinders ? `${esc(v.cylinders)} cyl` : '',
+            v.fuelType ? esc(v.fuelType) : ''
+          ].filter(Boolean).join(' • ');
+
+          return `<tr class="vehicle-register-row">
+            <td class="py-3 px-2 align-top">
+              <div class="font-bold text-slate-900 dark:text-white">${esc(v.make)} ${esc(v.model)} <span class="text-[10px] font-bold text-slate-404">(${esc(v.year)})</span></div>
+              ${v.ownerName ? `<div class="text-[10px] text-slate-600 dark:text-slate-300 font-semibold mt-0.5">👤 ${esc(v.ownerName)}</div>` : ''}
+              ${specParts ? `<div class="text-[9px] text-slate-404 mt-0.5">${specParts}</div>` : ''}
+            </td>
+            <td class="py-3 px-2 align-top">
+              <div class="font-black text-slate-800 dark:text-slate-200">${esc(v.plate)}</div>
+              ${v.trafficUnit ? `<div class="text-[9px] text-slate-500 dark:text-slate-404 mt-0.5">${esc(v.trafficUnit)}</div>` : ''}
+            </td>
+            <td class="py-3 px-2 align-top text-[10px]">
+              ${v.chassisNumber ? `<div>Chassis: <strong>${esc(v.chassisNumber)}</strong></div>` : ''}
+              ${v.engineNumber ? `<div>Engine: <strong>${esc(v.engineNumber)}</strong></div>` : ''}
+              ${v.compulsoryInsuranceNumber ? `<div class="text-[9px] text-slate-404">Ins: ${esc(v.compulsoryInsuranceNumber)}</div>` : ''}
+              ${!v.chassisNumber && !v.engineNumber && !v.compulsoryInsuranceNumber ? '<span class="text-slate-404 italic">—</span>' : ''}
+            </td>
+            <td class="py-3 px-2 align-top">
+              <div class="font-bold text-slate-900 dark:text-white">${Number(v.odometer||0).toFixed(1)} km</div>
+              ${nextOdoBadge}
+            </td>
+            <td class="py-3 px-2 align-top space-y-1">
+              ${expiryBadge}
+              ${v.licenseIssueDate ? `<div class="text-[9px] text-slate-404">Issued: ${esc(v.licenseIssueDate)}</div>` : ''}
+              ${v.technicalInspectionYear ? `<div class="text-[9px] text-blue-600 dark:text-blue-400 font-bold">Inspection: ${esc(v.technicalInspectionYear)}</div>` : ''}
+            </td>
+            <td class="py-3 px-2 align-top text-center whitespace-nowrap"><button onclick="editVehicle('${esc(v.id)}')" class="text-[10px] text-blue-600 font-bold hover:underline">Edit</button><span class="text-slate-300 mx-1">|</span><button onclick="deleteVehicle('${esc(v.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button></td>
+          </tr>`;
         }).join(''):'<tr><td colspan="6" class="py-8 text-center text-xs text-slate-404">No vehicles registered yet.</td></tr>';
       }
 
@@ -1690,7 +1850,7 @@
                     <div class="font-extrabold text-xs text-slate-900 dark:text-white flex items-center gap-1.5">
                       <span>🚗</span> ${esc(v.make)} ${esc(v.model)}
                     </div>
-                    <div class="text-[10px] text-slate-404 font-semibold mt-0.5">${esc(v.plate)} • ${esc(v.year)}</div>
+                    <div class="text-[10px] text-slate-404 font-semibold mt-0.5">${esc(v.plate)} • ${esc(v.year)}${v.licenseExpiryDate ? ` • Lic Exp: ${esc(v.licenseExpiryDate)}` : ''}</div>
                   </div>
                   ${statusBadge}
                 </div>
