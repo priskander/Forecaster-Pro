@@ -531,12 +531,13 @@
   let dashboardAccountsChartInstance = null;
 
   window.accountIcon = function(type) {
-    if (type === 'card' || type === 'credit') return '💳';
-    if (type === 'bank_account' || type === 'bank') return '🏦';
-    if (type === 'wallet') return '📱';
+    if (type === 'general') return '🗂️';
     if (type === 'cash') return '💵';
+    if (type === 'bank_account' || type === 'bank') return '🏦';
+    if (type === 'card' || type === 'credit') return '💳';
+    if (type === 'wallet') return '📱';
     if (type === 'nbfi') return '💼';
-    return '🏦';
+    return '🗂️';
   };
 
   window.renderDashboardAccountsAnalysis = function() {
@@ -639,7 +640,10 @@
     { name: 'CI Capital', category: 'Investment Bank / NBFI', ownership: 'Misr Capital / Banque Misr', focus: 'Capital Markets, Investment Banking & Leasing', regulator: 'Financial Regulatory Authority (FRA)', group: 'Investment Banking & NBFI' },
     { name: 'MNT-Halan', category: 'Non-Bank Financial Institution', ownership: 'Fintech Venture / Private Investors', focus: 'Microfinance, BNPL & Consumer Lending', regulator: 'Financial Regulatory Authority (FRA)', group: 'Fintech & Non-Bank Institutions' },
     { name: 'Tanmeyah Microfinance', category: 'Non-Bank Financial Institution', ownership: 'EFG Hermes Corp-Solutions', focus: 'Microfinance, Small Business Financing', regulator: 'Financial Regulatory Authority (FRA)', group: 'Fintech & Non-Bank Institutions' },
-    { name: 'Tamweely Microfinance', category: 'Non-Bank Financial Institution', ownership: 'NI Capital & Egyptian Investment Arms', focus: 'Microfinance & SME Financing', regulator: 'Financial Regulatory Authority (FRA)', group: 'Fintech & Non-Bank Institutions' }
+    { name: 'Tamweely Microfinance', category: 'Non-Bank Financial Institution', ownership: 'NI Capital & Egyptian Investment Arms', focus: 'Microfinance & SME Financing', regulator: 'Financial Regulatory Authority (FRA)', group: 'Fintech & Non-Bank Institutions' },
+    { name: 'Fawry Yellow Card', category: 'Digital Payments / Prepaid Card', ownership: 'Fawry Banking & Payment Technology Services', focus: 'Prepaid Yellow Card, POS, Bill Payments & Rewards', regulator: 'Central Bank of Egypt (Meeza / Partner Bank)', group: 'Financial Infrastructure & Payments' },
+    { name: 'Taqseet', category: 'Consumer Finance / BNPL', ownership: 'Fawry Consumer Finance S.A.E.', focus: 'Installment Plans, BNPL & Consumer Financing (taqseet)', regulator: 'Financial Regulatory Authority (FRA)', group: 'Fintech & Non-Bank Institutions' },
+    { name: 'Yawmy', category: 'Daily Money Market Fund / NBFI', ownership: 'Fawry & Azimut Egypt Asset Management', focus: 'Daily Cumulative Return Investment Fund & Liquid Savings', regulator: 'Financial Regulatory Authority (FRA)', group: 'Investment Banking & NBFI' }
   ];
 
   const EGYPT_BANKS = EGYPT_BANKING_DIRECTORY.map(b => b.name);
@@ -697,11 +701,13 @@
     window.renderBankDirectoryGrid();
   };
 
-  window.useBankInAccountForm = function(bankName, category) {
+  window.useBankInAccountForm = function(bankName, _category) {
+    if (typeof window.populateAccountBankAndProviderOptions === 'function') {
+      window.populateAccountBankAndProviderOptions();
+    }
     const typeSelect = document.getElementById('account-type');
-    const isNBFI = (category || '').includes('Non-Bank') || (category || '').includes('Investment Bank') || (category || '').includes('Microfinance');
     if (typeSelect) {
-      typeSelect.value = isNBFI ? 'nbfi' : 'bank_account';
+      typeSelect.value = 'bank_account';
       window.toggleAccountTypeFields();
     }
     const bankSelect = document.getElementById('account-card-bank');
@@ -710,11 +716,11 @@
       window.toggleCardBankOtherField();
     }
     const nicknameInput = document.getElementById('account-nickname');
-    if (nicknameInput && !nicknameInput.value) {
-      nicknameInput.value = bankName + (isNBFI ? ' Account' : ' Checking');
+    if (nicknameInput) {
+      nicknameInput.placeholder = 'e.g., Primary Checking';
     }
     const form = document.getElementById('account-form');
-    if (form) {
+    if (form && typeof form.scrollIntoView === 'function') {
       form.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     if (typeof window.triggerToast === 'function') {
@@ -723,6 +729,11 @@
   };
 
   window.renderBankDirectoryGrid = function() {
+    const countBadge = document.getElementById('bank-directory-count-badge');
+    if (countBadge) countBadge.textContent = `${EGYPT_BANKING_DIRECTORY.length} CBE & FRA Institutions`;
+    const allBtn = document.getElementById('bank-directory-all-btn');
+    if (allBtn) allBtn.textContent = `All (${EGYPT_BANKING_DIRECTORY.length})`;
+
     const grid = document.getElementById('bank-directory-grid');
     if (!grid) return;
 
@@ -794,21 +805,41 @@
   window.toggleAccountTypeFields = function() {
     const typeSelect = document.getElementById('account-type');
     const cardFields = document.getElementById('account-card-fields');
-    const walletFields = document.getElementById('account-wallet-fields');
-    const networkWrap = document.getElementById('account-card-network-wrap');
-    const modeWrap = document.getElementById('account-card-mode-wrap');
     const bankLabel = document.getElementById('account-bank-label');
+    const typeHint = document.getElementById('account-type-hint');
+    const nicknameInput = document.getElementById('account-nickname');
     if (!typeSelect) return;
 
-    const val = typeSelect.value;
-    const isBankOrCard = val === 'card' || val === 'bank_account' || val === 'nbfi';
-    if (cardFields) cardFields.classList.toggle('hidden', !isBankOrCard);
-    if (walletFields) walletFields.classList.toggle('hidden', val !== 'wallet');
+    const val = typeSelect.value || 'general';
+    const isBankInstitution = val === 'bank_account';
+    if (cardFields) cardFields.classList.toggle('hidden', !isBankInstitution);
+    if (!isBankInstitution) {
+      const otherInput = document.getElementById('account-card-bank-other');
+      if (otherInput) otherInput.classList.add('hidden');
+    } else {
+      window.toggleCardBankOtherField();
+    }
 
-    if (networkWrap) networkWrap.classList.toggle('hidden', val !== 'card');
-    if (modeWrap) modeWrap.classList.toggle('hidden', val !== 'card');
     if (bankLabel) {
-      bankLabel.textContent = val === 'nbfi' ? 'Investment / Financing Institution' : (val === 'bank_account' ? 'Bank / Financial Institution' : 'Issuing Bank / Institution');
+      bankLabel.textContent = 'Bank / Institution Name';
+    }
+    if (typeHint) {
+      if (val === 'cash') {
+        typeHint.textContent = 'Physical cash reserve.';
+      } else if (val === 'bank_account') {
+        typeHint.textContent = 'Select a bank or financial institution from the Egyptian Banking & Financial Sector Directory.';
+      } else {
+        typeHint.textContent = 'Unassigned or general balance.';
+      }
+    }
+    if (nicknameInput) {
+      if (val === 'cash') {
+        nicknameInput.placeholder = 'e.g., Petty Cash Wallet';
+      } else if (val === 'general') {
+        nicknameInput.placeholder = 'e.g., General Reserve';
+      } else {
+        nicknameInput.placeholder = 'e.g., Primary Checking';
+      }
     }
   };
 
@@ -817,25 +848,6 @@
     const otherInput = document.getElementById('account-card-bank-other');
     if (bankSelect && otherInput) {
       otherInput.classList.toggle('hidden', bankSelect.value !== 'Other');
-    }
-  };
-
-  window.toggleWalletProviderOptions = function() {
-    const kindSelect = document.getElementById('account-wallet-kind');
-    const providerSelect = document.getElementById('account-wallet-provider');
-    if (!kindSelect || !providerSelect) return;
-
-    const isBank = kindSelect.value === 'Bank';
-    const list = isBank ? WALLET_BANK_PROVIDERS : WALLET_TELECOM_PROVIDERS;
-    providerSelect.innerHTML = list.map(p => `<option value="${p}">${p}</option>`).join('');
-    window.toggleWalletProviderOtherField();
-  };
-
-  window.toggleWalletProviderOtherField = function() {
-    const providerSelect = document.getElementById('account-wallet-provider');
-    const otherInput = document.getElementById('account-wallet-provider-other');
-    if (providerSelect && otherInput) {
-      otherInput.classList.toggle('hidden', providerSelect.value !== 'Other');
     }
   };
 
@@ -860,11 +872,6 @@
       bankSelect.innerHTML = html;
     }
 
-    const walletProviderSelect = document.getElementById('account-wallet-provider');
-    if (walletProviderSelect && walletProviderSelect.options.length === 0) {
-      window.toggleWalletProviderOptions();
-    }
-
     const transferMethodSelect = document.getElementById('form-transfer-method');
     if (transferMethodSelect && transferMethodSelect.options.length === 0) {
       transferMethodSelect.innerHTML = TRANSFER_METHODS.map(m => `<option value="${m}">${m}</option>`).join('');
@@ -877,47 +884,31 @@
 
   window.handleAddAccountSubmit = function(e) {
     if (e) e.preventDefault();
-    const type = document.getElementById('account-type')?.value || 'cash';
+    const typeSelect = document.getElementById('account-type');
+    const type = typeSelect?.value || 'general';
     const nickname = (document.getElementById('account-nickname')?.value || '').trim();
 
-    let network = '';
-    let mode = '';
     let bank = '';
-    let kind = '';
-    let provider = '';
+    let accountSubtype = '';
     let autoLabel = '';
 
-    if (type === 'card') {
-      network = document.getElementById('account-card-network')?.value || 'Visa';
-      mode = document.getElementById('account-card-mode')?.value || 'Debit';
-      bank = document.getElementById('account-card-bank')?.value || 'Bank';
+    if (type === 'bank_account') {
+      bank = (document.getElementById('account-card-bank')?.value || '').trim();
       if (bank === 'Other') {
-        bank = (document.getElementById('account-card-bank-other')?.value || '').trim() || 'Bank';
+        bank = (document.getElementById('account-card-bank-other')?.value || '').trim();
       }
-      autoLabel = `${bank} ${network} (${mode})`;
-    } else if (type === 'bank_account') {
-      bank = document.getElementById('account-card-bank')?.value || 'Bank';
-      if (bank === 'Other') {
-        bank = (document.getElementById('account-card-bank-other')?.value || '').trim() || 'Bank';
+      if (!bank) {
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast('Please select a Bank / Institution Name from the directory.', 'error');
+        }
+        return;
       }
-      autoLabel = `${bank} Account`;
-    } else if (type === 'nbfi') {
-      bank = document.getElementById('account-card-bank')?.value || 'Institution';
-      if (bank === 'Other') {
-        bank = (document.getElementById('account-card-bank-other')?.value || '').trim() || 'Institution';
-      }
-      autoLabel = `${bank} Financing`;
-    } else if (type === 'wallet') {
-      kind = document.getElementById('account-wallet-kind')?.value || 'Telecom';
-      provider = document.getElementById('account-wallet-provider')?.value || 'Wallet';
-      if (provider === 'Other') {
-        provider = (document.getElementById('account-wallet-provider-other')?.value || '').trim() || 'Wallet';
-      }
-      autoLabel = `${provider} (${kind})`;
+      accountSubtype = (document.getElementById('account-bank-subtype')?.value || 'Current').trim();
+      autoLabel = `${bank} (${accountSubtype})`;
     } else if (type === 'cash') {
       autoLabel = 'Cash Wallet';
     } else {
-      autoLabel = 'General Account';
+      autoLabel = 'General / Unallocated';
     }
 
     const label = nickname || autoLabel;
@@ -932,11 +923,8 @@
           type,
           label,
           nickname,
-          network,
-          mode,
           bank,
-          kind,
-          provider,
+          accountSubtype,
           updatedAt: new Date().toISOString()
         };
         if (typeof window.triggerToast === 'function') window.triggerToast('Payment account updated.', 'success');
@@ -952,11 +940,8 @@
         type,
         label,
         nickname,
-        network,
-        mode,
         bank,
-        kind,
-        provider,
+        accountSubtype,
         initialBalance: 0,
         createdAt: new Date().toISOString()
       };
@@ -966,6 +951,9 @@
 
     window.saveAccountsDatabase();
     document.getElementById('account-form')?.reset();
+    if (typeSelect) typeSelect.value = 'general';
+    const subtypeSelect = document.getElementById('account-bank-subtype');
+    if (subtypeSelect) subtypeSelect.value = 'Current';
     window.toggleAccountTypeFields();
     window.renderAccountsView();
     window.populateAccountSelects();
@@ -985,57 +973,45 @@
     if (!acc) return;
 
     editingAccountId = id;
+    if (typeof window.populateAccountBankAndProviderOptions === 'function') {
+      window.populateAccountBankAndProviderOptions();
+    }
+
+    const normalizedType =
+      acc.type === 'cash'
+        ? 'cash'
+        : (acc.type === 'bank_account' || acc.type === 'bank' || acc.type === 'card' || acc.type === 'nbfi' || acc.type === 'wallet'
+          ? 'bank_account'
+          : 'general');
 
     // Populate form fields
     const typeSelect = document.getElementById('account-type');
     if (typeSelect) {
-      typeSelect.value = acc.type || 'cash';
+      typeSelect.value = normalizedType;
       window.toggleAccountTypeFields();
     }
 
-    if (acc.type === 'card' || acc.type === 'bank_account' || acc.type === 'nbfi') {
-      const net = document.getElementById('account-card-network');
-      if (net && acc.network) net.value = acc.network;
-
-      const mode = document.getElementById('account-card-mode');
-      if (mode && acc.mode) mode.value = acc.mode;
-
+    if (normalizedType === 'bank_account') {
       const bank = document.getElementById('account-card-bank');
       const bankOther = document.getElementById('account-card-bank-other');
-      if (bank && acc.bank) {
-        const optionExists = Array.from(bank.options).some(o => o.value === acc.bank);
+      const instName = acc.bank || acc.provider || '';
+      if (bank && instName) {
+        const optionExists = Array.from(bank.options).some(o => o.value === instName);
         if (optionExists) {
-          bank.value = acc.bank;
+          bank.value = instName;
           if (bankOther) bankOther.classList.add('hidden');
         } else {
           bank.value = 'Other';
           if (bankOther) {
-            bankOther.value = acc.bank;
+            bankOther.value = instName;
             bankOther.classList.remove('hidden');
           }
         }
       }
-    } else if (acc.type === 'wallet') {
-      const kind = document.getElementById('account-wallet-kind');
-      if (kind && acc.kind) {
-        kind.value = acc.kind;
-        window.toggleWalletProviderOptions();
-      }
-
-      const prov = document.getElementById('account-wallet-provider');
-      const provOther = document.getElementById('account-wallet-provider-other');
-      if (prov && acc.provider) {
-        const optionExists = Array.from(prov.options).some(o => o.value === acc.provider);
-        if (optionExists) {
-          prov.value = acc.provider;
-          if (provOther) provOther.classList.add('hidden');
-        } else {
-          prov.value = 'Other';
-          if (provOther) {
-            provOther.value = acc.provider;
-            provOther.classList.remove('hidden');
-          }
-        }
+      const subtypeSelect = document.getElementById('account-bank-subtype');
+      if (subtypeSelect) {
+        const validSubtypes = ['Current', 'Savings', 'Joint', 'E-Saver'];
+        subtypeSelect.value = validSubtypes.includes(acc.accountSubtype) ? acc.accountSubtype : 'Current';
       }
     }
 
@@ -1057,6 +1033,10 @@
   window.cancelAccountEdit = function() {
     editingAccountId = null;
     document.getElementById('account-form')?.reset();
+    const typeSelect = document.getElementById('account-type');
+    if (typeSelect) typeSelect.value = 'general';
+    const subtypeSelect = document.getElementById('account-bank-subtype');
+    if (subtypeSelect) subtypeSelect.value = 'Current';
     window.toggleAccountTypeFields();
     const submitBtn = document.querySelector('#account-form button[type="submit"]');
     if (submitBtn) submitBtn.textContent = 'Add Account';
@@ -1194,7 +1174,7 @@
         <div class="md:col-span-2 border-2 border-dashed border-slate-200 dark:border-slate-700 p-8 rounded-2xl text-center space-y-2">
           <span class="text-3xl">💳</span>
           <h4 class="text-sm font-bold text-slate-800 dark:text-slate-200">No Payment Accounts Registered Yet</h4>
-          <p class="text-xs text-slate-404 max-w-sm mx-auto">Register bank cards, cash wallets, or mobile wallets (Vodafone Cash, Instapay) on the left to track multi-account balances.</p>
+          <p class="text-xs text-slate-404 max-w-sm mx-auto">Register a general balance, cash wallet, or bank / financial institution on the left to track multi-account balances.</p>
         </div>
       `;
     } else {
@@ -1211,11 +1191,11 @@
 
         const subdetail = acc.type === 'card'
           ? `${acc.bank || 'Bank'} • ${acc.network || 'Visa'} ${acc.mode || 'Card'}`
-          : (acc.type === 'bank_account'
-            ? `${acc.bank || 'Bank'}${dirEntry ? ' • ' + dirEntry.category : ''}`
+          : ((acc.type === 'bank_account' || acc.type === 'bank')
+            ? `${acc.bank || 'Bank'}${acc.accountSubtype ? ' • ' + acc.accountSubtype : ''}${dirEntry ? ' • ' + dirEntry.category : ''}`
             : (acc.type === 'nbfi'
               ? `${acc.bank || 'Institution'} • NBFI / Financing`
-              : (acc.type === 'wallet' ? `${acc.provider || 'Wallet'} • ${acc.kind || 'Telecom'}` : (acc.type === 'cash' ? 'Physical Cash Reserve' : 'General Ledger Account'))));
+              : (acc.type === 'wallet' ? `${acc.provider || 'Wallet'} • ${acc.kind || 'Telecom'}` : (acc.type === 'cash' ? 'Physical Cash Reserve' : 'Unassigned or General Balance'))));
 
         return `
           <div class="bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700/80 p-5 rounded-2xl shadow-sm hover:shadow transition space-y-3 relative overflow-hidden">
@@ -1340,6 +1320,7 @@
 
   window.addEventListener('DOMContentLoaded', () => {
     window.populateAccountBankAndProviderOptions();
+    window.toggleAccountTypeFields();
   });
 
   /* -------------------------------------------------------------------------

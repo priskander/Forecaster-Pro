@@ -2079,49 +2079,31 @@
             <div>
               <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Account Type</label>
               <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-type" onchange="toggleAccountTypeFields()">
-                <option value="cash">💵 Cash Reserve</option>
-                <option value="card">💳 Bank Card (Visa / Mastercard / Meeza)</option>
-                <option value="bank_account">🏦 Bank Account / Current / Savings / Deposit</option>
-                <option value="wallet">📱 Mobile Wallet &amp; Digital Payments (InstaPay / Telecom / onebank)</option>
-                <option value="nbfi">💼 Investment / NBFI / Financing (EFG / CI / MNT-Halan)</option>
-                <option value="general">❔ General / Unidentified</option>
+                <option value="general" selected>🗂️ General / Unallocated (Default)</option>
+                <option value="cash">💵 Cash Wallet (Cash)</option>
+                <option value="bank_account">🏦 Bank Account / Financial Institution</option>
               </select>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1" id="account-type-hint">Unassigned or general balance.</p>
             </div>
             <div class="hidden space-y-4" id="account-card-fields">
-              <div id="account-card-network-wrap">
-                <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Card Network</label>
-                <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-card-network">
-                  <option value="Visa">Visa</option><option value="Mastercard">Mastercard</option><option value="Meeza">Meeza</option>
-                </select>
-              </div>
-              <div id="account-card-mode-wrap">
-                <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Card Mode</label>
-                <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-card-mode">
-                  <option value="Debit">Debit Card</option><option value="Credit">Credit Card</option><option value="Prepaid">Prepaid / Meeza Card</option>
-                </select>
-              </div>
               <div>
-                <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1" id="account-bank-label">Issuing Bank / Institution</label>
+                <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1" id="account-bank-label">Bank / Institution Name</label>
                 <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-card-bank" onchange="toggleCardBankOtherField()"></select>
-                <input class="hidden mt-2 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-card-bank-other" placeholder="Type bank / institution name" type="text"/>
+                <input class="hidden mt-2 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-card-bank-other" placeholder="e.g., Enter institution name" type="text"/>
               </div>
-            </div>
-            <div class="hidden space-y-4" id="account-wallet-fields">
               <div>
-                <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Operator Type</label>
-                <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-wallet-kind" onchange="toggleWalletProviderOptions()">
-                  <option value="Bank">Bank / Fintech / EBC</option><option value="Telecom">Telecom Operator</option>
+                <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Bank Account Type</label>
+                <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-bank-subtype">
+                  <option value="Current">Current Account</option>
+                  <option value="Savings">Savings Account</option>
+                  <option value="Joint">Joint Account</option>
+                  <option value="E-Saver">E-Saver</option>
                 </select>
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Provider Name</label>
-                <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-wallet-provider" onchange="toggleWalletProviderOtherField()"></select>
-                <input class="hidden mt-2 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-wallet-provider-other" placeholder="Type provider" type="text"/>
               </div>
             </div>
             <div>
-              <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Nickname (Optional)</label>
-              <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-nickname" placeholder="Leave blank for auto-label" type="text"/>
+              <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Account Nickname (Optional)</label>
+              <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-nickname" placeholder="e.g., Primary Checking" type="text"/>
             </div>
             <button class="w-full bg-blue-600 text-white font-bold p-3 rounded-xl hover:bg-blue-700 transition cursor-pointer" type="submit">Add Account</button>
             <button class="hidden w-full bg-slate-100 dark:bg-slate-700 text-slate-707 dark:text-slate-200 font-bold p-2.5 rounded-xl text-sm cursor-pointer" id="account-edit-cancel-btn" onclick="cancelAccountEdit()" type="button">Cancel Edit</button>
@@ -2132,7 +2114,7 @@
           <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-2 pb-2 border-b border-slate-100 dark:border-slate-700">
             <div>
               <h2 class="text-base font-bold text-slate-900 dark:text-white">Registered Payment Accounts</h2>
-              <p class="text-xs text-slate-404">Manage bank cards, mobile wallets, and cash reserves</p>
+              <p class="text-xs text-slate-404">Manage general balances, cash wallets, and bank or financial institution accounts</p>
             </div>
           </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4" id="accounts-list-cards"></div>
@@ -2145,7 +2127,7 @@
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="text-xl">🏛️</span>
                 <h3 class="text-base font-extrabold text-slate-900 dark:text-white">Egyptian Banking &amp; Financial Sector Directory</h3>
-                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 border border-blue-200 dark:border-blue-800">47 CBE &amp; FRA Institutions</span>
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 border border-blue-200 dark:border-blue-800" id="bank-directory-count-badge">50 CBE &amp; FRA Institutions</span>
               </div>
               <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Explore licensed commercial banks, Islamic institutions, digital banks &amp; NBFIs in Egypt</p>
             </div>
@@ -2156,7 +2138,7 @@
 
           <!-- Category filter chips -->
           <div class="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs font-bold custom-scrollbar" id="bank-directory-chips">
-            <button type="button" class="px-3 py-1.5 rounded-xl bg-blue-600 text-white shrink-0 cursor-pointer shadow-xs" onclick="window.selectBankDirectoryGroup('all', this)">All (47)</button>
+            <button type="button" id="bank-directory-all-btn" class="px-3 py-1.5 rounded-xl bg-blue-600 text-white shrink-0 cursor-pointer shadow-xs" onclick="window.selectBankDirectoryGroup('all', this)">All (50)</button>
             <button type="button" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 shrink-0 cursor-pointer" onclick="window.selectBankDirectoryGroup('state', this)">State-Owned</button>
             <button type="button" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 shrink-0 cursor-pointer" onclick="window.selectBankDirectoryGroup('private', this)">Private Commercial</button>
             <button type="button" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 shrink-0 cursor-pointer" onclick="window.selectBankDirectoryGroup('islamic', this)">Islamic Banks</button>
