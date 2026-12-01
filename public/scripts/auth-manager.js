@@ -11,6 +11,53 @@
 
   const AUTH_USER_KEY = 'forecaster_auth_user';
   const AUTH_TOKEN_KEY = 'forecaster_auth_token';
+  const SUPABASE_URL = 'https://uswuncpkqbxohvevrhyn.supabase.co';
+  const SUPABASE_ANON_KEY = 'sb_publishable_qbq3QgRsGK1kIf3VdxTQ6Q_0eVMzlSn';
+  let _directSupabaseClient = null;
+
+  function getSupabaseAuthClient() {
+    if (typeof window !== 'undefined' && window.ForecasterSupabase && typeof window.ForecasterSupabase.getClient === 'function') {
+      const bridgeClient = window.ForecasterSupabase.getClient();
+      if (bridgeClient) return bridgeClient;
+    }
+    if (typeof window !== 'undefined' && window.ForecasterSupabase && window.ForecasterSupabase.client) {
+      return window.ForecasterSupabase.client;
+    }
+    if (!_directSupabaseClient && typeof window !== 'undefined' && window.supabase && typeof window.supabase.createClient === 'function') {
+      _directSupabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true
+        }
+      });
+    }
+    return _directSupabaseClient;
+  }
+
+  function disableOfflineMode() {
+    if (typeof window !== 'undefined') {
+      window.isOfflineMode = false;
+      window.__forecasterSupabaseConnected = true;
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.disableOfflineMode === 'function') {
+        window.ForecasterSupabase.disableOfflineMode();
+      }
+      if (window.ForecasterCloudSync) {
+        window.ForecasterCloudSync._lastSyncError = null;
+        if (typeof window.ForecasterCloudSync.updateUI === 'function') {
+          window.ForecasterCloudSync.updateUI(false);
+        }
+      }
+    }
+    try {
+      localStorage.removeItem('forecaster_offline_mode');
+      localStorage.removeItem('pro_offline_mode');
+    } catch (_) {}
+    if (typeof document !== 'undefined') {
+      const offlineBanner = document.getElementById('pwa-offline-indicator');
+      if (offlineBanner) offlineBanner.classList.add('hidden');
+    }
+  }
 
   function getStoredUser() {
     try {
@@ -207,6 +254,8 @@
       const errEl = document.getElementById('auth-error-banner');
       if (errEl) {
         errEl.classList.add('hidden');
+        errEl.classList.remove('bg-emerald-50', 'dark:bg-emerald-950/50', 'border-emerald-200', 'dark:border-emerald-800', 'text-emerald-700', 'dark:text-emerald-300');
+        errEl.classList.add('bg-rose-50', 'dark:bg-rose-950/50', 'border-rose-200', 'dark:border-rose-800', 'text-rose-700', 'dark:text-rose-300');
         errEl.textContent = '';
       }
     },
@@ -214,10 +263,24 @@
     showAuthError: function(msg) {
       const errEl = document.getElementById('auth-error-banner');
       if (errEl) {
+        errEl.classList.remove('bg-emerald-50', 'dark:bg-emerald-950/50', 'border-emerald-200', 'dark:border-emerald-800', 'text-emerald-700', 'dark:text-emerald-300');
+        errEl.classList.add('bg-rose-50', 'dark:bg-rose-950/50', 'border-rose-200', 'dark:border-rose-800', 'text-rose-700', 'dark:text-rose-300');
         errEl.textContent = msg;
         errEl.classList.remove('hidden');
       } else if (typeof window.triggerToast === 'function') {
         window.triggerToast(msg, 'error');
+      }
+    },
+
+    showAuthNotice: function(msg) {
+      const errEl = document.getElementById('auth-error-banner');
+      if (errEl) {
+        errEl.classList.remove('bg-rose-50', 'dark:bg-rose-950/50', 'border-rose-200', 'dark:border-rose-800', 'text-rose-700', 'dark:text-rose-300');
+        errEl.classList.add('bg-emerald-50', 'dark:bg-emerald-950/50', 'border-emerald-200', 'dark:border-emerald-800', 'text-emerald-700', 'dark:text-emerald-300');
+        errEl.textContent = msg;
+        errEl.classList.remove('hidden');
+      } else if (typeof window.triggerToast === 'function') {
+        window.triggerToast(msg, 'info');
       }
     },
 
@@ -477,25 +540,63 @@
       try {
         this.clearAuthErrors();
         const prevUser = this.getUser();
-        let data = null;
-
-        if (typeof window !== 'undefined' && window.ForecasterSupabase && window.ForecasterSupabase.isConfigured()) {
-          try {
-            const sbRes = await window.ForecasterSupabase.signIn(email, password);
-            if (sbRes && sbRes.ok && sbRes.user) {
-              data = { ok: true, user: sbRes.user, token: sbRes.token };
-            }
-          } catch (_) {
-            // Fall through to local/Express auth for seeded or team accounts when Supabase rejects
-          }
+        const cleanEmail = String(email || '').trim().toLowerCase();
+        const rawPassword = String(password || '');
+        if (!cleanEmail || !rawPassword) {
+          throw new Error('Email and password are required.');
         }
 
-        if (!data) {
+        let data = null;
+        const sbBridge = (typeof window !== 'undefined' && window.ForecasterSupabase) ? window.ForecasterSupabase : null;
+        const sbClient = getSupabaseAuthClient();
+
+        if (sbBridge && sbBridge.isConfigured()) {
+          const sbRes = await sbBridge.signIn(cleanEmail, rawPassword);
+          if (!sbRes || !sbRes.ok || !sbRes.user) {
+            throw new Error('Unable to sign in with Supabase.');
+          }
+          disableOfflineMode();
+          data = { ok: true, user: sbRes.user, token: sbRes.token };
+        } else if (sbClient && sbClient.auth && typeof sbClient.auth.signInWithPassword === 'function') {
+          const { data: sbData, error: sbError } = await sbClient.auth.signInWithPassword({
+            email: cleanEmail,
+            password: rawPassword
+          });
+          if (sbError) {
+            throw new Error(sbError.message || 'Invalid email or password.');
+          }
+          if (!sbData?.user || !sbData?.session) {
+            throw new Error('Unable to establish Supabase session.');
+          }
+          disableOfflineMode();
+          const meta = sbData.user.user_metadata || {};
+          const orgId = meta.organization_id || sbData.user.id;
+          data = {
+            ok: true,
+            token: sbData.session.access_token || '',
+            user: {
+              id: sbData.user.id,
+              name: meta.full_name || sbData.user.email?.split('@')[0] || 'User',
+              email: sbData.user.email || cleanEmail,
+              role: 'owner',
+              supabaseRole: meta.role || 'Owner',
+              tier: 'Free Tier',
+              isPrimary: true,
+              isMainAdmin: false,
+              isDemo: false,
+              organizationId: orgId,
+              vaultId: `org_${String(orgId).toLowerCase()}`,
+              propertyRole: meta.property_role || 'tenant',
+              avatarUrl: '',
+              authProvider: 'supabase'
+            }
+          };
+        } else {
           const res = await fetch('/api/auth/login', {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password })
+            body: JSON.stringify({ email: cleanEmail, password: rawPassword })
           });
 
           data = await res.json();
@@ -536,16 +637,29 @@
           window.refreshRentCategoryForPropertyRole();
         }
 
-        // Update active database vault to this user's vault and pull their data when backed by server vault
-        if (window.ForecasterCloudSync && data.user && data.user.vaultId && data.user.authProvider !== 'supabase') {
-          window.ForecasterCloudSync.setVaultId(data.user.vaultId, false);
-          await window.ForecasterCloudSync.pullVault(data.user.vaultId, true);
-        } else if (window.ForecasterSupabase && typeof window.ForecasterSupabase.fetchPendingRestockApprovals === 'function') {
-          window.ForecasterSupabase.fetchPendingRestockApprovals();
+        if (data.user && data.user.authProvider === 'supabase') {
+          disableOfflineMode();
         }
 
+        // Update active user UI immediately before background cloud sync
         this.closeAuthModal();
         this.updateUI();
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('forecaster:auth-changed', { detail: { user: data.user } }));
+        }
+
+        if (data.user && data.user.authProvider === 'supabase') {
+          if (window.ForecasterCloudSync && data.user.vaultId) {
+            window.ForecasterCloudSync.setVaultId(data.user.vaultId, false);
+            await window.ForecasterCloudSync.pullVault(data.user.vaultId, false);
+          }
+          if (sbBridge && typeof sbBridge.fetchPendingRestockApprovals === 'function') {
+            sbBridge.fetchPendingRestockApprovals();
+          }
+        } else if (window.ForecasterCloudSync && data.user && data.user.vaultId) {
+          window.ForecasterCloudSync.setVaultId(data.user.vaultId, false);
+          await window.ForecasterCloudSync.pullVault(data.user.vaultId, true);
+        }
 
         if (data.mustChangePassword) {
           this.openChangePasswordModal(password);
@@ -558,44 +672,99 @@
           }
         }
       } catch (err) {
-        this.showAuthError(err.message);
+        this.showAuthError(err?.message || 'Sign in failed. Please check your credentials.');
       }
     },
 
     register: async function(name, email, password, confirmPassword, propertyRole = 'tenant') {
       try {
         this.clearAuthErrors();
+        const cleanName = String(name || '').trim();
+        const cleanEmail = String(email || '').trim().toLowerCase();
+        const rawPassword = String(password || '');
 
-        const strength = this.evaluatePasswordStrength(password);
+        const strength = this.evaluatePasswordStrength(rawPassword);
         if (!strength.meetsMinimum) {
           throw new Error(strength.requirementMessage);
         }
 
-        if (password !== confirmPassword) {
+        if (rawPassword !== String(confirmPassword || '')) {
           throw new Error('Passwords do not match. Please re-enter.');
         }
 
         let data = null;
-        if (typeof window !== 'undefined' && window.ForecasterSupabase && window.ForecasterSupabase.isConfigured()) {
-          const sbRes = await window.ForecasterSupabase.signUp(name, email, password, propertyRole);
+        const sbBridge = (typeof window !== 'undefined' && window.ForecasterSupabase) ? window.ForecasterSupabase : null;
+        const sbClient = getSupabaseAuthClient();
+
+        if (sbBridge && sbBridge.isConfigured()) {
+          const sbRes = await sbBridge.signUp(cleanName, cleanEmail, rawPassword, propertyRole);
+          disableOfflineMode();
           if (sbRes && sbRes.requiresEmailConfirmation) {
-            this.showAuthError('Account created! Please confirm your email from your inbox, then sign in.');
+            this.showAuthNotice('Account created! Please confirm your email from your inbox, then sign in.');
             if (typeof window.triggerToast === 'function') {
               window.triggerToast('Confirmation email sent! Verify your inbox then sign in.', 'info');
             }
             return;
           }
-          if (sbRes && sbRes.ok && sbRes.user) {
-            data = { ok: true, user: sbRes.user, token: sbRes.token };
+          if (!sbRes || !sbRes.ok || !sbRes.user) {
+            throw new Error('Unable to register account with Supabase.');
           }
-        }
-
-        if (!data) {
+          data = { ok: true, user: sbRes.user, token: sbRes.token };
+        } else if (sbClient && sbClient.auth && typeof sbClient.auth.signUp === 'function') {
+          const orgId = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+            ? crypto.randomUUID()
+            : `org-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+          const { data: sbData, error: sbError } = await sbClient.auth.signUp({
+            email: cleanEmail,
+            password: rawPassword,
+            options: {
+              data: {
+                full_name: cleanName,
+                property_role: propertyRole || 'tenant',
+                organization_id: orgId
+              }
+            }
+          });
+          if (sbError) {
+            throw new Error(sbError.message || 'Registration failed.');
+          }
+          if (!sbData?.user) {
+            throw new Error('Registration did not return a user.');
+          }
+          disableOfflineMode();
+          if (!sbData.session) {
+            this.showAuthNotice('Account created! Please confirm your email from your inbox, then sign in.');
+            if (typeof window.triggerToast === 'function') {
+              window.triggerToast('Confirmation email sent! Verify your inbox then sign in.', 'info');
+            }
+            return;
+          }
+          data = {
+            ok: true,
+            token: sbData.session.access_token || '',
+            user: {
+              id: sbData.user.id,
+              name: cleanName || sbData.user.email?.split('@')[0] || 'User',
+              email: sbData.user.email || cleanEmail,
+              role: 'owner',
+              supabaseRole: 'Owner',
+              tier: 'Free Tier',
+              isPrimary: true,
+              isMainAdmin: false,
+              isDemo: false,
+              organizationId: orgId,
+              vaultId: `org_${String(orgId).toLowerCase()}`,
+              propertyRole: propertyRole || 'tenant',
+              avatarUrl: '',
+              authProvider: 'supabase'
+            }
+          };
+        } else {
           const res = await fetch('/api/auth/register', {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name, email, password, propertyRole })
+            body: JSON.stringify({ name: cleanName, email: cleanEmail, password: rawPassword, propertyRole })
           });
 
           data = await res.json();
@@ -651,22 +820,29 @@
         localStorage.setItem('pro_rental_contracts_v1', JSON.stringify([]));
         localStorage.setItem('forecaster_is_demo', 'false');
 
-        if (window.ForecasterCloudSync && data.user && data.user.vaultId && data.user.authProvider !== 'supabase') {
-          window.ForecasterCloudSync.setVaultId(data.user.vaultId, false);
-          await window.ForecasterCloudSync.pullVault(data.user.vaultId, true);
-        }
-
         if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
         if (typeof window.renderAllViews === 'function') window.renderAllViews();
 
+        // Update active user UI immediately before background cloud sync
         this.closeAuthModal();
         this.updateUI();
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('forecaster:auth-changed', { detail: { user: data.user } }));
+        }
+
+        if (window.ForecasterCloudSync && data.user && data.user.vaultId && data.user.authProvider !== 'supabase') {
+          window.ForecasterCloudSync.setVaultId(data.user.vaultId, false);
+          await window.ForecasterCloudSync.pullVault(data.user.vaultId, true);
+        } else if (window.ForecasterCloudSync && data.user && data.user.vaultId && data.user.authProvider === 'supabase') {
+          window.ForecasterCloudSync.setVaultId(data.user.vaultId, false);
+          disableOfflineMode();
+        }
 
         if (typeof window.triggerToast === 'function') {
           window.triggerToast(data.message || `Account created! Your clean private workspace is ready.`, 'success');
         }
       } catch (err) {
-        this.showAuthError(err.message);
+        this.showAuthError(err?.message || 'Registration failed. Please try again.');
       }
     },
 
@@ -3490,18 +3666,50 @@
       };
 
       let supabaseRestored = false;
-      if (typeof window !== 'undefined' && window.ForecasterSupabase && window.ForecasterSupabase.isConfigured() && localStorage.getItem('forecaster_explicit_logout') !== 'true') {
+      const sbBridge = (typeof window !== 'undefined' && window.ForecasterSupabase) ? window.ForecasterSupabase : null;
+      const sbClient = getSupabaseAuthClient();
+
+      if (sbBridge && sbBridge.isConfigured() && localStorage.getItem('forecaster_explicit_logout') !== 'true') {
         try {
-          const sbSession = await window.ForecasterSupabase.restoreSession();
+          const sbSession = await sbBridge.restoreSession();
           if (sbSession && sbSession.user) {
+            disableOfflineMode();
             await applyAuthenticatedSession(sbSession.user, sbSession.token || '');
+            supabaseRestored = true;
+          }
+        } catch (_) {}
+      } else if (sbClient && sbClient.auth && typeof sbClient.auth.getSession === 'function' && localStorage.getItem('forecaster_explicit_logout') !== 'true') {
+        try {
+          const { data: sbSessData } = await sbClient.auth.getSession();
+          const sbSession = sbSessData?.session || null;
+          if (sbSession && sbSession.user) {
+            disableOfflineMode();
+            const meta = sbSession.user.user_metadata || {};
+            const orgId = meta.organization_id || sbSession.user.id;
+            await applyAuthenticatedSession({
+              id: sbSession.user.id,
+              name: meta.full_name || sbSession.user.email?.split('@')[0] || 'User',
+              email: sbSession.user.email || '',
+              role: 'owner',
+              supabaseRole: meta.role || 'Owner',
+              tier: 'Free Tier',
+              isPrimary: true,
+              isMainAdmin: false,
+              isDemo: false,
+              organizationId: orgId,
+              vaultId: `org_${String(orgId).toLowerCase()}`,
+              propertyRole: meta.property_role || 'tenant',
+              avatarUrl: '',
+              authProvider: 'supabase'
+            }, sbSession.access_token || '');
             supabaseRestored = true;
           }
         } catch (_) {}
       }
 
       const token = this.getToken();
-      if (!supabaseRestored && token) {
+      const cachedUser = this.getUser();
+      if (!supabaseRestored && token && !(cachedUser && cachedUser.authProvider === 'supabase')) {
         try {
           const res = await fetch('/api/auth/me', {
             credentials: 'same-origin',
@@ -3541,7 +3749,7 @@
         } catch (e) {
           // Preserve cached localStorage auth session when offline/reloading without network
         }
-      } else if (!supabaseRestored) {
+      } else if (!supabaseRestored && !token && !(cachedUser && cachedUser.authProvider === 'supabase')) {
         try {
           const cookieRes = await fetch('/api/auth/me', { credentials: 'same-origin' });
           if (cookieRes.ok) {
@@ -3555,6 +3763,11 @@
             localStorage.removeItem('forecaster_is_demo');
           }
         } catch (e) {}
+      } else if (!supabaseRestored && cachedUser && cachedUser.authProvider === 'supabase' && (sbBridge?.isConfigured() || sbClient)) {
+        this._cookieSessionActive = false;
+        localStorage.removeItem(AUTH_USER_KEY);
+        localStorage.removeItem(AUTH_TOKEN_KEY);
+        localStorage.removeItem('forecaster_is_demo');
       }
 
       if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') {
@@ -3601,21 +3814,35 @@
   });
 
   // Handle form submissions for public login / register
-  window.handleAuthLoginSubmit = function(e) {
+  window.handleAuthLoginSubmit = async function(e) {
     e.preventDefault();
+    const form = e.target;
+    const submitBtn = form?.querySelector('button[type="submit"]');
     const email = document.getElementById('login-email')?.value;
     const password = document.getElementById('login-password')?.value;
-    window.ForecasterAuth.login(email, password);
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      await window.ForecasterAuth.login(email, password);
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
   };
 
-  window.handleAuthRegisterSubmit = function(e) {
+  window.handleAuthRegisterSubmit = async function(e) {
     e.preventDefault();
+    const form = e.target;
+    const submitBtn = form?.querySelector('button[type="submit"]');
     const name = document.getElementById('register-name')?.value;
     const email = document.getElementById('register-email')?.value;
     const password = document.getElementById('register-password')?.value;
     const confirmPass = document.getElementById('register-confirm-password')?.value;
     const propertyRole = document.querySelector('input[name="register-property-role"]:checked')?.value || 'tenant';
-    window.ForecasterAuth.register(name, email, password, confirmPass, propertyRole);
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      await window.ForecasterAuth.register(name, email, password, confirmPass, propertyRole);
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
   };
 
   window.handleAuthForgotSubmit = function(e) {

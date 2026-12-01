@@ -1,3 +1,10 @@
+import type { User } from '@supabase/supabase-js';
+import {
+  disableOfflineMode,
+  supabase,
+  supabaseSignInWithPassword,
+  supabaseSignUp
+} from '../lib/supabaseClient';
 import type {
   AuditEventPayload,
   DispatchChannel,
@@ -13,6 +20,34 @@ import type {
   TenantProfile,
   UserSession
 } from '../types/propertyReceipt';
+
+const ALL_OWNER_PRIVILEGES: PrivilegeKey[] = [
+  'receipt:create',
+  'receipt:dispatch',
+  'receipt:edit_data',
+  'template:customize',
+  'admin:manage_roles',
+  'audit:view'
+];
+
+export function mapSupabaseUser(sbUser: User, fallbackName?: string, fallbackOrgId?: string): UserSession {
+  const meta = (sbUser.user_metadata || {}) as Record<string, any>;
+  const orgId = String(meta.organization_id || fallbackOrgId || sbUser.id);
+  return {
+    id: sbUser.id,
+    name: String(meta.full_name || fallbackName || sbUser.email?.split('@')[0] || 'Owner'),
+    email: sbUser.email || '',
+    role: 'owner',
+    tier: 'Free Tier',
+    vaultId: `org_${orgId.toLowerCase()}`,
+    isPrimary: true,
+    isMainAdmin: false,
+    isDemo: false,
+    roles: ['Owner'],
+    responsibilities: ['Property & Receipt Governance'],
+    privileges: ALL_OWNER_PRIVILEGES
+  };
+}
 
 async function requestJson<T>(
   url: string,
@@ -46,24 +81,35 @@ export const propertyApi = {
     );
   },
 
-  login(email: string, password: string) {
-    return requestJson<{ ok: boolean; token: string; user: UserSession; message?: string }>(
-      '/api/auth/login',
-      {
-        method: 'POST',
-        body: JSON.stringify({ email, password })
-      }
-    );
+  async login(email: string, password: string) {
+    const data = await supabaseSignInWithPassword(email, password);
+    disableOfflineMode();
+    return {
+      ok: true,
+      token: data.session.access_token,
+      user: mapSupabaseUser(data.user)
+    };
   },
 
-  register(name: string, email: string, password: string) {
-    return requestJson<{ ok: boolean; token: string; user: UserSession; message?: string }>(
-      '/api/auth/register',
-      {
-        method: 'POST',
-        body: JSON.stringify({ name, email, password, propertyRole: 'landlord' })
-      }
-    );
+  async register(name: string, email: string, password: string) {
+    const data = await supabaseSignUp(name, email, password, 'landlord');
+    disableOfflineMode();
+    const user = mapSupabaseUser(data.user!, name, data.organizationId);
+    if (!data.session) {
+      return {
+        ok: true,
+        requiresEmailConfirmation: true,
+        token: '',
+        user,
+        message: 'Account created! Please confirm your email from your inbox, then sign in.'
+      };
+    }
+    return {
+      ok: true,
+      requiresEmailConfirmation: false,
+      token: data.session.access_token,
+      user
+    };
   },
 
   demoLogin() {
@@ -73,7 +119,17 @@ export const propertyApi = {
     );
   },
 
-  fetchCurrentUser(token: string) {
+  async fetchCurrentUser(token: string) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      if (data?.session?.user) {
+        disableOfflineMode();
+        return {
+          ok: true,
+          user: mapSupabaseUser(data.session.user)
+        };
+      }
+    } catch {}
     return requestJson<{ ok: boolean; user: UserSession }>(
       '/api/auth/me',
       { method: 'GET' },
@@ -81,20 +137,74 @@ export const propertyApi = {
     );
   },
 
-  logout(token: string) {
+  async logout(token: string) {
+    try {
+      await supabase.auth.signOut();
+    } catch {}
     return requestJson<{ ok: boolean }>(
       '/api/auth/logout',
       { method: 'POST', body: JSON.stringify({}) },
       token
-    );
+    ).catch(() => ({ ok: true }));
   },
 
-  fetchWorkspace(token: string) {
-    return requestJson<{
-      ok: boolean;
-      workspace: PropertyWorkspace;
-      rbac: { roles: string[]; responsibilities: string[]; privileges: PrivilegeKey[] };
-    }>('/api/property-suite/workspace', { method: 'GET' }, token);
+  async fetchWorkspace(token: string) {
+    try {
+      return await requestJson<{
+        ok: boolean;
+        workspace: PropertyWorkspace;
+        rbac: { roles: string[]; responsibilities: string[]; privileges: PrivilegeKey[] };
+      }>('/api/property-suite/workspace', { method: 'GET' }, token);
+    } catch (err) {
+      const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+      if (data?.session?.user) {
+        disableOfflineMode();
+        const u = mapSupabaseUser(data.session.user);
+        const now = new Date().toISOString();
+        return {
+          ok: true,
+          workspace: {
+            vaultId: u.vaultId || 'org_default',
+            landlord: {
+              nameEN: u.name,
+              nameAR: '',
+              taxRegNo: '',
+              contactPhone: '',
+              contactEmail: u.email
+            },
+            tenants: [],
+            properties: [],
+            receipts: [],
+            contracts: [],
+            template: {
+              landlordNameEN: u.name,
+              landlordNameAR: '',
+              portfolioTitleEN: 'Property Portfolio',
+              portfolioTitleAR: 'محفظة العقارات',
+              headerTitleEN: 'Rent & Payment Receipt',
+              headerTitleAR: 'إيصال سداد إيجار',
+              taxIdLabel: 'Tax ID',
+              showVatModule: false,
+              defaultVatPercent: 0,
+              showSecurityDepositModule: true,
+              showUtilitiesModule: true,
+              footerNoteEN: '',
+              footerNoteAR: '',
+              labels: {},
+              customFields: [],
+              updatedAt: now
+            },
+            updatedAt: now
+          },
+          rbac: {
+            roles: u.roles,
+            responsibilities: u.responsibilities,
+            privileges: u.privileges
+          }
+        };
+      }
+      throw err;
+    }
   },
 
   updateLandlord(token: string, payload: Partial<LandlordProfile>) {

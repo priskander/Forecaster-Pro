@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 
 export const SUPABASE_URL: string =
   (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_URL) ||
@@ -8,7 +8,22 @@ export const SUPABASE_ANON_KEY: string =
   (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_ANON_KEY) ||
   'sb_publishable_qbq3QgRsGK1kIf3VdxTQ6Q_0eVMzlSn';
 
+export function disableOfflineMode(): void {
+  if (typeof window === 'undefined') return;
+  (window as any).isOfflineMode = false;
+  (window as any).__forecasterSupabaseConnected = true;
+  try {
+    window.localStorage.removeItem('forecaster_offline_mode');
+    window.localStorage.removeItem('pro_offline_mode');
+  } catch {}
+  if (typeof document !== 'undefined') {
+    const banner = document.getElementById('pwa-offline-indicator');
+    if (banner) banner.classList.add('hidden');
+  }
+}
+
 let _client: SupabaseClient | null = null;
+let _authListenerBound = false;
 
 export function getSupabaseClient(): SupabaseClient {
   if (!_client) {
@@ -19,11 +34,98 @@ export function getSupabaseClient(): SupabaseClient {
         detectSessionInUrl: true
       }
     });
+    if (!_authListenerBound && typeof window !== 'undefined') {
+      _authListenerBound = true;
+      _client.auth.onAuthStateChange((event, session) => {
+        if (session && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED')) {
+          disableOfflineMode();
+        } else if (event === 'SIGNED_OUT') {
+          (window as any).__forecasterSupabaseConnected = false;
+        }
+      });
+    }
   }
   return _client;
 }
 
 export const supabase = getSupabaseClient();
+
+export async function ensureUserProfile(
+  user: User,
+  overrides: { full_name?: string; property_role?: 'landlord' | 'tenant' | 'both' } = {}
+) {
+  if (!user?.id) return null;
+  const meta = (user.user_metadata || {}) as Record<string, any>;
+  const profileRow = {
+    id: user.id,
+    email: user.email || '',
+    full_name: String(
+      overrides.full_name || meta.full_name || user.email?.split('@')[0] || 'User'
+    ).trim(),
+    property_role: (overrides.property_role || meta.property_role || 'tenant') as
+      | 'landlord'
+      | 'tenant'
+      | 'both'
+  };
+  const { data, error } = await supabase
+    .from('profiles')
+    .upsert(profileRow, { onConflict: 'id' })
+    .select()
+    .maybeSingle();
+  if (error) {
+    console.warn('[supabaseClient] ensureUserProfile warning:', error.message);
+    return null;
+  }
+  return data || profileRow;
+}
+
+export async function supabaseSignInWithPassword(email: string, password: string) {
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: email.trim().toLowerCase(),
+    password
+  });
+  if (error) throw new Error(error.message);
+  if (!data?.user || !data?.session) {
+    throw new Error('Unable to establish Supabase session.');
+  }
+  const profile = await ensureUserProfile(data.user);
+  disableOfflineMode();
+  return { ...data, profile };
+}
+
+export async function supabaseSignUp(
+  name: string,
+  email: string,
+  password: string,
+  propertyRole: 'landlord' | 'tenant' | 'both' = 'landlord'
+) {
+  const orgId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `org-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+  const { data, error } = await supabase.auth.signUp({
+    email: email.trim().toLowerCase(),
+    password,
+    options: {
+      data: {
+        full_name: name.trim(),
+        property_role: propertyRole,
+        organization_id: orgId
+      }
+    }
+  });
+  if (error) throw new Error(error.message);
+  if (!data?.user) {
+    throw new Error('Registration did not return a user.');
+  }
+  const profile = await ensureUserProfile(data.user, {
+    full_name: name.trim(),
+    property_role: propertyRole
+  });
+  disableOfflineMode();
+  return { ...data, organizationId: orgId, profile };
+}
 
 /**
  * Complete idempotent Supabase PostgreSQL schema + Strict Multi-Tenant RLS + Public Restock Checklist RPCs.

@@ -135,10 +135,14 @@
   // 4. Offline Connectivity Listener
   function updateOnlineStatus() {
     const banner = document.getElementById('pwa-offline-indicator');
-    if (!banner) return;
-    if (navigator.onLine) {
-      banner.classList.add('hidden');
-    } else {
+    const supabaseConnected = Boolean(
+      window.__forecasterSupabaseConnected ||
+      (window.ForecasterSupabase && typeof window.ForecasterSupabase.isConnected === 'function' && window.ForecasterSupabase.isConnected())
+    );
+    if (navigator.onLine || supabaseConnected) {
+      window.isOfflineMode = false;
+      if (banner) banner.classList.add('hidden');
+    } else if (banner) {
       banner.classList.remove('hidden');
     }
   }

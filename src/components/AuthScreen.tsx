@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Building2, KeyRound, Lock, Mail, ShieldCheck, Sparkles, UserPlus } from 'lucide-react';
-import { propertyApi } from '../services/propertyApi';
+import { supabaseSignInWithPassword, supabaseSignUp } from '../lib/supabaseClient';
+import { mapSupabaseUser, propertyApi } from '../services/propertyApi';
 import type { UserSession } from '../types/propertyReceipt';
 
 interface AuthScreenProps {
@@ -16,17 +17,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNotice(null);
     setSubmitting(true);
     try {
-      const response =
-        mode === 'login'
-          ? await propertyApi.login(email.trim(), password)
-          : await propertyApi.register(name.trim(), email.trim(), password);
-      onAuthenticated(response.token, response.user);
+      if (mode === 'login') {
+        const data = await supabaseSignInWithPassword(email.trim(), password);
+        onAuthenticated(data.session.access_token, mapSupabaseUser(data.user));
+      } else {
+        const data = await supabaseSignUp(name.trim(), email.trim(), password, 'landlord');
+        const mappedUser = mapSupabaseUser(data.user!, name.trim(), data.organizationId);
+        if (!data.session) {
+          setNotice('Account created! Please confirm your email from your inbox, then sign in.');
+          return;
+        }
+        onAuthenticated(data.session.access_token, mappedUser);
+      }
     } catch (err: any) {
       setError(err?.message || 'Authentication failed. Check your credentials and try again.');
     } finally {
@@ -113,6 +123,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
               onClick={() => {
                 setMode('login');
                 setError(null);
+                setNotice(null);
               }}
               className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 mode === 'login'
@@ -127,6 +138,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
               onClick={() => {
                 setMode('register');
                 setError(null);
+                setNotice(null);
               }}
               className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 mode === 'register'
@@ -137,6 +149,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
               Register Account
             </button>
           </div>
+
+          {notice && (
+            <div className="mb-4 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+              {notice}
+            </div>
+          )}
 
           {error && (
             <div className="mb-4 p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs font-medium text-red-700 dark:text-red-300">

@@ -575,10 +575,44 @@
       return true;
     },
 
+    isSupabaseUser: function() {
+      try {
+        const u = (window.ForecasterAuth && typeof window.ForecasterAuth.getUser === 'function')
+          ? window.ForecasterAuth.getUser()
+          : JSON.parse(localStorage.getItem('forecaster_auth_user') || 'null');
+        return Boolean(
+          u &&
+          u.authProvider === 'supabase' &&
+          typeof window !== 'undefined' &&
+          window.ForecasterSupabase &&
+          window.ForecasterSupabase.isConfigured()
+        );
+      } catch (_) {
+        return false;
+      }
+    },
+
     pullVault: async function(targetVaultId, forceReplace = false) {
       const vaultId = (targetVaultId || this.getVaultId()).trim().toLowerCase();
       this._lastPullError = null;
       try {
+        if (this.isSupabaseUser()) {
+          if (typeof window.ForecasterSupabase.pullWorkspaceFromSupabase === 'function') {
+            const sbPull = await window.ForecasterSupabase.pullWorkspaceFromSupabase();
+            if (sbPull && sbPull.ok && sbPull.vault) {
+              this.applyRemoteData(sbPull.vault);
+            }
+          }
+          localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
+          try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
+          this._lastSyncError = null;
+          if (typeof window.ForecasterSupabase.disableOfflineMode === 'function') {
+            window.ForecasterSupabase.disableOfflineMode();
+          }
+          this.updateUI(false);
+          return true;
+        }
+
         const token = (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function')
           ? window.ForecasterAuth.getToken()
           : (localStorage.getItem('forecaster_auth_token') || '');
@@ -1148,6 +1182,22 @@
       const vaultId = this.getVaultId();
 
       try {
+        if (this.isSupabaseUser()) {
+          if (typeof window.ForecasterSupabase.syncWorkspaceToSupabase === 'function') {
+            await window.ForecasterSupabase.syncWorkspaceToSupabase();
+          }
+          localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
+          try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
+          this._lastSyncError = null;
+          if (typeof window.ForecasterSupabase.disableOfflineMode === 'function') {
+            window.ForecasterSupabase.disableOfflineMode();
+          }
+          if (showFeedback && typeof window.triggerToast === 'function') {
+            window.triggerToast('Supabase cloud sync complete!', 'success');
+          }
+          return true;
+        }
+
         // Step 1: Build RBAC-safe payload from local state to push/merge
         const fullLocal = this.getLocalData();
         let syncPayload = fullLocal;

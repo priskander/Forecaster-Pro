@@ -601,16 +601,50 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       .replace(/'/g, '&#39;');
   }
 
+  function disableOfflineMode() {
+    if (typeof window === 'undefined') return;
+    window.isOfflineMode = false;
+    window.__forecasterSupabaseConnected = true;
+    try {
+      localStorage.removeItem('forecaster_offline_mode');
+      localStorage.removeItem('pro_offline_mode');
+    } catch (_) {}
+    if (typeof document !== 'undefined') {
+      const banner = document.getElementById('pwa-offline-indicator');
+      if (banner) banner.classList.add('hidden');
+    }
+    if (window.ForecasterCloudSync) {
+      window.ForecasterCloudSync._lastSyncError = null;
+      if (typeof window.ForecasterCloudSync.updateUI === 'function') {
+        window.ForecasterCloudSync.updateUI(false);
+      }
+    }
+  }
+
+  let client = null;
+  let authListenerBound = false;
+
   function createClientSafe() {
     try {
       if (typeof window !== 'undefined' && window.supabase && typeof window.supabase.createClient === 'function') {
-        return window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
           auth: {
             persistSession: true,
             autoRefreshToken: true,
             detectSessionInUrl: true
           }
         });
+        if (sb && !authListenerBound && sb.auth && typeof sb.auth.onAuthStateChange === 'function') {
+          authListenerBound = true;
+          sb.auth.onAuthStateChange((event, session) => {
+            if (session && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED')) {
+              disableOfflineMode();
+            } else if (event === 'SIGNED_OUT' && typeof window !== 'undefined') {
+              window.__forecasterSupabaseConnected = false;
+            }
+          });
+        }
+        return sb;
       }
     } catch (err) {
       console.warn('[ForecasterSupabase] Client initialization fallback:', err?.message || err);
@@ -618,7 +652,17 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     return null;
   }
 
-  const client = createClientSafe();
+  function getClient() {
+    if (!client) {
+      client = createClientSafe();
+      if (client && typeof window !== 'undefined' && window.ForecasterSupabase) {
+        window.ForecasterSupabase.client = client;
+      }
+    }
+    return client;
+  }
+
+  client = createClientSafe();
 
   function normalizeRoleFromSupabase(sbRole) {
     const r = String(sbRole || '').trim();
@@ -715,37 +759,44 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     };
   }
 
-  async function ensureProfileForUser(sbUser, extras = {}) {
-    if (!client || !sbUser) return null;
+  async function ensureUserProfile(sbUser, extras = {}) {
+    const sbClient = getClient();
+    if (!sbClient || !sbUser || !sbUser.id) return null;
     try {
-      const { data: existing, error: selErr } = await client
+      const { data: existing } = await sbClient
         .from('profiles')
         .select('*')
         .eq('id', sbUser.id)
         .maybeSingle();
 
-      if (!selErr && existing) return existing;
-
-      const newOrgId = sbUser.user_metadata?.organization_id || generateUuidV4();
+      const orgId = existing?.organization_id || sbUser.user_metadata?.organization_id || generateUuidV4();
       const row = {
         id: sbUser.id,
-        email: sbUser.email || '',
-        full_name: extras.fullName || sbUser.user_metadata?.full_name || sbUser.email?.split('@')[0] || 'User',
-        role: 'Owner',
-        subscription_tier: 'Free Tier',
-        organization_id: newOrgId,
-        property_role: extras.propertyRole || sbUser.user_metadata?.property_role || 'tenant'
+        email: sbUser.email || existing?.email || '',
+        full_name: String(
+          extras.fullName || sbUser.user_metadata?.full_name || existing?.full_name || sbUser.email?.split('@')[0] || 'User'
+        ).trim(),
+        property_role: extras.propertyRole || sbUser.user_metadata?.property_role || existing?.property_role || 'tenant',
+        ...(existing ? {} : {
+          role: 'Owner',
+          subscription_tier: 'Free Tier',
+          organization_id: orgId
+        })
       };
-      const { data: inserted } = await client
+      const { data: upserted, error: upsertErr } = await sbClient
         .from('profiles')
         .upsert(row, { onConflict: 'id' })
         .select()
         .maybeSingle();
-      return inserted || row;
+      if (upsertErr) {
+        return existing || row;
+      }
+      return upserted || existing || row;
     } catch (_) {
       return null;
     }
   }
+  const ensureProfileForUser = ensureUserProfile;
 
   function canApproveRestock() {
     if (window.ForecasterAuth && typeof window.ForecasterAuth.getRole === 'function') {
@@ -807,14 +858,30 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     _lastChecklistWhatsAppUrl: '',
 
     isConfigured: function () {
-      return Boolean(client);
+      return Boolean(getClient());
+    },
+
+    getClient: function () {
+      return getClient();
+    },
+
+    isConnected: function () {
+      return Boolean(typeof window !== 'undefined' && window.__forecasterSupabaseConnected);
+    },
+
+    disableOfflineMode: function () {
+      disableOfflineMode();
     },
 
     getSession: async function () {
-      if (!client) return null;
+      const sbClient = getClient();
+      if (!sbClient) return null;
       try {
-        const { data, error } = await client.auth.getSession();
+        const { data, error } = await sbClient.auth.getSession();
         if (error) return null;
+        if (data?.session) {
+          disableOfflineMode();
+        }
         return data?.session || null;
       } catch (_) {
         return null;
@@ -822,18 +889,21 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     },
 
     restoreSession: async function () {
-      if (!client) return null;
+      const sbClient = getClient();
+      if (!sbClient) return null;
       const session = await this.getSession();
       if (!session || !session.user) return null;
+      disableOfflineMode();
       const profile = await ensureProfileForUser(session.user);
       const mapped = mapProfileToUser(session.user, profile);
       return { session, user: mapped, token: session.access_token };
     },
 
     signUp: async function (name, email, password, propertyRole = 'tenant') {
-      if (!client) throw new Error('Supabase SDK not loaded.');
+      const sbClient = getClient();
+      if (!sbClient) throw new Error('Supabase SDK not loaded.');
       const orgId = generateUuidV4();
-      const { data, error } = await client.auth.signUp({
+      const { data, error } = await sbClient.auth.signUp({
         email: String(email || '').trim().toLowerCase(),
         password: String(password || ''),
         options: {
@@ -847,10 +917,8 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       if (error) throw new Error(error.message);
       if (!data?.user) throw new Error('Registration did not return a user.');
 
-      let profile = null;
-      if (data.session) {
-        profile = await ensureProfileForUser(data.user, { fullName: name, propertyRole });
-      }
+      const profile = await ensureUserProfile(data.user, { fullName: name, propertyRole });
+      disableOfflineMode();
       const mappedUser = mapProfileToUser(data.user, profile || {
         full_name: name,
         email: data.user.email,
@@ -868,15 +936,17 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     },
 
     signIn: async function (email, password) {
-      if (!client) throw new Error('Supabase SDK not loaded.');
-      const { data, error } = await client.auth.signInWithPassword({
+      const sbClient = getClient();
+      if (!sbClient) throw new Error('Supabase SDK not loaded.');
+      const { data, error } = await sbClient.auth.signInWithPassword({
         email: String(email || '').trim().toLowerCase(),
         password: String(password || '')
       });
       if (error) throw new Error(error.message);
       if (!data?.user || !data?.session) throw new Error('Unable to establish Supabase session.');
 
-      const profile = await ensureProfileForUser(data.user);
+      const profile = await ensureUserProfile(data.user);
+      disableOfflineMode();
       const mappedUser = mapProfileToUser(data.user, profile);
       return {
         ok: true,
@@ -887,16 +957,21 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     },
 
     signOut: async function () {
-      if (!client) return;
+      const sbClient = getClient();
+      if (typeof window !== 'undefined') {
+        window.__forecasterSupabaseConnected = false;
+      }
+      if (!sbClient) return;
       try {
-        await client.auth.signOut();
+        await sbClient.auth.signOut();
       } catch (_) {}
     },
 
     resetPassword: async function (email) {
-      if (!client) throw new Error('Supabase SDK not loaded.');
+      const sbClient = getClient();
+      if (!sbClient) throw new Error('Supabase SDK not loaded.');
       const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
-      const { error } = await client.auth.resetPasswordForEmail(
+      const { error } = await sbClient.auth.resetPasswordForEmail(
         String(email || '').trim().toLowerCase(),
         redirectTo ? { redirectTo } : undefined
       );
@@ -904,10 +979,76 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       return { ok: true };
     },
 
-    syncWorkspaceToSupabase: async function (overrideData = null) {
-      if (!client) return { ok: false, skipped: true };
+    pullWorkspaceFromSupabase: async function () {
+      const sbClient = getClient();
+      if (!sbClient) return { ok: false, skipped: true };
       const session = await this.getSession();
       if (!session || !session.user) return { ok: false, skipped: true };
+      disableOfflineMode();
+      const profile = await ensureProfileForUser(session.user);
+      const orgId = profile?.organization_id || getActiveOrganizationId();
+      if (!orgId) return { ok: false, skipped: true };
+
+      const readTable = async (tbl) => {
+        try {
+          const { data, error } = await sbClient.from(tbl).select('id, data').eq('organization_id', orgId);
+          if (error || !Array.isArray(data)) return null;
+          return data.map((row) => (row && row.data && typeof row.data === 'object' ? row.data : row)).filter(Boolean);
+        } catch (_) {
+          return null;
+        }
+      };
+
+      const [
+        accounts, transactions, transfers, stockData, pharmacyData,
+        spareParts, hiddenItems, vehicles, fuels, maint,
+        rentalProperties, rentalContracts, rentalTenants, rentalReceipts, depositDeductions
+      ] = await Promise.all([
+        readTable('accounts'),
+        readTable('transactions'),
+        readTable('transfers'),
+        readTable('inventory_stock'),
+        readTable('pharmacy_meds'),
+        readTable('spare_parts'),
+        readTable('hidden_items'),
+        readTable('vehicles'),
+        readTable('vehicle_fuel'),
+        readTable('vehicle_maintenance'),
+        readTable('rental_properties'),
+        readTable('rental_contracts'),
+        readTable('rental_tenants'),
+        readTable('rental_receipts'),
+        readTable('deposit_deductions')
+      ]);
+
+      return {
+        ok: true,
+        vault: {
+          ...(Array.isArray(accounts) ? { accounts } : {}),
+          ...(Array.isArray(transactions) ? { transactions } : {}),
+          ...(Array.isArray(transfers) ? { accountTransfers: transfers } : {}),
+          ...(Array.isArray(stockData) ? { stockData } : {}),
+          ...(Array.isArray(pharmacyData) ? { pharmacyData } : {}),
+          ...(Array.isArray(spareParts) ? { spareParts } : {}),
+          ...(Array.isArray(hiddenItems) ? { hiddenItems } : {}),
+          ...(Array.isArray(vehicles) ? { vehicles } : {}),
+          ...(Array.isArray(fuels) ? { fuels } : {}),
+          ...(Array.isArray(maint) ? { maint } : {}),
+          ...(Array.isArray(rentalProperties) ? { rentalProperties } : {}),
+          ...(Array.isArray(rentalContracts) ? { rentalContracts } : {}),
+          ...(Array.isArray(rentalTenants) ? { rentalTenants } : {}),
+          ...(Array.isArray(rentalReceipts) ? { rentalReceipts } : {}),
+          ...(Array.isArray(depositDeductions) ? { rentalDepositDeductions: depositDeductions } : {})
+        }
+      };
+    },
+
+    syncWorkspaceToSupabase: async function (overrideData = null) {
+      const sbClient = getClient();
+      if (!sbClient) return { ok: false, skipped: true };
+      const session = await this.getSession();
+      if (!session || !session.user) return { ok: false, skipped: true };
+      disableOfflineMode();
       const profile = await ensureProfileForUser(session.user);
       const orgId = profile?.organization_id || getActiveOrganizationId();
       if (!orgId) return { ok: false, skipped: true };
