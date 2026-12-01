@@ -116,7 +116,7 @@ async function main() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        name: 'Peter Iskander Workspace',
+        name: 'Sample Landlord Workspace',
         email: `owner.${Date.now()}@example.com`,
         password: 'StrongLandlord!Pass99',
         propertyRole: 'landlord'
@@ -421,12 +421,12 @@ async function main() {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Cookie: ownerCookiePair },
       body: JSON.stringify({
-        nameAR: 'بيتر رؤوف وجيه إسكندر',
-        nationalId: '28808020102511',
+        nameAR: 'المالك التجريبي الأول',
+        nationalId: '29001010100111',
         nationalityAR: 'مصري الجنسية',
-        religionAR: 'مسيحي الديانة',
-        addressAR: '17 ش مراد - ميدان الإسماعيلية - مصر الجديدة - القاهرة',
-        instapayPhone: '01272799407'
+        religionAR: 'الديانة',
+        addressAR: 'شارع النيل التجريبي - القاهرة',
+        instapayPhone: '01000000009'
       })
     });
     assert(updLandlordRes.ok, 'Landlord Registry: Saved Landlord National ID & address');
@@ -435,12 +435,12 @@ async function main() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: ownerCookiePair },
       body: JSON.stringify({
-        fullName: 'أبو الحسن محمد علي عبد الحميد',
-        nationalId: '29306252500597',
-        idIssuePlace: 'مركز منفلوط',
+        fullName: 'المستأجر التجريبي الأول',
+        nationalId: '29102020200222',
+        idIssuePlace: 'قسم أول تجريبي',
         nationalityAR: 'مصري الجنسية',
-        religionAR: 'مسلم الديانة',
-        addressAR: 'قطعة 6 بلوك 16087 بالحي الخامس - مدينة العبور - القليوبية',
+        religionAR: 'الديانة',
+        addressAR: 'حي تجريبي - مدينة نصر - القاهرة',
         phone: '+201099887766'
       })
     });
@@ -468,9 +468,9 @@ async function main() {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Cookie: ownerCookiePair },
       body: JSON.stringify({
-        unitNumber: '303',
-        floorNumber: 'الثالث فوق الأرضي',
-        addressAR: 'قطعة 6 بلوك 16087 بالحي الخامس - مدينة العبور - القليوبية',
+        unitNumber: '101',
+        floorNumber: 'الأول فوق الأرضي',
+        addressAR: 'حي تجريبي - مدينة نصر - القاهرة',
         monthlyRent: 9000,
         defaultSecurityDeposit: 9000,
         inventoryItems: ['حجرة سفرة كاملة', 'غرفة نوم رئيسية بتكييف 2.25 حصان']
@@ -491,12 +491,12 @@ async function main() {
     const ctr = createCtrJson.contract;
     assert(
       createCtrRes.status === 201 &&
-      ctr?.landlordSnapshot?.nationalId === '28808020102511' &&
-      ctr?.tenantSnapshot?.nationalId === '29306252500597' &&
-      ctr?.unitSnapshot?.unitNumber === '303' &&
+      ctr?.landlordSnapshot?.nationalId === '29001010100111' &&
+      ctr?.tenantSnapshot?.nationalId === '29102020200222' &&
+      ctr?.unitSnapshot?.unitNumber === '101' &&
       ctr?.unitSnapshot?.monthlyRentWords === numberToArabicWords(9000, 'جنيه') &&
       ctr?.terminationNoticePeriod === 'شهرين',
-      'Contracts Auto-Fill: Generated contract populated Landlord ID, Tenant ID, Apt #303, Arabic rent words, and custom terms'
+      'Contracts Auto-Fill: Generated contract populated Landlord ID, Tenant ID, Apt #101, Arabic rent words, and custom terms'
     );
 
     const renderedClause3 = interpolateContractBody(
@@ -509,7 +509,7 @@ async function main() {
     );
     assert(
       renderedClause3.includes('9,000') &&
-      renderedClause3.includes('01272799407') &&
+      renderedClause3.includes('01000000009') &&
       renderedClause12.includes('حجرة سفرة كاملة'),
       'Contract Interpolation: Populated Clause 3 Instapay/rent & Clause 12 inventory checklist accurately'
     );

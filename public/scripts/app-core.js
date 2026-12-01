@@ -76,9 +76,9 @@
 
   const DEFAULT_MASTER_STOCK = [
     { id: 'stk_demo_1', name: 'Olive Oil Extra Virgin', category: 'Groceries', currentStock: 2, minStock: 3, unit: 'Bottle', unitPrice: 180, dailyDepletion: 0.1, expiryDate: '2027-01-01' },
-    { id: 'part_engine_oil', name: 'Synthetic Motor Oil 5W-30', itemType: 'vehicle-spare-part', category: 'Spare Parts', targetVehicleOrUnit: 'Toyota Corolla (ABC 1234)', quantity: 5, unit: 'bottle', price: 650, threshold: 2, lifespan: 10000, sku: 'OIL-SYN-5W30', consumptionLogs: [] },
-    { id: 'part_oil_filter', name: 'OEM Oil Filter Cartridge', itemType: 'vehicle-spare-part', category: 'Spare Parts', targetVehicleOrUnit: 'Toyota Corolla (ABC 1234)', quantity: 4, unit: 'pcs', price: 200, threshold: 1, lifespan: 10000, sku: 'FLT-OEM-123', consumptionLogs: [] },
-    { id: 'part_brake_pads', name: 'Front Ceramic Brake Pads', itemType: 'vehicle-spare-part', category: 'Spare Parts', targetVehicleOrUnit: 'Toyota Corolla (ABC 1234)', quantity: 2, unit: 'set', price: 850, threshold: 1, lifespan: 40000, sku: 'BRK-CER-F', consumptionLogs: [] }
+    { id: 'part_engine_oil', name: 'Synthetic Motor Oil 5W-30', itemType: 'vehicle-spare-part', category: 'Spare Parts', targetVehicleOrUnit: 'Generic Sedan (PLT 1001)', quantity: 5, unit: 'bottle', price: 650, threshold: 2, lifespan: 10000, sku: 'OIL-SYN-5W30', consumptionLogs: [] },
+    { id: 'part_oil_filter', name: 'OEM Oil Filter Cartridge', itemType: 'vehicle-spare-part', category: 'Spare Parts', targetVehicleOrUnit: 'Generic Sedan (PLT 1001)', quantity: 4, unit: 'pcs', price: 200, threshold: 1, lifespan: 10000, sku: 'FLT-OEM-123', consumptionLogs: [] },
+    { id: 'part_brake_pads', name: 'Front Ceramic Brake Pads', itemType: 'vehicle-spare-part', category: 'Spare Parts', targetVehicleOrUnit: 'Generic Sedan (PLT 1001)', quantity: 2, unit: 'set', price: 850, threshold: 1, lifespan: 40000, sku: 'BRK-CER-F', consumptionLogs: [] }
   ];
 
   const DEFAULT_MASTER_PHARMACY = [
@@ -206,13 +206,13 @@
 
   const DEFAULT_MASTER_TRANSACTIONS = [
     { id: 'tx_init_1', date: '2026-10-01', description: 'Direct Deposit Monthly Salary', category: 'Salary', type: 'income', amount: 4500.00, accountId: 'acc_bank_default' },
-    { id: 'tx_init_2', date: '2026-10-02', description: 'Apartment Premium Rental Rent', category: 'Rent', type: 'expense', amount: 1200.00, accountId: 'acc_bank_default' },
-    { id: 'tx_init_3', date: '2026-10-04', description: 'UI/UX Consulting & Systems Architecture', category: 'Freelance', type: 'income', amount: 850.00, accountId: 'acc_cash_default' },
-    { id: 'tx_init_4', date: '2026-10-05', description: 'Electricity & Fiber High-Speed Internet', category: 'Utilities', type: 'expense', amount: 240.00, accountId: 'acc_cash_default' },
-    { id: 'exp_mnt_mnt_toyota_40k', date: '2026-10-15', category: 'Transportation', subcategory: 'Vehicle Maintenance', icon: '🚗', amount: 1300.00, description: 'Vehicle Maintenance: Toyota Corolla (ABC 1234) — 40,000 km Periodic Service: Synthetic Engine Oil, Filter & Spark Plugs', type: 'expense', accountId: 'acc_bank_default', refType: 'maintenance', refId: 'mnt_toyota_40k' },
-    { id: 'exp_fuel_fuel_toyota_1', date: '2026-10-22', category: 'Transportation', subcategory: 'Fuel & Petrol', icon: '🚗', amount: 595.00, description: 'Vehicle Fuel: Toyota Corolla (ABC 1234) — 42.5L (Full tank - Octane 95)', type: 'expense', accountId: 'acc_bank_default', refType: 'fuel', refId: 'fuel_toyota_1' },
-    { id: 'exp_fuel_fuel_elantra_1', date: '2026-10-25', category: 'Transportation', subcategory: 'Fuel & Petrol', icon: '🚗', amount: 560.00, description: 'Vehicle Fuel: Hyundai Elantra (XYZ 9876) — 40L (Weekly commute refill)', type: 'expense', accountId: 'acc_bank_default', refType: 'fuel', refId: 'fuel_elantra_1' },
-    { id: 'exp_fuel_fuel_toyota_2', date: '2026-10-30', category: 'Transportation', subcategory: 'Fuel & Petrol', icon: '🚗', amount: 532.00, description: 'Vehicle Fuel: Toyota Corolla (ABC 1234) — 38L (Highway & City driving fill-up)', type: 'expense', accountId: 'acc_cash_default', refType: 'fuel', refId: 'fuel_toyota_2' },
+    { id: 'tx_init_2', date: '2026-10-02', description: 'Apartment Monthly Rent', category: 'Rent', type: 'expense', amount: 1200.00, accountId: 'acc_bank_default' },
+    { id: 'tx_init_3', date: '2026-10-04', description: 'Consulting Services', category: 'Freelance', type: 'income', amount: 850.00, accountId: 'acc_cash_default' },
+    { id: 'tx_init_4', date: '2026-10-05', description: 'Electricity & Internet Utilities', category: 'Utilities', type: 'expense', amount: 240.00, accountId: 'acc_cash_default' },
+    { id: 'exp_mnt_mnt_sedan_1', date: '2026-10-15', category: 'Transportation', subcategory: 'Vehicle Maintenance', icon: '🚗', amount: 1300.00, description: 'Vehicle Maintenance: Generic Sedan (PLT 1001) — Periodic Service: Synthetic Engine Oil & Filter', type: 'expense', accountId: 'acc_bank_default', refType: 'maintenance', refId: 'mnt_sedan_1' },
+    { id: 'exp_fuel_fuel_sedan_1', date: '2026-10-22', category: 'Transportation', subcategory: 'Fuel & Petrol', icon: '🚗', amount: 595.00, description: 'Vehicle Fuel: Generic Sedan (PLT 1001) — 42.5L (Full tank)', type: 'expense', accountId: 'acc_bank_default', refType: 'fuel', refId: 'fuel_sedan_1' },
+    { id: 'exp_fuel_fuel_hatch_1', date: '2026-10-25', category: 'Transportation', subcategory: 'Fuel & Petrol', icon: '🚗', amount: 560.00, description: 'Vehicle Fuel: Sample Hatchback (PLT 2002) — 40L (Weekly commute refill)', type: 'expense', accountId: 'acc_bank_default', refType: 'fuel', refId: 'fuel_hatch_1' },
+    { id: 'exp_fuel_fuel_sedan_2', date: '2026-10-30', category: 'Transportation', subcategory: 'Fuel & Petrol', icon: '🚗', amount: 532.00, description: 'Vehicle Fuel: Generic Sedan (PLT 1001) — 38L (Highway & City refill)', type: 'expense', accountId: 'acc_cash_default', refType: 'fuel', refId: 'fuel_sedan_2' },
     { id: 'exp_phm_omega', date: '2026-10-10', category: 'Medical', subcategory: 'Prescription Drugs', icon: '💊', amount: 320.00, description: 'Purchase: Omega-3 Fish Oil 1000mg', type: 'expense', accountId: 'acc_bank_default', batchId: 'phm_med_omega' },
     { id: 'exp_phm_panadol', date: '2026-10-12', category: 'Medical', subcategory: 'Prescription Drugs', icon: '💊', amount: 45.00, description: 'Purchase: Panadol Extra 500mg', type: 'expense', accountId: 'acc_cash_default', batchId: 'phm_med_panadol' },
     { id: 'exp_phm_magnesium', date: '2026-10-18', category: 'Medical', subcategory: 'Prescription Drugs', icon: '💊', amount: 280.00, description: 'Purchase: Magnesium Glycinate 400mg', type: 'expense', accountId: 'acc_bank_default', batchId: 'phm_med_magnesium' },
@@ -312,10 +312,8 @@
       if (isDemo) {
         window.accounts = JSON.parse(JSON.stringify(DEFAULT_MASTER_ACCOUNTS));
       } else {
-        window.accounts = [
-          { id: 'acc_cash_clean', type: 'cash', label: '💵 Cash Wallet', initialBalance: 0, createdAt: new Date().toISOString() },
-          { id: 'acc_bank_clean', type: 'card', label: '💳 Main Bank Account', network: 'Visa', mode: 'Debit', bank: 'Primary Bank', initialBalance: 0, createdAt: new Date().toISOString() }
-        ];
+        // New/clean workspaces start 100% empty (0 accounts)
+        window.accounts = [];
       }
       localStorage.setItem('pro_accounts', JSON.stringify(window.accounts));
     }
@@ -1976,7 +1974,21 @@
         'Accept': 'application/json',
         'Authorization': token ? `Bearer ${token}` : ''
       }
-    }).catch(() => {});
+    }).then(async (res) => {
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        console.warn('[Delete Transaction Cloud Notice]', errBody.error || `HTTP ${res.status}`);
+        if (res.status === 403 && typeof window.triggerToast === 'function') {
+          window.triggerToast(errBody.error || 'Deleted locally; cloud deletion restricted for this role.', 'warning');
+        }
+      }
+    }).catch((err) => {
+      console.warn('[Delete Transaction Offline Notice]', err?.message || err);
+    });
+
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.syncWorkspaceToSupabase === 'function') {
+      window.ForecasterSupabase.syncWorkspaceToSupabase();
+    }
 
     window.triggerToast("Transaction deleted safely.", "info");
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
@@ -4512,20 +4524,23 @@
     tbody.innerHTML = '';
     let cumulativeBudget = 0;
     const consolidated = {};
-    
+    window._lastShoppingDeficits = [];
+
     window.stockData.forEach(s => {
+      if (!s || s.isHidden) return;
       if (!consolidated[s.name]) {
-        consolidated[s.name] = { name: s.name, quantity: 0, logs: [], price: s.price, unit: s.unit, threshold: s.threshold, type: 'asset' };
+        consolidated[s.name] = { id: s.id, name: s.name, category: s.category || 'Groceries', quantity: 0, logs: [], price: Number(s.price ?? s.unitPrice ?? 0), unit: s.unit || 'units', threshold: Number(s.threshold ?? s.minStock ?? 0), type: 'asset' };
       }
-      consolidated[s.name].quantity += s.quantity;
+      consolidated[s.name].quantity += Number(s.quantity ?? s.currentStock ?? 0);
       consolidated[s.name].logs = consolidated[s.name].logs.concat(s.consumptionLogs || []);
     });
 
     window.pharmacyData.forEach(m => {
+      if (!m || m.isHidden) return;
       if (!consolidated[m.name]) {
-        consolidated[m.name] = { name: m.name, quantity: 0, logs: [], price: m.price, unit: m.unit, threshold: m.threshold, type: 'pharmacy' };
+        consolidated[m.name] = { id: m.id, name: m.name, category: 'Medical', quantity: 0, logs: [], price: Number(m.price ?? m.unitPrice ?? 0), unit: m.unit || 'units', threshold: Number(m.threshold ?? m.minStock ?? 0), type: 'pharmacy' };
       }
-      consolidated[m.name].quantity += m.quantity;
+      consolidated[m.name].quantity += Number(m.quantity ?? m.currentStock ?? 0);
       consolidated[m.name].logs = consolidated[m.name].logs.concat(m.consumptionLogs || []);
     });
 
@@ -4545,7 +4560,7 @@
 
       const daysSupply = velocity > 0 ? (data.quantity / velocity) : 999;
       const safetyBuffer = velocity * 7;
-      
+
       let deficit = 0;
       if (data.quantity < safetyBuffer) {
         deficit = safetyBuffer - data.quantity;
@@ -4554,20 +4569,136 @@
       const estimatedCost = deficit * data.price;
       cumulativeBudget += estimatedCost;
 
+      if (deficit > 0.01) {
+        window._lastShoppingDeficits.push({
+          id: data.id,
+          name,
+          unit: data.unit,
+          category: data.category,
+          type: data.type,
+          deficit: Number(deficit.toFixed(2)),
+          estimatedCost: Number(estimatedCost.toFixed(2)),
+          price: data.price
+        });
+      }
+
       tbody.innerHTML += `
         <tr class="hover:bg-slate-50 dark:hover:bg-slate-800 border-b border-slate-100 dark:border-slate-800 font-medium">
-          <td class="py-2 px-2 font-bold text-slate-800 dark:text-slate-200">${name}</td>
-          <td class="py-2 px-2">${data.quantity.toFixed(0)} ${data.unit}</td>
-          <td class="py-2 px-2 font-semibold text-indigo-600 dark:text-indigo-400">${velocity.toFixed(2)} / day</td>
+          <td class="py-2 px-2 font-bold text-slate-800 dark:text-slate-200">${window.escapeHtml(name)}</td>
+          <td class="py-2 px-2 tabular-nums">${data.quantity.toFixed(0)} ${window.escapeHtml(data.unit)}</td>
+          <td class="py-2 px-2 font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">${velocity.toFixed(2)} / day</td>
           <td class="py-2 px-2 font-bold">${daysSupply > 100 ? 'Safe reserve' : daysSupply.toFixed(0) + ' Days'}</td>
-          <td class="py-2 px-2 text-slate-555">${safetyBuffer.toFixed(0)} ${data.unit}</td>
-          <td class="py-2 px-2 font-bold ${deficit > 0 ? 'text-rose-600' : 'text-emerald-600'}">${deficit.toFixed(0)} ${data.unit}</td>
-          <td class="py-2 px-2 text-right font-black text-slate-900 dark:text-white">EGP ${estimatedCost.toFixed(2)}</td>
+          <td class="py-2 px-2 text-slate-555 tabular-nums">${safetyBuffer.toFixed(0)} ${window.escapeHtml(data.unit)}</td>
+          <td class="py-2 px-2 font-bold tabular-nums ${deficit > 0 ? 'text-rose-600' : 'text-emerald-600'}">${deficit.toFixed(0)} ${window.escapeHtml(data.unit)}</td>
+          <td class="py-2 px-2 text-right font-black tabular-nums text-slate-900 dark:text-white">EGP ${estimatedCost.toFixed(2)}</td>
         </tr>
       `;
     });
 
     if (totalDisplay) totalDisplay.innerText = `EGP ${cumulativeBudget.toFixed(2)}`;
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.renderPendingRestockApprovals === 'function') {
+      window.ForecasterSupabase.renderPendingRestockApprovals();
+    }
+  };
+
+  window.loadGenericSampleData = function() {
+    const confirmed = confirm(
+      'Load strictly fictional generic sample data (Sample Bank, Sample Item A, Generic Sedan, Unit 101)?\n\nExisting workspace records will be preserved alongside the sample items.'
+    );
+    if (!confirmed) return false;
+
+    const nowIso = new Date().toISOString();
+    const todayStr = nowIso.slice(0, 10);
+
+    if (!Array.isArray(window.accounts)) window.accounts = [];
+    if (!window.accounts.some(a => a.id === 'sample_acc_bank')) {
+      window.accounts.push({
+        id: 'sample_acc_bank',
+        type: 'card',
+        label: 'Sample Bank Account',
+        bank: 'Sample Bank',
+        accountSubtype: 'Current',
+        nickname: 'Sample Checking',
+        initialBalance: 15000,
+        createdAt: nowIso
+      });
+    }
+    if (!window.accounts.some(a => a.id === 'sample_acc_cash')) {
+      window.accounts.push({
+        id: 'sample_acc_cash',
+        type: 'cash',
+        label: 'Sample Cash Wallet',
+        initialBalance: 2500,
+        createdAt: nowIso
+      });
+    }
+    localStorage.setItem('pro_accounts', JSON.stringify(window.accounts));
+
+    if (!Array.isArray(window.transactions)) window.transactions = [];
+    if (!window.transactions.some(t => t.id === 'sample_tx_income')) {
+      window.transactions.unshift(
+        { id: 'sample_tx_income', date: todayStr, category: 'Salary', subcategory: 'Monthly Salary', description: 'Sample Monthly Salary', type: 'income', amount: 18000, accountId: 'sample_acc_bank' },
+        { id: 'sample_tx_expense', date: todayStr, category: 'Groceries', subcategory: 'Weekly Market', description: 'Sample Restock Purchase', type: 'expense', amount: 450, accountId: 'sample_acc_cash' }
+      );
+    }
+    window.saveTransactionsDatabase();
+
+    if (!Array.isArray(window.stockData)) window.stockData = [];
+    if (!window.stockData.some(s => s.id === 'sample_item_a')) {
+      window.stockData.push(
+        { id: 'sample_item_a', name: 'Sample Item A', category: 'Groceries', quantity: 1, currentStock: 1, minStock: 4, threshold: 4, unit: 'pack', price: 120, unitPrice: 120, consumptionLogs: [] },
+        { id: 'sample_item_b', name: 'Sample Item B', category: 'Household', quantity: 2, currentStock: 2, minStock: 5, threshold: 5, unit: 'bottle', price: 95, unitPrice: 95, consumptionLogs: [] }
+      );
+    }
+    localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+
+    if (!Array.isArray(window.vehicles)) window.vehicles = [];
+    if (!window.vehicles.some(v => v.id === 'sample_veh_1')) {
+      window.vehicles.push({
+        id: 'sample_veh_1',
+        make: 'Generic Maker',
+        model: 'Generic Sedan',
+        year: 2024,
+        plate: 'SMP 101',
+        odometer: 18500,
+        nextMaintenanceOdometer: 25000,
+        ownerName: 'Sample Vehicle Owner',
+        fuelType: 'Petrol',
+        createdAt: nowIso
+      });
+    }
+    localStorage.setItem('pro_vehicles', JSON.stringify(window.vehicles));
+
+    const props = JSON.parse(localStorage.getItem('pro_rental_properties_v1') || '[]');
+    if (!props.some(p => p.id === 'sample_prop_101')) {
+      props.push({
+        id: 'sample_prop_101',
+        code: 'U-101',
+        name: 'Sample Residence — Unit 101',
+        address: '100 Sample Boulevard, Suite 101',
+        unitType: 'Apartment',
+        monthlyRent: 8000,
+        status: 'Vacant'
+      });
+      localStorage.setItem('pro_rental_properties_v1', JSON.stringify(props));
+    }
+
+    if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+    if (typeof window.loadVehicleDatabase === 'function') window.loadVehicleDatabase();
+    if (typeof window.loadRentalDatabase === 'function') window.loadRentalDatabase();
+    if (typeof window.rpmLoad === 'function') window.rpmLoad();
+    if (typeof window.renderAllViews === 'function') window.renderAllViews();
+
+    if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
+      window.ForecasterCloudSync.notifyDataChanged();
+    }
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.syncWorkspaceToSupabase === 'function') {
+      window.ForecasterSupabase.syncWorkspaceToSupabase();
+    }
+    if (typeof window.triggerToast === 'function') {
+      window.triggerToast('Loaded generic sample workspace data.', 'success');
+    }
+    return true;
   };
 
   window.getImmediateReordersAndPredictiveAlerts = function() {
@@ -6205,6 +6336,10 @@
 
       const res = await window.ForecasterCloudSync.restoreBackup(window._pendingBackupData, mode, selectedModules);
 
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.restoreBackupToSupabase === 'function') {
+        await window.ForecasterSupabase.restoreBackupToSupabase(window._pendingBackupData, mode, selectedModules);
+      }
+
       // Close modal
       window.closeBackupReviewModal();
 
@@ -6342,6 +6477,9 @@
 
         if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
           window.ForecasterCloudSync.notifyDataChanged();
+        }
+        if (window.ForecasterSupabase && typeof window.ForecasterSupabase.syncWorkspaceToSupabase === 'function') {
+          window.ForecasterSupabase.syncWorkspaceToSupabase();
         }
 
         const restoredCount = newAccounts ? newAccounts.length : 0;

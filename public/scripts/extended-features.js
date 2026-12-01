@@ -698,40 +698,34 @@
   Object.defineProperty(window,'fuels',{get:()=>fuels,set:(f)=>{fuels=Array.isArray(f)?f:[];},configurable:true});
   Object.defineProperty(window,'maint',{get:()=>maint,set:(m)=>{maint=Array.isArray(m)?m:[];},configurable:true});
 
-  const ATTACHED_LICENSE_SAMPLE = {
-    make: 'Hyundai',
-    model: 'i30',
-    year: 2011,
-    plate: 'د د ج 542',
-    odometer: 145000,
-    nextMaintenanceOdometer: 150000,
-    ownerName: 'بيتر رءوف وجية اسكندر',
-    trafficUnit: 'إدارة مرور القاهرة - وحدة مصر الجديدة',
-    bodyType: 'Hatchback',
+  const GENERIC_SAMPLE_VEHICLE = {
+    make: 'Generic Maker',
+    model: 'Compact Sedan',
+    year: 2024,
+    plate: 'PLT 1001',
+    odometer: 28000,
+    nextMaintenanceOdometer: 35000,
+    ownerName: 'Sample Vehicle Owner',
+    trafficUnit: 'Regional Traffic Unit',
+    bodyType: 'Sedan',
     color: 'Silver',
     fuelType: 'Petrol',
     engineCapacityCc: 1600,
-    cylinders: 4,
-    engineNumber: '4008',
-    chassisNumber: '297916',
-    compulsoryInsuranceNumber: '900000032015407',
-    licenseIssueDate: '2026-02-28',
-    licenseExpiryDate: '2027-03-01',
-    technicalInspectionYear: 2029
+    cylinders: 4
   };
 
   const SEED_VEHICLES = [
     {
-      id: 'veh_hyundai_i30_542',
-      ...ATTACHED_LICENSE_SAMPLE,
-      createdAt: '2026-02-28T09:00:00.000Z'
+      id: 'veh_sample_sedan_1',
+      ...GENERIC_SAMPLE_VEHICLE,
+      createdAt: '2026-08-01T10:00:00.000Z'
     },
     {
-      id: 'veh_toyota_corolla',
-      make: 'Toyota',
-      model: 'Corolla',
-      year: 2024,
-      plate: 'ABC 1234',
+      id: 'veh_sample_hatch_2',
+      make: 'Generic Maker',
+      model: 'Sample Hatchback',
+      year: 2023,
+      plate: 'PLT 2002',
       odometer: 45250,
       nextMaintenanceOdometer: 50000,
       createdAt: '2026-08-01T10:00:00.000Z'
@@ -740,10 +734,10 @@
 
   const SEED_FUELS = [
     {
-      id: 'fuel_toyota_1',
-      vehicleId: 'veh_toyota_corolla',
+      id: 'fuel_sedan_1',
+      vehicleId: 'veh_sample_sedan_1',
       dateTime: '2026-10-22T15:30',
-      odometer: 44600,
+      odometer: 27400,
       liters: 42.5,
       cost: 595,
       accountId: 'acc_general',
@@ -751,26 +745,26 @@
       transportationType: 'Fuel'
     },
     {
-      id: 'fuel_toyota_2',
-      vehicleId: 'veh_toyota_corolla',
+      id: 'fuel_sedan_2',
+      vehicleId: 'veh_sample_sedan_1',
       dateTime: '2026-10-30T11:45',
-      odometer: 45250,
+      odometer: 28000,
       liters: 38.0,
       cost: 532,
       accountId: 'acc_general',
-      notes: 'Highway & City driving fill-up',
+      notes: 'Highway & City refill',
       transportationType: 'Fuel'
     }
   ];
 
   const SEED_MAINT = [
     {
-      id: 'mnt_toyota_40k',
-      vehicleId: 'veh_toyota_corolla',
+      id: 'mnt_sedan_1',
+      vehicleId: 'veh_sample_sedan_1',
       date: '2026-10-15',
-      odometer: 40000,
-      nextMaintenanceOdometer: 50000,
-      description: '40,000 km Periodic Service: Synthetic Engine Oil, Filter & Spark Plugs',
+      odometer: 25000,
+      nextMaintenanceOdometer: 35000,
+      description: 'Periodic Service: Synthetic Engine Oil & Filter',
       laborCost: 450,
       partsCost: 850,
       totalCost: 1300,
@@ -779,7 +773,7 @@
         { partId: 'part_oil_filter', name: 'OEM Oil Filter Cartridge', quantity: 1, unit: 'pcs', unitCost: 200, lifespan: 10000 }
       ],
       accountId: 'acc_general',
-      txnId: 'exp_mnt_mnt_toyota_40k'
+      txnId: 'exp_mnt_mnt_sedan_1'
     }
   ];
 
@@ -789,7 +783,7 @@
       name: 'Synthetic Motor Oil 5W-30',
       itemType: 'vehicle-spare-part',
       category: 'Spare Parts',
-      targetVehicleOrUnit: 'Toyota Corolla (ABC 1234)',
+      targetVehicleOrUnit: 'Generic Sedan (PLT 1001)',
       quantity: 5,
       unit: 'bottle',
       price: 650,
@@ -803,7 +797,7 @@
       name: 'OEM Oil Filter Cartridge',
       itemType: 'vehicle-spare-part',
       category: 'Spare Parts',
-      targetVehicleOrUnit: 'Toyota Corolla (ABC 1234)',
+      targetVehicleOrUnit: 'Generic Sedan (PLT 1001)',
       quantity: 4,
       unit: 'pcs',
       price: 200,
@@ -817,7 +811,7 @@
       name: 'Front Ceramic Brake Pads',
       itemType: 'vehicle-spare-part',
       category: 'Spare Parts',
-      targetVehicleOrUnit: 'Toyota Corolla (ABC 1234)',
+      targetVehicleOrUnit: 'Generic Sedan (PLT 1001)',
       quantity: 2,
       unit: 'set',
       price: 850,
@@ -896,7 +890,7 @@
           subcategory: 'Vehicle Maintenance',
           icon: '🚗',
           amount: parseFloat(Number(m.totalCost || 0).toFixed(2)),
-          description: `Vehicle Maintenance: ${v ? `${v.make} ${v.model} (${v.plate})` : 'Toyota Corolla'} — ${m.description}`,
+          description: `Vehicle Maintenance: ${v ? `${v.make} ${v.model} (${v.plate})` : 'Vehicle'} — ${m.description}`,
           type: 'expense',
           accountId: m.accountId || 'acc_general',
           refType: 'maintenance',
@@ -917,7 +911,7 @@
           subcategory: 'Fuel & Petrol',
           icon: '🚗',
           amount: parseFloat(Number(f.cost || 0).toFixed(2)),
-          description: `Vehicle Fuel: ${v ? `${v.make} ${v.model} (${v.plate})` : 'Toyota Corolla'} — ${f.liters}L (${f.notes || 'Refuel'})`,
+          description: `Vehicle Fuel: ${v ? `${v.make} ${v.model} (${v.plate})` : 'Vehicle'} — ${f.liters}L (${f.notes || 'Refuel'})`,
           type: 'expense',
           accountId: f.accountId || 'acc_general',
           refType: 'fuel',
@@ -950,13 +944,13 @@
 
   window.cleanDemoDataIfNonDemo = function() {
     if (isDemoUser()) return;
-    const demoVehIds = new Set(['veh_hyundai_i30_542', 'veh_toyota_corolla', 'veh_hyundai_elantra']);
+    const demoVehIds = new Set(['veh_sample_sedan_1', 'veh_sample_hatch_2']);
     const demoPartIds = new Set(['part_engine_oil', 'part_oil_filter', 'part_brake_pads', 'stk_demo_1']);
     const demoPharmacyIds = new Set(['phm_med_omega', 'phm_med_panadol', 'phm_med_magnesium', 'phm_med_catafast', 'phm_med_neurobion', 'phm_med_dolfen', 'stk_panadol']);
     const demoTxnIds = new Set([
       'tx_init_1', 'tx_init_2', 'tx_init_3', 'tx_init_4',
       'tx_demo_1', 'tx_demo_2', 'tx_demo_3', 'tx_demo_4',
-      'exp_mnt_mnt_toyota_40k', 'exp_fuel_fuel_toyota_1', 'exp_fuel_fuel_toyota_2', 'exp_fuel_fuel_elantra_1',
+      'exp_mnt_mnt_sedan_1', 'exp_fuel_fuel_sedan_1', 'exp_fuel_fuel_sedan_2', 'exp_fuel_fuel_hatch_1',
       'exp_phm_omega', 'exp_phm_panadol', 'exp_phm_magnesium', 'exp_phm_catafast'
     ]);
     const demoAccIds = new Set(['acc_cash_default', 'acc_bank_default', 'acc_wallet_default']);
@@ -966,12 +960,12 @@
       vehicles = vehicles.filter(v => v && !demoVehIds.has(v.id));
       vehChanged = true;
     }
-    if (Array.isArray(fuels) && fuels.some(f => f && (f.id === 'fuel_toyota_1' || f.id === 'fuel_toyota_2' || f.id === 'fuel_elantra_1' || demoVehIds.has(f.vehicleId)))) {
-      fuels = fuels.filter(f => f && f.id !== 'fuel_toyota_1' && f.id !== 'fuel_toyota_2' && f.id !== 'fuel_elantra_1' && !demoVehIds.has(f.vehicleId));
+    if (Array.isArray(fuels) && fuels.some(f => f && (f.id === 'fuel_sedan_1' || f.id === 'fuel_sedan_2' || f.id === 'fuel_hatch_1' || demoVehIds.has(f.vehicleId)))) {
+      fuels = fuels.filter(f => f && f.id !== 'fuel_sedan_1' && f.id !== 'fuel_sedan_2' && f.id !== 'fuel_hatch_1' && !demoVehIds.has(f.vehicleId));
       vehChanged = true;
     }
-    if (Array.isArray(maint) && maint.some(m => m && (m.id === 'mnt_toyota_40k' || demoVehIds.has(m.vehicleId)))) {
-      maint = maint.filter(m => m && m.id !== 'mnt_toyota_40k' && !demoVehIds.has(m.vehicleId));
+    if (Array.isArray(maint) && maint.some(m => m && (m.id === 'mnt_sedan_1' || demoVehIds.has(m.vehicleId)))) {
+      maint = maint.filter(m => m && m.id !== 'mnt_sedan_1' && !demoVehIds.has(m.vehicleId));
       vehChanged = true;
     }
     if (vehChanged) {
@@ -992,20 +986,14 @@
       anyChanged = true;
     }
 
-    if (Array.isArray(window.transactions) && window.transactions.some(t => t && (demoTxnIds.has(t.id) || demoVehIds.has(t.refId) || t.refId === 'mnt_toyota_40k' || t.refId === 'fuel_toyota_1' || t.refId === 'fuel_toyota_2' || t.refId === 'fuel_elantra_1'))) {
-      window.transactions = window.transactions.filter(t => t && !demoTxnIds.has(t.id) && !demoVehIds.has(t.refId) && t.refId !== 'mnt_toyota_40k' && t.refId !== 'fuel_toyota_1' && t.refId !== 'fuel_toyota_2' && t.refId !== 'fuel_elantra_1');
+    if (Array.isArray(window.transactions) && window.transactions.some(t => t && (demoTxnIds.has(t.id) || demoVehIds.has(t.refId) || t.refId === 'mnt_toyota_40k' || t.refId === 'fuel_toyota_1' || t.refId === 'fuel_toyota_2' || t.refId === 'fuel_elantra_1' || t.refId === 'mnt_sedan_1' || t.refId === 'fuel_sedan_1' || t.refId === 'fuel_sedan_2'))) {
+      window.transactions = window.transactions.filter(t => t && !demoTxnIds.has(t.id) && !demoVehIds.has(t.refId) && t.refId !== 'mnt_toyota_40k' && t.refId !== 'fuel_toyota_1' && t.refId !== 'fuel_toyota_2' && t.refId !== 'fuel_elantra_1' && t.refId !== 'mnt_sedan_1' && t.refId !== 'fuel_sedan_1' && t.refId !== 'fuel_sedan_2');
       localStorage.setItem('pro_transactions', JSON.stringify(window.transactions));
       anyChanged = true;
     }
 
     if (Array.isArray(window.accounts) && window.accounts.some(a => a && demoAccIds.has(a.id))) {
       window.accounts = window.accounts.filter(a => a && !demoAccIds.has(a.id));
-      if (window.accounts.length === 0) {
-        window.accounts = [
-          { id: 'acc_cash_clean', type: 'cash', label: '💵 Cash Wallet', initialBalance: 0, createdAt: new Date().toISOString() },
-          { id: 'acc_bank_clean', type: 'card', label: '💳 Main Bank Account', network: 'Visa', mode: 'Debit', bank: 'Primary Bank', initialBalance: 0, createdAt: new Date().toISOString() }
-        ];
-      }
       localStorage.setItem('pro_accounts', JSON.stringify(window.accounts));
       anyChanged = true;
     }
@@ -1192,33 +1180,7 @@
   };
 
   window.prefillVehicleFromLicensePhoto = function(){
-    const s = ATTACHED_LICENSE_SAMPLE;
-    const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val ?? ''; };
-    setVal('vehicle-edit-id', '');
-    setVal('vehicle-make', s.make);
-    setVal('vehicle-model', s.model);
-    setVal('vehicle-year', s.year);
-    setVal('vehicle-plate', s.plate);
-    setVal('vehicle-odometer', s.odometer);
-    setVal('vehicle-next-odometer', s.nextMaintenanceOdometer);
-    setVal('vehicle-owner-name', s.ownerName);
-    setVal('vehicle-traffic-unit', s.trafficUnit);
-    setVal('vehicle-body-type', s.bodyType);
-    setVal('vehicle-color', s.color);
-    setVal('vehicle-fuel-type', s.fuelType);
-    setVal('vehicle-engine-cc', s.engineCapacityCc);
-    setVal('vehicle-cylinders', s.cylinders);
-    setVal('vehicle-engine-number', s.engineNumber);
-    setVal('vehicle-chassis-number', s.chassisNumber);
-    setVal('vehicle-insurance-number', s.compulsoryInsuranceNumber);
-    setVal('vehicle-license-issue', s.licenseIssueDate);
-    setVal('vehicle-license-expiry', s.licenseExpiryDate);
-    setVal('vehicle-inspection-year', s.technicalInspectionYear);
-    const saveBtn = document.getElementById('vehicle-save-btn');
-    if (saveBtn) saveBtn.textContent = 'Register Vehicle';
-    if (typeof window.triggerToast === 'function') {
-      window.triggerToast('Loaded Hyundai i30 license card details (د د ج 542). Review odometer & click Register Vehicle.', 'info');
-    }
+    if (typeof window.resetVehicleForm === 'function') window.resetVehicleForm();
   };
 
   window.resetVehicleForm=function(){

@@ -63,7 +63,8 @@ const REQUIRED_PRODUCTION_ASSETS = [
   'scripts/github-sync.js',
   'scripts/saas-subscription.js',
   'scripts/cloud-sync.js',
-  'scripts/auth-manager.js'
+  'scripts/auth-manager.js',
+  'scripts/supabase-bridge.js'
 ];
 
 function validateProductionBuild(distDir: string): { valid: boolean; errors: string[]; distDir: string } {
@@ -170,6 +171,7 @@ interface OutboxEmail {
 
 interface VaultData {
   vaultId: string;
+  revision?: number;
   updatedAt: string;
   organizationId?: string;
   ownerEmail?: string;
@@ -364,7 +366,27 @@ interface CloudDatabase {
 
 // In-memory cache + atomic persistent disk store with snapshot recovery
 const DB_PRE_CLEANUP_SNAPSHOT = `${DB_FILE}.pre-cleanup.bak`;
+const VAULT_SNAPSHOTS_DIR = path.join(DATA_DIR, 'snapshots');
 let dbPersistReadOnlyReason: string | null = null;
+
+function createVaultSafetySnapshot(vaultId: string, reason: string, vault: VaultData, propWs?: any): boolean {
+  try {
+    const safeVaultId = String(vaultId || 'default').replace(/[^a-z0-9_-]/gi, '_');
+    const safeReason = String(reason || 'snapshot').replace(/[^a-z0-9_-]/gi, '_');
+    const snapPath = path.join(VAULT_SNAPSHOTS_DIR, `${safeVaultId}-${safeReason}-${Date.now()}.bak.json`);
+    const payload = JSON.stringify({
+      capturedAt: new Date().toISOString(),
+      reason,
+      vaultId,
+      vault,
+      propertyWorkspace: propWs || null
+    }, null, 2);
+    return writeTextFileAtomically(snapPath, payload);
+  } catch (err: any) {
+    console.error('[CloudSync DB] Failed to write vault safety snapshot:', err?.message || 'Unknown error');
+    return false;
+  }
+}
 
 function isValidDatabaseShape(candidate: any): candidate is CloudDatabase {
   return Boolean(
@@ -1429,7 +1451,7 @@ if (!db.systemConfig) {
         channel: 'production',
         lastReleasedAt: new Date().toISOString(),
         releaseNotes: [
-          'Full Main Admin Control Suite activated for Peter W. Badir',
+          'Full Main Admin Control Suite activated',
           'Cross-Platform Version & Update Channel Management',
           'Multi-Tenant Database Isolation & Sub-User Engine'
         ],
@@ -1544,13 +1566,17 @@ Object.values(db.users).forEach(u => {
   if (!db.vaults[u.vaultId]) {
     db.vaults[u.vaultId] = {
       vaultId: u.vaultId,
+      revision: 0,
       updatedAt: new Date().toISOString(),
       transactions: [],
-      accounts: [
-        { id: 'acc_cash_' + u.id, type: 'cash', label: '💵 Cash Wallet', initialBalance: 0, createdAt: new Date().toISOString() },
-        { id: 'acc_bank_' + u.id, type: 'card', label: '💳 Main Bank Account', network: 'Visa', mode: 'Debit', bank: 'Primary Bank', initialBalance: 0, createdAt: new Date().toISOString() }
-      ],
-      accountTransfers: []
+      accounts: [],
+      accountTransfers: [],
+      stockData: [],
+      pharmacyData: [],
+      vehicles: [],
+      fuels: [],
+      maint: [],
+      budgetLimits: { income: 0, expense: 0 }
     };
     startupStructuralChanged = true;
   }
@@ -1565,28 +1591,29 @@ if (isDemoModeEnabled()) {
   }
   db.vaults[DEMO_VAULT_ID] = {
     vaultId: DEMO_VAULT_ID,
+    revision: Number(existingDemoVault?.revision || 0),
     updatedAt: existingDemoVault?.updatedAt || new Date().toISOString(),
     transactions: [
       { id: 'tx_demo_1', date: '2026-10-01', description: 'Direct Deposit Monthly Salary (Demo)', category: 'Salary', type: 'income', amount: 3100.00, accountId: 'acc_demo_cib' },
-      { id: 'tx_demo_2', date: '2026-10-02', description: 'Apartment Premium Rental Rent (Demo)', category: 'Rent', type: 'expense', amount: 800.00, accountId: 'acc_demo_cib' },
-      { id: 'tx_demo_3', date: '2026-10-04', description: 'UI/UX Freelance App Project (Demo)', category: 'Freelance', type: 'income', amount: 400.00, accountId: 'acc_demo_wallet' },
-      { id: 'tx_demo_4', date: '2026-10-05', description: 'Monthly Power Utility Bills (Demo)', category: 'Utilities', type: 'expense', amount: 150.00, accountId: 'acc_demo_cash' },
-      { id: 'exp_mnt_mnt_toyota_40k', date: '2026-10-15', category: 'Transportation', subcategory: 'Vehicle Maintenance', icon: '🚗', amount: 1300.00, description: 'Vehicle Maintenance: Toyota Corolla (ABC 1234) — 40,000 km Periodic Service: Synthetic Engine Oil, Filter & Spark Plugs', type: 'expense', accountId: 'acc_demo_cib', refType: 'maintenance', refId: 'mnt_toyota_40k' },
-      { id: 'exp_fuel_fuel_toyota_1', date: '2026-10-22', category: 'Transportation', subcategory: 'Fuel & Petrol', icon: '🚗', amount: 595.00, description: 'Vehicle Fuel: Toyota Corolla (ABC 1234) — 42.5L (Full tank - Octane 95)', type: 'expense', accountId: 'acc_demo_cib', refType: 'fuel', refId: 'fuel_toyota_1' },
-      { id: 'exp_fuel_fuel_elantra_1', date: '2026-10-25', category: 'Transportation', subcategory: 'Fuel & Petrol', icon: '🚗', amount: 560.00, description: 'Vehicle Fuel: Hyundai Elantra (XYZ 9876) — 40L (Weekly commute refill)', type: 'expense', accountId: 'acc_demo_cib', refType: 'fuel', refId: 'fuel_elantra_1' },
-      { id: 'exp_fuel_fuel_toyota_2', date: '2026-10-30', category: 'Transportation', subcategory: 'Fuel & Petrol', icon: '🚗', amount: 532.00, description: 'Vehicle Fuel: Toyota Corolla (ABC 1234) — 38L (Highway & City driving fill-up)', type: 'expense', accountId: 'acc_demo_cash', refType: 'fuel', refId: 'fuel_toyota_2' }
+      { id: 'tx_demo_2', date: '2026-10-02', description: 'Apartment Monthly Lease (Demo)', category: 'Rent', type: 'expense', amount: 800.00, accountId: 'acc_demo_cib' },
+      { id: 'tx_demo_3', date: '2026-10-04', description: 'Consulting Project Fee (Demo)', category: 'Freelance', type: 'income', amount: 400.00, accountId: 'acc_demo_wallet' },
+      { id: 'tx_demo_4', date: '2026-10-05', description: 'Monthly Utility Bills (Demo)', category: 'Utilities', type: 'expense', amount: 150.00, accountId: 'acc_demo_cash' },
+      { id: 'exp_mnt_mnt_sample_40k', date: '2026-10-15', category: 'Transportation', subcategory: 'Vehicle Maintenance', icon: '🚗', amount: 1300.00, description: 'Vehicle Maintenance: Generic Sedan (ABC 1234) — 40,000 km Periodic Service: Synthetic Engine Oil & Filter', type: 'expense', accountId: 'acc_demo_cib', refType: 'maintenance', refId: 'mnt_sample_40k' },
+      { id: 'exp_fuel_fuel_sample_1', date: '2026-10-22', category: 'Transportation', subcategory: 'Fuel & Petrol', icon: '🚗', amount: 595.00, description: 'Vehicle Fuel: Generic Sedan (ABC 1234) — 42.5L (Full tank - Octane 95)', type: 'expense', accountId: 'acc_demo_cib', refType: 'fuel', refId: 'fuel_sample_1' },
+      { id: 'exp_fuel_fuel_sample_2', date: '2026-10-25', category: 'Transportation', subcategory: 'Fuel & Petrol', icon: '🚗', amount: 560.00, description: 'Vehicle Fuel: Sample Sedan S (XYZ 9876) — 40L (Weekly commute refill)', type: 'expense', accountId: 'acc_demo_cib', refType: 'fuel', refId: 'fuel_sample_2' },
+      { id: 'exp_fuel_fuel_sample_3', date: '2026-10-30', category: 'Transportation', subcategory: 'Fuel & Petrol', icon: '🚗', amount: 532.00, description: 'Vehicle Fuel: Generic Sedan (ABC 1234) — 38L (Highway & City driving fill-up)', type: 'expense', accountId: 'acc_demo_cash', refType: 'fuel', refId: 'fuel_sample_3' }
     ],
     accounts: [
       { id: 'acc_demo_cash', type: 'cash', label: '💵 Cash Wallet (Demo)', initialBalance: 1500, createdAt: new Date().toISOString() },
-      { id: 'acc_demo_cib', type: 'card', label: '💳 CIB Debit Card (Demo)', network: 'Visa', mode: 'Debit', bank: 'Commercial International Bank (CIB)', initialBalance: 12000, createdAt: new Date().toISOString() },
-      { id: 'acc_demo_wallet', type: 'wallet', label: '📱 Vodafone Cash (Demo)', kind: 'Telecom', provider: 'Vodafone Cash', initialBalance: 2500, createdAt: new Date().toISOString() }
+      { id: 'acc_demo_cib', type: 'card', label: '💳 Sample Bank Card (Demo)', network: 'Visa', mode: 'Debit', bank: 'Commercial International Bank (CIB)', initialBalance: 12000, createdAt: new Date().toISOString() },
+      { id: 'acc_demo_wallet', type: 'wallet', label: '📱 Mobile Wallet (Demo)', kind: 'Telecom', provider: 'Vodafone Cash', initialBalance: 2500, createdAt: new Date().toISOString() }
     ],
     accountTransfers: [],
     stockData: [
       { id: 'stk_demo_1', name: 'Olive Oil Extra Virgin', category: 'Groceries', currentStock: 2, minStock: 3, unit: 'Bottle', unitPrice: 180, dailyDepletion: 0.1, expiryDate: '2027-01-01' },
-      { id: 'part_engine_oil', name: 'Synthetic Motor Oil 5W-30', itemType: 'vehicle-spare-part', category: 'Spare Parts', targetVehicleOrUnit: 'Toyota Corolla (ABC 1234)', quantity: 5, unit: 'bottle', price: 650, threshold: 2, lifespan: 10000, sku: 'OIL-SYN-5W30', consumptionLogs: [] },
-      { id: 'part_oil_filter', name: 'OEM Oil Filter Cartridge', itemType: 'vehicle-spare-part', category: 'Spare Parts', targetVehicleOrUnit: 'Toyota Corolla (ABC 1234)', quantity: 4, unit: 'pcs', price: 200, threshold: 1, lifespan: 10000, sku: 'FLT-OEM-123', consumptionLogs: [] },
-      { id: 'part_brake_pads', name: 'Front Ceramic Brake Pads', itemType: 'vehicle-spare-part', category: 'Spare Parts', targetVehicleOrUnit: 'Toyota Corolla (ABC 1234)', quantity: 2, unit: 'set', price: 850, threshold: 1, lifespan: 40000, sku: 'BRK-CER-F', consumptionLogs: [] }
+      { id: 'part_engine_oil', name: 'Synthetic Motor Oil 5W-30', itemType: 'vehicle-spare-part', category: 'Spare Parts', targetVehicleOrUnit: 'Generic Sedan (ABC 1234)', quantity: 5, unit: 'bottle', price: 650, threshold: 2, lifespan: 10000, sku: 'OIL-SYN-5W30', consumptionLogs: [] },
+      { id: 'part_oil_filter', name: 'OEM Oil Filter Cartridge', itemType: 'vehicle-spare-part', category: 'Spare Parts', targetVehicleOrUnit: 'Generic Sedan (ABC 1234)', quantity: 4, unit: 'pcs', price: 200, threshold: 1, lifespan: 10000, sku: 'FLT-OEM-123', consumptionLogs: [] },
+      { id: 'part_brake_pads', name: 'Front Ceramic Brake Pads', itemType: 'vehicle-spare-part', category: 'Spare Parts', targetVehicleOrUnit: 'Generic Sedan (ABC 1234)', quantity: 2, unit: 'set', price: 850, threshold: 1, lifespan: 40000, sku: 'BRK-CER-F', consumptionLogs: [] }
     ],
     pharmacyData: [
       {
@@ -1712,40 +1739,40 @@ if (isDemoModeEnabled()) {
     ],
     vehicles: [
       {
-        id: 'veh_hyundai_i30_542',
-        make: 'Hyundai',
-        model: 'i30',
-        year: 2011,
-        plate: 'د د ج 542',
-        ownerName: 'بيتر رءوف وجية اسكندر',
-        trafficUnit: 'إدارة مرور القاهرة - وحدة مصر الجديدة',
+        id: 'veh_sample_hatchback_1',
+        make: 'Generic Motors',
+        model: 'Hatchback Compact',
+        year: 2022,
+        plate: 'PLT 1001',
+        ownerName: 'Sample Registered Owner',
+        trafficUnit: 'Regional Traffic Unit',
         bodyType: 'Hatchback',
         color: 'Silver',
         fuelType: 'Petrol',
         engineCc: 1600,
         cylinders: 4,
-        engineNumber: '4008',
-        chassisNumber: '297916',
-        insuranceNumber: '900000032015407',
+        engineNumber: 'ENG-1001',
+        chassisNumber: 'CHS-1001',
+        insuranceNumber: 'INS-1001',
         licenseIssueDate: '2026-02-28',
         licenseExpiryDate: '2027-03-01',
         inspectionYear: 2029,
-        odometer: 145000,
-        nextMaintenanceOdometer: 150000,
+        odometer: 45000,
+        nextMaintenanceOdometer: 50000,
         createdAt: '2026-02-28T10:00:00.000Z'
       },
-      { id: 'veh_toyota_corolla', make: 'Toyota', model: 'Corolla', year: 2024, plate: 'ABC 1234', odometer: 45250, nextMaintenanceOdometer: 50000, createdAt: '2026-08-01T10:00:00.000Z' },
-      { id: 'veh_hyundai_elantra', make: 'Hyundai', model: 'Elantra', year: 2023, plate: 'XYZ 9876', odometer: 28400, nextMaintenanceOdometer: 30000, createdAt: '2026-08-05T12:00:00.000Z' }
+      { id: 'veh_sample_sedan_1', make: 'Generic Motors', model: 'Sedan X', year: 2024, plate: 'ABC 1234', odometer: 45250, nextMaintenanceOdometer: 50000, createdAt: '2026-08-01T10:00:00.000Z' },
+      { id: 'veh_sample_sedan_2', make: 'Sample Auto', model: 'Sedan S', year: 2023, plate: 'XYZ 9876', odometer: 28400, nextMaintenanceOdometer: 30000, createdAt: '2026-08-05T12:00:00.000Z' }
     ],
     fuels: [
-      { id: 'fuel_toyota_1', vehicleId: 'veh_toyota_corolla', dateTime: '2026-10-22T15:30', odometer: 44600, liters: 42.5, cost: 595, accountId: 'acc_demo_cib', notes: 'Full tank - Octane 95', transportationType: 'Fuel' },
-      { id: 'fuel_elantra_1', vehicleId: 'veh_hyundai_elantra', dateTime: '2026-10-25T09:15', odometer: 28400, liters: 40, cost: 560, accountId: 'acc_demo_cib', notes: 'Weekly commute refill', transportationType: 'Fuel' },
-      { id: 'fuel_toyota_2', vehicleId: 'veh_toyota_corolla', dateTime: '2026-10-30T11:45', odometer: 45250, liters: 38, cost: 532, accountId: 'acc_demo_cash', notes: 'Highway & City driving fill-up', transportationType: 'Fuel' }
+      { id: 'fuel_sample_1', vehicleId: 'veh_sample_sedan_1', dateTime: '2026-10-22T15:30', odometer: 44600, liters: 42.5, cost: 595, accountId: 'acc_demo_cib', notes: 'Full tank - Octane 95', transportationType: 'Fuel' },
+      { id: 'fuel_sample_2', vehicleId: 'veh_sample_sedan_2', dateTime: '2026-10-25T09:15', odometer: 28400, liters: 40, cost: 560, accountId: 'acc_demo_cib', notes: 'Weekly commute refill', transportationType: 'Fuel' },
+      { id: 'fuel_sample_3', vehicleId: 'veh_sample_sedan_1', dateTime: '2026-10-30T11:45', odometer: 45250, liters: 38, cost: 532, accountId: 'acc_demo_cash', notes: 'Highway & City driving fill-up', transportationType: 'Fuel' }
     ],
     maint: [
       {
-        id: 'mnt_toyota_40k',
-        vehicleId: 'veh_toyota_corolla',
+        id: 'mnt_sample_40k',
+        vehicleId: 'veh_sample_sedan_1',
         date: '2026-10-15',
         odometer: 40000,
         nextMaintenanceOdometer: 50000,
@@ -1758,44 +1785,44 @@ if (isDemoModeEnabled()) {
           { id: 'part_oil_filter', partId: 'part_oil_filter', name: 'OEM Oil Filter Cartridge', quantity: 1, unit: 'pcs', unitCost: 200, lifespan: 10000 }
         ],
         accountId: 'acc_demo_cib',
-        txnId: 'exp_mnt_mnt_toyota_40k'
+        txnId: 'exp_mnt_mnt_sample_40k'
       }
     ],
     rentalProperties: [
       {
         id: 'prop_pi_101',
         code: 'NV-4B',
-        name: 'Nile View Residence — Apt 4B',
-        nameAR: 'برج إطلالة النيل — شقة 4B',
-        address: '14 Corniche El Nil, Maadi, Cairo',
+        name: 'Sample Residence — Apt 4B',
+        nameAR: 'مبنى سكني نموذجي — شقة 4B',
+        address: 'Sample District, Unit 101',
         unitType: 'Residential',
         monthlyRent: 24000,
         currency: 'EGP',
         status: 'Occupied',
-        tenantName: 'Tarek El-Masry',
-        tenantPhone: '+201001234567',
-        tenantEmail: 'tarek.elmasry@example.com'
+        tenantName: 'Sample Tenant A',
+        tenantPhone: '+201000000001',
+        tenantEmail: 'tenant1@example.com'
       },
       {
         id: 'prop_pi_102',
         code: 'ZM-OFF2',
-        name: 'Zamalek Executive Suite 204',
-        nameAR: 'مكتب الزمالك التنفيذي 204',
-        address: '26th of July Corridor, Zamalek, Cairo',
+        name: 'Sample Executive Suite 204',
+        nameAR: 'مكتب إداري نموذجي 204',
+        address: 'Commercial Business District, Suite 204',
         unitType: 'Office',
         monthlyRent: 38500,
         currency: 'EGP',
         status: 'Occupied',
-        tenantName: 'Nourhan Consulting LLC',
-        tenantPhone: '+201229876543',
-        tenantEmail: 'accounts@nourhan-consulting.example.com'
+        tenantName: 'Sample Consulting LLC',
+        tenantPhone: '+201000000002',
+        tenantEmail: 'accounts@example-consulting.com'
       },
       {
         id: 'prop_pi_103',
         code: 'NC-V08',
-        name: 'New Cairo Palm Villa 08',
-        nameAR: 'فيلا النخيل 08 — القاهرة الجديدة',
-        address: 'Fifth Settlement, Sector 3, New Cairo',
+        name: 'Sample Villa Unit 08',
+        nameAR: 'فيلا نموذجية 08',
+        address: 'Residential Compound Sector 3',
         unitType: 'Villa',
         monthlyRent: 65000,
         currency: 'EGP',
@@ -1809,10 +1836,10 @@ if (isDemoModeEnabled()) {
       {
         id: 'rc_demo_101',
         propertyId: 'prop_pi_101',
-        property: 'Nile View Residence — Apt 4B',
-        tenantName: 'Tarek El-Masry',
-        phone: '+201001234567',
-        email: 'tarek.elmasry@example.com',
+        property: 'Sample Residence — Apt 4B',
+        tenantName: 'Sample Tenant A',
+        phone: '+201000000001',
+        email: 'tenant1@example.com',
         startDate: '2026-01-01',
         endDate: '2027-12-31',
         rentAmount: 24000,
@@ -1822,10 +1849,10 @@ if (isDemoModeEnabled()) {
       {
         id: 'rc_demo_102',
         propertyId: 'prop_pi_102',
-        property: 'Zamalek Executive Suite 204',
-        tenantName: 'Nourhan Consulting LLC',
-        phone: '+201229876543',
-        email: 'accounts@nourhan-consulting.example.com',
+        property: 'Sample Executive Suite 204',
+        tenantName: 'Sample Consulting LLC',
+        phone: '+201000000002',
+        email: 'accounts@example-consulting.com',
         startDate: '2026-03-01',
         endDate: '2028-02-28',
         rentAmount: 38500,
@@ -1837,18 +1864,18 @@ if (isDemoModeEnabled()) {
   };
 }
 
-// 2. Default & Master Administrator Vault (shared-main-vault) for Peter W. Badir (100% Clean First-Time Use Account)
+// 2. Default & Master Administrator Vault (shared-main-vault) (100% Clean First-Time Use Account)
 const DEFAULT_VAULT_ID = 'shared-main-vault';
 
 const DEMO_SEED_IDS = new Set([
-  'veh_hyundai_i30_542', 'veh_toyota_corolla', 'veh_hyundai_elantra',
-  'fuel_toyota_1', 'fuel_toyota_2', 'fuel_elantra_1',
-  'mnt_toyota_40k',
+  'veh_sample_hatchback_1', 'veh_sample_sedan_1', 'veh_sample_sedan_2',
+  'fuel_sample_1', 'fuel_sample_2', 'fuel_sample_3',
+  'mnt_sample_40k',
   'part_engine_oil', 'part_oil_filter', 'part_brake_pads', 'stk_demo_1',
   'phm_med_omega', 'phm_med_panadol', 'phm_med_magnesium', 'phm_med_catafast', 'phm_med_neurobion', 'phm_med_dolfen', 'stk_panadol',
   'tx_init_1', 'tx_init_2', 'tx_init_3', 'tx_init_4', 'tx_init_5', 'tx_init_6', 'tx_init_7', 'tx_init_8',
   'tx_demo_1', 'tx_demo_2', 'tx_demo_3', 'tx_demo_4',
-  'exp_mnt_mnt_toyota_40k', 'exp_fuel_fuel_toyota_1', 'exp_fuel_fuel_toyota_2', 'exp_fuel_fuel_elantra_1',
+  'exp_mnt_mnt_sample_40k', 'exp_fuel_fuel_sample_1', 'exp_fuel_fuel_sample_2', 'exp_fuel_fuel_sample_3',
   'exp_phm_omega', 'exp_phm_panadol', 'exp_phm_magnesium', 'exp_phm_catafast',
   'prop_pi_101', 'prop_pi_102', 'prop_pi_103', 'rc_demo_101', 'rc_demo_102', 'rcp_pi_001', 'rcp_pi_002'
 ]);
@@ -1856,12 +1883,10 @@ const DEMO_SEED_IDS = new Set([
 if (!db.vaults[DEFAULT_VAULT_ID]) {
   db.vaults[DEFAULT_VAULT_ID] = {
     vaultId: DEFAULT_VAULT_ID,
+    revision: 0,
     updatedAt: new Date().toISOString(),
     transactions: [],
-    accounts: [
-      { id: 'acc_cash_peter', type: 'cash', label: '💵 Cash Wallet', initialBalance: 0, createdAt: new Date().toISOString() },
-      { id: 'acc_bank_peter', type: 'card', label: '💳 Main Bank Account', network: 'Visa', mode: 'Debit', bank: 'Primary Bank', initialBalance: 0, createdAt: new Date().toISOString() }
-    ],
+    accounts: [],
     accountTransfers: [],
     stockData: [],
     pharmacyData: [],
@@ -2373,6 +2398,7 @@ async function startServer() {
         normalizedPath.includes('/@fs/') && (
           normalizedPath.includes('/data/') ||
           normalizedPath.includes('/backups/') ||
+          normalizedPath.includes('/snapshots/') ||
           normalizedPath.includes('/exports/') ||
           normalizedPath.includes('/tmp/') ||
           normalizedPath.includes('/temp/') ||
@@ -2391,6 +2417,8 @@ async function startServer() {
         normalizedPath.startsWith('/data/') ||
         normalizedPath === '/backups' ||
         normalizedPath.startsWith('/backups/') ||
+        normalizedPath === '/snapshots' ||
+        normalizedPath.startsWith('/snapshots/') ||
         normalizedPath === '/exports' ||
         normalizedPath.startsWith('/exports/') ||
         normalizedPath === '/tmp' ||
@@ -2541,13 +2569,21 @@ async function startServer() {
       // Initialize their own isolated, empty database with zero historical records!
       db.vaults[userVaultId] = {
         vaultId: userVaultId,
+        revision: 0,
         updatedAt: new Date().toISOString(),
-        transactions: [], // 100% clean slate: no demo transactions
-        accounts: [], // Clean slate: no demo accounts
+        transactions: [], // 100% clean slate
+        accounts: [], // Clean slate
         accountTransfers: [],
         budgetLimits: { income: 0, expense: 0 },
         stockData: [],
-        pharmacyData: []
+        pharmacyData: [],
+        spareParts: [],
+        hiddenItems: [],
+        vehicles: [],
+        fuels: [],
+        maint: [],
+        rentalProperties: [],
+        rentalContracts: []
       };
 
       const user: UserRecord = {
@@ -3579,6 +3615,7 @@ async function startServer() {
     const propWs = db.propertyWorkspaces?.[vaultId];
     const vault = {
       ...baseVault,
+      revision: Number(baseVault.revision || 0),
       spareParts: mergeBackupCollections(
         Array.isArray(baseVault.spareParts) ? baseVault.spareParts : [],
         (Array.isArray(baseVault.stockData) ? baseVault.stockData : []).filter(isSparePartRecord)
@@ -3605,7 +3642,7 @@ async function startServer() {
         contractTemplate: propWs.contractTemplate
       } : null)
     };
-    res.json({ ok: true, vault });
+    res.json({ ok: true, revision: vault.revision, vault });
   });
 
   function sanitizeNonDemoRecords<T extends { id?: string; refId?: string; vehicleId?: string }>(items: T[], isDemoVault: boolean): T[] {
@@ -3613,7 +3650,7 @@ async function startServer() {
     return items.filter(item => {
       if (!item) return false;
       if (item.id && DEMO_SEED_IDS.has(item.id)) return false;
-      if (item.refId && (DEMO_SEED_IDS.has(item.refId) || item.refId === 'mnt_toyota_40k' || item.refId === 'veh_toyota_corolla' || item.refId === 'veh_hyundai_elantra')) return false;
+      if (item.refId && (DEMO_SEED_IDS.has(item.refId) || item.refId === 'mnt_sample_40k' || item.refId === 'veh_sample_sedan_1' || item.refId === 'veh_sample_sedan_2')) return false;
       if (item.vehicleId && DEMO_SEED_IDS.has(item.vehicleId)) return false;
       return true;
     });
@@ -3633,7 +3670,7 @@ async function startServer() {
     return JSON.stringify(canonicalizeRecord(a)) === JSON.stringify(canonicalizeRecord(b));
   }
 
-  // Push / Merge vault data (Protected with authentication and tenant vault isolation)
+  // Push / Merge vault data (Protected with authentication, tenant vault isolation & optimistic concurrency)
   app.post('/api/cloud-sync/vault/:vaultId', (req, res) => {
     const vaultId = (req.params.vaultId || DEFAULT_VAULT_ID).trim().toLowerCase();
     const user = requireVaultAccess(req, res, vaultId, 'write');
@@ -3641,17 +3678,34 @@ async function startServer() {
 
     const incoming = req.body || {};
 
+    let existedInDb = Boolean(db.vaults[vaultId]);
     let current = db.vaults[vaultId];
     if (!current) {
       current = {
         vaultId,
+        revision: 0,
         updatedAt: new Date().toISOString(),
         transactions: [],
         accounts: [],
         accountTransfers: []
       };
-      db.vaults[vaultId] = current;
     }
+
+    const currentRevision = Number(current.revision || 0);
+    if (incoming.baseRevision !== undefined && incoming.baseRevision !== null) {
+      const suppliedRev = Number(incoming.baseRevision);
+      if (!Number.isFinite(suppliedRev) || suppliedRev !== currentRevision) {
+        return res.status(409).json({
+          ok: false,
+          conflict: true,
+          error: `Cloud Sync conflict: Workspace changed on another session (expected rev ${currentRevision}, got ${incoming.baseRevision}). Pull latest updates and retry.`,
+          currentRevision,
+          vault: current
+        });
+      }
+    }
+
+    const previousVaultClone = existedInDb ? JSON.parse(JSON.stringify(current)) : null;
 
     // Authoritative sync from active client state so deletions persist
     const isDemoVault = vaultId === 'demo-showcase-vault';
@@ -3665,7 +3719,7 @@ async function startServer() {
 
     const stableEqual = stableRecordEqual;
 
-    // Prevent Member from deleting existing operational items or tampering with owner/manager-only collections
+    // Prevent Member from deleting or tampering with existing operational items or owner/manager-only collections
     const hasMissingExistingIds = (incomingArr: any[], existingArr: any[]): boolean => {
       const existingIds = (existingArr || []).filter(r => r && r.id).map(r => String(r.id));
       if (existingIds.length === 0) return false;
@@ -3673,15 +3727,33 @@ async function startServer() {
       return existingIds.some(id => !incomingIds.has(id));
     };
 
-    const mergeNonDestructive = <T extends { id?: string }>(existingArr: T[], incomingArr: T[]): T[] => {
+    const findModifiedExistingRecordId = (existingArr: any[], incomingArr: any[]): string | null => {
+      const existingMap = new Map<string, any>();
+      (existingArr || []).forEach(item => { if (item && item.id) existingMap.set(String(item.id), item); });
+      for (const item of (incomingArr || [])) {
+        if (!item || !item.id) continue;
+        const id = String(item.id);
+        const existing = existingMap.get(id);
+        if (existing && !stableEqual(existing, item)) return id;
+      }
+      return null;
+    };
+
+    const mergeNonDestructive = <T extends { id?: string }>(existingArr: T[], incomingArr: T[], allowUpdateExisting: boolean = true): T[] => {
       const map = new Map<string, T>();
       (existingArr || []).forEach(item => { if (item && item.id) map.set(String(item.id), item); });
-      (incomingArr || []).forEach(item => { if (item && item.id) map.set(String(item.id), item); });
+      (incomingArr || []).forEach(item => {
+        if (!item || !item.id) return;
+        const id = String(item.id);
+        if (allowUpdateExisting || !map.has(id)) {
+          map.set(id, item);
+        }
+      });
       return Array.from(map.values());
     };
 
     if (isMember) {
-      // Members cannot modify payment accounts, budgets/allocations, rentals, or org settings
+      // Members cannot modify payment accounts, budgets/allocations, rentals, notifications, or org settings
       if (Array.isArray(incoming.accounts) && !stableEqual(incoming.accounts, current.accounts || [])) {
         return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify payment accounts.' });
       }
@@ -3693,6 +3765,9 @@ async function startServer() {
       }
       if (Array.isArray(incoming.customCategories) && !stableEqual(incoming.customCategories, current.customCategories || [])) {
         return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify organization categories.' });
+      }
+      if (Array.isArray(incoming.customSubcategories) && !stableEqual(incoming.customSubcategories, current.customSubcategories || [])) {
+        return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify organization subcategories.' });
       }
       if (Array.isArray(incoming.rentalProperties) && !stableEqual(incoming.rentalProperties, current.rentalProperties || [])) {
         return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify rental properties.' });
@@ -3709,6 +3784,12 @@ async function startServer() {
       if (Array.isArray(incoming.rentalDepositDeductions) && !stableEqual(incoming.rentalDepositDeductions, current.rentalDepositDeductions || [])) {
         return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify deposit deductions.' });
       }
+      if (Array.isArray(incoming.rentalNotifications) && !stableEqual(incoming.rentalNotifications, current.rentalNotifications || [])) {
+        return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify rental notifications.' });
+      }
+      if (incoming.rentalNotificationConfig !== undefined && !stableEqual(incoming.rentalNotificationConfig, current.rentalNotificationConfig)) {
+        return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify notification config.' });
+      }
       if (incoming.rentalSuiteConfig !== undefined && !stableEqual(incoming.rentalSuiteConfig, current.rentalSuiteConfig)) {
         return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify property suite configuration.' });
       }
@@ -3719,18 +3800,28 @@ async function startServer() {
         return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify organization profile settings.' });
       }
 
-      // Members cannot perform bulk deletions on existing transactions or fleet/inventory registries
-      if (Array.isArray(incoming.transactions) && hasMissingExistingIds(sanitizeNonDemo(incoming.transactions), current.transactions || [])) {
-        return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot delete existing transactions.' });
-      }
-      if (Array.isArray(incoming.vehicles) && hasMissingExistingIds(sanitizeNonDemo(incoming.vehicles), current.vehicles || [])) {
-        return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot delete fleet vehicles.' });
-      }
-      if (Array.isArray(incoming.stockData) && hasMissingExistingIds(sanitizeNonDemo(incoming.stockData), current.stockData || [])) {
-        return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot delete inventory records.' });
-      }
-      if (Array.isArray(incoming.spareParts) && hasMissingExistingIds(sanitizeNonDemo(incoming.spareParts), current.spareParts || [])) {
-        return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot delete spare parts records.' });
+      // Members cannot delete or alter existing operational records via bulk vault sync
+      const memberProtectedLists: Array<[string, any[], any[]]> = [
+        ['transactions', incoming.transactions, current.transactions || []],
+        ['accountTransfers', incoming.accountTransfers, current.accountTransfers || []],
+        ['vehicles', incoming.vehicles, current.vehicles || []],
+        ['fuels', incoming.fuels, current.fuels || []],
+        ['maint', incoming.maint, current.maint || []],
+        ['stockData', incoming.stockData, current.stockData || []],
+        ['pharmacyData', incoming.pharmacyData, current.pharmacyData || []],
+        ['spareParts', incoming.spareParts, current.spareParts || []],
+        ['hiddenItems', incoming.hiddenItems, current.hiddenItems || []]
+      ];
+      for (const [field, incArr, curArr] of memberProtectedLists) {
+        if (!Array.isArray(incArr)) continue;
+        const cleanedInc = sanitizeNonDemo(incArr);
+        if (hasMissingExistingIds(cleanedInc, curArr)) {
+          return res.status(403).json({ ok: false, error: `RBAC Forbidden: Member role cannot delete existing ${field} records.` });
+        }
+        const tamperedId = findModifiedExistingRecordId(curArr, cleanedInc);
+        if (tamperedId) {
+          return res.status(403).json({ ok: false, error: `RBAC Forbidden: Member role cannot overwrite existing ${field} record "${tamperedId}".` });
+        }
       }
     }
 
@@ -3747,94 +3838,103 @@ async function startServer() {
       }
     }
 
+    // Apply mutations to staged clone first
+    const nextVault: VaultData = JSON.parse(JSON.stringify(current));
+
     if (Array.isArray(incoming.transactions)) {
       const cleaned = sanitizeNonDemo(incoming.transactions);
-      current.transactions = isMember ? mergeNonDestructive(current.transactions || [], cleaned) : cleaned;
+      nextVault.transactions = isMember ? mergeNonDestructive(nextVault.transactions || [], cleaned, false) : cleaned;
     }
 
     if (Array.isArray(incoming.accounts) && !isMember) {
       if (isDemoVault) {
-        current.accounts = incoming.accounts;
+        nextVault.accounts = incoming.accounts;
       } else {
         const demoAccIds = new Set(['acc_cash_default', 'acc_bank_default', 'acc_wallet_default']);
-        let filtered = incoming.accounts.filter((a: any) => a && !demoAccIds.has(a.id));
-        if (filtered.length === 0) {
-          filtered = [
-            { id: 'acc_cash_clean', type: 'cash', label: '💵 Cash Wallet', initialBalance: 0, createdAt: new Date().toISOString() },
-            { id: 'acc_bank_clean', type: 'card', label: '💳 Main Bank Account', network: 'Visa', mode: 'Debit', bank: 'Primary Bank', initialBalance: 0, createdAt: new Date().toISOString() }
-          ];
-        }
-        current.accounts = isManager ? mergeNonDestructive(current.accounts || [], filtered) : filtered;
+        const filtered = incoming.accounts.filter((a: any) => a && !demoAccIds.has(a.id));
+        nextVault.accounts = isManager ? mergeNonDestructive(nextVault.accounts || [], filtered) : filtered;
       }
     }
 
     if (Array.isArray(incoming.accountTransfers)) {
-      current.accountTransfers = isMember
-        ? mergeNonDestructive(current.accountTransfers || [], incoming.accountTransfers)
+      nextVault.accountTransfers = isMember
+        ? mergeNonDestructive(nextVault.accountTransfers || [], incoming.accountTransfers, false)
         : incoming.accountTransfers;
     }
 
     if (!isMember) {
-      if (incoming.budgetLimits) current.budgetLimits = incoming.budgetLimits;
-      if (incoming.allocationsMode !== undefined) current.allocationsMode = incoming.allocationsMode;
-      if (incoming.allocationsMonth !== undefined) current.allocationsMonth = incoming.allocationsMonth;
-      if (Array.isArray(incoming.customCategories)) current.customCategories = incoming.customCategories;
-      if (Array.isArray(incoming.customSubcategories)) current.customSubcategories = incoming.customSubcategories;
-      if (Array.isArray(incoming.rentalProperties)) current.rentalProperties = incoming.rentalProperties;
-      if (Array.isArray(incoming.rentalContracts)) current.rentalContracts = incoming.rentalContracts;
-      if (Array.isArray(incoming.rentalTenants)) current.rentalTenants = incoming.rentalTenants;
-      if (Array.isArray(incoming.rentalReceipts)) current.rentalReceipts = incoming.rentalReceipts;
-      if (Array.isArray(incoming.rentalDepositDeductions)) current.rentalDepositDeductions = incoming.rentalDepositDeductions;
-      if (Array.isArray(incoming.rentalNotifications)) current.rentalNotifications = incoming.rentalNotifications;
-      if (incoming.rentalNotificationConfig !== undefined) current.rentalNotificationConfig = incoming.rentalNotificationConfig;
-      if (incoming.rentalSuiteConfig !== undefined) current.rentalSuiteConfig = incoming.rentalSuiteConfig;
+      if (incoming.budgetLimits) nextVault.budgetLimits = incoming.budgetLimits;
+      if (incoming.allocationsMode !== undefined) nextVault.allocationsMode = incoming.allocationsMode;
+      if (incoming.allocationsMonth !== undefined) nextVault.allocationsMonth = incoming.allocationsMonth;
+      if (Array.isArray(incoming.customCategories)) nextVault.customCategories = incoming.customCategories;
+      if (Array.isArray(incoming.customSubcategories)) nextVault.customSubcategories = incoming.customSubcategories;
+      if (Array.isArray(incoming.rentalProperties)) nextVault.rentalProperties = incoming.rentalProperties;
+      if (Array.isArray(incoming.rentalContracts)) nextVault.rentalContracts = incoming.rentalContracts;
+      if (Array.isArray(incoming.rentalTenants)) nextVault.rentalTenants = incoming.rentalTenants;
+      if (Array.isArray(incoming.rentalReceipts)) nextVault.rentalReceipts = incoming.rentalReceipts;
+      if (Array.isArray(incoming.rentalDepositDeductions)) nextVault.rentalDepositDeductions = incoming.rentalDepositDeductions;
+      if (Array.isArray(incoming.rentalNotifications)) nextVault.rentalNotifications = incoming.rentalNotifications;
+      if (incoming.rentalNotificationConfig !== undefined) nextVault.rentalNotificationConfig = incoming.rentalNotificationConfig;
+      if (incoming.rentalSuiteConfig !== undefined) nextVault.rentalSuiteConfig = incoming.rentalSuiteConfig;
     }
 
     if (Array.isArray(incoming.stockData)) {
       const cleaned = sanitizeNonDemo(incoming.stockData);
-      current.stockData = isMember ? mergeNonDestructive(current.stockData || [], cleaned) : cleaned;
+      nextVault.stockData = isMember ? mergeNonDestructive(nextVault.stockData || [], cleaned, false) : cleaned;
     }
     if (Array.isArray(incoming.pharmacyData)) {
       const cleaned = sanitizeNonDemo(incoming.pharmacyData);
-      current.pharmacyData = isMember ? mergeNonDestructive(current.pharmacyData || [], cleaned) : cleaned;
+      nextVault.pharmacyData = isMember ? mergeNonDestructive(nextVault.pharmacyData || [], cleaned, false) : cleaned;
     }
     if (Array.isArray(incoming.spareParts)) {
       const cleaned = sanitizeNonDemo(incoming.spareParts);
-      current.spareParts = isMember ? mergeNonDestructive(current.spareParts || [], cleaned) : cleaned;
+      nextVault.spareParts = isMember ? mergeNonDestructive(nextVault.spareParts || [], cleaned, false) : cleaned;
     }
     if (Array.isArray(incoming.hiddenItems)) {
       const cleaned = sanitizeNonDemo(incoming.hiddenItems);
-      current.hiddenItems = isMember ? mergeNonDestructive(current.hiddenItems || [], cleaned) : cleaned;
+      nextVault.hiddenItems = isMember ? mergeNonDestructive(nextVault.hiddenItems || [], cleaned, false) : cleaned;
     }
     if (Array.isArray(incoming.vehicles)) {
       const cleaned = sanitizeNonDemo(incoming.vehicles);
-      current.vehicles = isMember ? mergeNonDestructive(current.vehicles || [], cleaned) : cleaned;
+      nextVault.vehicles = isMember ? mergeNonDestructive(nextVault.vehicles || [], cleaned, false) : cleaned;
     }
     if (Array.isArray(incoming.fuels)) {
       const cleaned = sanitizeNonDemo(incoming.fuels);
-      current.fuels = isMember ? mergeNonDestructive(current.fuels || [], cleaned) : cleaned;
+      nextVault.fuels = isMember ? mergeNonDestructive(nextVault.fuels || [], cleaned, false) : cleaned;
     }
     if (Array.isArray(incoming.maint)) {
       const cleaned = sanitizeNonDemo(incoming.maint);
-      current.maint = isMember ? mergeNonDestructive(current.maint || [], cleaned) : cleaned;
+      nextVault.maint = isMember ? mergeNonDestructive(nextVault.maint || [], cleaned, false) : cleaned;
     }
 
     if (isOwnerOrAdmin) {
-      if (incoming.userSettings !== undefined) current.userSettings = incoming.userSettings;
-      if (incoming.profileUser) current.profileUser = buildSafeUserProfile(user, incoming.profileUser);
+      if (incoming.userSettings !== undefined) nextVault.userSettings = incoming.userSettings;
+      if (incoming.profileUser) nextVault.profileUser = buildSafeUserProfile(user, incoming.profileUser);
     }
 
-    current.updatedAt = new Date().toISOString();
-    saveDatabase(db);
+    nextVault.revision = currentRevision + 1;
+    nextVault.updatedAt = new Date().toISOString();
+
+    db.vaults[vaultId] = nextVault;
+    const saved = saveDatabase(db);
+    if (!saved) {
+      if (previousVaultClone) {
+        db.vaults[vaultId] = previousVaultClone;
+      } else {
+        delete db.vaults[vaultId];
+      }
+      return res.status(500).json({ ok: false, error: 'Failed to persist cloud sync update to disk database.' });
+    }
 
     res.json({
       ok: true,
       vaultId,
-      updatedAt: current.updatedAt,
-      transactionCount: current.transactions.length,
-      accountCount: current.accounts.length,
-      transferCount: current.accountTransfers.length,
-      vault: current
+      revision: nextVault.revision,
+      updatedAt: nextVault.updatedAt,
+      transactionCount: nextVault.transactions.length,
+      accountCount: nextVault.accounts.length,
+      transferCount: nextVault.accountTransfers.length,
+      vault: nextVault
     });
   });
 
@@ -3847,9 +3947,26 @@ async function startServer() {
 
     const vault = db.vaults[vaultId];
     if (vault && Array.isArray(vault.transactions)) {
+      const prevSnapshot = JSON.parse(JSON.stringify(vault));
+      const prevAuditLen = (db.auditLog || []).length;
       vault.transactions = vault.transactions.filter((t: any) => t.id !== id);
+      vault.revision = Number(vault.revision || 0) + 1;
       vault.updatedAt = new Date().toISOString();
-      saveDatabase(db);
+      if (!db.auditLog) db.auditLog = [];
+      db.auditLog.unshift({
+        id: 'log_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
+        timestamp: new Date().toISOString(),
+        adminEmail: user.email,
+        action: 'TRANSACTION_DELETED',
+        category: 'security',
+        details: `Deleted transaction ${id} from vault ${vaultId}.`
+      });
+      if (db.auditLog.length > 250) db.auditLog = db.auditLog.slice(0, 250);
+      if (!saveDatabase(db)) {
+        db.vaults[vaultId] = prevSnapshot;
+        if (db.auditLog.length > prevAuditLen) db.auditLog.shift();
+        return res.status(500).json({ ok: false, error: 'Failed to persist transaction deletion to disk database.' });
+      }
     }
     res.json({ ok: true, id, message: 'Transaction removed safely from cloud database.' });
   });
@@ -3863,9 +3980,26 @@ async function startServer() {
 
     const vault = db.vaults[vaultId];
     if (vault && Array.isArray(vault.accounts)) {
+      const prevSnapshot = JSON.parse(JSON.stringify(vault));
+      const prevAuditLen = (db.auditLog || []).length;
       vault.accounts = vault.accounts.filter((a: any) => a.id !== id);
+      vault.revision = Number(vault.revision || 0) + 1;
       vault.updatedAt = new Date().toISOString();
-      saveDatabase(db);
+      if (!db.auditLog) db.auditLog = [];
+      db.auditLog.unshift({
+        id: 'log_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
+        timestamp: new Date().toISOString(),
+        adminEmail: user.email,
+        action: 'ACCOUNT_DELETED',
+        category: 'security',
+        details: `Deleted payment account ${id} from vault ${vaultId}.`
+      });
+      if (db.auditLog.length > 250) db.auditLog = db.auditLog.slice(0, 250);
+      if (!saveDatabase(db)) {
+        db.vaults[vaultId] = prevSnapshot;
+        if (db.auditLog.length > prevAuditLen) db.auditLog.shift();
+        return res.status(500).json({ ok: false, error: 'Failed to persist account deletion to disk database.' });
+      }
     }
     res.json({ ok: true, id, message: 'Payment account removed safely from cloud database.' });
   });
@@ -4989,6 +5123,21 @@ async function startServer() {
     const { modules } = validation.normalized;
     const restoredSummary: Record<string, { inserted: number; updated: number; preserved: number; total: number }> = {};
 
+    // Capture full pre-restore vault & workspace snapshot BEFORE any mutation
+    const preRestoreVaultSnapshot: VaultData = JSON.parse(JSON.stringify(targetVault));
+    const existedInDb = Boolean(db.vaults[targetVault.vaultId]);
+    if (!db.propertyWorkspaces) db.propertyWorkspaces = {};
+    const existingPropWs = db.propertyWorkspaces[targetVault.vaultId];
+    const preRestorePropWsSnapshot = existingPropWs ? JSON.parse(JSON.stringify(existingPropWs)) : null;
+
+    if (!dbPersistReadOnlyReason) {
+      createVaultSafetySnapshot(targetVault.vaultId, `pre_restore_${mode}`, preRestoreVaultSnapshot, preRestorePropWsSnapshot);
+    }
+
+    // Mutate only the staged clones until saveDatabase(db) succeeds
+    const stagedVault: VaultData = JSON.parse(JSON.stringify(targetVault));
+    const stagedPropWs = preRestorePropWsSnapshot ? JSON.parse(JSON.stringify(preRestorePropWsSnapshot)) : null;
+
     function applyCollection(
       vaultKey: keyof VaultData,
       subKey: string,
@@ -4997,7 +5146,7 @@ async function startServer() {
     ) {
       if (!shouldProcess(modName)) return;
 
-      // Double-verify every record passes schema validation before mutating targetVault
+      // Double-verify every record passes schema validation before mutating stagedVault
       for (let i = 0; i < incomingList.length; i++) {
         const recCheck = validateRecord(subKey, incomingList[i]);
         if (!recCheck.valid) {
@@ -5006,10 +5155,10 @@ async function startServer() {
       }
 
       const validIncoming = incomingList;
-      const existingList = Array.isArray(targetVault[vaultKey]) ? (targetVault[vaultKey] as any[]) : [];
+      const existingList = Array.isArray(stagedVault[vaultKey]) ? (stagedVault[vaultKey] as any[]) : [];
 
       if (mode === 'replace') {
-        (targetVault as any)[vaultKey] = validIncoming;
+        (stagedVault as any)[vaultKey] = validIncoming;
         restoredSummary[subKey] = {
           inserted: validIncoming.length,
           updated: 0,
@@ -5017,10 +5166,11 @@ async function startServer() {
           total: validIncoming.length
         };
       } else {
-        // Non-destructive deduplication merge
+        // Non-destructive deduplication merge (keyed by id || timestamp so notifications deduplicate safely)
         const existingMap = new Map<string, any>();
         existingList.forEach(item => {
-          if (item && item.id) existingMap.set(String(item.id), item);
+          const k = item && (item.id || item.timestamp);
+          if (k) existingMap.set(String(k), item);
         });
 
         let inserted = 0;
@@ -5029,7 +5179,6 @@ async function startServer() {
         validIncoming.forEach(item => {
           const id = String(item.id || item.timestamp);
           if (existingMap.has(id)) {
-            // Intelligent non-destructive merge: incoming updates fields without wiping custom metadata
             const merged = { ...existingMap.get(id), ...item };
             existingMap.set(id, merged);
             updated++;
@@ -5040,12 +5189,12 @@ async function startServer() {
         });
 
         const mergedArray = Array.from(existingMap.values());
-        (targetVault as any)[vaultKey] = mergedArray;
+        (stagedVault as any)[vaultKey] = mergedArray;
 
         restoredSummary[subKey] = {
           inserted,
           updated,
-          preserved: existingList.length - updated,
+          preserved: Math.max(0, existingList.length - updated),
           total: mergedArray.length
         };
       }
@@ -5059,23 +5208,57 @@ async function startServer() {
     // 2. Budgets & Allocations
     if (shouldProcess('budgets')) {
       if (modules.budgets.limits) {
-        if (mode === 'replace' || !targetVault.budgetLimits) {
-          targetVault.budgetLimits = modules.budgets.limits;
+        if (mode === 'replace' || !stagedVault.budgetLimits) {
+          stagedVault.budgetLimits = modules.budgets.limits;
         } else {
-          targetVault.budgetLimits = { ...targetVault.budgetLimits, ...modules.budgets.limits };
+          stagedVault.budgetLimits = { ...stagedVault.budgetLimits, ...modules.budgets.limits };
         }
+      } else if (mode === 'replace') {
+        stagedVault.budgetLimits = { income: 0, expense: 0 };
       }
-      if (modules.budgets.allocationsMode) targetVault.allocationsMode = modules.budgets.allocationsMode;
-      if (modules.budgets.allocationsMonth) targetVault.allocationsMonth = modules.budgets.allocationsMonth;
+
+      if (modules.budgets.allocationsMode) {
+        stagedVault.allocationsMode = modules.budgets.allocationsMode;
+      } else if (mode === 'replace') {
+        stagedVault.allocationsMode = 'envelope';
+      }
+
+      if (modules.budgets.allocationsMonth) {
+        stagedVault.allocationsMonth = modules.budgets.allocationsMonth;
+      } else if (mode === 'replace') {
+        stagedVault.allocationsMonth = '';
+      }
+
       if (Array.isArray(modules.budgets.customCategories) && modules.budgets.customCategories.length > 0) {
-        if (mode === 'replace' || !targetVault.customCategories) {
-          targetVault.customCategories = modules.budgets.customCategories;
+        if (mode === 'replace' || !stagedVault.customCategories) {
+          stagedVault.customCategories = modules.budgets.customCategories;
         } else {
           const catMap = new Map();
-          (targetVault.customCategories || []).forEach((c: any) => { if (c && (c.name || c.id)) catMap.set(c.id || c.name, c); });
+          (stagedVault.customCategories || []).forEach((c: any) => { if (c && (c.name || c.id)) catMap.set(c.id || c.name, c); });
           modules.budgets.customCategories.forEach((c: any) => { if (c && (c.name || c.id)) catMap.set(c.id || c.name, c); });
-          targetVault.customCategories = Array.from(catMap.values());
+          stagedVault.customCategories = Array.from(catMap.values());
         }
+      } else if (mode === 'replace') {
+        stagedVault.customCategories = [];
+      }
+
+      if (Array.isArray(modules.budgets.customSubcategories) && modules.budgets.customSubcategories.length > 0) {
+        if (mode === 'replace' || !stagedVault.customSubcategories) {
+          stagedVault.customSubcategories = modules.budgets.customSubcategories;
+        } else {
+          const subMap = new Map();
+          (stagedVault.customSubcategories || []).forEach((s: any, idx: number) => {
+            const key = (s && typeof s === 'object' ? (s.id || s.name) : s) || idx;
+            subMap.set(String(key), s);
+          });
+          modules.budgets.customSubcategories.forEach((s: any, idx: number) => {
+            const key = (s && typeof s === 'object' ? (s.id || s.name) : s) || `inc_${idx}`;
+            subMap.set(String(key), s);
+          });
+          stagedVault.customSubcategories = Array.from(subMap.values());
+        }
+      } else if (mode === 'replace') {
+        stagedVault.customSubcategories = [];
       }
     }
 
@@ -5085,12 +5268,11 @@ async function startServer() {
     if (shouldProcess('inventory') || shouldProcess('parts')) {
       applyCollection('spareParts', 'spareParts', modules.inventory.spareParts || [], shouldProcess('parts') && !shouldProcess('inventory') ? 'parts' : 'inventory');
       applyCollection('hiddenItems', 'hiddenItems', modules.inventory.hiddenItems || [], shouldProcess('parts') && !shouldProcess('inventory') ? 'parts' : 'inventory');
-      // Sync isHidden flags back to stockData / pharmacyData / spareParts when hiddenItems are present
-      const hiddenIdSet = new Set((targetVault.hiddenItems || []).map((h: any) => String(h?.id || '')).filter(Boolean));
+      const hiddenIdSet = new Set((stagedVault.hiddenItems || []).map((h: any) => String(h?.id || '')).filter(Boolean));
       if (hiddenIdSet.size > 0) {
-        (targetVault.stockData || []).forEach((item: any) => { if (item && hiddenIdSet.has(String(item.id))) item.isHidden = true; });
-        (targetVault.pharmacyData || []).forEach((item: any) => { if (item && hiddenIdSet.has(String(item.id))) item.isHidden = true; });
-        (targetVault.spareParts || []).forEach((item: any) => { if (item && hiddenIdSet.has(String(item.id))) item.isHidden = true; });
+        (stagedVault.stockData || []).forEach((item: any) => { if (item && hiddenIdSet.has(String(item.id))) item.isHidden = true; });
+        (stagedVault.pharmacyData || []).forEach((item: any) => { if (item && hiddenIdSet.has(String(item.id))) item.isHidden = true; });
+        (stagedVault.spareParts || []).forEach((item: any) => { if (item && hiddenIdSet.has(String(item.id))) item.isHidden = true; });
       }
     }
 
@@ -5108,71 +5290,76 @@ async function startServer() {
     applyCollection('rentalNotifications', 'rentalNotifications', modules.rentals.notifications, 'rentals');
     if (shouldProcess('rentals')) {
       if (modules.rentals.notificationConfig) {
-        targetVault.rentalNotificationConfig = modules.rentals.notificationConfig;
-      }
-      if (modules.rentals.suiteConfig !== undefined && modules.rentals.suiteConfig !== null) {
-        targetVault.rentalSuiteConfig = mode === 'replace' || !targetVault.rentalSuiteConfig
-          ? modules.rentals.suiteConfig
-          : { ...targetVault.rentalSuiteConfig, ...modules.rentals.suiteConfig };
+        stagedVault.rentalNotificationConfig = modules.rentals.notificationConfig;
       } else if (mode === 'replace') {
-        targetVault.rentalSuiteConfig = null;
+        stagedVault.rentalNotificationConfig = {};
       }
 
-      // Propagate restored tenants, receipts, and suiteConfig into db.propertyWorkspaces when present
-      if (!db.propertyWorkspaces) db.propertyWorkspaces = {};
-      const propWs = db.propertyWorkspaces[targetVault.vaultId];
-      if (propWs) {
-        if (Array.isArray(targetVault.rentalTenants)) {
-          propWs.tenants = mode === 'replace'
-            ? [...targetVault.rentalTenants]
-            : mergeBackupCollections(targetVault.rentalTenants, propWs.tenants || []);
+      if (modules.rentals.suiteConfig !== undefined && modules.rentals.suiteConfig !== null) {
+        stagedVault.rentalSuiteConfig = mode === 'replace' || !stagedVault.rentalSuiteConfig
+          ? modules.rentals.suiteConfig
+          : { ...stagedVault.rentalSuiteConfig, ...modules.rentals.suiteConfig };
+      } else if (mode === 'replace') {
+        stagedVault.rentalSuiteConfig = null;
+      }
+
+      if (stagedPropWs) {
+        if (Array.isArray(stagedVault.rentalTenants)) {
+          stagedPropWs.tenants = mode === 'replace'
+            ? [...stagedVault.rentalTenants]
+            : mergeBackupCollections(stagedVault.rentalTenants, stagedPropWs.tenants || []);
         }
-        if (Array.isArray(targetVault.rentalReceipts)) {
-          propWs.receipts = mode === 'replace'
-            ? [...targetVault.rentalReceipts]
-            : mergeBackupCollections(targetVault.rentalReceipts, propWs.receipts || []);
+        if (Array.isArray(stagedVault.rentalReceipts)) {
+          stagedPropWs.receipts = mode === 'replace'
+            ? [...stagedVault.rentalReceipts]
+            : mergeBackupCollections(stagedVault.rentalReceipts, stagedPropWs.receipts || []);
         }
-        if (targetVault.rentalSuiteConfig && isPlainObject(targetVault.rentalSuiteConfig)) {
-          if (isPlainObject(targetVault.rentalSuiteConfig.landlord)) {
-            propWs.landlord = { ...(propWs.landlord || {}), ...targetVault.rentalSuiteConfig.landlord };
+        if (stagedVault.rentalSuiteConfig && isPlainObject(stagedVault.rentalSuiteConfig)) {
+          if (isPlainObject(stagedVault.rentalSuiteConfig.landlord)) {
+            stagedPropWs.landlord = { ...(stagedPropWs.landlord || {}), ...stagedVault.rentalSuiteConfig.landlord };
           }
-          if (isPlainObject(targetVault.rentalSuiteConfig.template)) {
-            propWs.template = { ...(propWs.template || {}), ...targetVault.rentalSuiteConfig.template };
+          if (isPlainObject(stagedVault.rentalSuiteConfig.template)) {
+            stagedPropWs.template = { ...(stagedPropWs.template || {}), ...stagedVault.rentalSuiteConfig.template };
           }
-          if (isPlainObject(targetVault.rentalSuiteConfig.contractTemplate)) {
-            propWs.contractTemplate = { ...(propWs.contractTemplate || {}), ...targetVault.rentalSuiteConfig.contractTemplate };
+          if (isPlainObject(stagedVault.rentalSuiteConfig.contractTemplate)) {
+            stagedPropWs.contractTemplate = { ...(stagedPropWs.contractTemplate || {}), ...stagedVault.rentalSuiteConfig.contractTemplate };
           }
         }
-        propWs.updatedAt = new Date().toISOString();
+        stagedPropWs.updatedAt = new Date().toISOString();
       }
     }
 
     // 6. Settings & Profile (Sanitized so backed-up profile fields cannot escalate roles or inject secrets)
     if (shouldProcess('settings')) {
       if (modules.settings.userProfile) {
-        targetVault.profileUser = buildSafeUserProfile(user, modules.settings.userProfile);
+        stagedVault.profileUser = buildSafeUserProfile(user, modules.settings.userProfile);
+      } else if (mode === 'replace') {
+        delete stagedVault.profileUser;
       }
       if (modules.settings.theme || modules.settings.autoSync !== null) {
-        targetVault.userSettings = {
-          ...(targetVault.userSettings || {}),
-          theme: modules.settings.theme || targetVault.userSettings?.theme,
-          autoSync: modules.settings.autoSync !== null ? modules.settings.autoSync : targetVault.userSettings?.autoSync
+        stagedVault.userSettings = {
+          ...(mode === 'replace' ? {} : (stagedVault.userSettings || {})),
+          theme: modules.settings.theme || (mode === 'replace' ? 'system' : stagedVault.userSettings?.theme),
+          autoSync: modules.settings.autoSync !== null ? modules.settings.autoSync : (mode === 'replace' ? true : stagedVault.userSettings?.autoSync)
         };
+      } else if (mode === 'replace') {
+        stagedVault.userSettings = { theme: 'system', autoSync: true };
       }
     }
 
-    targetVault.updatedAt = new Date().toISOString();
-    saveDatabase(db);
+    stagedVault.revision = Number(targetVault.revision || 0) + 1;
+    stagedVault.updatedAt = new Date().toISOString();
 
-    // Audit Log
+    // Prepare audit log entry BEFORE saveDatabase(db)
     if (!db.auditLog) db.auditLog = [];
+    const prevAuditLog = [...db.auditLog];
     db.auditLog.unshift({
       id: 'log_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
       timestamp: new Date().toISOString(),
       adminEmail: user.email,
       action: 'BACKUP_RESTORED',
       category: 'security',
-      details: `Backup restored into vault ${targetVault.vaultId} using mode "${mode}". Processed modules: ${selected.join(', ')}.`,
+      details: `Backup restored into vault ${stagedVault.vaultId} using mode "${mode}". Processed modules: ${selected.join(', ')}.`,
       metadata: {
         mode,
         selectedModules: selected,
@@ -5184,11 +5371,42 @@ async function startServer() {
         restoredSummary
       }
     });
+    if (db.auditLog.length > 250) {
+      db.auditLog = db.auditLog.slice(0, 250);
+    }
+
+    // Commit staged vault & property workspace cleanly
+    db.vaults[stagedVault.vaultId] = stagedVault;
+    if (stagedPropWs) {
+      db.propertyWorkspaces[stagedVault.vaultId] = stagedPropWs;
+    }
+
+    const saved = saveDatabase(db);
+    if (!saved) {
+      // Atomic rollback of in-memory state if persistence fails
+      db.auditLog = prevAuditLog;
+      if (existedInDb) {
+        db.vaults[stagedVault.vaultId] = preRestoreVaultSnapshot;
+      } else {
+        delete db.vaults[stagedVault.vaultId];
+      }
+      if (preRestorePropWsSnapshot) {
+        db.propertyWorkspaces[stagedVault.vaultId] = preRestorePropWsSnapshot;
+      } else {
+        delete db.propertyWorkspaces[stagedVault.vaultId];
+      }
+      throw new Error('Failed to persist restored backup to disk storage; pre-restore vault state preserved.');
+    }
+
+    // Keep caller reference synchronized with stagedVault
+    Object.keys(targetVault).forEach((k) => delete (targetVault as any)[k]);
+    Object.assign(targetVault, stagedVault);
 
     return {
       ok: true,
       mode,
       vaultId: targetVault.vaultId,
+      revision: targetVault.revision,
       updatedAt: targetVault.updatedAt,
       validation,
       restoredSummary
@@ -5204,6 +5422,7 @@ async function startServer() {
 
       const vault = db.vaults[vaultId] || {
         vaultId,
+        revision: 0,
         updatedAt: new Date().toISOString(),
         transactions: [],
         accounts: [],
@@ -5212,6 +5431,19 @@ async function startServer() {
 
       const moduleFilter = String(req.query.module || 'all').trim();
       const envelope = buildBackupEnvelope(vault, user, moduleFilter);
+
+      if (!db.auditLog) db.auditLog = [];
+      db.auditLog.unshift({
+        id: 'log_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
+        timestamp: new Date().toISOString(),
+        adminEmail: user.email,
+        action: 'BACKUP_EXPORTED',
+        category: 'security',
+        details: `Exported ${moduleFilter} backup envelope for vault ${vaultId} (${envelope.summary.totalRecords} record(s)).`,
+        metadata: { vaultId, moduleFilter, checksum: envelope.checksum, totalRecords: envelope.summary.totalRecords }
+      });
+      if (db.auditLog.length > 250) db.auditLog = db.auditLog.slice(0, 250);
+      saveDatabase(db);
 
       res.setHeader('Content-Disposition', `attachment; filename="forecaster_backup_${vaultId}_${moduleFilter}_${new Date().toISOString().slice(0, 10)}.json"`);
       res.json({
@@ -5233,6 +5465,7 @@ async function startServer() {
 
       const vault = db.vaults[vaultId] || {
         vaultId,
+        revision: 0,
         updatedAt: new Date().toISOString(),
         transactions: [],
         accounts: [],
@@ -5267,27 +5500,24 @@ async function startServer() {
       const existingVault = db.vaults[vaultId];
       const targetVaultForValidation = existingVault || {
         vaultId,
+        revision: 0,
         updatedAt: new Date().toISOString(),
         transactions: [],
         accounts: [],
         accountTransfers: []
       };
 
-      // Validate integrity BEFORE creating or modifying any vault entry in db.vaults
       const mode = req.body?.mode === 'replace' ? 'replace' : 'merge';
       const selectedModules = Array.isArray(req.body?.selectedModules) ? req.body.selectedModules : (req.body?.module ? [req.body.module] : ['all']);
 
       const result = executeBackupRestore(rawPayload, targetVaultForValidation, user, { mode, selectedModules });
-      if (!existingVault) {
-        db.vaults[vaultId] = targetVaultForValidation;
-        saveDatabase(db);
-      }
+      const committedVault = db.vaults[vaultId] || targetVaultForValidation;
 
       res.json({
         ok: true,
         message: `Backup restoration complete (${mode} mode).`,
         result,
-        vault: targetVaultForValidation
+        vault: committedVault
       });
     } catch (err: any) {
       console.error('[Backup Restore Error]', err);
@@ -5296,7 +5526,7 @@ async function startServer() {
   });
 
   /* -------------------------------------------------------------------------
-   * MAIN ADMIN CONTROL PANEL API (Exclusively for Master Admin Peter W. Badir)
+   * MAIN ADMIN CONTROL PANEL API (Exclusively for Master System Administrator)
    * Full authority over Website, Desktop & Mobile deployments, live updates,
    * feature flags, user management, telemetry, and audit logs.
    * ------------------------------------------------------------------------- */
@@ -5999,7 +6229,7 @@ async function startServer() {
     }
   });
 
-  // 5. Reset User Vault Database
+  // 5. Reset User Vault Database (Transactional with pre-reset server snapshot & rollback)
   app.post('/api/admin/users/:userId/reset-vault', (req, res) => {
     try {
       const admin = requireMainAdmin(req, res);
@@ -6016,16 +6246,36 @@ async function startServer() {
       }
 
       const vault = db.vaults[targetUser.vaultId];
+      const prevSnapshot = vault ? JSON.parse(JSON.stringify(vault)) : null;
+      const prevAuditLen = (db.auditLog || []).length;
+
       if (vault) {
+        if (!dbPersistReadOnlyReason) {
+          createVaultSafetySnapshot(targetUser.vaultId, 'pre_admin_reset', prevSnapshot, db.propertyWorkspaces?.[targetUser.vaultId]);
+        }
         vault.transactions = [];
         vault.accountTransfers = [];
+        vault.revision = Number(vault.revision || 0) + 1;
         vault.updatedAt = new Date().toISOString();
       }
 
-      logAdminAction(admin.email, 'USER_VAULT_RESET', 'user_management',
-        `Admin cleared transaction records for user ${targetUser.email} (Vault: ${targetUser.vaultId})`);
+      if (!db.auditLog) db.auditLog = [];
+      db.auditLog.unshift({
+        id: 'log_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
+        timestamp: new Date().toISOString(),
+        adminEmail: admin.email,
+        action: 'USER_VAULT_RESET',
+        category: 'user_management',
+        details: `Admin cleared transaction records for user ${targetUser.email} (Vault: ${targetUser.vaultId})`
+      });
+      if (db.auditLog.length > 250) db.auditLog = db.auditLog.slice(0, 250);
 
-      saveDatabase(db);
+      if (!saveDatabase(db)) {
+        if (prevSnapshot) db.vaults[targetUser.vaultId] = prevSnapshot;
+        if (db.auditLog.length > prevAuditLen) db.auditLog.shift();
+        return res.status(500).json({ ok: false, error: 'Failed to persist vault reset to disk database.' });
+      }
+
       res.json({ ok: true, message: `Vault ${targetUser.vaultId} for ${targetUser.name} has been reset.` });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err.message });

@@ -340,7 +340,7 @@ async function runSecurityTestSuite() {
       customCategories: ['Operations'],
       stockData: [{ id: 'stk_owner_1', name: 'Baseline Part', currentStock: 10 }],
       pharmacyData: [{ id: 'phm_owner_1', name: 'Baseline Med', currentStock: 20 }],
-      vehicles: [{ id: 'veh_owner_1', make: 'Toyota', model: 'Hiace', plate: 'OPS-101' }],
+      vehicles: [{ id: 'veh_owner_1', make: 'Generic Motors', model: 'Van S', plate: 'OPS-101' }],
       fuels: [],
       maint: [],
       rentalProperties: [{ id: 'prop_owner_1', title: 'Warehouse Unit A' }],

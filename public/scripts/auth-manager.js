@@ -279,6 +279,12 @@
           throw new Error('Please enter your registered account email.');
         }
 
+        if (typeof window !== 'undefined' && window.ForecasterSupabase && window.ForecasterSupabase.isConfigured()) {
+          try {
+            await window.ForecasterSupabase.resetPassword(cleanEmail);
+          } catch (_) {}
+        }
+
         const res = await fetch('/api/auth/forgot-password', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -295,7 +301,7 @@
         const card = document.getElementById('forgot-result-card');
         const statusEl = document.getElementById('forgot-generic-status');
         if (statusEl) {
-          statusEl.textContent = data.message || 'If an account is registered with that email address, temporary recovery instructions have been dispatched.';
+          statusEl.textContent = data.message || 'If an account is registered with that email address, recovery instructions have been dispatched.';
         }
         if (card) {
           card.classList.remove('hidden');
@@ -470,21 +476,44 @@
     login: async function(email, password) {
       try {
         this.clearAuthErrors();
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password })
-        });
+        const prevUser = this.getUser();
+        let data = null;
 
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          throw new Error(data.error || 'Login failed. Please check your credentials.');
+        if (typeof window !== 'undefined' && window.ForecasterSupabase && window.ForecasterSupabase.isConfigured()) {
+          try {
+            const sbRes = await window.ForecasterSupabase.signIn(email, password);
+            if (sbRes && sbRes.ok && sbRes.user) {
+              data = { ok: true, user: sbRes.user, token: sbRes.token };
+            }
+          } catch (_) {
+            // Fall through to local/Express auth for seeded or team accounts when Supabase rejects
+          }
+        }
+
+        if (!data) {
+          const res = await fetch('/api/auth/login', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password })
+          });
+
+          data = await res.json();
+          if (!res.ok || !data.ok) {
+            throw new Error(data.error || 'Login failed. Please check your credentials.');
+          }
+        }
+
+        // Prevent cross-account snapshot leakage on shared browsers when switching accounts
+        if (prevUser && prevUser.id && data.user && data.user.id !== prevUser.id) {
+          localStorage.removeItem('forecaster_pre_pull_local_snapshot_v1');
+          localStorage.removeItem('forecaster_pre_pull_local_snapshot_staging_v1');
+          localStorage.removeItem('forecaster_pre_pull_local_snapshot_prev_v1');
         }
 
         this._cookieSessionActive = true;
         localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
-        localStorage.setItem(AUTH_TOKEN_KEY, data.token);
+        localStorage.setItem(AUTH_TOKEN_KEY, data.token || '');
         localStorage.setItem('forecaster_is_demo', data.user.isDemo ? 'true' : 'false');
         localStorage.removeItem('forecaster_explicit_logout');
 
@@ -507,16 +536,17 @@
           window.refreshRentCategoryForPropertyRole();
         }
 
-        // Update active database vault to this user's vault and pull their data
-        if (window.ForecasterCloudSync && data.user && data.user.vaultId) {
+        // Update active database vault to this user's vault and pull their data when backed by server vault
+        if (window.ForecasterCloudSync && data.user && data.user.vaultId && data.user.authProvider !== 'supabase') {
           window.ForecasterCloudSync.setVaultId(data.user.vaultId, false);
           await window.ForecasterCloudSync.pullVault(data.user.vaultId, true);
+        } else if (window.ForecasterSupabase && typeof window.ForecasterSupabase.fetchPendingRestockApprovals === 'function') {
+          window.ForecasterSupabase.fetchPendingRestockApprovals();
         }
 
         this.closeAuthModal();
         this.updateUI();
 
-        // Check if mandatory first-time password change is required
         if (data.mustChangePassword) {
           this.openChangePasswordModal(password);
           if (typeof window.triggerToast === 'function') {
@@ -545,22 +575,43 @@
           throw new Error('Passwords do not match. Please re-enter.');
         }
 
-        const res = await fetch('/api/auth/register', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, email, password, propertyRole })
-        });
-
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          throw new Error(data.error || 'Registration failed.');
+        let data = null;
+        if (typeof window !== 'undefined' && window.ForecasterSupabase && window.ForecasterSupabase.isConfigured()) {
+          const sbRes = await window.ForecasterSupabase.signUp(name, email, password, propertyRole);
+          if (sbRes && sbRes.requiresEmailConfirmation) {
+            this.showAuthError('Account created! Please confirm your email from your inbox, then sign in.');
+            if (typeof window.triggerToast === 'function') {
+              window.triggerToast('Confirmation email sent! Verify your inbox then sign in.', 'info');
+            }
+            return;
+          }
+          if (sbRes && sbRes.ok && sbRes.user) {
+            data = { ok: true, user: sbRes.user, token: sbRes.token };
+          }
         }
+
+        if (!data) {
+          const res = await fetch('/api/auth/register', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, email, password, propertyRole })
+          });
+
+          data = await res.json();
+          if (!res.ok || !data.ok) {
+            throw new Error(data.error || 'Registration failed.');
+          }
+        }
+
+        localStorage.removeItem('forecaster_pre_pull_local_snapshot_v1');
+        localStorage.removeItem('forecaster_pre_pull_local_snapshot_staging_v1');
+        localStorage.removeItem('forecaster_pre_pull_local_snapshot_prev_v1');
 
         this._cookieSessionActive = true;
         localStorage.removeItem('forecaster_explicit_logout');
         localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
-        localStorage.setItem(AUTH_TOKEN_KEY, data.token);
+        localStorage.setItem(AUTH_TOKEN_KEY, data.token || '');
 
         try {
           const prof = JSON.parse(localStorage.getItem('forecaster_profile_user') || '{}');
@@ -577,8 +628,7 @@
           window.refreshRentCategoryForPropertyRole();
         }
 
-        // Crucial: Clear in-memory and local storage of any prior user's historical transactions or accounts
-        // "Don't relate a new create account to the same historical database let him create his own unless if the primary user added this newly created primary as a sub user"
+        // Every newly registered user workspace starts 100% empty (0 accounts, 0 transactions, 0 properties, 0 vehicles, 0 inventory)
         window.transactions = [];
         window.accounts = [];
         window.accountTransfers = [];
@@ -597,22 +647,13 @@
         localStorage.setItem('pro_vehicles', JSON.stringify([]));
         localStorage.setItem('pro_vehicle_fuel', JSON.stringify([]));
         localStorage.setItem('pro_vehicle_maintenance', JSON.stringify([]));
+        localStorage.setItem('pro_rental_properties_v1', JSON.stringify([]));
+        localStorage.setItem('pro_rental_contracts_v1', JSON.stringify([]));
         localStorage.setItem('forecaster_is_demo', 'false');
 
-        // Connect to the user's dedicated database vault (or parent's database if added as a sub-user)
-        if (window.ForecasterCloudSync && data.user && data.user.vaultId) {
+        if (window.ForecasterCloudSync && data.user && data.user.vaultId && data.user.authProvider !== 'supabase') {
           window.ForecasterCloudSync.setVaultId(data.user.vaultId, false);
-          // Force replace to ensure 0 historical transactions from other accounts are present
           await window.ForecasterCloudSync.pullVault(data.user.vaultId, true);
-        }
-
-        // If newly created primary user has no accounts loaded yet, create clean initial cash and bank accounts
-        if (!Array.isArray(window.accounts) || window.accounts.length === 0) {
-          window.accounts = [
-            { id: 'acc_cash_' + data.user.id, type: 'cash', label: '💵 Cash Wallet', initialBalance: 0, createdAt: new Date().toISOString() },
-            { id: 'acc_bank_' + data.user.id, type: 'card', label: '💳 Main Bank Account', network: 'Visa', mode: 'Debit', bank: 'Primary Bank', initialBalance: 0, createdAt: new Date().toISOString() }
-          ];
-          localStorage.setItem('pro_accounts', JSON.stringify(window.accounts));
         }
 
         if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
@@ -622,7 +663,7 @@
         this.updateUI();
 
         if (typeof window.triggerToast === 'function') {
-          window.triggerToast(data.message || (data.user.isPrimary ? `Account created! Your own private workspace is ready.` : `Team account activated!`), 'success');
+          window.triggerToast(data.message || `Account created! Your clean private workspace is ready.`, 'success');
         }
       } catch (err) {
         this.showAuthError(err.message);
@@ -746,6 +787,10 @@
         }).catch(() => {});
       } catch (e) {}
       this._cookieSessionActive = false;
+
+      if (typeof window !== 'undefined' && window.ForecasterSupabase && typeof window.ForecasterSupabase.signOut === 'function') {
+        try { await window.ForecasterSupabase.signOut(); } catch (_) {}
+      }
 
       // Clear ONLY authentication session markers; never wipe stored workspace or ledger data on Sign Out
       localStorage.setItem('forecaster_explicit_logout', 'true');
@@ -891,7 +936,7 @@
         preview.className = `relative w-16 h-16 rounded-2xl overflow-hidden bg-gradient-to-tr ${grad} text-white font-black text-2xl flex items-center justify-center shadow-md shrink-0 border-2 border-white dark:border-slate-800`;
         preview.replaceChildren(makeEl('span', '', icon));
       } else {
-        const initials = getInitials(name || 'Peter W. Badir');
+        const initials = getInitials(name || 'User');
         preview.className = `relative w-16 h-16 rounded-2xl overflow-hidden bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-xl flex items-center justify-center shadow-md shrink-0 border-2 border-white dark:border-slate-800`;
         preview.textContent = initials;
       }
@@ -947,7 +992,7 @@
     removeProfileAvatar: function() {
       this._pendingAvatarUrl = '';
       const user = this.getUser() || {};
-      this.updateAvatarPreview('', user.name || 'PB');
+      this.updateAvatarPreview('', user.name || 'U');
       const fileInput = document.getElementById('edit-profile-avatar-file');
       if (fileInput) fileInput.value = '';
     },
@@ -1620,7 +1665,7 @@
     },
 
     /* -------------------------------------------------------------------------
-     * MASTER MAIN ADMIN SUITE & CONTROL PANEL (PETER W. BADIR)
+     * MASTER MAIN ADMIN SUITE & CONTROL PANEL
      * Centralized cross-platform releases, live system updates, feature flags,
      * user account governance, database vault resets, telemetry, and audit logs.
      * ------------------------------------------------------------------------- */
@@ -1659,7 +1704,7 @@
 
     switchAdminTab: function(tab) {
       this.activeAdminTab = tab;
-      const tabs = ['overview', 'releases', 'features', 'sync', 'users', 'audit'];
+      const tabs = ['overview', 'releases', 'features', 'sync', 'users', 'audit', 'feedback'];
 
       tabs.forEach(t => {
         const pane = document.getElementById(`admin-tab-pane-${t}`);
@@ -1681,6 +1726,10 @@
         if (window.ForecasterGitHubSync && typeof window.ForecasterGitHubSync.populateForm === 'function') {
           window.ForecasterGitHubSync.populateForm();
         }
+      }
+
+      if (tab === 'feedback' && typeof window !== 'undefined' && window.ForecasterSupabase && typeof window.ForecasterSupabase.renderAdminFeedbackList === 'function') {
+        window.ForecasterSupabase.renderAdminFeedbackList();
       }
 
       if (tab === 'overview' || tab === 'releases' || tab === 'sync' || tab === 'users' || tab === 'audit') {
@@ -3440,8 +3489,19 @@
         }
       };
 
+      let supabaseRestored = false;
+      if (typeof window !== 'undefined' && window.ForecasterSupabase && window.ForecasterSupabase.isConfigured() && localStorage.getItem('forecaster_explicit_logout') !== 'true') {
+        try {
+          const sbSession = await window.ForecasterSupabase.restoreSession();
+          if (sbSession && sbSession.user) {
+            await applyAuthenticatedSession(sbSession.user, sbSession.token || '');
+            supabaseRestored = true;
+          }
+        } catch (_) {}
+      }
+
       const token = this.getToken();
-      if (token) {
+      if (!supabaseRestored && token) {
         try {
           const res = await fetch('/api/auth/me', {
             credentials: 'same-origin',
@@ -3481,7 +3541,7 @@
         } catch (e) {
           // Preserve cached localStorage auth session when offline/reloading without network
         }
-      } else {
+      } else if (!supabaseRestored) {
         try {
           const cookieRes = await fetch('/api/auth/me', { credentials: 'same-origin' });
           if (cookieRes.ok) {

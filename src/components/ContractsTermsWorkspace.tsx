@@ -624,7 +624,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
       },
       tenantSnapshot: {
         nameAR: t?.fullName || p?.tenantName || 'اسم المستأجر المسجل',
-        nationalId: t?.nationalId || p?.tenantNationalId || '29306252500597',
+        nationalId: t?.nationalId || p?.tenantNationalId || '—',
         idIssuePlace: t?.idIssuePlace || p?.tenantIdIssuePlace || '',
         nationalityAR: t?.nationalityAR || p?.tenantNationalityAR || 'مصري الجنسية',
         religionAR: t?.religionAR || p?.tenantReligionAR || '',
@@ -633,9 +633,9 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
         email: t?.email || p?.tenantEmail || ''
       },
       unitSnapshot: {
-        unitCode: p?.code || '303',
-        unitNumber: p?.unitNumber || p?.code || '303',
-        floorNumber: p?.floorNumber || 'الثالث فوق الأرضي',
+        unitCode: p?.code || '101',
+        unitNumber: p?.unitNumber || p?.code || '101',
+        floorNumber: p?.floorNumber || 'الدور المسجل',
         addressAR: p?.addressAR || p?.addressEN || 'عنوان الوحدة المسجلة',
         usagePurposeAR: p?.usagePurposeAR || 'كسكن عائلي',
         monthlyRent: rent,
@@ -938,7 +938,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   type="text"
                   value={lpForm.nationalId || ''}
                   onChange={e => setLpForm({ ...lpForm, nationalId: e.target.value })}
-                  placeholder="28808020102511"
+                  placeholder="e.g., 14-digit National ID"
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
                 />
               </div>
@@ -964,7 +964,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   type="text"
                   value={lpForm.religionAR || ''}
                   onChange={e => setLpForm({ ...lpForm, religionAR: e.target.value })}
-                  placeholder="مسيحي الديانة"
+                  placeholder="e.g., الديانة"
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                 />
               </div>
@@ -979,7 +979,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                 type="text"
                 value={lpForm.addressAR || ''}
                 onChange={e => setLpForm({ ...lpForm, addressAR: e.target.value })}
-                placeholder="17 ش مراد - ميدان الإسماعيلية - مصر الجديدة - القاهرة"
+                placeholder="e.g., Street, District, Governorate"
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
               />
             </div>
@@ -993,7 +993,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   type="tel"
                   value={lpForm.instapayPhone || ''}
                   onChange={e => setLpForm({ ...lpForm, instapayPhone: e.target.value })}
-                  placeholder="01272799407"
+                  placeholder="e.g., 01000000000"
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
                 />
               </div>
@@ -1943,7 +1943,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                     type="text"
                     value={tNationalId}
                     onChange={e => setTNationalId(e.target.value)}
-                    placeholder="29306252500597"
+                    placeholder="e.g., 14-digit National ID"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
                   />
                 </div>
@@ -1956,7 +1956,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                     type="text"
                     value={tIdIssuePlace}
                     onChange={e => setTIdIssuePlace(e.target.value)}
-                    placeholder="مركز منفلوط"
+                    placeholder="e.g., المركز / القسم"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                   />
                 </div>
@@ -1980,7 +1980,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                     type="text"
                     value={tReligionAR}
                     onChange={e => setTReligionAR(e.target.value)}
-                    placeholder="مسلم الديانة / مسيحي الديانة"
+                    placeholder="e.g., الديانة"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                   />
                 </div>

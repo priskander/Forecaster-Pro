@@ -366,8 +366,14 @@
       </div>
     </div>
 
-    <!-- Header Actions (Top Right: Theme Toggle + Notification Bell + Profile Dropdown) -->
+    <!-- Header Actions (Top Right: Feedback + Theme Toggle + Notification Bell + Profile Dropdown) -->
     <div class="flex items-center gap-2">
+      <!-- Report Bug / Missing Feature -->
+      <button type="button" onclick="window.ForecasterSupabase?.openFeedbackModal()" class="px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition text-xs font-bold flex items-center gap-1.5 cursor-pointer" title="Report Bug or Missing Feature">
+        <span>🐛</span>
+        <span class="hidden lg:inline">Report Bug / Missing Feature</span>
+      </button>
+
       <!-- Theme Toggle (Sun & Moon Icon) -->
       <button aria-label="Toggle dark mode" class="relative p-2 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition shadow-xs flex items-center justify-center cursor-pointer" id="header-theme-toggle-btn" onclick="toggleDarkMode()" title="Toggle Dark / Light Mode" type="button">
         <span class="moon-icon text-base leading-none">🌙</span>
@@ -408,6 +414,9 @@
             </button>
           </div>
 
+          <!-- Pending Restock Check-Off Approvals Queue -->
+          <div id="notification-pending-approvals" class="hidden p-3 space-y-2.5 border-b border-slate-100 dark:border-slate-700/80 max-h-[45vh] overflow-y-auto custom-scrollbar"></div>
+
           <!-- Notification Items List -->
           <div class="max-h-[60vh] sm:max-h-[420px] overflow-y-auto custom-scrollbar p-3 space-y-2.5" id="notification-list">
             <div class="text-center py-8 text-xs font-semibold text-slate-404">No active notifications.</div>
@@ -415,8 +424,8 @@
         </div>
       </div>
 
-      <!-- Main Admin Control Panel Header Trigger (Exclusively for Peter W. Badir) -->
-      <button type="button" id="header-main-admin-btn" class="hidden px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-purple-700 via-indigo-700 to-blue-700 hover:from-purple-800 hover:to-blue-800 text-white font-black text-xs shadow-md shadow-purple-500/25 items-center gap-1.5 transition cursor-pointer border border-purple-400/40" onclick="window.ForecasterAuth.openMainAdminPanel()" title="Master App Admin Control Panel (Peter W. Badir)">
+      <!-- Main Admin Control Panel Header Trigger -->
+      <button type="button" id="header-main-admin-btn" class="hidden px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-purple-700 via-indigo-700 to-blue-700 hover:from-purple-800 hover:to-blue-800 text-white font-black text-xs shadow-md shadow-purple-500/25 items-center gap-1.5 transition cursor-pointer border border-purple-400/40" onclick="window.ForecasterAuth.openMainAdminPanel()" title="Master App Admin Control Panel">
         <span>🛡️</span>
         <span class="hidden sm:inline">Admin Panel</span>
         <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
@@ -569,7 +578,7 @@
   </div>
 
   <!-- MAIN APP SCREEN WRAPPERS -->
-  <main class="max-w-7xl w-full mx-auto p-4 md:p-8 flex-grow space-y-6">
+  <main id="app-main-shell" class="max-w-7xl w-full mx-auto p-4 md:p-8 flex-grow space-y-6">
 
     <!-- =================== DASHBOARD VIEW =================== -->
     <div class="view-section active space-y-6" id="view-dashboard" style="display: block;">
@@ -741,18 +750,27 @@
 
       <!-- Automated Depletion Forecaster & Shopping Planner -->
       <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
-        <div class="flex flex-col md:flex-row justify-between items-start md:items-center border-b border-slate-100 dark:border-slate-700 pb-3 gap-2">
+        <div class="flex flex-col md:flex-row justify-between items-start md:items-center border-b border-slate-100 dark:border-slate-700 pb-3 gap-3">
           <div>
             <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <span>🔮</span> Automated Depletion Forecaster &amp; Shopping Planner
             </h2>
             <p class="text-[11px] text-slate-500 dark:text-slate-404 mt-0.5">Consolidates duplicates by name, translates units to base volumes, and tracks velocities to automate restock budgets.</p>
           </div>
-          <div class="bg-blue-50 dark:bg-blue-950/60 border border-blue-100 dark:border-blue-900 px-4 py-2 rounded-xl text-right">
-            <span class="text-[9px] text-blue-700 dark:text-blue-300 font-extrabold uppercase tracking-wider block">Total Restock Budget Forecast</span>
-            <span class="text-lg font-black text-blue-800 dark:text-blue-200" id="forecast-total-budget">EGP 0.00</span>
+          <div class="flex flex-wrap items-center gap-2.5 w-full md:w-auto justify-start md:justify-end">
+            <button type="button" onclick="window.loadGenericSampleData && window.loadGenericSampleData()" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 transition cursor-pointer flex items-center gap-1.5">
+              <span>✨</span> Load Generic Sample Data
+            </button>
+            <button type="button" onclick="window.ForecasterSupabase?.sendChecklistViaWhatsApp()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs transition cursor-pointer flex items-center gap-1.5">
+              <span>📲</span> Send Checklist via WhatsApp
+            </button>
+            <div class="bg-blue-50 dark:bg-blue-950/60 border border-blue-100 dark:border-blue-900 px-4 py-2 rounded-xl text-right">
+              <span class="text-[9px] text-blue-700 dark:text-blue-300 font-extrabold uppercase tracking-wider block">Total Restock Budget Forecast</span>
+              <span class="text-lg font-black text-blue-800 dark:text-blue-200 tabular-nums" id="forecast-total-budget">EGP 0.00</span>
+            </div>
           </div>
         </div>
+        <div id="pending-restock-approvals-planner" class="hidden space-y-2.5"></div>
         <div class="overflow-x-auto custom-scrollbar">
           <table class="w-full text-left text-xs">
             <thead>
@@ -1674,8 +1692,8 @@
     <div class="view-section hidden space-y-6" id="view-rentals" style="display: none;">
       <div class="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p class="text-sm font-bold text-slate-900 dark:text-white">Peter Iskander — Property Management &amp; Bilingual Receipt Generator</p>
-          <p class="text-xs text-slate-500 dark:text-slate-400">Open the React workspace for dynamic role/privilege governance, customizable EN/AR receipts, Gemini AI assistant &amp; Audit Log.</p>
+          <p class="text-sm font-bold text-slate-900 dark:text-white">Forecaster Pro — Property Management &amp; Bilingual Receipt Generator</p>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Open the React workspace for dynamic role/privilege governance, customizable EN/AR receipts &amp; Audit Log.</p>
         </div>
         <a href="/property-management" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold whitespace-nowrap">Open Property &amp; Receipt Suite &rarr;</a>
       </div>
@@ -1851,21 +1869,20 @@
           <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
             <div class="flex items-center justify-between gap-2">
               <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2"><span>🚗</span> Register Vehicle</h2>
-              <button type="button" onclick="prefillVehicleFromLicensePhoto()" class="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 transition cursor-pointer" title="Populate Hyundai i30 Egyptian Registration License details">📋 Load License Card</button>
             </div>
             <form class="space-y-3.5" id="vehicle-registration-form" onsubmit="handleVehicleRegistration(event)">
               <input id="vehicle-edit-id" type="hidden"/>
               <div class="grid grid-cols-2 gap-3">
-                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Make</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-make" placeholder="Hyundai" required=""/></div>
-                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Model</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-model" placeholder="i30" required=""/></div>
+                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Make</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-make" placeholder="e.g., Sedan Maker" required=""/></div>
+                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Model</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-model" placeholder="e.g., Compact" required=""/></div>
               </div>
               <div class="grid grid-cols-2 gap-3">
-                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Year</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-year" max="2100" min="1900" placeholder="2011" required="" type="number"/></div>
-                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Plate / ID (رقم اللوحة)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-plate" placeholder="د د ج 542" required=""/></div>
+                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Year</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-year" max="2100" min="1900" placeholder="e.g., 2024" required="" type="number"/></div>
+                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Plate / ID (رقم اللوحة)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-plate" placeholder="e.g., ABC 123" required=""/></div>
               </div>
               <div class="grid grid-cols-2 gap-3">
-                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Current Odometer (km)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-odometer" min="0" placeholder="45000" required="" step="0.1" type="number"/></div>
-                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Next Maintenance Odo (km)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-next-odometer" min="0" placeholder="50000" step="0.1" type="number"/></div>
+                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Current Odometer (km)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-odometer" min="0" placeholder="e.g., 25000" required="" step="0.1" type="number"/></div>
+                <div><label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Next Maintenance Odo (km)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-next-odometer" min="0" placeholder="e.g., 30000" step="0.1" type="number"/></div>
               </div>
 
               <div class="pt-2 border-t border-slate-100 dark:border-slate-700 space-y-3">
@@ -1875,15 +1892,15 @@
                 </div>
                 <div>
                   <label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Registered Owner (اسم المالك)</label>
-                  <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-owner-name" placeholder="بيتر رءوف وجية اسكندر" type="text"/>
+                  <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-owner-name" placeholder="e.g., Registered Owner Name" type="text"/>
                 </div>
                 <div>
                   <label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Traffic Department / Unit (وحدة المرور)</label>
-                  <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-traffic-unit" placeholder="إدارة مرور القاهرة - وحدة مصر الجديدة" type="text"/>
+                  <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-traffic-unit" placeholder="e.g., Governorate Traffic Unit" type="text"/>
                 </div>
                 <div class="grid grid-cols-3 gap-2">
-                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Shape (الشكل)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-body-type" placeholder="Hatchback" type="text"/></div>
-                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Color (اللون)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-color" placeholder="Silver" type="text"/></div>
+                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Shape (الشكل)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-body-type" placeholder="e.g., Sedan" type="text"/></div>
+                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Color (اللون)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-color" placeholder="e.g., Silver" type="text"/></div>
                   <div>
                     <label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Fuel (الوقود)</label>
                     <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-fuel-type">
@@ -1896,21 +1913,21 @@
                   </div>
                 </div>
                 <div class="grid grid-cols-2 gap-2">
-                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Engine CC (السعة)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-engine-cc" min="0" placeholder="1600" type="number"/></div>
+                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Engine CC (السعة)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-engine-cc" min="0" placeholder="e.g., 1600" type="number"/></div>
                   <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Cylinders (السلندرات)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-cylinders" min="1" max="16" placeholder="4" type="number"/></div>
                 </div>
                 <div class="grid grid-cols-2 gap-2">
-                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Engine No. (رقم الموتور)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-engine-number" placeholder="4008" type="text"/></div>
-                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Chassis No. (رقم الشاسيه)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-chassis-number" placeholder="297916" type="text"/></div>
+                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Engine No. (رقم الموتور)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-engine-number" placeholder="e.g., ENG-1001" type="text"/></div>
+                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Chassis No. (رقم الشاسيه)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-chassis-number" placeholder="e.g., CHS-100001" type="text"/></div>
                 </div>
                 <div>
                   <label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Compulsory Insurance Pool No. (مجمعة التأمين الإلزامي)</label>
-                  <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-insurance-number" placeholder="900000032015407" type="text"/>
+                  <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-insurance-number" placeholder="e.g., 900000000000000" type="text"/>
                 </div>
                 <div class="grid grid-cols-3 gap-2">
                   <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Issue Date</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-[11px] font-semibold" id="vehicle-license-issue" type="date"/></div>
                   <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Expiry Date</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-[11px] font-semibold" id="vehicle-license-expiry" type="date"/></div>
-                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Inspection Yr</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-inspection-year" min="2000" max="2100" placeholder="2029" type="number"/></div>
+                  <div><label class="block text-[11px] font-bold text-slate-505 dark:text-slate-404 mb-1">Inspection Yr</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold" id="vehicle-inspection-year" min="2000" max="2100" placeholder="e.g., 2028" type="number"/></div>
                 </div>
               </div>
 
@@ -3676,7 +3693,7 @@
     </div>
   </div>
 
-  <!-- =================== MASTER MAIN ADMIN SUITE & CONTROL PANEL (PETER W. BADIR) =================== -->
+  <!-- =================== MASTER MAIN ADMIN SUITE & CONTROL PANEL =================== -->
   <div id="main-admin-panel-modal" class="hidden fixed inset-0 z-[120] overflow-y-auto bg-slate-950/85 backdrop-blur-md p-2 sm:p-4 md:p-6 flex items-center justify-center transition-all duration-200" style="position: fixed; inset: 0; z-index: 120; overflow-y: auto; display: none;" onclick="if (event.target === this) window.ForecasterAuth.closeMainAdminPanel()" role="dialog" aria-modal="true" aria-labelledby="main-admin-panel-title">
     <div class="relative w-full max-w-5xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-purple-200/80 dark:border-purple-900/60 flex flex-col my-auto max-h-[94vh] sm:max-h-[90vh] min-h-0 overflow-hidden animate-in fade-in zoom-in-95 duration-150" style="margin: auto;" onclick="event.stopPropagation()">
       
@@ -3693,22 +3710,27 @@
                   Master Admin Suite &amp; Control Center
                 </h3>
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-purple-100 dark:bg-purple-950/80 text-purple-700 dark:text-purple-300 border border-purple-300 dark:border-purple-800 shrink-0">
-                  👑 Peter W. Badir (Main Admin)
+                  👑 Super Admin
                 </span>
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0 flex items-center gap-1">
                   <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> Full Authority
                 </span>
               </div>
               <p class="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Central command for Website, Desktop (PWA/Electron) &amp; Mobile (iOS/Android) deployments, releases, feature flags, and multi-tenant user databases.
+                Central command for Website, Desktop (PWA/Electron) &amp; Mobile (iOS/Android) deployments, Supabase SQL setup, feature flags, and multi-tenant organizations.
               </p>
             </div>
           </div>
-          <button type="button" aria-label="Close modal" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 hover:text-slate-800 dark:text-slate-300 dark:hover:text-white text-xl leading-none flex items-center justify-center cursor-pointer shrink-0 transition" onclick="window.ForecasterAuth.closeMainAdminPanel()">&times;</button>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" onclick="window.ForecasterSupabase?.openSqlSetupModal()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1.5">
+              <span>🗄️</span> SQL Setup Script
+            </button>
+            <button type="button" aria-label="Close modal" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 hover:text-slate-800 dark:text-slate-300 dark:hover:text-white text-xl leading-none flex items-center justify-center cursor-pointer transition" onclick="window.ForecasterAuth.closeMainAdminPanel()">&times;</button>
+          </div>
         </div>
 
         <!-- Responsive Segmented Admin Tabs Navigation -->
-        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl mt-3 sm:mt-4 border border-slate-200/80 dark:border-slate-700/60">
+        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl mt-3 sm:mt-4 border border-slate-200/80 dark:border-slate-700/60">
           <button type="button" id="admin-tab-btn-overview" class="px-2.5 sm:px-3 py-2 text-xs font-bold rounded-xl bg-purple-600 text-white shadow-xs flex items-center justify-center gap-1.5 transition cursor-pointer text-center" onclick="window.ForecasterAuth.switchAdminTab('overview')">
             <span>📊</span> Overview
           </button>
@@ -3722,10 +3744,13 @@
             <span>☁️</span> Sync &amp; Backups
           </button>
           <button type="button" id="admin-tab-btn-users" class="px-2.5 sm:px-3 py-2 text-xs font-semibold rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 flex items-center justify-center gap-1.5 transition cursor-pointer text-center" onclick="window.ForecasterAuth.switchAdminTab('users')">
-            <span>👥</span> Users &amp; Vaults (<span id="admin-users-badge-count">0</span>)
+            <span>👥</span> Users (<span id="admin-users-badge-count">0</span>)
           </button>
           <button type="button" id="admin-tab-btn-audit" class="px-2.5 sm:px-3 py-2 text-xs font-semibold rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 flex items-center justify-center gap-1.5 transition cursor-pointer text-center" onclick="window.ForecasterAuth.switchAdminTab('audit')">
             <span>📜</span> Audit Logs
+          </button>
+          <button type="button" id="admin-tab-btn-feedback" class="px-2.5 sm:px-3 py-2 text-xs font-semibold rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 flex items-center justify-center gap-1.5 transition cursor-pointer text-center" onclick="window.ForecasterAuth.switchAdminTab('feedback'); window.ForecasterSupabase?.renderAdminFeedbackList()">
+            <span>🐛</span> Feedback
           </button>
         </div>
       </div>
@@ -4028,7 +4053,7 @@
                   <input type="text" id="admin-maint-message" class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-xs text-slate-900 dark:text-white" value="Forecaster Pro is undergoing planned infrastructure updates."/>
                 </div>
                 <div class="text-[11px] text-slate-400">
-                  <span class="font-bold text-amber-600">Note:</span> Peter W. Badir (Main Admin) maintains full bypass access during maintenance.
+                  <span class="font-bold text-amber-600">Note:</span> Designated Super Admin accounts maintain bypass access during maintenance.
                 </div>
               </div>
 
@@ -4096,7 +4121,7 @@
               </div>
               <div>
                 <label for="admin-smtp-user" class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">SMTP Username / Email</label>
-                <input type="email" id="admin-smtp-user" autocomplete="off" class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-xs text-slate-900 dark:text-white" placeholder="peter.w.badir@gmail.com"/>
+                <input type="email" id="admin-smtp-user" autocomplete="off" class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-xs text-slate-900 dark:text-white" placeholder="e.g., admin@example.com"/>
               </div>
               <div>
                 <label for="admin-smtp-pass" class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">App Password / SMTP Secret</label>
@@ -4104,7 +4129,7 @@
               </div>
               <div class="sm:col-span-2">
                 <label for="admin-smtp-from" class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Sender &quot;From&quot; Display &amp; Email</label>
-                <input type="text" id="admin-smtp-from" class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-xs text-slate-900 dark:text-white" placeholder="Forecaster Pro &lt;peter.w.badir@gmail.com&gt;"/>
+                <input type="text" id="admin-smtp-from" class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 text-xs text-slate-900 dark:text-white" placeholder="Forecaster Pro &lt;no-reply@example.com&gt;"/>
               </div>
             </div>
 
@@ -4553,6 +4578,24 @@
           </div>
         </div>
 
+        <!-- PANE 6: TESTER FEEDBACK & BUG REPORTS -->
+        <div id="admin-tab-pane-feedback" class="hidden space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h4 class="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <span>🐛</span> Tester Bug Reports &amp; Missing Feature Requests
+              </h4>
+              <p class="text-xs text-slate-500 mt-0.5">Submitted by multi-user testers during beta evaluation and stored in Supabase tester_feedback.</p>
+            </div>
+            <button type="button" onclick="window.ForecasterSupabase?.renderAdminFeedbackList()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+              🔄 Refresh Feedback
+            </button>
+          </div>
+          <div id="admin-tester-feedback-list" class="space-y-2.5 max-h-[420px] overflow-y-auto custom-scrollbar">
+            <div class="p-6 text-center text-xs text-slate-400">Loading feedback reports...</div>
+          </div>
+        </div>
+
       </div>
     </div>
   </div>
@@ -4639,7 +4682,120 @@
     </div>
   </div>
 
+  <!-- PUBLIC MOBILE WHATSAPP RESTOCK CHECKLIST VIEW (?checklist=...) -->
+  <section id="public-checklist-shell" class="hidden min-h-screen w-full bg-slate-50 dark:bg-slate-950 p-4 sm:p-6">
+    <div class="max-w-lg mx-auto space-y-4 pb-24">
+      <div class="bg-white dark:bg-slate-900 p-5 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Live Shopping Checklist</span>
+          <span id="public-checklist-status" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300">Active List</span>
+        </div>
+        <h1 class="text-xl font-black text-slate-900 dark:text-white">Forecaster Pro Restock</h1>
+        <p class="text-xs text-slate-500 dark:text-slate-400">Check off purchased items, adjust bought quantity, and enter actual paid EGP amounts. No expense is posted until the Owner approves.</p>
+      </div>
+
+      <div id="public-checklist-items" class="space-y-3"></div>
+
+      <div class="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2">
+        <label for="public-checklist-note" class="block text-xs font-bold text-slate-600 dark:text-slate-300">Shopper Note (optional)</label>
+        <input id="public-checklist-note" type="text" placeholder="e.g., Bought from nearest supermarket / pharmacy" class="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-white"/>
+      </div>
+
+      <div class="fixed bottom-0 inset-x-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 p-4 z-50">
+        <div class="max-w-lg mx-auto flex items-center justify-between gap-3">
+          <div>
+            <div class="text-[10px] font-bold uppercase text-slate-400">Checked Paid Total</div>
+            <div id="public-checklist-total" class="text-lg font-black text-slate-900 dark:text-white tabular-nums">EGP 0.00</div>
+          </div>
+          <button id="public-checklist-submit-btn" type="button" onclick="window.ForecasterSupabase?.submitPublicChecklist()" class="flex-1 min-h-[48px] px-4 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-md transition cursor-pointer">
+            Submit Check-Off for Owner Approval
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- WHATSAPP CHECKLIST SHARE & FALLBACK MODAL -->
+  <div id="whatsapp-checklist-fallback-modal" class="hidden fixed inset-0 z-[145] overflow-y-auto bg-slate-950/80 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center" style="display: none;" onclick="if (event.target === this) window.ForecasterSupabase?.closeWhatsAppChecklistModal()" role="dialog" aria-modal="true">
+    <div class="w-full max-w-lg bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 p-5 sm:p-6 space-y-4 my-auto" onclick="event.stopPropagation()">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h4 class="text-base font-extrabold text-slate-900 dark:text-white">📲 WhatsApp Restock Checklist Ready</h4>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Share this interactive checklist link. Shopper check-offs require Owner/Manager approval before posting expenses.</p>
+        </div>
+        <button type="button" onclick="window.ForecasterSupabase?.closeWhatsAppChecklistModal()" class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer">&times;</button>
+      </div>
+      <div class="flex gap-2">
+        <input id="wa-checklist-share-url" type="text" readonly class="flex-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-slate-900 dark:text-white"/>
+        <button type="button" onclick="window.ForecasterSupabase?.copyChecklistShareUrl()" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer">Copy Link</button>
+      </div>
+      <pre id="wa-checklist-summary-preview" class="max-h-48 overflow-y-auto custom-scrollbar p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] font-mono text-slate-700 dark:text-slate-300 whitespace-pre-wrap"></pre>
+      <div class="flex items-center justify-end gap-2">
+        <button type="button" onclick="window.ForecasterSupabase?.closeWhatsAppChecklistModal()" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">Close</button>
+        <a id="wa-checklist-launch-link" href="#" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5">
+          <span>💬</span> Open WhatsApp Share
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- SUPABASE COPYABLE SQL SETUP SCRIPT MODAL -->
+  <div id="supabase-sql-setup-modal" class="hidden fixed inset-0 z-[145] overflow-y-auto bg-slate-950/85 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center" style="display: none;" onclick="if (event.target === this) window.ForecasterSupabase?.closeSqlSetupModal()" role="dialog" aria-modal="true">
+    <div class="w-full max-w-4xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 p-5 sm:p-6 space-y-4 my-auto" onclick="event.stopPropagation()">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h4 class="text-base font-extrabold text-slate-900 dark:text-white">🗄️ Supabase PostgreSQL Schema, RLS &amp; Checklist RPC Setup</h4>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Copy and run this complete idempotent script in your Supabase SQL Editor. Strictly isolates organizations by organization_id and grants super_admin oversight via profiles.role.</p>
+        </div>
+        <button type="button" onclick="window.ForecasterSupabase?.closeSqlSetupModal()" class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer">&times;</button>
+      </div>
+      <textarea id="supabase-sql-script-text" readonly rows="18" class="w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-950 text-emerald-300 font-mono text-[11px] p-3.5 custom-scrollbar"></textarea>
+      <div class="flex items-center justify-end gap-2">
+        <button type="button" onclick="window.ForecasterSupabase?.closeSqlSetupModal()" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">Close</button>
+        <button type="button" onclick="window.ForecasterSupabase?.copySqlSetupScript()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer">📋 Copy Full SQL Script</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TESTER FEEDBACK / BUG REPORT MODAL -->
+  <div id="tester-feedback-modal" class="hidden fixed inset-0 z-[145] overflow-y-auto bg-slate-950/80 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center" style="display: none;" onclick="if (event.target === this) window.ForecasterSupabase?.closeFeedbackModal()" role="dialog" aria-modal="true">
+    <div class="w-full max-w-md bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 p-5 sm:p-6 space-y-4 my-auto" onclick="event.stopPropagation()">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h4 class="text-base font-extrabold text-slate-900 dark:text-white">🐛 Report Bug or Missing Feature</h4>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Send tester feedback directly to the Admin review queue.</p>
+        </div>
+        <button type="button" onclick="window.ForecasterSupabase?.closeFeedbackModal()" class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer">&times;</button>
+      </div>
+      <form id="tester-feedback-form" class="space-y-3" onsubmit="window.ForecasterSupabase?.submitTesterFeedbackForm(event)">
+        <div>
+          <label for="tester-feedback-type" class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Report Type</label>
+          <select id="tester-feedback-type" class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-xs font-semibold text-slate-900 dark:text-white">
+            <option value="bug">Bug / Unexpected Behavior</option>
+            <option value="feature">Missing Feature / Enhancement</option>
+            <option value="ux">UX / Layout Improvement</option>
+            <option value="other">Other Feedback</option>
+          </select>
+        </div>
+        <div>
+          <label for="tester-feedback-title" class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Summary Title</label>
+          <input id="tester-feedback-title" type="text" required placeholder="e.g., Export dialog button unresponsive on mobile" class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-xs font-semibold text-slate-900 dark:text-white"/>
+        </div>
+        <div>
+          <label for="tester-feedback-description" class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Details &amp; Steps</label>
+          <textarea id="tester-feedback-description" rows="4" required placeholder="Describe what happened or what capability is missing..." class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-xs text-slate-900 dark:text-white"></textarea>
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button type="button" onclick="window.ForecasterSupabase?.closeFeedbackModal()" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold cursor-pointer">Submit Feedback</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- APP ENGINE SCRIPTS -->
+  <script src="/scripts/vendor/supabase.min.js"></script>
+  <script src="/scripts/supabase-bridge.js"></script>
   <script src="/scripts/app-core.js"></script>
   <script src="/scripts/app-modules.js"></script>
   <script src="/scripts/extended-features.js"></script>

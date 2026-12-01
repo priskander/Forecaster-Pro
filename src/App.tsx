@@ -381,10 +381,10 @@ export default function App() {
             </div>
             <div className="min-w-0">
               <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                {workspace?.landlord?.nameEN || 'Peter Iskander'}
+                {workspace?.landlord?.nameEN || 'Property Owner'}
               </p>
               <p dir="rtl" className="font-arabic text-[11px] text-slate-500 truncate text-left">
-                {workspace?.landlord?.nameAR || 'بيتر إسكندر'}
+                {workspace?.landlord?.nameAR || 'مالك العقار'}
               </p>
             </div>
           </div>
@@ -514,7 +514,7 @@ export default function App() {
                 Forecaster Pro
               </a>
               <span className="text-slate-300 hidden sm:inline">/</span>
-              <span className="text-slate-400 hidden md:inline">Peter Iskander Estates</span>
+              <span className="text-slate-400 hidden md:inline">Property Portfolio</span>
               <span className="text-slate-300 hidden md:inline">/</span>
               <span className="font-bold text-sm text-slate-900 dark:text-white truncate">
                 {activeNavLabel}

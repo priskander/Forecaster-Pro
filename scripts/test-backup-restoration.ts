@@ -114,7 +114,7 @@ async function runTests() {
       { id: 'stk_hidden_seed_1', name: 'Hidden Pantry Item', category: 'Pantry', currentStock: 0, unit: 'pcs', isHidden: true }
     ],
     vehicles: [
-      { id: 'veh_seed_1', make: 'Toyota', model: 'Corolla', plate: 'ABC-123', year: 2022 }
+      { id: 'veh_seed_1', make: 'Generic Motors', model: 'Sample Sedan', plate: 'PLT-1001', year: 2022 }
     ],
     fuels: [
       { id: 'fuel_seed_1', vehicleId: 'veh_seed_1', liters: 40, cost: 60, date: '2026-11-03' }
@@ -139,8 +139,8 @@ async function runTests() {
     ],
     rentalNotifications: [],
     rentalSuiteConfig: {
-      landlord: { fullName: 'Peter Iskander', mobile: '01272799407' },
-      template: { companyName: 'Peter Iskander Real Estate', showVat: false },
+      landlord: { fullName: 'Sample Landlord', mobile: '+201000000000' },
+      template: { companyName: 'Sample Property Management', showVat: false },
       contractTemplate: { headerTitle: 'Furnished Lease Agreement' }
     },
     userSettings: { theme: 'dark', autoSync: true }
@@ -1001,7 +1001,7 @@ async function runTests() {
   assert(restoredVault?.rentalTenants?.some((t: any) => t.id === 'ten_seed_1'), 'Full Snapshot Restore', 'rentalTenants restored intact');
   assert(restoredVault?.rentalReceipts?.some((r: any) => r.id === 'rcpt_seed_1'), 'Full Snapshot Restore', 'rentalReceipts restored intact');
   assert(restoredVault?.rentalDepositDeductions?.some((d: any) => d.id === 'ded_seed_1'), 'Full Snapshot Restore', 'rentalDepositDeductions restored intact');
-  assert(restoredVault?.rentalSuiteConfig?.landlord?.fullName === 'Peter Iskander', 'Full Snapshot Restore', 'rentalSuiteConfig restored intact');
+  assert(restoredVault?.rentalSuiteConfig?.landlord?.fullName === 'Sample Landlord', 'Full Snapshot Restore', 'rentalSuiteConfig restored intact');
   assert(restoredVault?.profileUser?.email === synthOwnerEmail, 'Full Snapshot Restore', 'Sanitized userProfile restored into vault');
 
   // 10.2 Offline Client downloadBackupJSON() produces clean v2.0.0 envelope without duplicate root keys
@@ -1012,7 +1012,7 @@ async function runTests() {
     ['pro_rental_tenants_v1', JSON.stringify([{ id: 'ten_off_1', name: 'Tenant One' }])],
     ['pro_rental_receipts_v1', JSON.stringify([{ id: 'rcp_off_1', receiptNumber: 'R-101', amount: 5000 }])],
     ['pro_rental_deposit_deductions_v1', JSON.stringify([{ id: 'ded_off_1', amount: 250, reason: 'Cleaning' }])],
-    ['pro_rental_suite_config_v1', JSON.stringify({ landlord: { fullName: 'Peter Iskander' } })]
+    ['pro_rental_suite_config_v1', JSON.stringify({ landlord: { fullName: 'Sample Landlord' } })]
   ]);
   const offlineSandbox: any = {
     console, JSON, Array, Object, Number, String, Boolean, Math, Date, Promise, Error, Set, Map, Uint8Array, TextEncoder,
@@ -1049,7 +1049,7 @@ async function runTests() {
     offlineExport?.modules?.rentals?.tenants?.length === 1 &&
     offlineExport?.modules?.rentals?.receipts?.length === 1 &&
     offlineExport?.modules?.rentals?.depositDeductions?.length === 1 &&
-    offlineExport?.modules?.rentals?.suiteConfig?.landlord?.fullName === 'Peter Iskander' &&
+    offlineExport?.modules?.rentals?.suiteConfig?.landlord?.fullName === 'Sample Landlord' &&
     offlineExport?.modules?.settings?.userProfile?.email === 'offline@test.local' &&
     duplicateRootKeys.every((k) => offlineExport?.[k] === undefined),
     'Offline Client Export',
@@ -1067,13 +1067,13 @@ async function runTests() {
   );
 
   const authManagerCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/auth-manager.js'), 'utf-8');
-  const persistedUser = { id: 'u_persist_1', name: 'Peter Iskander', email: 'peter@test.local', role: 'owner', vaultId: 'vault_peter' };
+  const persistedUser = { id: 'u_persist_1', name: 'Sample Owner', email: 'owner@test.local', role: 'owner', vaultId: 'vault_owner' };
   const authStore = new Map<string, string>([
     ['forecaster_auth_user', JSON.stringify(persistedUser)],
     ['forecaster_auth_token', 'tok_persist_123'],
     ['pro_transactions', JSON.stringify([{ id: 'tx_keep_1', amount: 100 }])],
-    ['pro_rental_properties_v1', JSON.stringify([{ id: 'prop_keep_1', title: 'Unit 303' }])],
-    ['pro_vehicles', JSON.stringify([{ id: 'veh_hyundai_i30_542', plate: 'د د ج 542' }])]
+    ['pro_rental_properties_v1', JSON.stringify([{ id: 'prop_keep_1', title: 'Unit 101' }])],
+    ['pro_vehicles', JSON.stringify([{ id: 'veh_sample_sedan_1', plate: 'PLT-1001' }])]
   ]);
   const authSandbox: any = {
     console, JSON, Object, Array, Promise, Error, Date, Set,
@@ -1103,7 +1103,7 @@ async function runTests() {
   await authSandbox.ForecasterAuth.init();
   assert(
     authSandbox.ForecasterAuth.isLoggedIn() === true &&
-    authSandbox.ForecasterAuth.getUser()?.email === 'peter@test.local' &&
+    authSandbox.ForecasterAuth.getUser()?.email === 'owner@test.local' &&
     authStore.get('forecaster_auth_token') === 'tok_persist_123',
     'Auth Persistence Reload',
     'Cached localStorage auth session persists across reload even when network verification is unavailable'

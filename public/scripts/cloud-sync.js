@@ -46,6 +46,7 @@
 
   let isSyncing = false;
   let autoSyncTimer = null;
+  let revisionsByVault = {};
 
   function getStoredVaultId() {
     try {
@@ -605,6 +606,9 @@
         }
 
         const remote = data.vault;
+        if (typeof remote.revision === 'number') {
+          revisionsByVault[vaultId] = remote.revision;
+        }
 
         if (forceReplace) {
           // Capture complete expected pre-pull state before attempting staged snapshot save
@@ -643,13 +647,15 @@
             if (Array.isArray(remote.accounts) && remote.accounts.length > 0) {
               window.accounts = remote.accounts;
               localStorage.setItem('pro_accounts', JSON.stringify(window.accounts));
-            } else {
-              const isDemo = vaultId === 'demo-showcase-vault';
+            } else if (vaultId === 'demo-showcase-vault') {
               window.accounts = [
-                { id: isDemo ? 'acc_cash_default' : 'acc_cash_clean', type: 'cash', label: '💵 Cash Wallet', initialBalance: 0, createdAt: new Date().toISOString() },
-                { id: isDemo ? 'acc_bank_default' : 'acc_bank_clean', type: 'card', label: '💳 Main Bank Account', network: 'Visa', mode: 'Debit', bank: 'Primary Bank', initialBalance: 0, createdAt: new Date().toISOString() }
+                { id: 'acc_cash_default', type: 'cash', label: '💵 Cash Wallet', initialBalance: 0, createdAt: new Date().toISOString() },
+                { id: 'acc_bank_default', type: 'card', label: '💳 Main Bank Account', network: 'Visa', mode: 'Debit', bank: 'Primary Bank', initialBalance: 0, createdAt: new Date().toISOString() }
               ];
               localStorage.setItem('pro_accounts', JSON.stringify(window.accounts));
+            } else {
+              window.accounts = [];
+              localStorage.setItem('pro_accounts', JSON.stringify([]));
             }
 
             window.accountTransfers = Array.isArray(remote.accountTransfers) ? remote.accountTransfers : [];
@@ -1100,7 +1106,13 @@
 
       // Re-hydrate local state from updated vault
       if (data.vault) {
+        if (typeof data.vault.revision === 'number') {
+          revisionsByVault[vaultId] = data.vault.revision;
+        }
         this.applyRemoteData(data.vault);
+      }
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.restoreBackupToSupabase === 'function') {
+        await window.ForecasterSupabase.restoreBackupToSupabase(backupData, mode, selectedModules);
       }
       return data;
     },
@@ -1157,6 +1169,10 @@
           syncPayload = managerAllowed;
         }
 
+        if (typeof revisionsByVault[vaultId] === 'number') {
+          syncPayload = { ...syncPayload, baseRevision: revisionsByVault[vaultId] };
+        }
+
         const headers = {
           'Content-Type': 'application/json',
           'Accept': 'application/json'
@@ -1170,6 +1186,19 @@
           body: JSON.stringify(syncPayload)
         });
 
+        if (res.status === 409) {
+          const conflictBody = await res.json().catch(() => ({}));
+          if (conflictBody && typeof conflictBody.currentRevision === 'number') {
+            revisionsByVault[vaultId] = conflictBody.currentRevision;
+          }
+          await this.pullVault(vaultId, false);
+          this._lastSyncError = conflictBody?.error || 'Newer cloud revision pulled to prevent overwrite.';
+          if (showFeedback && typeof window.triggerToast === 'function') {
+            window.triggerToast('Cloud had a newer revision; pulled latest data safely before syncing.', 'info');
+          }
+          return false;
+        }
+
         if (!res.ok) {
           let errMsg = `HTTP ${res.status}`;
           try {
@@ -1181,11 +1210,18 @@
 
         const data = await res.json();
         if (data && data.ok && data.vault) {
+          if (typeof data.vault.revision === 'number') {
+            revisionsByVault[vaultId] = data.vault.revision;
+          }
           this.applyRemoteData(data.vault);
           const syncTime = new Date().toISOString();
           localStorage.setItem(LAST_SYNC_KEY, syncTime);
           try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
           this._lastSyncError = null;
+
+          if (window.ForecasterSupabase && typeof window.ForecasterSupabase.syncWorkspaceToSupabase === 'function') {
+            window.ForecasterSupabase.syncWorkspaceToSupabase();
+          }
 
           if (showFeedback && typeof window.triggerToast === 'function') {
             window.triggerToast(`Cloud sync complete! (${data.transactionCount || 0} txns, ${data.accountCount || 0} accounts)`, 'success');

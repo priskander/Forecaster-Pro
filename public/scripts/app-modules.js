@@ -1092,7 +1092,18 @@
         'Accept': 'application/json',
         'Authorization': token ? `Bearer ${token}` : ''
       }
-    }).catch(() => {});
+    }).then(async (res) => {
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        console.warn('[Delete Account Cloud Notice]', errBody.error || `HTTP ${res.status}`);
+      }
+    }).catch((err) => {
+      console.warn('[Delete Account Offline Notice]', err?.message || err);
+    });
+
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.syncWorkspaceToSupabase === 'function') {
+      window.ForecasterSupabase.syncWorkspaceToSupabase();
+    }
 
     if (editingAccountId === id) {
       window.cancelAccountEdit();

@@ -1,0 +1,665 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+
+export const SUPABASE_URL: string =
+  (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_URL) ||
+  'https://uswuncpkqbxohvevrhyn.supabase.co';
+
+export const SUPABASE_ANON_KEY: string =
+  (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_ANON_KEY) ||
+  'sb_publishable_qbq3QgRsGK1kIf3VdxTQ6Q_0eVMzlSn';
+
+let _client: SupabaseClient | null = null;
+
+export function getSupabaseClient(): SupabaseClient {
+  if (!_client) {
+    _client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true
+      }
+    });
+  }
+  return _client;
+}
+
+export const supabase = getSupabaseClient();
+
+/**
+ * Complete idempotent Supabase PostgreSQL schema + Strict Multi-Tenant RLS + Public Restock Checklist RPCs.
+ * Zero hardcoded emails — super_admin privileges strictly depend on profiles.role = 'super_admin'.
+ */
+export const SUPABASE_SETUP_SQL = `-- ============================================================================
+-- FORECASTER PRO — SUPABASE POSTGRESQL SCHEMA, RLS & WHATSAPP CHECKLIST RPCs
+-- Copy & run this entire script inside your Supabase SQL Editor.
+-- Idempotent: safe to re-run without destroying existing data.
+-- ============================================================================
+
+create extension if not exists pgcrypto;
+
+-- 1. PROFILES & ORGANIZATION MEMBERSHIP
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  email text,
+  full_name text,
+  role text not null default 'Owner' check (role in ('super_admin', 'Owner', 'Manager', 'Member', 'Viewer')),
+  subscription_tier text not null default 'Free Tier',
+  organization_id uuid not null default gen_random_uuid(),
+  property_role text not null default 'tenant' check (property_role in ('landlord', 'tenant', 'both')),
+  avatar_url text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 2. FINANCIAL LEDGER & PAYMENT ACCOUNTS
+create table if not exists public.accounts (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  type text not null default 'general',
+  label text not null,
+  nickname text,
+  bank text,
+  account_subtype text,
+  initial_balance numeric not null default 0,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.transactions (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  date text not null,
+  category text not null,
+  subcategory text,
+  description text,
+  type text not null,
+  amount numeric not null default 0,
+  account_id text,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.transfers (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  date text,
+  from_account_id text,
+  to_account_id text,
+  amount numeric not null default 0,
+  fee numeric not null default 0,
+  method text,
+  notes text,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.budgets (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  limits jsonb not null default '{}'::jsonb,
+  allocations_mode text,
+  allocations_month text,
+  custom_categories jsonb not null default '[]'::jsonb,
+  custom_subcategories jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+-- 3. INVENTORY, PHARMACY, SPARE PARTS & HIDDEN ITEMS
+create table if not exists public.inventory_stock (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  name text not null,
+  category text,
+  quantity numeric not null default 0,
+  unit text,
+  price numeric not null default 0,
+  threshold numeric not null default 0,
+  is_hidden boolean not null default false,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.pharmacy_meds (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  name text not null,
+  category text,
+  quantity numeric not null default 0,
+  unit text,
+  price numeric not null default 0,
+  threshold numeric not null default 0,
+  exp_date text,
+  is_hidden boolean not null default false,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.spare_parts (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  name text not null,
+  target_vehicle_or_unit text,
+  quantity numeric not null default 0,
+  unit text,
+  price numeric not null default 0,
+  threshold numeric not null default 0,
+  lifespan numeric,
+  is_hidden boolean not null default false,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.hidden_items (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  item_type text,
+  name text,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+-- 4. FLEET MANAGEMENT
+create table if not exists public.vehicles (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  make text,
+  model text,
+  year integer,
+  plate text,
+  odometer numeric,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.vehicle_fuel (
+  id text primary key,
+  organization_id uuid not null,
+  vehicle_id text,
+  date_time text,
+  odometer numeric,
+  liters numeric,
+  cost numeric,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.vehicle_maintenance (
+  id text primary key,
+  organization_id uuid not null,
+  vehicle_id text,
+  date text,
+  odometer numeric,
+  total_cost numeric,
+  description text,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+-- 5. PROPERTY & RENTAL SUITE
+create table if not exists public.rental_properties (
+  id text primary key,
+  organization_id uuid not null,
+  code text,
+  name text,
+  unit_type text,
+  monthly_rent numeric,
+  status text,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.rental_contracts (
+  id text primary key,
+  organization_id uuid not null,
+  property_id text,
+  tenant_id text,
+  start_date text,
+  end_date text,
+  rent_amount numeric,
+  status text,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.rental_tenants (
+  id text primary key,
+  organization_id uuid not null,
+  full_name text,
+  national_id text,
+  phone text,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.rental_receipts (
+  id text primary key,
+  organization_id uuid not null,
+  contract_id text,
+  property_id text,
+  receipt_number text,
+  amount numeric,
+  status text,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.deposit_deductions (
+  id text primary key,
+  organization_id uuid not null,
+  contract_id text,
+  amount numeric,
+  reason text,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+-- 6. GOVERNANCE, FEEDBACK & INTERACTIVE WHATSAPP RESTOCK CHECKLISTS
+create table if not exists public.audit_logs (
+  id text primary key,
+  organization_id uuid,
+  actor_user_id uuid references auth.users(id) on delete set null,
+  actor_email text,
+  action text not null,
+  category text,
+  details text,
+  metadata jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.tester_feedback (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid,
+  user_id uuid references auth.users(id) on delete set null,
+  user_email text,
+  feedback_type text not null default 'bug' check (feedback_type in ('bug', 'feature', 'ux', 'other')),
+  title text not null,
+  description text not null,
+  page_context text,
+  status text not null default 'open' check (status in ('open', 'in_review', 'resolved', 'closed')),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.restock_checklists (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null,
+  created_by uuid references auth.users(id) on delete set null,
+  share_token text unique not null,
+  items jsonb not null default '[]'::jsonb,
+  status text not null default 'open' check (status in ('open', 'pending_approval', 'approved', 'rejected', 'expired')),
+  shopper_note text,
+  expires_at timestamptz not null default (now() + interval '7 days'),
+  submitted_at timestamptz,
+  approved_at timestamptz,
+  approved_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_tx_org on public.transactions(organization_id);
+create index if not exists idx_acc_org on public.accounts(organization_id);
+create index if not exists idx_checklist_token on public.restock_checklists(share_token);
+create index if not exists idx_checklist_org_status on public.restock_checklists(organization_id, status);
+
+-- 7. SECURITY DEFINER HELPERS (NO HARDCODED PERSONAL EMAILS)
+create or replace function public.current_user_org_id()
+returns uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select organization_id from public.profiles where id = auth.uid() limit 1;
+$$;
+
+create or replace function public.current_user_role()
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select role from public.profiles where id = auth.uid() limit 1;
+$$;
+
+create or replace function public.is_super_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'super_admin'
+  );
+$$;
+
+-- Auto-create profile for newly registered Supabase users with isolated workspace organization_id
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  requested_org uuid;
+  requested_prop_role text;
+begin
+  begin
+    requested_org := nullif(new.raw_user_meta_data->>'organization_id', '')::uuid;
+  exception when others then
+    requested_org := null;
+  end;
+
+  requested_prop_role := coalesce(new.raw_user_meta_data->>'property_role', 'tenant');
+  if requested_prop_role not in ('landlord', 'tenant', 'both') then
+    requested_prop_role := 'tenant';
+  end if;
+
+  insert into public.profiles (id, email, full_name, role, subscription_tier, organization_id, property_role)
+  values (
+    new.id,
+    new.email,
+    coalesce(nullif(new.raw_user_meta_data->>'full_name', ''), split_part(coalesce(new.email, 'User'), '@', 1)),
+    'Owner',
+    'Free Tier',
+    coalesce(requested_org, gen_random_uuid()),
+    requested_prop_role
+  )
+  on conflict (id) do update
+    set email = excluded.email,
+        full_name = coalesce(nullif(excluded.full_name, ''), public.profiles.full_name),
+        updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute procedure public.handle_new_user();
+
+-- 8. ENABLE ROW LEVEL SECURITY ON EVERY TABLE
+alter table public.profiles enable row level security;
+alter table public.accounts enable row level security;
+alter table public.transactions enable row level security;
+alter table public.transfers enable row level security;
+alter table public.budgets enable row level security;
+alter table public.inventory_stock enable row level security;
+alter table public.pharmacy_meds enable row level security;
+alter table public.spare_parts enable row level security;
+alter table public.hidden_items enable row level security;
+alter table public.vehicles enable row level security;
+alter table public.vehicle_fuel enable row level security;
+alter table public.vehicle_maintenance enable row level security;
+alter table public.rental_properties enable row level security;
+alter table public.rental_contracts enable row level security;
+alter table public.rental_tenants enable row level security;
+alter table public.rental_receipts enable row level security;
+alter table public.deposit_deductions enable row level security;
+alter table public.audit_logs enable row level security;
+alter table public.tester_feedback enable row level security;
+alter table public.restock_checklists enable row level security;
+
+-- Profiles Policies
+drop policy if exists "profiles_select_org" on public.profiles;
+create policy "profiles_select_org" on public.profiles
+  for select using (
+    id = auth.uid()
+    or organization_id = public.current_user_org_id()
+    or public.is_super_admin()
+  );
+
+drop policy if exists "profiles_insert_self" on public.profiles;
+create policy "profiles_insert_self" on public.profiles
+  for insert with check (id = auth.uid() and role = 'Owner');
+
+drop policy if exists "profiles_update_self_or_admin" on public.profiles;
+create policy "profiles_update_self_or_admin" on public.profiles
+  for update using (id = auth.uid() or public.is_super_admin())
+  with check (
+    public.is_super_admin()
+    or (id = auth.uid() and role = (select p.role from public.profiles p where p.id = auth.uid()))
+  );
+
+-- Organization-Isolated Tenant Policies Helper Loop
+do $$
+declare
+  tbl text;
+  all_org_tables text[] := array[
+    'accounts', 'transactions', 'transfers', 'budgets',
+    'inventory_stock', 'pharmacy_meds', 'spare_parts', 'hidden_items',
+    'vehicles', 'vehicle_fuel', 'vehicle_maintenance',
+    'rental_properties', 'rental_contracts', 'rental_tenants', 'rental_receipts', 'deposit_deductions'
+  ];
+begin
+  foreach tbl in array all_org_tables loop
+    execute format('drop policy if exists "%1$s_org_select" on public.%1$s;', tbl);
+    execute format('drop policy if exists "%1$s_org_insert" on public.%1$s;', tbl);
+    execute format('drop policy if exists "%1$s_org_update" on public.%1$s;', tbl);
+    execute format('drop policy if exists "%1$s_org_delete" on public.%1$s;', tbl);
+
+    execute format(
+      'create policy "%1$s_org_select" on public.%1$s for select using (organization_id = public.current_user_org_id() or public.is_super_admin());',
+      tbl
+    );
+    execute format(
+      'create policy "%1$s_org_insert" on public.%1$s for insert with check ((organization_id = public.current_user_org_id() and public.current_user_role() in (''super_admin'',''Owner'',''Manager'',''Member'')) or public.is_super_admin());',
+      tbl
+    );
+    execute format(
+      'create policy "%1$s_org_update" on public.%1$s for update using ((organization_id = public.current_user_org_id() and public.current_user_role() in (''super_admin'',''Owner'',''Manager'')) or public.is_super_admin()) with check ((organization_id = public.current_user_org_id() and public.current_user_role() in (''super_admin'',''Owner'',''Manager'')) or public.is_super_admin());',
+      tbl
+    );
+    execute format(
+      'create policy "%1$s_org_delete" on public.%1$s for delete using ((organization_id = public.current_user_org_id() and public.current_user_role() in (''super_admin'',''Owner'',''Manager'')) or public.is_super_admin());',
+      tbl
+    );
+  end loop;
+end $$;
+
+-- Audit Logs Policies
+drop policy if exists "audit_logs_select" on public.audit_logs;
+create policy "audit_logs_select" on public.audit_logs
+  for select using (
+    (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager'))
+    or public.is_super_admin()
+  );
+
+drop policy if exists "audit_logs_insert" on public.audit_logs;
+create policy "audit_logs_insert" on public.audit_logs
+  for insert with check (
+    organization_id = public.current_user_org_id()
+    or public.is_super_admin()
+  );
+
+-- Tester Feedback Policies
+drop policy if exists "tester_feedback_select" on public.tester_feedback;
+create policy "tester_feedback_select" on public.tester_feedback
+  for select using (user_id = auth.uid() or public.is_super_admin());
+
+drop policy if exists "tester_feedback_insert" on public.tester_feedback;
+create policy "tester_feedback_insert" on public.tester_feedback
+  for insert with check (auth.uid() is not null and (user_id is null or user_id = auth.uid()));
+
+drop policy if exists "tester_feedback_update" on public.tester_feedback;
+create policy "tester_feedback_update" on public.tester_feedback
+  for update using (public.is_super_admin());
+
+-- Restock Checklists Policies (Org Authenticated Users; Public Shoppers use SECURITY DEFINER RPCs)
+drop policy if exists "restock_checklists_select" on public.restock_checklists;
+create policy "restock_checklists_select" on public.restock_checklists
+  for select using (
+    organization_id = public.current_user_org_id()
+    or public.is_super_admin()
+  );
+
+drop policy if exists "restock_checklists_insert" on public.restock_checklists;
+create policy "restock_checklists_insert" on public.restock_checklists
+  for insert with check (
+    (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager', 'Member'))
+    or public.is_super_admin()
+  );
+
+drop policy if exists "restock_checklists_update" on public.restock_checklists;
+create policy "restock_checklists_update" on public.restock_checklists
+  for update using (
+    (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager'))
+    or public.is_super_admin()
+  );
+
+-- 9. PUBLIC MOBILE WHATSAPP RESTOCK CHECKLIST RPCs (NO LOGIN REQUIRED)
+create or replace function public.get_restock_checklist_by_token(p_token text)
+returns table (
+  id uuid,
+  share_token text,
+  items jsonb,
+  status text,
+  shopper_note text,
+  expires_at timestamptz,
+  submitted_at timestamptz,
+  created_at timestamptz
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  return query
+  select
+    rc.id,
+    rc.share_token,
+    rc.items,
+    rc.status,
+    rc.shopper_note,
+    rc.expires_at,
+    rc.submitted_at,
+    rc.created_at
+  from public.restock_checklists rc
+  where rc.share_token = p_token
+    and rc.expires_at > now()
+  limit 1;
+end;
+$$;
+
+create or replace function public.submit_restock_checkoff(
+  p_token text,
+  p_items jsonb,
+  p_note text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_row public.restock_checklists%rowtype;
+begin
+  if p_token is null or length(trim(p_token)) < 8 then
+    raise exception 'Invalid checklist token.';
+  end if;
+
+  if jsonb_typeof(p_items) <> 'array' then
+    raise exception 'Items payload must be a JSON array.';
+  end if;
+
+  select * into v_row
+  from public.restock_checklists
+  where share_token = trim(p_token)
+  limit 1;
+
+  if not found then
+    raise exception 'Restock checklist not found.';
+  end if;
+
+  if v_row.expires_at <= now() then
+    raise exception 'This restock checklist link has expired.';
+  end if;
+
+  if v_row.status = 'approved' then
+    raise exception 'This checklist has already been approved by the workspace owner.';
+  end if;
+
+  update public.restock_checklists
+  set
+    items = p_items,
+    shopper_note = coalesce(nullif(trim(p_note), ''), shopper_note),
+    status = 'pending_approval',
+    submitted_at = now(),
+    updated_at = now()
+  where id = v_row.id
+  returning * into v_row;
+
+  return jsonb_build_object(
+    'ok', true,
+    'id', v_row.id,
+    'status', v_row.status,
+    'submitted_at', v_row.submitted_at
+  );
+end;
+$$;
+
+grant execute on function public.get_restock_checklist_by_token(text) to anon, authenticated;
+grant execute on function public.submit_restock_checkoff(text, jsonb, text) to anon, authenticated;
+`;
+
+export interface TesterFeedbackInput {
+  feedbackType: 'bug' | 'feature' | 'ux' | 'other';
+  title: string;
+  description: string;
+  pageContext?: string;
+}
+
+export async function submitTesterFeedback(input: TesterFeedbackInput) {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const user = sessionData?.session?.user || null;
+  let orgId: string | null = null;
+  if (user?.id) {
+    const { data: prof } = await supabase
+      .from('profiles')
+      .select('organization_id')
+      .eq('id', user.id)
+      .maybeSingle();
+    orgId = prof?.organization_id || null;
+  }
+
+  const { data, error } = await supabase
+    .from('tester_feedback')
+    .insert({
+      organization_id: orgId,
+      user_id: user?.id || null,
+      user_email: user?.email || null,
+      feedback_type: input.feedbackType,
+      title: input.title.trim(),
+      description: input.description.trim(),
+      page_context: input.pageContext || (typeof window !== 'undefined' ? window.location.pathname : '/'),
+      status: 'open'
+    })
+    .select()
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
+export async function fetchTesterFeedback() {
+  const { data, error } = await supabase
+    .from('tester_feedback')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (error) throw error;
+  return data || [];
+}

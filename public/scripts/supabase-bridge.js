@@ -1,0 +1,1919 @@
+/**
+ * ============================================================================
+ * FORECASTER PRO - SUPABASE AUTH, POSTGRES SYNC, WHATSAPP CHECKLIST & FEEDBACK
+ * Browser-safe publishable key integration + Public Mobile Checklist Gate
+ * ============================================================================
+ */
+(function () {
+  'use strict';
+
+  const SUPABASE_URL = 'https://uswuncpkqbxohvevrhyn.supabase.co';
+  const SUPABASE_ANON_KEY = 'sb_publishable_qbq3QgRsGK1kIf3VdxTQ6Q_0eVMzlSn';
+  const LOCAL_CHECKLISTS_KEY = 'forecaster_restock_checklists_v1';
+  const LOCAL_FEEDBACK_KEY = 'forecaster_tester_feedback_v1';
+
+  const FORECASTER_SUPABASE_SQL = `-- ============================================================================
+-- FORECASTER PRO — SUPABASE POSTGRESQL SCHEMA, RLS & WHATSAPP CHECKLIST RPCs
+-- Copy & run this entire script inside your Supabase SQL Editor.
+-- Idempotent: safe to re-run without destroying existing data.
+-- ============================================================================
+
+create extension if not exists pgcrypto;
+
+-- 1. PROFILES & ORGANIZATION MEMBERSHIP
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  email text,
+  full_name text,
+  role text not null default 'Owner' check (role in ('super_admin', 'Owner', 'Manager', 'Member', 'Viewer')),
+  subscription_tier text not null default 'Free Tier',
+  organization_id uuid not null default gen_random_uuid(),
+  property_role text not null default 'tenant' check (property_role in ('landlord', 'tenant', 'both')),
+  avatar_url text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 2. FINANCIAL LEDGER & PAYMENT ACCOUNTS
+create table if not exists public.accounts (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  type text not null default 'general',
+  label text not null,
+  nickname text,
+  bank text,
+  account_subtype text,
+  initial_balance numeric not null default 0,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.transactions (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  date text not null,
+  category text not null,
+  subcategory text,
+  description text,
+  type text not null,
+  amount numeric not null default 0,
+  account_id text,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.transfers (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  date text,
+  from_account_id text,
+  to_account_id text,
+  amount numeric not null default 0,
+  fee numeric not null default 0,
+  method text,
+  notes text,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.budgets (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  limits jsonb not null default '{}'::jsonb,
+  allocations_mode text,
+  allocations_month text,
+  custom_categories jsonb not null default '[]'::jsonb,
+  custom_subcategories jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+-- 3. INVENTORY, PHARMACY, SPARE PARTS & HIDDEN ITEMS
+create table if not exists public.inventory_stock (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  name text not null,
+  category text,
+  quantity numeric not null default 0,
+  unit text,
+  price numeric not null default 0,
+  threshold numeric not null default 0,
+  is_hidden boolean not null default false,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.pharmacy_meds (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  name text not null,
+  category text,
+  quantity numeric not null default 0,
+  unit text,
+  price numeric not null default 0,
+  threshold numeric not null default 0,
+  exp_date text,
+  is_hidden boolean not null default false,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.spare_parts (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  name text not null,
+  target_vehicle_or_unit text,
+  quantity numeric not null default 0,
+  unit text,
+  price numeric not null default 0,
+  threshold numeric not null default 0,
+  lifespan numeric,
+  is_hidden boolean not null default false,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.hidden_items (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  item_type text,
+  name text,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+-- 4. FLEET MANAGEMENT
+create table if not exists public.vehicles (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  make text,
+  model text,
+  year integer,
+  plate text,
+  odometer numeric,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.vehicle_fuel (
+  id text primary key,
+  organization_id uuid not null,
+  vehicle_id text,
+  date_time text,
+  odometer numeric,
+  liters numeric,
+  cost numeric,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.vehicle_maintenance (
+  id text primary key,
+  organization_id uuid not null,
+  vehicle_id text,
+  date text,
+  odometer numeric,
+  total_cost numeric,
+  description text,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+-- 5. PROPERTY & RENTAL SUITE
+create table if not exists public.rental_properties (
+  id text primary key,
+  organization_id uuid not null,
+  code text,
+  name text,
+  unit_type text,
+  monthly_rent numeric,
+  status text,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.rental_contracts (
+  id text primary key,
+  organization_id uuid not null,
+  property_id text,
+  tenant_id text,
+  start_date text,
+  end_date text,
+  rent_amount numeric,
+  status text,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.rental_tenants (
+  id text primary key,
+  organization_id uuid not null,
+  full_name text,
+  national_id text,
+  phone text,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.rental_receipts (
+  id text primary key,
+  organization_id uuid not null,
+  contract_id text,
+  property_id text,
+  receipt_number text,
+  amount numeric,
+  status text,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.deposit_deductions (
+  id text primary key,
+  organization_id uuid not null,
+  contract_id text,
+  amount numeric,
+  reason text,
+  data jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+-- 6. GOVERNANCE, FEEDBACK & INTERACTIVE WHATSAPP RESTOCK CHECKLISTS
+create table if not exists public.audit_logs (
+  id text primary key,
+  organization_id uuid,
+  actor_user_id uuid references auth.users(id) on delete set null,
+  actor_email text,
+  action text not null,
+  category text,
+  details text,
+  metadata jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.tester_feedback (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid,
+  user_id uuid references auth.users(id) on delete set null,
+  user_email text,
+  feedback_type text not null default 'bug' check (feedback_type in ('bug', 'feature', 'ux', 'other')),
+  title text not null,
+  description text not null,
+  page_context text,
+  status text not null default 'open' check (status in ('open', 'in_review', 'resolved', 'closed')),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.restock_checklists (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null,
+  created_by uuid references auth.users(id) on delete set null,
+  share_token text unique not null,
+  items jsonb not null default '[]'::jsonb,
+  status text not null default 'open' check (status in ('open', 'pending_approval', 'approved', 'rejected', 'expired')),
+  shopper_note text,
+  expires_at timestamptz not null default (now() + interval '7 days'),
+  submitted_at timestamptz,
+  approved_at timestamptz,
+  approved_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_tx_org on public.transactions(organization_id);
+create index if not exists idx_acc_org on public.accounts(organization_id);
+create index if not exists idx_checklist_token on public.restock_checklists(share_token);
+create index if not exists idx_checklist_org_status on public.restock_checklists(organization_id, status);
+
+-- 7. SECURITY DEFINER HELPERS (NO HARDCODED PERSONAL EMAILS)
+create or replace function public.current_user_org_id()
+returns uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select organization_id from public.profiles where id = auth.uid() limit 1;
+$$;
+
+create or replace function public.current_user_role()
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select role from public.profiles where id = auth.uid() limit 1;
+$$;
+
+create or replace function public.is_super_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'super_admin'
+  );
+$$;
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  requested_org uuid;
+  requested_prop_role text;
+begin
+  begin
+    requested_org := nullif(new.raw_user_meta_data->>'organization_id', '')::uuid;
+  exception when others then
+    requested_org := null;
+  end;
+
+  requested_prop_role := coalesce(new.raw_user_meta_data->>'property_role', 'tenant');
+  if requested_prop_role not in ('landlord', 'tenant', 'both') then
+    requested_prop_role := 'tenant';
+  end if;
+
+  insert into public.profiles (id, email, full_name, role, subscription_tier, organization_id, property_role)
+  values (
+    new.id,
+    new.email,
+    coalesce(nullif(new.raw_user_meta_data->>'full_name', ''), split_part(coalesce(new.email, 'User'), '@', 1)),
+    'Owner',
+    'Free Tier',
+    coalesce(requested_org, gen_random_uuid()),
+    requested_prop_role
+  )
+  on conflict (id) do update
+    set email = excluded.email,
+        full_name = coalesce(nullif(excluded.full_name, ''), public.profiles.full_name),
+        updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute procedure public.handle_new_user();
+
+-- 8. ENABLE ROW LEVEL SECURITY ON EVERY TABLE
+alter table public.profiles enable row level security;
+alter table public.accounts enable row level security;
+alter table public.transactions enable row level security;
+alter table public.transfers enable row level security;
+alter table public.budgets enable row level security;
+alter table public.inventory_stock enable row level security;
+alter table public.pharmacy_meds enable row level security;
+alter table public.spare_parts enable row level security;
+alter table public.hidden_items enable row level security;
+alter table public.vehicles enable row level security;
+alter table public.vehicle_fuel enable row level security;
+alter table public.vehicle_maintenance enable row level security;
+alter table public.rental_properties enable row level security;
+alter table public.rental_contracts enable row level security;
+alter table public.rental_tenants enable row level security;
+alter table public.rental_receipts enable row level security;
+alter table public.deposit_deductions enable row level security;
+alter table public.audit_logs enable row level security;
+alter table public.tester_feedback enable row level security;
+alter table public.restock_checklists enable row level security;
+
+drop policy if exists "profiles_select_org" on public.profiles;
+create policy "profiles_select_org" on public.profiles
+  for select using (
+    id = auth.uid()
+    or organization_id = public.current_user_org_id()
+    or public.is_super_admin()
+  );
+
+drop policy if exists "profiles_insert_self" on public.profiles;
+create policy "profiles_insert_self" on public.profiles
+  for insert with check (id = auth.uid() and role = 'Owner');
+
+drop policy if exists "profiles_update_self_or_admin" on public.profiles;
+create policy "profiles_update_self_or_admin" on public.profiles
+  for update using (id = auth.uid() or public.is_super_admin())
+  with check (
+    public.is_super_admin()
+    or (id = auth.uid() and role = (select p.role from public.profiles p where p.id = auth.uid()))
+  );
+
+do $$
+declare
+  tbl text;
+  all_org_tables text[] := array[
+    'accounts', 'transactions', 'transfers', 'budgets',
+    'inventory_stock', 'pharmacy_meds', 'spare_parts', 'hidden_items',
+    'vehicles', 'vehicle_fuel', 'vehicle_maintenance',
+    'rental_properties', 'rental_contracts', 'rental_tenants', 'rental_receipts', 'deposit_deductions'
+  ];
+begin
+  foreach tbl in array all_org_tables loop
+    execute format('drop policy if exists "%1$s_org_select" on public.%1$s;', tbl);
+    execute format('drop policy if exists "%1$s_org_insert" on public.%1$s;', tbl);
+    execute format('drop policy if exists "%1$s_org_update" on public.%1$s;', tbl);
+    execute format('drop policy if exists "%1$s_org_delete" on public.%1$s;', tbl);
+
+    execute format(
+      'create policy "%1$s_org_select" on public.%1$s for select using (organization_id = public.current_user_org_id() or public.is_super_admin());',
+      tbl
+    );
+    execute format(
+      'create policy "%1$s_org_insert" on public.%1$s for insert with check ((organization_id = public.current_user_org_id() and public.current_user_role() in (''super_admin'',''Owner'',''Manager'',''Member'')) or public.is_super_admin());',
+      tbl
+    );
+    execute format(
+      'create policy "%1$s_org_update" on public.%1$s for update using ((organization_id = public.current_user_org_id() and public.current_user_role() in (''super_admin'',''Owner'',''Manager'')) or public.is_super_admin()) with check ((organization_id = public.current_user_org_id() and public.current_user_role() in (''super_admin'',''Owner'',''Manager'')) or public.is_super_admin());',
+      tbl
+    );
+    execute format(
+      'create policy "%1$s_org_delete" on public.%1$s for delete using ((organization_id = public.current_user_org_id() and public.current_user_role() in (''super_admin'',''Owner'',''Manager'')) or public.is_super_admin());',
+      tbl
+    );
+  end loop;
+end $$;
+
+drop policy if exists "audit_logs_select" on public.audit_logs;
+create policy "audit_logs_select" on public.audit_logs
+  for select using (
+    (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager'))
+    or public.is_super_admin()
+  );
+
+drop policy if exists "audit_logs_insert" on public.audit_logs;
+create policy "audit_logs_insert" on public.audit_logs
+  for insert with check (
+    organization_id = public.current_user_org_id()
+    or public.is_super_admin()
+  );
+
+drop policy if exists "tester_feedback_select" on public.tester_feedback;
+create policy "tester_feedback_select" on public.tester_feedback
+  for select using (user_id = auth.uid() or public.is_super_admin());
+
+drop policy if exists "tester_feedback_insert" on public.tester_feedback;
+create policy "tester_feedback_insert" on public.tester_feedback
+  for insert with check (auth.uid() is not null and (user_id is null or user_id = auth.uid()));
+
+drop policy if exists "tester_feedback_update" on public.tester_feedback;
+create policy "tester_feedback_update" on public.tester_feedback
+  for update using (public.is_super_admin());
+
+drop policy if exists "restock_checklists_select" on public.restock_checklists;
+create policy "restock_checklists_select" on public.restock_checklists
+  for select using (
+    organization_id = public.current_user_org_id()
+    or public.is_super_admin()
+  );
+
+drop policy if exists "restock_checklists_insert" on public.restock_checklists;
+create policy "restock_checklists_insert" on public.restock_checklists
+  for insert with check (
+    (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager', 'Member'))
+    or public.is_super_admin()
+  );
+
+drop policy if exists "restock_checklists_update" on public.restock_checklists;
+create policy "restock_checklists_update" on public.restock_checklists
+  for update using (
+    (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager'))
+    or public.is_super_admin()
+  );
+
+-- 9. PUBLIC MOBILE WHATSAPP RESTOCK CHECKLIST RPCs (NO LOGIN REQUIRED)
+create or replace function public.get_restock_checklist_by_token(p_token text)
+returns table (
+  id uuid,
+  share_token text,
+  items jsonb,
+  status text,
+  shopper_note text,
+  expires_at timestamptz,
+  submitted_at timestamptz,
+  created_at timestamptz
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  return query
+  select
+    rc.id,
+    rc.share_token,
+    rc.items,
+    rc.status,
+    rc.shopper_note,
+    rc.expires_at,
+    rc.submitted_at,
+    rc.created_at
+  from public.restock_checklists rc
+  where rc.share_token = p_token
+    and rc.expires_at > now()
+  limit 1;
+end;
+$$;
+
+create or replace function public.submit_restock_checkoff(
+  p_token text,
+  p_items jsonb,
+  p_note text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_row public.restock_checklists%rowtype;
+begin
+  if p_token is null or length(trim(p_token)) < 8 then
+    raise exception 'Invalid checklist token.';
+  end if;
+
+  if jsonb_typeof(p_items) <> 'array' then
+    raise exception 'Items payload must be a JSON array.';
+  end if;
+
+  select * into v_row
+  from public.restock_checklists
+  where share_token = trim(p_token)
+  limit 1;
+
+  if not found then
+    raise exception 'Restock checklist not found.';
+  end if;
+
+  if v_row.expires_at <= now() then
+    raise exception 'This restock checklist link has expired.';
+  end if;
+
+  if v_row.status = 'approved' then
+    raise exception 'This checklist has already been approved by the workspace owner.';
+  end if;
+
+  update public.restock_checklists
+  set
+    items = p_items,
+    shopper_note = coalesce(nullif(trim(p_note), ''), shopper_note),
+    status = 'pending_approval',
+    submitted_at = now(),
+    updated_at = now()
+  where id = v_row.id
+  returning * into v_row;
+
+  return jsonb_build_object(
+    'ok', true,
+    'id', v_row.id,
+    'status', v_row.status,
+    'submitted_at', v_row.submitted_at
+  );
+end;
+$$;
+
+grant execute on function public.get_restock_checklist_by_token(text) to anon, authenticated;
+grant execute on function public.submit_restock_checkoff(text, jsonb, text) to anon, authenticated;
+`;
+
+  function esc(val) {
+    return String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function createClientSafe() {
+    try {
+      if (typeof window !== 'undefined' && window.supabase && typeof window.supabase.createClient === 'function') {
+        return window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+          auth: {
+            persistSession: true,
+            autoRefreshToken: true,
+            detectSessionInUrl: true
+          }
+        });
+      }
+    } catch (err) {
+      console.warn('[ForecasterSupabase] Client initialization fallback:', err?.message || err);
+    }
+    return null;
+  }
+
+  const client = createClientSafe();
+
+  function normalizeRoleFromSupabase(sbRole) {
+    const r = String(sbRole || '').trim();
+    if (r === 'super_admin') return 'main_admin';
+    if (r === 'Owner') return 'owner';
+    if (r === 'Manager') return 'manager';
+    if (r === 'Member') return 'member';
+    if (r === 'Viewer') return 'viewer';
+    const low = r.toLowerCase();
+    if (['main_admin', 'owner', 'manager', 'member', 'viewer'].includes(low)) return low;
+    return 'owner';
+  }
+
+  function toSupabaseRole(appRole) {
+    const low = String(appRole || '').trim().toLowerCase();
+    if (low === 'main_admin' || low === 'super_admin') return 'super_admin';
+    if (low === 'owner') return 'Owner';
+    if (low === 'manager') return 'Manager';
+    if (low === 'member') return 'Member';
+    if (low === 'viewer') return 'Viewer';
+    return 'Owner';
+  }
+
+  function generateUuidV4() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+      const r = (Math.random() * 16) | 0;
+      const v = c === 'x' ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  }
+
+  function generateShareToken() {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(12);
+      crypto.getRandomValues(bytes);
+      return 'chk_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    return 'chk_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  }
+
+  function readLocalChecklists() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(LOCAL_CHECKLISTS_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function writeLocalChecklists(list) {
+    try {
+      localStorage.setItem(LOCAL_CHECKLISTS_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+    } catch (_) {}
+  }
+
+  function readLocalFeedback() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(LOCAL_FEEDBACK_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function writeLocalFeedback(list) {
+    try {
+      localStorage.setItem(LOCAL_FEEDBACK_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+    } catch (_) {}
+  }
+
+  function mapProfileToUser(sbUser, profile) {
+    if (!sbUser) return null;
+    const role = normalizeRoleFromSupabase(profile?.role || sbUser.user_metadata?.role || 'Owner');
+    const orgId = profile?.organization_id || sbUser.user_metadata?.organization_id || sbUser.id;
+    const isMainAdmin = role === 'main_admin';
+    return {
+      id: sbUser.id,
+      name: profile?.full_name || sbUser.user_metadata?.full_name || sbUser.email?.split('@')[0] || 'User',
+      email: profile?.email || sbUser.email || '',
+      role,
+      supabaseRole: profile?.role || 'Owner',
+      tier: profile?.subscription_tier || 'Free Tier',
+      isPrimary: role === 'owner' || isMainAdmin,
+      isMainAdmin,
+      isDemo: false,
+      organizationId: orgId,
+      vaultId: `org_${String(orgId).toLowerCase()}`,
+      propertyRole: profile?.property_role || sbUser.user_metadata?.property_role || 'tenant',
+      avatarUrl: profile?.avatar_url || '',
+      authProvider: 'supabase'
+    };
+  }
+
+  async function ensureProfileForUser(sbUser, extras = {}) {
+    if (!client || !sbUser) return null;
+    try {
+      const { data: existing, error: selErr } = await client
+        .from('profiles')
+        .select('*')
+        .eq('id', sbUser.id)
+        .maybeSingle();
+
+      if (!selErr && existing) return existing;
+
+      const newOrgId = sbUser.user_metadata?.organization_id || generateUuidV4();
+      const row = {
+        id: sbUser.id,
+        email: sbUser.email || '',
+        full_name: extras.fullName || sbUser.user_metadata?.full_name || sbUser.email?.split('@')[0] || 'User',
+        role: 'Owner',
+        subscription_tier: 'Free Tier',
+        organization_id: newOrgId,
+        property_role: extras.propertyRole || sbUser.user_metadata?.property_role || 'tenant'
+      };
+      const { data: inserted } = await client
+        .from('profiles')
+        .upsert(row, { onConflict: 'id' })
+        .select()
+        .maybeSingle();
+      return inserted || row;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function canApproveRestock() {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.getRole === 'function') {
+      const r = String(window.ForecasterAuth.getRole() || '').toLowerCase();
+      return ['owner', 'manager', 'main_admin', 'super_admin'].includes(r);
+    }
+    return false;
+  }
+
+  function getActiveOrganizationId() {
+    try {
+      const u = JSON.parse(localStorage.getItem('forecaster_auth_user') || 'null');
+      if (u && u.organizationId) return u.organizationId;
+      if (u && u.vaultId && u.vaultId.startsWith('org_')) return u.vaultId.slice(4);
+      if (u && u.id) return u.id;
+    } catch (_) {}
+    return null;
+  }
+
+  async function safeUpsertTable(tableName, rows) {
+    if (!client || !Array.isArray(rows) || rows.length === 0) return { ok: true, count: 0 };
+    try {
+      const { error } = await client.from(tableName).upsert(rows, { onConflict: 'id' });
+      if (error) return { ok: false, error: error.message };
+      return { ok: true, count: rows.length };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Upsert failed' };
+    }
+  }
+
+  async function safeDeleteByOrg(tableName, orgId) {
+    if (!client || !orgId) return;
+    try {
+      await client.from(tableName).delete().eq('organization_id', orgId);
+    } catch (_) {}
+  }
+
+  function buildOrgRow(item, orgId, userId, mapper) {
+    const id = String(item?.id || generateUuidV4());
+    return {
+      id,
+      organization_id: orgId,
+      ...(userId ? { user_id: userId } : {}),
+      ...mapper(item, id),
+      data: item || {},
+      updated_at: new Date().toISOString()
+    };
+  }
+
+  window.ForecasterSupabase = {
+    URL: SUPABASE_URL,
+    ANON_KEY: SUPABASE_ANON_KEY,
+    client,
+    FORECASTER_SUPABASE_SQL,
+    normalizeRoleFromSupabase,
+    toSupabaseRole,
+    _pendingApprovals: [],
+    _lastChecklistShareUrl: '',
+    _lastChecklistWhatsAppUrl: '',
+
+    isConfigured: function () {
+      return Boolean(client);
+    },
+
+    getSession: async function () {
+      if (!client) return null;
+      try {
+        const { data, error } = await client.auth.getSession();
+        if (error) return null;
+        return data?.session || null;
+      } catch (_) {
+        return null;
+      }
+    },
+
+    restoreSession: async function () {
+      if (!client) return null;
+      const session = await this.getSession();
+      if (!session || !session.user) return null;
+      const profile = await ensureProfileForUser(session.user);
+      const mapped = mapProfileToUser(session.user, profile);
+      return { session, user: mapped, token: session.access_token };
+    },
+
+    signUp: async function (name, email, password, propertyRole = 'tenant') {
+      if (!client) throw new Error('Supabase SDK not loaded.');
+      const orgId = generateUuidV4();
+      const { data, error } = await client.auth.signUp({
+        email: String(email || '').trim().toLowerCase(),
+        password: String(password || ''),
+        options: {
+          data: {
+            full_name: String(name || '').trim(),
+            property_role: propertyRole || 'tenant',
+            organization_id: orgId
+          }
+        }
+      });
+      if (error) throw new Error(error.message);
+      if (!data?.user) throw new Error('Registration did not return a user.');
+
+      let profile = null;
+      if (data.session) {
+        profile = await ensureProfileForUser(data.user, { fullName: name, propertyRole });
+      }
+      const mappedUser = mapProfileToUser(data.user, profile || {
+        full_name: name,
+        email: data.user.email,
+        role: 'Owner',
+        organization_id: orgId,
+        property_role: propertyRole
+      });
+      return {
+        ok: true,
+        requiresEmailConfirmation: !data.session,
+        session: data.session || null,
+        token: data.session?.access_token || '',
+        user: mappedUser
+      };
+    },
+
+    signIn: async function (email, password) {
+      if (!client) throw new Error('Supabase SDK not loaded.');
+      const { data, error } = await client.auth.signInWithPassword({
+        email: String(email || '').trim().toLowerCase(),
+        password: String(password || '')
+      });
+      if (error) throw new Error(error.message);
+      if (!data?.user || !data?.session) throw new Error('Unable to establish Supabase session.');
+
+      const profile = await ensureProfileForUser(data.user);
+      const mappedUser = mapProfileToUser(data.user, profile);
+      return {
+        ok: true,
+        session: data.session,
+        token: data.session.access_token,
+        user: mappedUser
+      };
+    },
+
+    signOut: async function () {
+      if (!client) return;
+      try {
+        await client.auth.signOut();
+      } catch (_) {}
+    },
+
+    resetPassword: async function (email) {
+      if (!client) throw new Error('Supabase SDK not loaded.');
+      const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
+      const { error } = await client.auth.resetPasswordForEmail(
+        String(email || '').trim().toLowerCase(),
+        redirectTo ? { redirectTo } : undefined
+      );
+      if (error) throw new Error(error.message);
+      return { ok: true };
+    },
+
+    syncWorkspaceToSupabase: async function (overrideData = null) {
+      if (!client) return { ok: false, skipped: true };
+      const session = await this.getSession();
+      if (!session || !session.user) return { ok: false, skipped: true };
+      const profile = await ensureProfileForUser(session.user);
+      const orgId = profile?.organization_id || getActiveOrganizationId();
+      if (!orgId) return { ok: false, skipped: true };
+
+      const getArr = (k, mem) => {
+        if (Array.isArray(mem)) return mem;
+        try { const v = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; }
+      };
+
+      const dataSrc = overrideData || {
+        accounts: getArr('pro_accounts', window.accounts),
+        transactions: getArr('pro_transactions', window.transactions),
+        transfers: getArr('pro_account_transfers', window.accountTransfers),
+        stockData: getArr('pro_stock', window.stockData),
+        pharmacyData: getArr('pro_pharmacy', window.pharmacyData),
+        spareParts: getArr('pro_spare_parts'),
+        hiddenItems: getArr('pro_hidden_items'),
+        vehicles: getArr('pro_vehicles', window.vehicles),
+        fuels: getArr('pro_vehicle_fuel', window.fuels),
+        maint: getArr('pro_vehicle_maintenance', window.maint),
+        rentalProperties: getArr('pro_rental_properties_v1'),
+        rentalContracts: getArr('pro_rental_contracts_v1'),
+        rentalTenants: getArr('pro_rental_tenants_v1'),
+        rentalReceipts: getArr('pro_rental_receipts_v1'),
+        depositDeductions: getArr('pro_rental_deposit_deductions_v1')
+      };
+
+      const uid = session.user.id;
+      const tasks = [
+        safeUpsertTable('accounts', (dataSrc.accounts || []).map((a) => buildOrgRow(a, orgId, uid, () => ({
+          type: String(a.type || 'general'),
+          label: String(a.label || 'Account'),
+          nickname: a.nickname || null,
+          bank: a.bank || null,
+          account_subtype: a.accountSubtype || null,
+          initial_balance: Number(a.initialBalance || 0)
+        })))),
+        safeUpsertTable('transactions', (dataSrc.transactions || []).map((t) => buildOrgRow(t, orgId, uid, () => ({
+          date: String(t.date || ''),
+          category: String(t.category || 'Others'),
+          subcategory: t.subcategory || null,
+          description: t.description || '',
+          type: String(t.type || 'expense'),
+          amount: Number(t.amount || 0),
+          account_id: t.accountId || null
+        })))),
+        safeUpsertTable('transfers', (dataSrc.transfers || []).map((tr) => buildOrgRow(tr, orgId, uid, () => ({
+          date: tr.date || '',
+          from_account_id: tr.fromId || tr.fromAccountId || null,
+          to_account_id: tr.toId || tr.toAccountId || null,
+          amount: Number(tr.amount || 0),
+          fee: Number(tr.fee || 0),
+          method: tr.method || null,
+          notes: tr.notes || null
+        })))),
+        safeUpsertTable('inventory_stock', (dataSrc.stockData || []).map((s) => buildOrgRow(s, orgId, uid, () => ({
+          name: String(s.name || 'Item'),
+          category: s.category || null,
+          quantity: Number(s.quantity || 0),
+          unit: s.unit || null,
+          price: Number(s.price || 0),
+          threshold: Number(s.threshold || 0),
+          is_hidden: Boolean(s.isHidden)
+        })))),
+        safeUpsertTable('pharmacy_meds', (dataSrc.pharmacyData || []).map((m) => buildOrgRow(m, orgId, uid, () => ({
+          name: String(m.name || 'Medication'),
+          category: m.category || null,
+          quantity: Number(m.quantity || 0),
+          unit: m.unit || null,
+          price: Number(m.price || 0),
+          threshold: Number(m.threshold || 0),
+          exp_date: m.expDate || null,
+          is_hidden: Boolean(m.isHidden)
+        })))),
+        safeUpsertTable('spare_parts', (dataSrc.spareParts || []).map((p) => buildOrgRow(p, orgId, uid, () => ({
+          name: String(p.name || 'Part'),
+          target_vehicle_or_unit: p.targetVehicleOrUnit || null,
+          quantity: Number(p.quantity || 0),
+          unit: p.unit || null,
+          price: Number(p.price || 0),
+          threshold: Number(p.threshold || 0),
+          lifespan: p.lifespan ? Number(p.lifespan) : null,
+          is_hidden: Boolean(p.isHidden)
+        })))),
+        safeUpsertTable('hidden_items', (dataSrc.hiddenItems || []).map((h) => buildOrgRow(h, orgId, uid, () => ({
+          item_type: h.itemType || null,
+          name: h.name || null
+        })))),
+        safeUpsertTable('vehicles', (dataSrc.vehicles || []).map((v) => buildOrgRow(v, orgId, uid, () => ({
+          make: v.make || null,
+          model: v.model || null,
+          year: v.year ? Number(v.year) : null,
+          plate: v.plate || null,
+          odometer: Number(v.odometer || 0)
+        })))),
+        safeUpsertTable('vehicle_fuel', (dataSrc.fuels || []).map((f) => ({
+          id: String(f.id || generateUuidV4()),
+          organization_id: orgId,
+          vehicle_id: f.vehicleId || null,
+          date_time: f.dateTime || null,
+          odometer: Number(f.odometer || 0),
+          liters: Number(f.liters || 0),
+          cost: Number(f.cost || 0),
+          data: f,
+          updated_at: new Date().toISOString()
+        }))),
+        safeUpsertTable('vehicle_maintenance', (dataSrc.maint || []).map((m) => ({
+          id: String(m.id || generateUuidV4()),
+          organization_id: orgId,
+          vehicle_id: m.vehicleId || null,
+          date: m.date || null,
+          odometer: Number(m.odometer || 0),
+          total_cost: Number(m.totalCost || 0),
+          description: m.description || '',
+          data: m,
+          updated_at: new Date().toISOString()
+        }))),
+        safeUpsertTable('rental_properties', (dataSrc.rentalProperties || []).map((p) => ({
+          id: String(p.id || generateUuidV4()),
+          organization_id: orgId,
+          code: p.code || null,
+          name: p.name || null,
+          unit_type: p.unitType || null,
+          monthly_rent: Number(p.monthlyRent || 0),
+          status: p.status || null,
+          data: p,
+          updated_at: new Date().toISOString()
+        }))),
+        safeUpsertTable('rental_contracts', (dataSrc.rentalContracts || []).map((c) => ({
+          id: String(c.id || generateUuidV4()),
+          organization_id: orgId,
+          property_id: c.propertyId || null,
+          tenant_id: c.tenantId || null,
+          start_date: c.startDate || null,
+          end_date: c.endDate || null,
+          rent_amount: Number(c.rentAmount || 0),
+          status: c.status || null,
+          data: c,
+          updated_at: new Date().toISOString()
+        }))),
+        safeUpsertTable('rental_tenants', (dataSrc.rentalTenants || []).map((t) => ({
+          id: String(t.id || generateUuidV4()),
+          organization_id: orgId,
+          full_name: t.fullName || t.name || null,
+          national_id: t.nationalId || null,
+          phone: t.phone || null,
+          data: t,
+          updated_at: new Date().toISOString()
+        }))),
+        safeUpsertTable('rental_receipts', (dataSrc.rentalReceipts || []).map((r) => ({
+          id: String(r.id || generateUuidV4()),
+          organization_id: orgId,
+          contract_id: r.contractId || null,
+          property_id: r.propertyId || null,
+          receipt_number: r.receiptNumber || null,
+          amount: Number(r.amount || 0),
+          status: r.status || null,
+          data: r,
+          updated_at: new Date().toISOString()
+        }))),
+        safeUpsertTable('deposit_deductions', (dataSrc.depositDeductions || []).map((d) => ({
+          id: String(d.id || generateUuidV4()),
+          organization_id: orgId,
+          contract_id: d.contractId || null,
+          amount: Number(d.amount || 0),
+          reason: d.reason || null,
+          data: d,
+          updated_at: new Date().toISOString()
+        })))
+      ];
+
+      await Promise.allSettled(tasks);
+      return { ok: true };
+    },
+
+    restoreBackupToSupabase: async function (backupData, mode = 'merge', selectedModules = ['all']) {
+      if (!client || !backupData || typeof backupData !== 'object') return { ok: false, skipped: true };
+      const session = await this.getSession();
+      if (!session || !session.user) return { ok: false, skipped: true };
+      const profile = await ensureProfileForUser(session.user);
+      const orgId = profile?.organization_id || getActiveOrganizationId();
+      if (!orgId) return { ok: false, skipped: true };
+
+      const mods = backupData.modules || {};
+      const sel = new Set((Array.isArray(selectedModules) ? selectedModules : ['all']).map((s) => String(s).toLowerCase()));
+      const hasMod = (k) => sel.has('all') || sel.has(k);
+
+      if (mode === 'replace') {
+        const toClear = [];
+        if (hasMod('financial')) toClear.push('accounts', 'transactions', 'transfers');
+        if (hasMod('inventory')) toClear.push('inventory_stock', 'pharmacy_meds', 'spare_parts', 'hidden_items');
+        if (hasMod('fleet')) toClear.push('vehicles', 'vehicle_fuel', 'vehicle_maintenance');
+        if (hasMod('rentals')) toClear.push('rental_properties', 'rental_contracts', 'rental_tenants', 'rental_receipts', 'deposit_deductions');
+        await Promise.allSettled(toClear.map((t) => safeDeleteByOrg(t, orgId)));
+      }
+
+      const fin = mods.financial || {};
+      const inv = mods.inventory || {};
+      const flt = mods.fleet || {};
+      const rnt = mods.rentals || {};
+
+      return this.syncWorkspaceToSupabase({
+        accounts: hasMod('financial') ? (fin.accounts || backupData.accounts || []) : [],
+        transactions: hasMod('financial') ? (fin.transactions || backupData.transactions || []) : [],
+        transfers: hasMod('financial') ? (fin.transfers || backupData.accountTransfers || []) : [],
+        stockData: hasMod('inventory') ? (inv.stockData || backupData.stockData || []) : [],
+        pharmacyData: hasMod('inventory') ? (inv.pharmacyData || backupData.pharmacyData || []) : [],
+        spareParts: hasMod('inventory') ? (inv.spareParts || backupData.spareParts || []) : [],
+        hiddenItems: hasMod('inventory') ? (inv.hiddenItems || backupData.hiddenItems || []) : [],
+        vehicles: hasMod('fleet') ? (flt.vehicles || backupData.vehicles || []) : [],
+        fuels: hasMod('fleet') ? (flt.fuels || backupData.fuels || []) : [],
+        maint: hasMod('fleet') ? (flt.maint || backupData.maint || []) : [],
+        rentalProperties: hasMod('rentals') ? (rnt.properties || backupData.rentalProperties || []) : [],
+        rentalContracts: hasMod('rentals') ? (rnt.contracts || backupData.rentalContracts || []) : [],
+        rentalTenants: hasMod('rentals') ? (rnt.tenants || backupData.rentalTenants || []) : [],
+        rentalReceipts: hasMod('rentals') ? (rnt.receipts || backupData.rentalReceipts || []) : [],
+        depositDeductions: hasMod('rentals') ? (rnt.depositDeductions || backupData.rentalDepositDeductions || []) : []
+      });
+    },
+
+    /* -----------------------------------------------------------------------
+     * 100% FREE WHATSAPP INTERACTIVE RESTOCK CHECKLIST + APPROVAL GATE
+     * ----------------------------------------------------------------------- */
+    collectRestockDeficitItems: function () {
+      if (Array.isArray(window._lastShoppingDeficits) && window._lastShoppingDeficits.length > 0) {
+        return window._lastShoppingDeficits.map((d, idx) => ({
+          id: d.id || `item_${idx}_${Date.now()}`,
+          name: String(d.name || 'Item'),
+          unit: String(d.unit || 'units'),
+          category: d.type === 'pharmacy' ? 'Medical' : (d.category || 'Groceries'),
+          sourceType: d.type || 'asset',
+          requestedQty: Math.max(1, Math.ceil(Number(d.deficit || 1))),
+          purchasedQty: Math.max(1, Math.ceil(Number(d.deficit || 1))),
+          estimatedPriceEgp: Number((Number(d.estimatedCost || 0)).toFixed(2)),
+          actualPriceEgp: Number((Number(d.estimatedCost || 0)).toFixed(2)),
+          checked: false,
+          approved: false
+        }));
+      }
+
+      const items = [];
+      const mergeList = [
+        ...(Array.isArray(window.stockData) ? window.stockData : []).map((s) => ({ ...s, _src: 'asset' })),
+        ...(Array.isArray(window.pharmacyData) ? window.pharmacyData : []).map((m) => ({ ...m, _src: 'pharmacy' }))
+      ];
+
+      mergeList.forEach((entry, idx) => {
+        if (!entry || entry.isHidden) return;
+        const qty = Number(entry.quantity ?? entry.currentStock ?? 0);
+        const minTarget = Math.max(Number(entry.threshold ?? entry.minStock ?? 0), 3.5);
+        const deficit = Math.max(0, minTarget - qty);
+        if (deficit > 0.01) {
+          const unitPrice = Number(entry.price ?? entry.unitPrice ?? 0);
+          const reqQty = Math.max(1, Math.ceil(deficit));
+          const estTotal = Number((reqQty * unitPrice).toFixed(2));
+          items.push({
+            id: entry.id || `chk_item_${idx}_${Date.now()}`,
+            name: String(entry.name || 'Restock Item'),
+            unit: String(entry.unit || 'units'),
+            category: entry._src === 'pharmacy' ? 'Medical' : (entry.category || 'Groceries'),
+            sourceType: entry._src,
+            requestedQty: reqQty,
+            purchasedQty: reqQty,
+            estimatedPriceEgp: estTotal,
+            actualPriceEgp: estTotal,
+            checked: false,
+            approved: false
+          });
+        }
+      });
+
+      return items;
+    },
+
+    sendChecklistViaWhatsApp: async function () {
+      const items = this.collectRestockDeficitItems();
+      if (!items.length) {
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast('All inventory & medications currently meet safety buffer targets (0 deficit items).', 'info');
+        }
+        return false;
+      }
+
+      const shareToken = generateShareToken();
+      const orgId = getActiveOrganizationId() || generateUuidV4();
+      const nowIso = new Date().toISOString();
+      const expiresIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+      let savedChecklist = {
+        id: generateUuidV4(),
+        organization_id: orgId,
+        share_token: shareToken,
+        items,
+        status: 'open',
+        expires_at: expiresIso,
+        created_at: nowIso,
+        updated_at: nowIso
+      };
+
+      // Cache locally for immediate multi-tab / fallback rendering
+      const localLists = readLocalChecklists();
+      localLists.unshift(savedChecklist);
+      writeLocalChecklists(localLists.slice(0, 40));
+
+      // Save to Supabase restock_checklists if authenticated
+      if (client) {
+        try {
+          const session = await this.getSession();
+          if (session?.user) {
+            const prof = await ensureProfileForUser(session.user);
+            const resolvedOrg = prof?.organization_id || orgId;
+            const { data, error } = await client
+              .from('restock_checklists')
+              .insert({
+                organization_id: resolvedOrg,
+                created_by: session.user.id,
+                share_token: shareToken,
+                items,
+                status: 'open',
+                expires_at: expiresIso
+              })
+              .select()
+              .single();
+            if (!error && data) {
+              savedChecklist = data;
+              const updatedLocal = readLocalChecklists().map((c) => (c.share_token === shareToken ? data : c));
+              writeLocalChecklists(updatedLocal);
+            }
+          }
+        } catch (err) {
+          console.warn('[ForecasterSupabase] Checklist cloud save notice:', err?.message || err);
+        }
+      }
+
+      const baseUrl = window.location.origin + window.location.pathname;
+      const publicUrl = `${baseUrl}?checklist=${encodeURIComponent(shareToken)}`;
+      const totalEst = items.reduce((s, i) => s + Number(i.estimatedPriceEgp || 0), 0);
+
+      const lines = [
+        'Forecaster Pro — Restock Shopping Checklist',
+        `Items Needed (${items.length}):`,
+        ...items.slice(0, 15).map((i, idx) => `${idx + 1}. ${i.name} — ${i.requestedQty} ${i.unit} (Est. EGP ${Number(i.estimatedPriceEgp || 0).toFixed(2)})`),
+        items.length > 15 ? `...and ${items.length - 15} more item(s)` : '',
+        `Estimated Total: EGP ${totalEst.toFixed(2)}`,
+        '',
+        'Tap this link to check off items & enter paid EGP prices:',
+        publicUrl
+      ].filter(Boolean);
+
+      const summaryText = lines.join('\n');
+      const waUrl = `https://wa.me/?text=${encodeURIComponent(summaryText)}`;
+
+      this._lastChecklistShareUrl = publicUrl;
+      this._lastChecklistWhatsAppUrl = waUrl;
+
+      this.openWhatsAppChecklistModal(publicUrl, waUrl, summaryText);
+
+      // Avoid window.open inside restricted frames; launch safe anchor link if allowed
+      try {
+        const a = document.createElement('a');
+        a.href = waUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } catch (_) {}
+
+      return savedChecklist;
+    },
+
+    openWhatsAppChecklistModal: function (publicUrl, waUrl, summaryText) {
+      const modal = document.getElementById('whatsapp-checklist-fallback-modal');
+      if (!modal) return;
+      const linkInput = document.getElementById('wa-checklist-share-url');
+      const previewEl = document.getElementById('wa-checklist-summary-preview');
+      const launchAnchor = document.getElementById('wa-checklist-launch-link');
+      if (linkInput) linkInput.value = publicUrl;
+      if (previewEl) previewEl.textContent = summaryText;
+      if (launchAnchor) launchAnchor.href = waUrl;
+      modal.classList.remove('hidden');
+      modal.style.display = 'flex';
+    },
+
+    closeWhatsAppChecklistModal: function () {
+      const modal = document.getElementById('whatsapp-checklist-fallback-modal');
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.style.display = 'none';
+      }
+    },
+
+    copyChecklistShareUrl: async function () {
+      const val = document.getElementById('wa-checklist-share-url')?.value || this._lastChecklistShareUrl;
+      if (!val) return;
+      try {
+        await navigator.clipboard.writeText(val);
+        if (typeof window.triggerToast === 'function') window.triggerToast('Checklist link copied to clipboard.', 'success');
+      } catch (_) {
+        const input = document.getElementById('wa-checklist-share-url');
+        if (input) { input.select(); document.execCommand('copy'); }
+      }
+    },
+
+    checkAndRenderPublicChecklist: async function () {
+      if (typeof window === 'undefined' || !window.location) return false;
+      const params = new URLSearchParams(window.location.search);
+      const token = (params.get('checklist') || '').trim();
+      if (!token) return false;
+
+      const appShell = document.getElementById('app-main-shell');
+      const publicShell = document.getElementById('public-checklist-shell');
+      if (!publicShell) return false;
+
+      if (appShell) appShell.classList.add('hidden');
+      document.querySelectorAll('header, nav, footer').forEach((el) => {
+        if (!publicShell.contains(el)) el.classList.add('hidden');
+      });
+      publicShell.classList.remove('hidden');
+
+      const bodyEl = document.getElementById('public-checklist-items');
+      const statusEl = document.getElementById('public-checklist-status');
+      const noteEl = document.getElementById('public-checklist-note');
+      if (bodyEl) bodyEl.innerHTML = '<div class="py-10 text-center text-sm text-slate-500">Loading shopping checklist...</div>';
+
+      let checklist = null;
+      if (client) {
+        try {
+          const { data, error } = await client.rpc('get_restock_checklist_by_token', { p_token: token });
+          if (!error && Array.isArray(data) && data.length > 0) {
+            checklist = data[0];
+          }
+        } catch (err) {
+          console.warn('[ForecasterSupabase] Public checklist RPC notice:', err?.message || err);
+        }
+      }
+
+      if (!checklist) {
+        checklist = readLocalChecklists().find((c) => c.share_token === token) || null;
+      }
+
+      if (!checklist) {
+        if (bodyEl) {
+          bodyEl.innerHTML = '<div class="p-6 text-center rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 text-sm font-semibold">Checklist link was not found or has expired.</div>';
+        }
+        return true;
+      }
+
+      this._activePublicChecklist = checklist;
+      if (statusEl) {
+        statusEl.textContent = checklist.status === 'pending_approval'
+          ? 'Submitted — Waiting for Owner Approval'
+          : (checklist.status === 'approved' ? 'Approved & Logged' : 'Active Shopping List');
+      }
+      if (noteEl && checklist.shopper_note) {
+        noteEl.value = checklist.shopper_note;
+      }
+
+      this.renderPublicChecklistItems();
+      return true;
+    },
+
+    renderPublicChecklistItems: function () {
+      const bodyEl = document.getElementById('public-checklist-items');
+      const totalEl = document.getElementById('public-checklist-total');
+      const submitBtn = document.getElementById('public-checklist-submit-btn');
+      const checklist = this._activePublicChecklist;
+      if (!bodyEl || !checklist) return;
+
+      const items = Array.isArray(checklist.items) ? checklist.items : [];
+      const isLocked = checklist.status === 'approved';
+      if (submitBtn) {
+        submitBtn.disabled = isLocked;
+        submitBtn.textContent = isLocked ? 'Already Approved by Owner' : 'Submit Check-Off for Owner Approval';
+      }
+
+      if (items.length === 0) {
+        bodyEl.innerHTML = '<div class="py-8 text-center text-sm text-slate-500">No items in this checklist.</div>';
+        if (totalEl) totalEl.textContent = 'EGP 0.00';
+        return;
+      }
+
+      let checkedTotal = 0;
+      bodyEl.innerHTML = items.map((item, idx) => {
+        const checked = Boolean(item.checked);
+        const qty = Number(item.purchasedQty ?? item.requestedQty ?? 1);
+        const price = Number(item.actualPriceEgp ?? item.estimatedPriceEgp ?? 0);
+        if (checked) checkedTotal += price;
+
+        return `
+          <div class="p-4 rounded-2xl border ${checked ? 'border-emerald-300 bg-emerald-50/40 dark:bg-emerald-950/20' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800'} space-y-3">
+            <label class="flex items-start gap-3 cursor-pointer min-h-[44px]">
+              <input type="checkbox" data-pub-idx="${idx}" ${checked ? 'checked' : ''} ${isLocked ? 'disabled' : ''}
+                class="w-6 h-6 mt-0.5 rounded-lg border-slate-300 text-emerald-600 focus:ring-emerald-500 shrink-0" />
+              <div class="min-w-0 flex-1">
+                <div class="text-sm font-bold text-slate-900 dark:text-white">${esc(item.name)}</div>
+                <div class="text-xs text-slate-500 dark:text-slate-400">Requested: <span class="tabular-nums font-semibold">${Number(item.requestedQty || 1)} ${esc(item.unit || 'units')}</span> • Est. <span class="tabular-nums">EGP ${Number(item.estimatedPriceEgp || 0).toFixed(2)}</span></div>
+              </div>
+            </label>
+            <div class="grid grid-cols-2 gap-3 pt-1">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-500 mb-1">Purchased Qty (${esc(item.unit || 'units')})</label>
+                <input type="number" step="0.01" min="0" data-pub-qty="${idx}" value="${qty}" ${isLocked ? 'disabled' : ''}
+                  class="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm font-bold tabular-nums text-slate-900 dark:text-white" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-500 mb-1">Actual Paid (EGP)</label>
+                <input type="number" step="0.01" min="0" data-pub-price="${idx}" value="${price}" ${isLocked ? 'disabled' : ''}
+                  class="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm font-bold tabular-nums text-slate-900 dark:text-white" />
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      if (totalEl) totalEl.textContent = `EGP ${checkedTotal.toFixed(2)}`;
+
+      const syncTotalsFromDom = () => {
+        let sum = 0;
+        items.forEach((it, idx) => {
+          const cb = bodyEl.querySelector(`input[data-pub-idx="${idx}"]`);
+          const qIn = bodyEl.querySelector(`input[data-pub-qty="${idx}"]`);
+          const pIn = bodyEl.querySelector(`input[data-pub-price="${idx}"]`);
+          it.checked = Boolean(cb?.checked);
+          it.purchasedQty = Math.max(0, Number(qIn?.value || 0));
+          it.actualPriceEgp = Math.max(0, Number(pIn?.value || 0));
+          if (it.checked) sum += it.actualPriceEgp;
+        });
+        if (totalEl) totalEl.textContent = `EGP ${sum.toFixed(2)}`;
+      };
+
+      bodyEl.querySelectorAll('input').forEach((inp) => {
+        inp.addEventListener('change', syncTotalsFromDom);
+        inp.addEventListener('input', syncTotalsFromDom);
+      });
+    },
+
+    submitPublicChecklist: async function () {
+      const checklist = this._activePublicChecklist;
+      if (!checklist) return;
+      const bodyEl = document.getElementById('public-checklist-items');
+      const noteEl = document.getElementById('public-checklist-note');
+      const statusEl = document.getElementById('public-checklist-status');
+      const submitBtn = document.getElementById('public-checklist-submit-btn');
+
+      const items = Array.isArray(checklist.items) ? checklist.items : [];
+      items.forEach((it, idx) => {
+        const cb = bodyEl?.querySelector(`input[data-pub-idx="${idx}"]`);
+        const qIn = bodyEl?.querySelector(`input[data-pub-qty="${idx}"]`);
+        const pIn = bodyEl?.querySelector(`input[data-pub-price="${idx}"]`);
+        it.checked = Boolean(cb?.checked);
+        it.purchasedQty = Math.max(0, Number(qIn?.value || 0));
+        it.actualPriceEgp = Math.max(0, Number(pIn?.value || 0));
+      });
+
+      const shopperNote = (noteEl?.value || '').trim();
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Submitting...'; }
+
+      let rpcSuccess = false;
+      if (client) {
+        try {
+          const { data, error } = await client.rpc('submit_restock_checkoff', {
+            p_token: checklist.share_token,
+            p_items: items,
+            p_note: shopperNote || null
+          });
+          if (!error && data && data.ok) {
+            rpcSuccess = true;
+          }
+        } catch (err) {
+          console.warn('[ForecasterSupabase] RPC submit notice:', err?.message || err);
+        }
+      }
+
+      // Sync local fallback copy cleanly
+      checklist.status = 'pending_approval';
+      checklist.items = items;
+      checklist.shopper_note = shopperNote;
+      checklist.submitted_at = new Date().toISOString();
+      const updated = readLocalChecklists().map((c) => (c.share_token === checklist.share_token ? checklist : c));
+      if (!updated.some((c) => c.share_token === checklist.share_token)) updated.unshift(checklist);
+      writeLocalChecklists(updated);
+
+      if (statusEl) {
+        statusEl.textContent = rpcSuccess
+          ? 'Submitted! Pending Owner verification & expense approval.'
+          : 'Submitted locally! Pending Owner verification & expense approval.';
+      }
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Submitted — Update Check-Off';
+      }
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Check-off sent for Owner approval! No expense logged until approved.', 'success');
+      }
+    },
+
+    fetchPendingRestockApprovals: async function () {
+      const localPending = readLocalChecklists().filter((c) => c && c.status === 'pending_approval');
+      let remotePending = [];
+      if (client) {
+        try {
+          const session = await this.getSession();
+          if (session?.user) {
+            const { data, error } = await client
+              .from('restock_checklists')
+              .select('*')
+              .eq('status', 'pending_approval')
+              .order('submitted_at', { ascending: false })
+              .limit(20);
+            if (!error && Array.isArray(data)) {
+              remotePending = data;
+            }
+          }
+        } catch (_) {}
+      }
+
+      const byToken = new Map();
+      [...localPending, ...remotePending].forEach((row) => {
+        if (row && row.share_token) byToken.set(row.share_token, row);
+      });
+      this._pendingApprovals = Array.from(byToken.values());
+      this.renderPendingRestockApprovals();
+      return this._pendingApprovals;
+    },
+
+    renderPendingRestockApprovals: function () {
+      const list = Array.isArray(this._pendingApprovals) ? this._pendingApprovals : [];
+      const canApprove = canApproveRestock();
+      const plannerContainer = document.getElementById('pending-restock-approvals-planner');
+      const notifContainer = document.getElementById('notification-pending-approvals');
+
+      const accounts = Array.isArray(window.accounts) ? window.accounts : [];
+      const accountOptionsHtml = accounts.length > 0
+        ? accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.label || a.name || a.id)}</option>`).join('')
+        : '<option value="">Unassigned Account</option>';
+
+      const categories = ['Groceries', 'Medical', 'Spare Parts', 'Utilities', 'Transportation', 'Pet Supplies', 'Others'];
+
+      const buildCardHtml = (chk, compact = false) => {
+        const checkedItems = (Array.isArray(chk.items) ? chk.items : [])
+          .map((item, idx) => ({ item, idx }))
+          .filter((entry) => entry.item && entry.item.checked && !entry.item.approved);
+
+        if (checkedItems.length === 0) return '';
+
+        return `
+          <div class="p-3.5 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <p class="text-xs font-extrabold text-amber-900 dark:text-amber-200">Pending Restock Approval (${checkedItems.length} purchased item${checkedItems.length === 1 ? '' : 's'})</p>
+                <p class="text-[11px] text-amber-700 dark:text-amber-300">${chk.shopper_note ? 'Note: ' + esc(chk.shopper_note) : 'Submitted via mobile WhatsApp checklist'}</p>
+              </div>
+              ${canApprove ? `<button type="button" onclick="window.ForecasterSupabase.rejectRestockChecklist('${esc(chk.share_token)}')" class="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer">Dismiss</button>` : ''}
+            </div>
+            <div class="space-y-2">
+              ${checkedItems.map(({ item, idx }) => {
+                const uid = `${chk.share_token}_${idx}`;
+                return `
+                  <div class="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2">
+                    <div class="flex items-center justify-between gap-2 text-xs">
+                      <span class="font-bold text-slate-900 dark:text-white">${esc(item.name)}</span>
+                      <span class="tabular-nums font-bold text-emerald-700 dark:text-emerald-300">EGP ${Number(item.actualPriceEgp || 0).toFixed(2)}</span>
+                    </div>
+                    ${canApprove ? `
+                      <div class="grid ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-5'} gap-2 text-[11px]">
+                        <div>
+                          <label class="block text-[10px] font-bold text-slate-500">Category</label>
+                          <select id="apr-cat-${esc(uid)}" class="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-1.5 font-semibold text-slate-900 dark:text-white">
+                            ${categories.map((c) => `<option value="${esc(c)}" ${c === item.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+                          </select>
+                        </div>
+                        <div>
+                          <label class="block text-[10px] font-bold text-slate-500">Subcategory</label>
+                          <input type="text" id="apr-sub-${esc(uid)}" value="${esc(item.subcategory || (item.sourceType === 'pharmacy' ? 'OTC & Supplements' : 'Restock Purchase'))}" class="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-1.5 font-semibold text-slate-900 dark:text-white" />
+                        </div>
+                        <div>
+                          <label class="block text-[10px] font-bold text-slate-500">Payment Account</label>
+                          <select id="apr-acc-${esc(uid)}" class="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-1.5 font-semibold text-slate-900 dark:text-white">
+                            ${accountOptionsHtml}
+                          </select>
+                        </div>
+                        <div>
+                          <label class="block text-[10px] font-bold text-slate-500">Qty (${esc(item.unit || 'u')})</label>
+                          <input type="number" step="0.01" min="0.01" id="apr-qty-${esc(uid)}" value="${Number(item.purchasedQty || 1)}" class="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-1.5 font-bold tabular-nums text-slate-900 dark:text-white" />
+                        </div>
+                        <div>
+                          <label class="block text-[10px] font-bold text-slate-500">Amount (EGP)</label>
+                          <input type="number" step="0.01" min="0" id="apr-amt-${esc(uid)}" value="${Number(item.actualPriceEgp || 0)}" class="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-1.5 font-bold tabular-nums text-slate-900 dark:text-white" />
+                        </div>
+                      </div>
+                      <div class="flex justify-end">
+                        <button type="button" onclick="window.ForecasterSupabase.approveRestockChecklistItem('${esc(chk.share_token)}', ${idx})" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer">
+                          Approve &amp; Log Expense
+                        </button>
+                      </div>
+                    ` : `
+                      <div class="text-[11px] text-slate-500 font-semibold">Pending Owner/Manager verification (${Number(item.purchasedQty || 1)} ${esc(item.unit || 'units')} • EGP ${Number(item.actualPriceEgp || 0).toFixed(2)})</div>
+                    `}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      };
+
+      const fullCards = list.map((c) => buildCardHtml(c, false)).filter(Boolean).join('');
+      const compactCards = list.map((c) => buildCardHtml(c, true)).filter(Boolean).join('');
+
+      if (plannerContainer) {
+        plannerContainer.innerHTML = fullCards;
+        plannerContainer.classList.toggle('hidden', !fullCards);
+      }
+      if (notifContainer) {
+        notifContainer.innerHTML = compactCards;
+        notifContainer.classList.toggle('hidden', !compactCards);
+      }
+    },
+
+    approveRestockChecklistItem: async function (shareToken, itemIdx) {
+      if (!canApproveRestock()) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Only Owner or Manager can approve restock expenses.', 'error');
+        return false;
+      }
+
+      const checklist = (this._pendingApprovals || []).find((c) => c.share_token === shareToken) ||
+        readLocalChecklists().find((c) => c.share_token === shareToken);
+      if (!checklist || !Array.isArray(checklist.items) || !checklist.items[itemIdx]) return false;
+
+      const item = checklist.items[itemIdx];
+      const uid = `${shareToken}_${itemIdx}`;
+      const category = document.getElementById(`apr-cat-${uid}`)?.value || item.category || 'Groceries';
+      const subcategory = document.getElementById(`apr-sub-${uid}`)?.value?.trim() || '';
+      const accountId = document.getElementById(`apr-acc-${uid}`)?.value || '';
+      const qty = Math.max(0.01, parseFloat(document.getElementById(`apr-qty-${uid}`)?.value || item.purchasedQty || 1));
+      const amount = Math.max(0, parseFloat(document.getElementById(`apr-amt-${uid}`)?.value || item.actualPriceEgp || 0));
+
+      // 1. Replenish Stock or Pharmacy Inventory
+      if (item.sourceType === 'pharmacy') {
+        if (!Array.isArray(window.pharmacyData)) window.pharmacyData = [];
+        const match = window.pharmacyData.find((m) => m && m.name && m.name.toLowerCase() === item.name.toLowerCase());
+        if (match) {
+          match.quantity = Number(match.quantity || 0) + qty;
+          match.currentStock = Number(match.currentStock ?? match.quantity);
+          if (qty > 0 && amount > 0) match.price = Number((amount / qty).toFixed(2));
+        } else {
+          window.pharmacyData.push({
+            id: 'phm_' + Date.now(),
+            name: item.name,
+            category: 'Medical',
+            quantity: qty,
+            currentStock: qty,
+            minStock: 2,
+            threshold: 2,
+            unit: item.unit || 'units',
+            price: qty > 0 ? Number((amount / qty).toFixed(2)) : 0,
+            consumptionLogs: []
+          });
+        }
+        localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+      } else {
+        if (!Array.isArray(window.stockData)) window.stockData = [];
+        const match = window.stockData.find((s) => s && s.name && s.name.toLowerCase() === item.name.toLowerCase());
+        if (match) {
+          match.quantity = Number(match.quantity || 0) + qty;
+          match.currentStock = Number(match.currentStock ?? match.quantity);
+          if (qty > 0 && amount > 0) match.price = Number((amount / qty).toFixed(2));
+        } else {
+          window.stockData.push({
+            id: 'stk_' + Date.now(),
+            name: item.name,
+            category,
+            quantity: qty,
+            currentStock: qty,
+            minStock: 2,
+            threshold: 2,
+            unit: item.unit || 'units',
+            price: qty > 0 ? Number((amount / qty).toFixed(2)) : 0,
+            consumptionLogs: []
+          });
+        }
+        localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+      }
+
+      // 2. Log Verified Expense Transaction
+      if (!Array.isArray(window.transactions)) window.transactions = [];
+      const txn = {
+        id: 'tx_restock_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        date: new Date().toISOString().slice(0, 10),
+        category,
+        subcategory,
+        icon: category === 'Medical' ? '💊' : (category === 'Spare Parts' ? '🔧' : '🛒'),
+        amount: Number(amount.toFixed(2)),
+        description: `Verified Restock: ${item.name} (${qty} ${item.unit || 'units'})`,
+        type: 'expense',
+        accountId
+      };
+      window.transactions.unshift(txn);
+      if (typeof window.saveTransactionsDatabase === 'function') {
+        window.saveTransactionsDatabase();
+      } else {
+        localStorage.setItem('pro_transactions', JSON.stringify(window.transactions));
+      }
+
+      // 3. Mark item & checklist state
+      item.approved = true;
+      item.approvedAt = new Date().toISOString();
+      const remainingUnapproved = checklist.items.some((it) => it && it.checked && !it.approved);
+      const nextStatus = remainingUnapproved ? 'pending_approval' : 'approved';
+      checklist.status = nextStatus;
+
+      const updatedLocal = readLocalChecklists().map((c) => (c.share_token === shareToken ? checklist : c));
+      writeLocalChecklists(updatedLocal);
+
+      if (client) {
+        try {
+          const session = await this.getSession();
+          if (session?.user) {
+            await client
+              .from('restock_checklists')
+              .update({
+                items: checklist.items,
+                status: nextStatus,
+                approved_at: remainingUnapproved ? null : new Date().toISOString(),
+                approved_by: remainingUnapproved ? null : session.user.id,
+                updated_at: new Date().toISOString()
+              })
+              .eq('share_token', shareToken);
+            await this.syncWorkspaceToSupabase();
+          }
+        } catch (_) {}
+      }
+
+      await this.fetchPendingRestockApprovals();
+      if (typeof window.renderAllViews === 'function') window.renderAllViews();
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(`Approved restock for ${item.name} (+${qty} ${item.unit || 'units'}) and logged EGP ${amount.toFixed(2)} expense.`, 'success');
+      }
+      return true;
+    },
+
+    rejectRestockChecklist: async function (shareToken) {
+      if (!canApproveRestock()) return false;
+      const updated = readLocalChecklists().map((c) => (c.share_token === shareToken ? { ...c, status: 'rejected' } : c));
+      writeLocalChecklists(updated);
+      if (client) {
+        try {
+          await client.from('restock_checklists').update({ status: 'rejected', updated_at: new Date().toISOString() }).eq('share_token', shareToken);
+        } catch (_) {}
+      }
+      await this.fetchPendingRestockApprovals();
+      return true;
+    },
+
+    /* -----------------------------------------------------------------------
+     * COPYABLE SQL SETUP SCRIPT MODAL & TESTER FEEDBACK MODAL
+     * ----------------------------------------------------------------------- */
+    openSqlSetupModal: function () {
+      const modal = document.getElementById('supabase-sql-setup-modal');
+      const pre = document.getElementById('supabase-sql-script-text');
+      if (pre) pre.value = FORECASTER_SUPABASE_SQL;
+      if (modal) {
+        modal.classList.remove('hidden');
+        modal.style.display = 'flex';
+      }
+    },
+
+    closeSqlSetupModal: function () {
+      const modal = document.getElementById('supabase-sql-setup-modal');
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.style.display = 'none';
+      }
+    },
+
+    copySqlSetupScript: async function () {
+      const text = document.getElementById('supabase-sql-script-text')?.value || FORECASTER_SUPABASE_SQL;
+      try {
+        await navigator.clipboard.writeText(text);
+        if (typeof window.triggerToast === 'function') window.triggerToast('Supabase SQL setup script copied to clipboard.', 'success');
+      } catch (_) {
+        const el = document.getElementById('supabase-sql-script-text');
+        if (el) { el.select(); document.execCommand('copy'); }
+      }
+    },
+
+    openFeedbackModal: function () {
+      const modal = document.getElementById('tester-feedback-modal');
+      if (modal) {
+        modal.classList.remove('hidden');
+        modal.style.display = 'flex';
+      }
+    },
+
+    closeFeedbackModal: function () {
+      const modal = document.getElementById('tester-feedback-modal');
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.style.display = 'none';
+      }
+    },
+
+    submitTesterFeedbackForm: async function (event) {
+      if (event) event.preventDefault();
+      const type = document.getElementById('tester-feedback-type')?.value || 'bug';
+      const title = (document.getElementById('tester-feedback-title')?.value || '').trim();
+      const description = (document.getElementById('tester-feedback-description')?.value || '').trim();
+      if (!title || !description) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a title and description.', 'error');
+        return;
+      }
+
+      const authUser = (() => {
+        try { return JSON.parse(localStorage.getItem('forecaster_auth_user') || 'null'); } catch (_) { return null; }
+      })();
+
+      const entry = {
+        id: generateUuidV4(),
+        organization_id: getActiveOrganizationId(),
+        user_id: authUser?.id || null,
+        user_email: authUser?.email || null,
+        feedback_type: type,
+        title,
+        description,
+        page_context: window.location.pathname + window.location.hash,
+        status: 'open',
+        created_at: new Date().toISOString()
+      };
+
+      const localFb = readLocalFeedback();
+      localFb.unshift(entry);
+      writeLocalFeedback(localFb.slice(0, 100));
+
+      if (client) {
+        try {
+          const session = await this.getSession();
+          if (session?.user) {
+            await client.from('tester_feedback').insert({
+              organization_id: entry.organization_id,
+              user_id: session.user.id,
+              user_email: session.user.email,
+              feedback_type: type,
+              title,
+              description,
+              page_context: entry.page_context,
+              status: 'open'
+            });
+          }
+        } catch (err) {
+          console.warn('[ForecasterSupabase] Feedback cloud save notice:', err?.message || err);
+        }
+      }
+
+      document.getElementById('tester-feedback-form')?.reset();
+      this.closeFeedbackModal();
+      this.renderAdminFeedbackList();
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Thank you! Bug/feature report submitted for review.', 'success');
+      }
+    },
+
+    renderAdminFeedbackList: async function () {
+      const box = document.getElementById('admin-tester-feedback-list');
+      if (!box) return;
+      let items = readLocalFeedback();
+      if (client) {
+        try {
+          const { data, error } = await client
+            .from('tester_feedback')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(100);
+          if (!error && Array.isArray(data)) {
+            const seen = new Map();
+            [...data, ...items].forEach((r) => { if (r && r.id) seen.set(r.id, r); });
+            items = Array.from(seen.values());
+          }
+        } catch (_) {}
+      }
+
+      if (!items.length) {
+        box.innerHTML = '<div class="p-6 text-center text-xs text-slate-500">No tester bug reports or feature requests recorded yet.</div>';
+        return;
+      }
+
+      box.innerHTML = items.map((fb) => `
+        <div class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-extrabold text-slate-900 dark:text-white">${esc(fb.title)}</span>
+            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${fb.feedback_type === 'bug' ? 'bg-rose-100 text-rose-700' : 'bg-blue-100 text-blue-700'}">${esc(fb.feedback_type || 'bug')}</span>
+          </div>
+          <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">${esc(fb.description)}</p>
+          <div class="text-[10px] text-slate-400 flex items-center justify-between">
+            <span>${esc(fb.user_email || 'Workspace User')}</span>
+            <span>${fb.created_at ? new Date(fb.created_at).toLocaleString() : ''}</span>
+          </div>
+        </div>
+      `).join('');
+    }
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('DOMContentLoaded', () => {
+      window.ForecasterSupabase.checkAndRenderPublicChecklist();
+      window.ForecasterSupabase.fetchPendingRestockApprovals();
+    });
+  }
+})();

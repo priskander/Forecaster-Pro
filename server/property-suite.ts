@@ -252,7 +252,7 @@ export function resolveUserRbac(user: any): {
   } else if (isOwner) {
     defaultRoles = ['Landlord Owner'];
     defaultResponsibilities = [
-      'Manage Peter Iskander property portfolio and team access',
+      'Manage property portfolio and team access',
       'Assign roles, responsibilities, and privileges',
       'Review workspace audit log history',
       'Create, edit, delete, and dispatch rental receipts',
@@ -312,10 +312,10 @@ export function resolveUserRbac(user: any): {
 
 function createDefaultTemplate(): ReceiptTemplateConfig {
   return {
-    landlordNameEN: 'Peter Iskander',
-    landlordNameAR: 'بيتر إسكندر',
-    portfolioTitleEN: 'Peter Iskander Real Estate Portfolio',
-    portfolioTitleAR: 'محفظة عقارات بيتر إسكندر',
+    landlordNameEN: 'Property Owner',
+    landlordNameAR: 'المالك / المؤجر',
+    portfolioTitleEN: 'Real Estate Portfolio Management',
+    portfolioTitleAR: 'محفظة إدارة العقارات',
     headerTitleEN: 'Official Rental & Financial Receipt',
     headerTitleAR: 'إيصال استلام إيجار ومستحقات مالية',
     taxIdLabel: 'TRN-408-912-350',
@@ -540,16 +540,16 @@ function createDefaultWorkspace(vaultId: string, includeDemoSeed: boolean = fals
   return {
     vaultId,
     landlord: {
-      nameEN: 'Peter Iskander',
-      nameAR: 'بيتر إسكندر',
+      nameEN: 'Property Owner',
+      nameAR: 'مالك العقار',
       nationalId: '',
       nationalityAR: 'مصري الجنسية',
       religionAR: '',
       addressAR: '',
       instapayPhone: '',
-      taxRegNo: 'TRN-408-912-350',
+      taxRegNo: 'TRN-000-000-000',
       contactPhone: '+201000000000',
-      contactEmail: 'office@peteriskander-estates.example.com'
+      contactEmail: 'office@example.com'
     },
     tenants: includeDemoSeed ? sampleTenants : [],
     properties: includeDemoSeed ? sampleProperties : [],
@@ -1785,7 +1785,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
           contents: `Extract structured property payment receipt fields from this landlord note:\n"${promptText}"\n\nKnown properties directory:\n${JSON.stringify(propertyDirectory)}`,
           config: {
             systemInstruction:
-              'You are a bilingual (English and Arabic) property management financial assistant for Landlord Peter Iskander. ' +
+              'You are a bilingual (English and Arabic) property management financial assistant for the Landlord. ' +
               'Extract accurate payment amounts, matching propertyId if one matches the portfolio, payment method, billing period, ' +
               'and produce concise bilingual notesEN (max 20 words) and notesAR (max 20 words in formal Arabic). ' +
               'Default currency to EGP if unspecified.',
@@ -1822,7 +1822,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
           contents: `Draft a crisp official bilingual receipt clause & tenant message for:\n${contextText}`,
           config: {
             systemInstruction:
-              'You draft formal property rental receipt notes in English and Egyptian/Modern Standard Arabic for Landlord Peter Iskander. ' +
+              'You draft formal property rental receipt notes in English and Egyptian/Modern Standard Arabic for the Landlord. ' +
               'Keep notesEN and notesAR concise (1-2 sentences each) and whatsappMessage brief and polite.',
             responseMimeType: 'application/json',
             responseSchema: {
@@ -1859,10 +1859,10 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
 
       const briefResponse = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
-        contents: `Summarize collection performance and action items for Landlord Peter Iskander:\n${JSON.stringify(summaryStats)}`,
+        contents: `Summarize collection performance and action items for the Landlord:\n${JSON.stringify(summaryStats)}`,
         config: {
           systemInstruction:
-            'You are a concise real-estate CFO advisor for Landlord Peter Iskander. Provide a sharp 3-bullet executive financial brief ' +
+            'You are a concise real-estate CFO advisor for the Landlord. Provide a sharp 3-bullet executive financial brief ' +
             '(total collection insight, overdue/pending watch, occupancy optimization) in under 90 words total.'
         }
       });

@@ -59,7 +59,7 @@ export const ROLE_PRESETS: RolePreset[] = [
     name: 'Landlord Owner (Full Control)',
     roles: ['Landlord Owner'],
     responsibilities: [
-      'Full governance over Peter Iskander property portfolio and team access',
+      'Full governance over organization property portfolio and team access',
       'Assign roles, responsibilities, and privileges',
       'Inspect complete compliance audit trail',
       'Create, edit, delete, and dispatch bilingual receipts',

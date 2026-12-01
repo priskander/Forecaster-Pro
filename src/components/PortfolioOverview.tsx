@@ -254,7 +254,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400" />
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              AI Portfolio Collection Brief — Peter Iskander
+              AI Portfolio Collection Brief
             </h3>
           </div>
           {aiBrief ? (
@@ -283,7 +283,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           <div>
             <h3 className="text-base font-bold text-slate-900 dark:text-white">Property &amp; Unit Portfolio</h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Managed units under Landlord Peter Iskander (بيتر إسكندر).
+              Managed residential and commercial portfolio units.
             </p>
           </div>
           {(canCreate || canEdit) && (
@@ -491,7 +491,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                     type="text"
                     value={unitNumber}
                     onChange={e => setUnitNumber(e.target.value)}
-                    placeholder="303"
+                    placeholder="e.g., Unit 101"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
                   />
                 </div>
@@ -536,7 +536,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                     type="text"
                     value={addressAR}
                     onChange={e => setAddressAR(e.target.value)}
-                    placeholder="قطعة 6 بلوك 16087 بالحي الخامس - مدينة العبور - القليوبية"
+                    placeholder="e.g., Street, District, City"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                   />
                 </div>
@@ -619,7 +619,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                       type="text"
                       value={tenantNationalId}
                       onChange={e => setTenantNationalId(e.target.value)}
-                      placeholder="29306252500597"
+                      placeholder="e.g., 14-digit National ID"
                       className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
                     />
                   </div>

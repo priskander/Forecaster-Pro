@@ -1322,6 +1322,65 @@
       }
     },
 
+    recoverFromPreRestoreSnapshot: function() {
+      const artifact = this.getPreRestoreRecoverySnapshot();
+      if (!artifact || !Array.isArray(artifact.originals) || artifact.originals.length === 0) {
+        return {
+          ok: false,
+          status: 'NO_RECOVERY_ARTIFACT',
+          message: 'No valid pre-restore recovery snapshot was found in localStorage.'
+        };
+      }
+
+      const restoredKeys = [];
+      const failures = [];
+      artifact.originals.forEach((orig) => {
+        if (!orig || !orig.storageKey) return;
+        try {
+          if (!orig.existed) {
+            localStorage.removeItem(orig.storageKey);
+            if (localStorage.getItem(orig.storageKey) !== null) {
+              throw new Error('Failed to verify removal of previously absent key.');
+            }
+          } else {
+            localStorage.setItem(orig.storageKey, orig.rawValue);
+            if (localStorage.getItem(orig.storageKey) !== orig.rawValue) {
+              throw new Error('Failed read-back equality check on recovered key.');
+            }
+          }
+          restoredKeys.push(orig.storageKey);
+        } catch (err) {
+          failures.push({
+            storageKey: orig.storageKey,
+            reason: err && err.message ? String(err.message) : 'Recovery write failed.'
+          });
+        }
+      });
+
+      if (failures.length === 0) {
+        if (typeof window !== 'undefined') {
+          if (typeof window.loadIntegratedDatabases === 'function') window.loadIntegratedDatabases();
+          if (typeof window.loadVehicleDatabase === 'function') window.loadVehicleDatabase();
+          if (typeof window.loadRentalDatabase === 'function') window.loadRentalDatabase();
+          if (typeof window.renderAllViews === 'function') window.renderAllViews();
+        }
+        return {
+          ok: true,
+          status: 'RECOVERED_FROM_ARTIFACT',
+          restoredKeys,
+          message: `Recovered ${restoredKeys.length} dataset collection(s) from pre-restore recovery snapshot.`
+        };
+      }
+
+      return {
+        ok: false,
+        status: RESTORE_STATUS.RESTORE_FAILED_RECOVERY_REQUIRED,
+        restoredKeys,
+        failures,
+        message: 'Recovery from preserved pre-restore artifact encountered storage errors.'
+      };
+    },
+
     scrubLegacyStoredCredentials: function() {
       return scrubLegacyStoredCredentials();
     },

@@ -59,7 +59,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
               </div>
               <div>
                 <p className="text-xs font-mono uppercase tracking-widest text-slate-400">Landlord Ledger</p>
-                <h1 className="text-lg font-bold tracking-tight text-white">Peter Iskander Estates</h1>
+                <h1 className="text-lg font-bold tracking-tight text-white">Property Governance Suite</h1>
               </div>
             </div>
 
@@ -85,7 +85,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
           </div>
 
           <div className="pt-8 text-[11px] font-mono text-slate-400 flex items-center justify-between">
-            <span>بيتر إسكندر لإدارة العقارات</span>
+            <span>منصة إدارة العقارات والإيصالات</span>
             <a href="/" className="text-slate-300 hover:text-white underline underline-offset-4">
               Ledger Home
             </a>
@@ -158,7 +158,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
                     required
                     value={name}
                     onChange={e => setName(e.target.value)}
-                    placeholder="e.g. Peter Iskander"
+                    placeholder="e.g., Full Legal Name"
                     className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
