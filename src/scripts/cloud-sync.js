@@ -1493,7 +1493,7 @@
           (!localData.stockData || localData.stockData.length === 0) &&
           (!localData.pharmacyData || localData.pharmacyData.length === 0);
 
-        if (!hasPendingLocal && (hasPriorSync || isLocalEmpty)) {
+        if (!hasPendingLocal && (this.isSupabaseUser() || hasPriorSync || isLocalEmpty)) {
           await this.pullVault(this.getVaultId(), false);
         } else {
           await this.syncNow(false);

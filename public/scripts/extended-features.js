@@ -169,9 +169,23 @@
       renewalDecision: '',
       updatedAt: new Date().toISOString()
     };
-    if (editId) rentalContracts = rentalContracts.map(c => c.id === editId ? Object.assign({}, c, record) : c);
-    else { record.createdAt = new Date().toISOString(); rentalContracts.unshift(record); }
+    let savedRecord = record;
+    if (editId) {
+      rentalContracts = rentalContracts.map(c => {
+        if (c.id === editId) {
+          savedRecord = Object.assign({}, c, record);
+          return savedRecord;
+        }
+        return c;
+      });
+    } else {
+      record.createdAt = new Date().toISOString();
+      rentalContracts.unshift(record);
+    }
     saveRentalDatabase();
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertRentalContract === 'function') {
+      window.ForecasterSupabase.upsertRentalContract(savedRecord);
+    }
     resetRentalForm();
     renderRentalManagement();
     runRentalAutomation(true);
@@ -223,6 +237,9 @@
     if (!confirm(`Delete the rental contract for ${c.tenantName || 'this tenant'}?`)) return;
     rentalContracts = rentalContracts.filter(x => x.id !== id);
     saveRentalDatabase();
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteRentalContract === 'function') {
+      window.ForecasterSupabase.deleteRentalContract(id);
+    }
     renderRentalManagement();
     if (typeof window.triggerToast === 'function') window.triggerToast('Rental contract deleted.', 'info');
   };
@@ -241,6 +258,9 @@
     c.renewalDecision = 'renewed';
     c.updatedAt = new Date().toISOString();
     saveRentalDatabase();
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertRentalContract === 'function') {
+      window.ForecasterSupabase.upsertRentalContract(c);
+    }
     renderRentalManagement();
     if (typeof window.triggerToast === 'function') window.triggerToast('Contract renewed with updated lease terms.', 'success');
   };
@@ -251,6 +271,9 @@
     c.status = 'Pending Renewal';
     c.updatedAt = new Date().toISOString();
     saveRentalDatabase();
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertRentalContract === 'function') {
+      window.ForecasterSupabase.upsertRentalContract(c);
+    }
     renderRentalManagement();
     if (typeof window.triggerToast === 'function') window.triggerToast('Contract flagged for non-renewal.', 'info');
   };
@@ -433,12 +456,18 @@
     if (typeof window.saveTransactionsDatabase === 'function') {
       window.saveTransactionsDatabase();
     }
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+      window.ForecasterSupabase.upsertTransaction(entry);
+    }
 
     // Advance contract next payment date if supplied
     if (c && nextDue) {
       c.nextPaymentDate = nextDue;
       c.updatedAt = new Date().toISOString();
       saveRentalDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertRentalContract === 'function') {
+        window.ForecasterSupabase.upsertRentalContract(c);
+      }
     }
 
     // Close modal
@@ -1235,16 +1264,23 @@
       technicalInspectionYear: Number.isFinite(technicalInspectionYear) && technicalInspectionYear > 0 ? technicalInspectionYear : undefined
     };
 
+    let savedVehicle = null;
     if(edit){
       const v=vget(edit);
       if(odo<Number(v.odometer||0)){if (typeof window.triggerToast === 'function') window.triggerToast('Odometer cannot move backwards.','error');return}
       Object.assign(v,{make,model,year,plate,odometer:odo,nextMaintenanceOdometer:nextOdo},licenseMeta);
+      savedVehicle = v;
       if (typeof window.triggerToast === 'function') window.triggerToast('Vehicle updated.','success');
     }else{
-      vehicles.push(Object.assign({id:'veh_'+Date.now()+Math.random().toString(36).slice(2,6),make,model,year,plate,odometer:odo,nextMaintenanceOdometer:nextOdo,createdAt:new Date().toISOString()},licenseMeta));
+      savedVehicle = Object.assign({id:'veh_'+Date.now()+Math.random().toString(36).slice(2,6),make,model,year,plate,odometer:odo,nextMaintenanceOdometer:nextOdo,createdAt:new Date().toISOString()},licenseMeta);
+      vehicles.push(savedVehicle);
       if (typeof window.triggerToast === 'function') window.triggerToast('Vehicle registered.','success');
     }
-    save();window.resetVehicleForm();window.renderVehicleManagement();
+    save();
+    if (savedVehicle && window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertVehicle === 'function') {
+      window.ForecasterSupabase.upsertVehicle(savedVehicle);
+    }
+    window.resetVehicleForm();window.renderVehicleManagement();
   };
 
   window.editVehicle=function(id){
@@ -1278,7 +1314,11 @@
     if(fuels.some(x=>x.vehicleId===id)||maint.some(x=>x.vehicleId===id)){if (typeof window.triggerToast === 'function') window.triggerToast('Vehicle cannot be deleted while history exists.','error');return}
     if(!confirm('Delete this vehicle?'))return;
     vehicles=vehicles.filter(v=>v.id!==id);
-    save();window.renderVehicleManagement();
+    save();
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteVehicle === 'function') {
+      window.ForecasterSupabase.deleteVehicle(id);
+    }
+    window.renderVehicleManagement();
     if (typeof window.triggerToast === 'function') window.triggerToast('Vehicle removed.','success');
   };
 
@@ -1309,9 +1349,16 @@
             linkedTxn.accountId = accountId;
             linkedTxn.description = `Vehicle Fuel: ${v.make} ${v.model} (${v.plate}) — ${lit}L${notes ? ' (' + notes + ')' : ''}`;
             if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+            if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+              window.ForecasterSupabase.upsertTransaction(linkedTxn);
+            }
           }
         }
         save();
+        if (window.ForecasterSupabase) {
+          if (typeof window.ForecasterSupabase.upsertVehicleFuel === 'function') window.ForecasterSupabase.upsertVehicleFuel(fuel);
+          if (typeof window.ForecasterSupabase.upsertVehicle === 'function') window.ForecasterSupabase.upsertVehicle(v);
+        }
         e.target.reset();
         document.getElementById('vehicle-fuel-edit-id').value='';
         document.getElementById('vehicle-fuel-datetime').value=nowInput();
@@ -1327,13 +1374,17 @@
     fuels.unshift(fuel);
     v.odometer=Math.max(Number(v.odometer||0),od);
     save();
+    if (window.ForecasterSupabase) {
+      if (typeof window.ForecasterSupabase.upsertVehicleFuel === 'function') window.ForecasterSupabase.upsertVehicleFuel(fuel);
+      if (typeof window.ForecasterSupabase.upsertVehicle === 'function') window.ForecasterSupabase.upsertVehicle(v);
+    }
     if (cost > 0) {
       if (!Array.isArray(window.transactions)) window.transactions = [];
       let targetAcc = accountId;
       if ((!targetAcc || targetAcc === 'acc_general') && Array.isArray(window.accounts) && window.accounts.length > 0) {
         targetAcc = window.accounts[0].id;
       }
-      window.transactions.unshift({
+      const fuelTxn = {
         id: 'exp_fuel_' + fuel.id,
         date: dt.slice(0, 10),
         category: 'Transportation',
@@ -1345,8 +1396,12 @@
         accountId: targetAcc || '',
         refType: 'fuel',
         refId: fuel.id
-      });
+      };
+      window.transactions.unshift(fuelTxn);
       if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+        window.ForecasterSupabase.upsertTransaction(fuelTxn);
+      }
     }
     e.target.reset();
     document.getElementById('vehicle-fuel-datetime').value=nowInput();
@@ -1385,10 +1440,17 @@
     if (!confirm('Delete this fuel transaction?')) return;
     fuels = fuels.filter(x => x.id !== id);
     if (Array.isArray(window.transactions)) {
+      const removedTxns = window.transactions.filter(t => t.refId === id || t.id === ('exp_fuel_' + id));
       window.transactions = window.transactions.filter(t => t.refId !== id && t.id !== ('exp_fuel_' + id));
       if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+        removedTxns.forEach(t => { if (t?.id) window.ForecasterSupabase.deleteTransaction(t.id); });
+      }
     }
     save();
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteVehicleFuel === 'function') {
+      window.ForecasterSupabase.deleteVehicleFuel(id);
+    }
     window.renderVehicleManagement();
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
     if (typeof window.triggerToast === 'function') window.triggerToast('Fuel transaction deleted.', 'success');
@@ -1492,12 +1554,14 @@
       partsCost+=q*Number(p.price||0);
     }
 
+    const modifiedParts = [];
     used.forEach(d=>{
       const p=pget(d.partId);
       if(p){
         p.quantity=Math.max(0,Number(p.quantity||0)-d.quantity);
         p.consumptionLogs=Array.isArray(p.consumptionLogs)?p.consumptionLogs:[];
         p.consumptionLogs.push({date,quantity:d.quantity,amount:d.quantity,type:'consumed',reason:`Vehicle maintenance — ${v.make} ${v.model} (${v.plate})`});
+        modifiedParts.push(p);
       }
     });
 
@@ -1510,9 +1574,10 @@
     }
 
     // Direct synchronization to window.transactions under Transportation / Vehicle Maintenance
+    let maintTxn = null;
     if(total>0){
       if(!Array.isArray(window.transactions)) window.transactions=[];
-      window.transactions.unshift({
+      maintTxn = {
         id: txnId,
         date: date,
         category: 'Transportation',
@@ -1524,11 +1589,12 @@
         accountId: accountId,
         refType: 'maintenance',
         refId: maintId
-      });
+      };
+      window.transactions.unshift(maintTxn);
       if(typeof window.saveTransactionsDatabase==='function') window.saveTransactionsDatabase();
     }
 
-    maint.unshift({
+    const maintRecord = {
       id: maintId,
       vehicleId,
       date,
@@ -1541,11 +1607,20 @@
       parts: used,
       accountId,
       txnId: total>0?txnId:''
-    });
+    };
+    maint.unshift(maintRecord);
 
     v.odometer=Math.max(Number(v.odometer||0),od);
     localStorage.setItem('pro_stock',JSON.stringify(window.stockData));
     save();
+    if (window.ForecasterSupabase) {
+      if (typeof window.ForecasterSupabase.upsertVehicleMaintenance === 'function') window.ForecasterSupabase.upsertVehicleMaintenance(maintRecord);
+      if (typeof window.ForecasterSupabase.upsertVehicle === 'function') window.ForecasterSupabase.upsertVehicle(v);
+      if (maintTxn && typeof window.ForecasterSupabase.upsertTransaction === 'function') window.ForecasterSupabase.upsertTransaction(maintTxn);
+      if (modifiedParts.length > 0 && typeof window.ForecasterSupabase.upsertStockItems === 'function') {
+        window.ForecasterSupabase.upsertStockItems(modifiedParts, 'spare_part');
+      }
+    }
 
     e.target.reset();
     document.getElementById('vehicle-maint-date').value=today();
@@ -1564,6 +1639,7 @@
     if(!confirm('Delete this maintenance record, restore spare parts, and remove the synced transaction?'))return;
 
     // Restore spare parts in stock
+    const restoredParts = [];
     (m.parts||[]).forEach(d=>{
       const p=pget(d.partId);
       if(p){
@@ -1576,18 +1652,29 @@
             reason: `Restored: Deleted maintenance record for vehicle ${m.vehicleId}`
           });
         }
+        restoredParts.push(p);
       }
     });
 
     // Remove synced transaction from transactions ledger
     if(Array.isArray(window.transactions)){
+      const removedTxns = window.transactions.filter(t=>t.refId===id||t.id===m.txnId||t.id===('exp_mnt_'+id));
       window.transactions=window.transactions.filter(t=>t.refId!==id&&t.id!==m.txnId&&t.id!==('exp_mnt_'+id));
       if(typeof window.saveTransactionsDatabase==='function') window.saveTransactionsDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+        removedTxns.forEach(t => { if (t?.id) window.ForecasterSupabase.deleteTransaction(t.id); });
+      }
     }
 
     maint=maint.filter(x=>x.id!==id);
     localStorage.setItem('pro_stock',JSON.stringify(window.stockData));
     save();
+    if (window.ForecasterSupabase) {
+      if (typeof window.ForecasterSupabase.deleteVehicleMaintenance === 'function') window.ForecasterSupabase.deleteVehicleMaintenance(id);
+      if (restoredParts.length > 0 && typeof window.ForecasterSupabase.upsertStockItems === 'function') {
+        window.ForecasterSupabase.upsertStockItems(restoredParts, 'spare_part');
+      }
+    }
     window.renderVehicleManagement();
     if(typeof window.renderSparePartsLedger==='function') window.renderSparePartsLedger();
     if(typeof window.renderAllViews==='function') window.renderAllViews();

@@ -94,7 +94,27 @@ create table if not exists public.budgets (
   updated_at timestamptz not null default now()
 );
 
--- 3. INVENTORY, PHARMACY, SPARE PARTS & HIDDEN ITEMS
+-- 3. UNIFIED STOCK ITEMS (INVENTORY, PHARMACY, SPARE PARTS) + LEGACY MIRROR TABLES
+create table if not exists public.stock_items (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  item_type text not null default 'inventory' check (item_type in ('inventory', 'pharmacy', 'spare_part')),
+  name text not null,
+  category text,
+  target_vehicle_or_unit text,
+  quantity numeric not null default 0,
+  unit text,
+  price numeric not null default 0,
+  threshold numeric not null default 0,
+  lifespan numeric,
+  exp_date text,
+  is_hidden boolean not null default false,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists public.inventory_stock (
   id text primary key,
   organization_id uuid not null,
@@ -274,7 +294,7 @@ create table if not exists public.tester_feedback (
   created_at timestamptz not null default now()
 );
 
-create table if not exists public.restock_checklists (
+create table if not exists public.restock_checklist (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null,
   created_by uuid references auth.users(id) on delete set null,
@@ -292,8 +312,9 @@ create table if not exists public.restock_checklists (
 
 create index if not exists idx_tx_org on public.transactions(organization_id);
 create index if not exists idx_acc_org on public.accounts(organization_id);
-create index if not exists idx_checklist_token on public.restock_checklists(share_token);
-create index if not exists idx_checklist_org_status on public.restock_checklists(organization_id, status);
+create index if not exists idx_stock_items_org_type on public.stock_items(organization_id, item_type);
+create index if not exists idx_checklist_token on public.restock_checklist(share_token);
+create index if not exists idx_checklist_org_status on public.restock_checklist(organization_id, status);
 
 -- 7. SECURITY DEFINER HELPERS (NO HARDCODED PERSONAL EMAILS)
 create or replace function public.current_user_org_id()
@@ -379,6 +400,7 @@ alter table public.accounts enable row level security;
 alter table public.transactions enable row level security;
 alter table public.transfers enable row level security;
 alter table public.budgets enable row level security;
+alter table public.stock_items enable row level security;
 alter table public.inventory_stock enable row level security;
 alter table public.pharmacy_meds enable row level security;
 alter table public.spare_parts enable row level security;
@@ -393,7 +415,7 @@ alter table public.rental_receipts enable row level security;
 alter table public.deposit_deductions enable row level security;
 alter table public.audit_logs enable row level security;
 alter table public.tester_feedback enable row level security;
-alter table public.restock_checklists enable row level security;
+alter table public.restock_checklist enable row level security;
 
 drop policy if exists "profiles_select_org" on public.profiles;
 create policy "profiles_select_org" on public.profiles
@@ -420,7 +442,7 @@ declare
   tbl text;
   all_org_tables text[] := array[
     'accounts', 'transactions', 'transfers', 'budgets',
-    'inventory_stock', 'pharmacy_meds', 'spare_parts', 'hidden_items',
+    'stock_items', 'inventory_stock', 'pharmacy_meds', 'spare_parts', 'hidden_items',
     'vehicles', 'vehicle_fuel', 'vehicle_maintenance',
     'rental_properties', 'rental_contracts', 'rental_tenants', 'rental_receipts', 'deposit_deductions'
   ];
@@ -476,23 +498,30 @@ drop policy if exists "tester_feedback_update" on public.tester_feedback;
 create policy "tester_feedback_update" on public.tester_feedback
   for update using (public.is_super_admin());
 
-drop policy if exists "restock_checklists_select" on public.restock_checklists;
-create policy "restock_checklists_select" on public.restock_checklists
+drop policy if exists "restock_checklist_select" on public.restock_checklist;
+create policy "restock_checklist_select" on public.restock_checklist
   for select using (
     organization_id = public.current_user_org_id()
     or public.is_super_admin()
   );
 
-drop policy if exists "restock_checklists_insert" on public.restock_checklists;
-create policy "restock_checklists_insert" on public.restock_checklists
+drop policy if exists "restock_checklist_insert" on public.restock_checklist;
+create policy "restock_checklist_insert" on public.restock_checklist
   for insert with check (
     (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager', 'Member'))
     or public.is_super_admin()
   );
 
-drop policy if exists "restock_checklists_update" on public.restock_checklists;
-create policy "restock_checklists_update" on public.restock_checklists
+drop policy if exists "restock_checklist_update" on public.restock_checklist;
+create policy "restock_checklist_update" on public.restock_checklist
   for update using (
+    (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager'))
+    or public.is_super_admin()
+  );
+
+drop policy if exists "restock_checklist_delete" on public.restock_checklist;
+create policy "restock_checklist_delete" on public.restock_checklist
+  for delete using (
     (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager'))
     or public.is_super_admin()
   );
@@ -524,7 +553,7 @@ begin
     rc.expires_at,
     rc.submitted_at,
     rc.created_at
-  from public.restock_checklists rc
+  from public.restock_checklist rc
   where rc.share_token = p_token
     and rc.expires_at > now()
   limit 1;
@@ -542,7 +571,7 @@ security definer
 set search_path = public
 as $$
 declare
-  v_row public.restock_checklists%rowtype;
+  v_row public.restock_checklist%rowtype;
 begin
   if p_token is null or length(trim(p_token)) < 8 then
     raise exception 'Invalid checklist token.';
@@ -553,7 +582,7 @@ begin
   end if;
 
   select * into v_row
-  from public.restock_checklists
+  from public.restock_checklist
   where share_token = trim(p_token)
   limit 1;
 
@@ -569,7 +598,7 @@ begin
     raise exception 'This checklist has already been approved by the workspace owner.';
   end if;
 
-  update public.restock_checklists
+  update public.restock_checklist
   set
     items = p_items,
     shopper_note = coalesce(nullif(trim(p_note), ''), shopper_note),
@@ -664,9 +693,20 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
 
   client = createClientSafe();
 
+  function isSuperAdminRole(sbRole) {
+    const low = String(sbRole || '').trim().toLowerCase();
+    return low === 'super_admin' || low === 'main_admin';
+  }
+
+  function resolveTierFromProfile(sbRole, rawTier) {
+    if (isSuperAdminRole(sbRole)) return 'Enterprise Tier';
+    const t = String(rawTier || '').trim();
+    return t || 'Free Tier';
+  }
+
   function normalizeRoleFromSupabase(sbRole) {
     const r = String(sbRole || '').trim();
-    if (r === 'super_admin') return 'main_admin';
+    if (isSuperAdminRole(r)) return 'main_admin';
     if (r === 'Owner') return 'owner';
     if (r === 'Manager') return 'manager';
     if (r === 'Member') return 'member';
@@ -736,18 +776,22 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     } catch (_) {}
   }
 
+  let _cachedProfile = null;
+
   function mapProfileToUser(sbUser, profile) {
     if (!sbUser) return null;
-    const role = normalizeRoleFromSupabase(profile?.role || sbUser.user_metadata?.role || 'Owner');
+    const rawRole = String(profile?.role || sbUser.user_metadata?.role || 'Owner').trim();
+    const isMainAdmin = isSuperAdminRole(rawRole);
+    const role = normalizeRoleFromSupabase(rawRole);
+    const resolvedTier = resolveTierFromProfile(rawRole, profile?.subscription_tier || sbUser.user_metadata?.subscription_tier);
     const orgId = profile?.organization_id || sbUser.user_metadata?.organization_id || sbUser.id;
-    const isMainAdmin = role === 'main_admin';
     return {
       id: sbUser.id,
       name: profile?.full_name || sbUser.user_metadata?.full_name || sbUser.email?.split('@')[0] || 'User',
       email: profile?.email || sbUser.email || '',
       role,
-      supabaseRole: profile?.role || 'Owner',
-      tier: profile?.subscription_tier || 'Free Tier',
+      supabaseRole: rawRole,
+      tier: resolvedTier,
       isPrimary: role === 'owner' || isMainAdmin,
       isMainAdmin,
       isDemo: false,
@@ -759,39 +803,88 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     };
   }
 
+  function syncSubscriptionFromUser(mappedUser) {
+    if (typeof window !== 'undefined' && window.ForecasterSubscription && typeof window.ForecasterSubscription.syncFromUser === 'function') {
+      window.ForecasterSubscription.syncFromUser(mappedUser);
+    }
+  }
+
+  async function fetchUserProfile(userId) {
+    const sbClient = getClient();
+    if (!sbClient || !userId) return null;
+    try {
+      const { data, error } = await sbClient
+        .from('profiles')
+        .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+        .eq('id', userId)
+        .maybeSingle();
+      if (error) {
+        console.warn('[ForecasterSupabase] fetchUserProfile warning:', error.message);
+        return null;
+      }
+      if (data) _cachedProfile = data;
+      return data || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   async function ensureUserProfile(sbUser, extras = {}) {
     const sbClient = getClient();
     if (!sbClient || !sbUser || !sbUser.id) return null;
     try {
-      const { data: existing } = await sbClient
-        .from('profiles')
-        .select('*')
-        .eq('id', sbUser.id)
-        .maybeSingle();
+      const existing = await fetchUserProfile(sbUser.id);
+      const resolvedName = String(
+        extras.fullName || existing?.full_name || sbUser.user_metadata?.full_name || sbUser.email?.split('@')[0] || 'User'
+      ).trim();
+      const resolvedPropRole = extras.propertyRole || existing?.property_role || sbUser.user_metadata?.property_role || 'tenant';
 
-      const orgId = existing?.organization_id || sbUser.user_metadata?.organization_id || generateUuidV4();
+      if (existing) {
+        _cachedProfile = existing;
+        const needsSync =
+          (sbUser.email && existing.email !== sbUser.email) ||
+          (extras.fullName && existing.full_name !== resolvedName) ||
+          (extras.propertyRole && existing.property_role !== resolvedPropRole);
+        if (needsSync) {
+          const { data: updated } = await sbClient
+            .from('profiles')
+            .update({
+              email: sbUser.email || existing.email || '',
+              full_name: resolvedName,
+              property_role: resolvedPropRole,
+              updated_at: new Date().toISOString()
+            })
+            .eq('id', sbUser.id)
+            .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+            .maybeSingle();
+          if (updated) {
+            _cachedProfile = updated;
+            return updated;
+          }
+        }
+        return existing;
+      }
+
+      const orgId = sbUser.user_metadata?.organization_id || generateUuidV4();
       const row = {
         id: sbUser.id,
-        email: sbUser.email || existing?.email || '',
-        full_name: String(
-          extras.fullName || sbUser.user_metadata?.full_name || existing?.full_name || sbUser.email?.split('@')[0] || 'User'
-        ).trim(),
-        property_role: extras.propertyRole || sbUser.user_metadata?.property_role || existing?.property_role || 'tenant',
-        ...(existing ? {} : {
-          role: 'Owner',
-          subscription_tier: 'Free Tier',
-          organization_id: orgId
-        })
+        email: sbUser.email || '',
+        full_name: resolvedName,
+        property_role: resolvedPropRole,
+        role: 'Owner',
+        subscription_tier: 'Free Tier',
+        organization_id: orgId
       };
       const { data: upserted, error: upsertErr } = await sbClient
         .from('profiles')
         .upsert(row, { onConflict: 'id' })
-        .select()
+        .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
         .maybeSingle();
       if (upsertErr) {
-        return existing || row;
+        return (await fetchUserProfile(sbUser.id)) || row;
       }
-      return upserted || existing || row;
+      _cachedProfile = upserted || row;
+      return _cachedProfile;
     } catch (_) {
       return null;
     }
@@ -807,6 +900,7 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
   }
 
   function getActiveOrganizationId() {
+    if (_cachedProfile && _cachedProfile.organization_id) return _cachedProfile.organization_id;
     try {
       const u = JSON.parse(localStorage.getItem('forecaster_auth_user') || 'null');
       if (u && u.organizationId) return u.organizationId;
@@ -817,9 +911,10 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
   }
 
   async function safeUpsertTable(tableName, rows) {
-    if (!client || !Array.isArray(rows) || rows.length === 0) return { ok: true, count: 0 };
+    const sbClient = getClient();
+    if (!sbClient || !Array.isArray(rows) || rows.length === 0) return { ok: true, count: 0 };
     try {
-      const { error } = await client.from(tableName).upsert(rows, { onConflict: 'id' });
+      const { error } = await sbClient.from(tableName).upsert(rows, { onConflict: 'id' });
       if (error) return { ok: false, error: error.message };
       return { ok: true, count: rows.length };
     } catch (err) {
@@ -828,9 +923,10 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
   }
 
   async function safeDeleteByOrg(tableName, orgId) {
-    if (!client || !orgId) return;
+    const sbClient = getClient();
+    if (!sbClient || !orgId) return;
     try {
-      await client.from(tableName).delete().eq('organization_id', orgId);
+      await sbClient.from(tableName).delete().eq('organization_id', orgId);
     } catch (_) {}
   }
 
@@ -844,6 +940,129 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       data: item || {},
       updated_at: new Date().toISOString()
     };
+  }
+
+  function resolveStockItemType(item, explicitKind) {
+    if (explicitKind === 'pharmacy' || explicitKind === 'spare_part' || explicitKind === 'inventory') {
+      return explicitKind;
+    }
+    if (
+      item?.itemType === 'vehicle-spare-part' ||
+      item?.itemType === 'residential-spare-part' ||
+      item?.item_type === 'spare_part' ||
+      item?.category === 'Spare Parts' ||
+      String(item?.id || '').startsWith('part_')
+    ) {
+      return 'spare_part';
+    }
+    if (
+      item?.item_type === 'pharmacy' ||
+      item?.itemType === 'pharmacy' ||
+      item?.category === 'Medical' ||
+      item?.dosage ||
+      Array.isArray(item?.schedules) ||
+      String(item?.id || '').startsWith('med_') ||
+      String(item?.id || '').startsWith('phm_')
+    ) {
+      return 'pharmacy';
+    }
+    return 'inventory';
+  }
+
+  function toStockItemRow(item, explicitKind, orgId, uid) {
+    const id = String(item?.id || generateUuidV4());
+    const itemType = resolveStockItemType(item, explicitKind);
+    const qty = Number(item?.quantity ?? item?.currentStock ?? 0);
+    const price = Number(item?.price ?? item?.unitPrice ?? 0);
+    const threshold = Number(item?.threshold ?? item?.minStock ?? 0);
+    const payload = { ...(item || {}), id, quantity: qty, price, threshold };
+    if (itemType === 'pharmacy') payload.item_type = 'pharmacy';
+    return {
+      id,
+      organization_id: orgId,
+      ...(uid ? { user_id: uid } : {}),
+      item_type: itemType,
+      name: String(item?.name || 'Item'),
+      category: item?.category || (itemType === 'pharmacy' ? 'Medical' : (itemType === 'spare_part' ? 'Spare Parts' : null)),
+      target_vehicle_or_unit: item?.targetVehicleOrUnit || null,
+      quantity: qty,
+      unit: item?.unit || 'units',
+      price,
+      threshold,
+      lifespan: item?.lifespan ? Number(item.lifespan) : null,
+      exp_date: item?.expDate || null,
+      is_hidden: Boolean(item?.isHidden),
+      data: payload,
+      updated_at: new Date().toISOString()
+    };
+  }
+
+  function toTransactionRow(t, orgId, uid) {
+    const id = String(t?.id || generateUuidV4());
+    return {
+      id,
+      organization_id: orgId,
+      ...(uid ? { user_id: uid } : {}),
+      date: String(t?.date || ''),
+      category: String(t?.category || 'Others'),
+      subcategory: t?.subcategory || null,
+      description: t?.description || '',
+      type: String(t?.type || 'expense'),
+      amount: Number(t?.amount || 0),
+      account_id: t?.accountId || null,
+      data: { ...(t || {}), id },
+      updated_at: new Date().toISOString()
+    };
+  }
+
+  function toVehicleRow(v, orgId, uid) {
+    const id = String(v?.id || generateUuidV4());
+    return {
+      id,
+      organization_id: orgId,
+      ...(uid ? { user_id: uid } : {}),
+      make: v?.make || null,
+      model: v?.model || null,
+      year: v?.year ? Number(v.year) : null,
+      plate: v?.plate || null,
+      odometer: Number(v?.odometer || 0),
+      data: { ...(v || {}), id },
+      updated_at: new Date().toISOString()
+    };
+  }
+
+  function toRentalContractRow(c, orgId) {
+    const id = String(c?.id || generateUuidV4());
+    return {
+      id,
+      organization_id: orgId,
+      property_id: c?.propertyId || c?.property || null,
+      tenant_id: c?.tenantId || c?.tenantName || null,
+      start_date: c?.startDate || null,
+      end_date: c?.endDate || null,
+      rent_amount: Number(c?.rentAmount || 0),
+      status: c?.status || null,
+      data: { ...(c || {}), id },
+      updated_at: new Date().toISOString()
+    };
+  }
+
+  async function getSupabaseContext() {
+    const sbClient = getClient();
+    if (!sbClient) return null;
+    try {
+      const { data, error } = await sbClient.auth.getSession();
+      if (error || !data?.session?.user) return null;
+      const user = data.session.user;
+      let profile = _cachedProfile && _cachedProfile.id === user.id ? _cachedProfile : null;
+      if (!profile) {
+        profile = await ensureUserProfile(user);
+      }
+      const orgId = profile?.organization_id || getActiveOrganizationId() || user.id;
+      return { sbClient, session: data.session, userId: user.id, orgId, profile };
+    } catch (_) {
+      return null;
+    }
   }
 
   window.ForecasterSupabase = {
@@ -888,6 +1107,10 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       }
     },
 
+    fetchUserProfile: fetchUserProfile,
+    ensureUserProfile: ensureUserProfile,
+    mapProfileToUser: mapProfileToUser,
+
     restoreSession: async function () {
       const sbClient = getClient();
       if (!sbClient) return null;
@@ -896,7 +1119,8 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       disableOfflineMode();
       const profile = await ensureProfileForUser(session.user);
       const mapped = mapProfileToUser(session.user, profile);
-      return { session, user: mapped, token: session.access_token };
+      syncSubscriptionFromUser(mapped);
+      return { session, user: mapped, profile, token: session.access_token };
     },
 
     signUp: async function (name, email, password, propertyRole = 'tenant') {
@@ -923,15 +1147,18 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         full_name: name,
         email: data.user.email,
         role: 'Owner',
+        subscription_tier: 'Free Tier',
         organization_id: orgId,
         property_role: propertyRole
       });
+      syncSubscriptionFromUser(mappedUser);
       return {
         ok: true,
         requiresEmailConfirmation: !data.session,
         session: data.session || null,
         token: data.session?.access_token || '',
-        user: mappedUser
+        user: mappedUser,
+        profile
       };
     },
 
@@ -948,16 +1175,19 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       const profile = await ensureUserProfile(data.user);
       disableOfflineMode();
       const mappedUser = mapProfileToUser(data.user, profile);
+      syncSubscriptionFromUser(mappedUser);
       return {
         ok: true,
         session: data.session,
         token: data.session.access_token,
-        user: mappedUser
+        user: mappedUser,
+        profile
       };
     },
 
     signOut: async function () {
       const sbClient = getClient();
+      _cachedProfile = null;
       if (typeof window !== 'undefined') {
         window.__forecasterSupabaseConnected = false;
       }
@@ -979,6 +1209,314 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       return { ok: true };
     },
 
+    /* -----------------------------------------------------------------------
+     * DIRECT SUPABASE CRUD OPERATIONS
+     * (transactions, stock_items, vehicles, rental_contracts, restock_checklist)
+     * ----------------------------------------------------------------------- */
+    upsertTransaction: async function (txn) {
+      if (!txn || typeof txn !== 'object') return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const row = toTransactionRow(txn, ctx.orgId, ctx.userId);
+      const { error } = await ctx.sbClient.from('transactions').upsert(row, { onConflict: 'id' });
+      if (error) {
+        console.warn('[ForecasterSupabase] upsertTransaction warning:', error.message);
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, id: row.id };
+    },
+
+    upsertTransactions: async function (txns) {
+      if (!Array.isArray(txns) || txns.length === 0) return { ok: true, count: 0 };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const rows = txns.map((t) => toTransactionRow(t, ctx.orgId, ctx.userId));
+      return safeUpsertTable('transactions', rows);
+    },
+
+    deleteTransaction: async function (id) {
+      if (!id) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const { error } = await ctx.sbClient
+        .from('transactions')
+        .delete()
+        .eq('id', String(id))
+        .eq('organization_id', ctx.orgId);
+      if (error) {
+        console.warn('[ForecasterSupabase] deleteTransaction warning:', error.message);
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, deletedId: String(id) };
+    },
+
+    upsertStockItem: async function (item, explicitKind = null) {
+      if (!item || typeof item !== 'object') return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const row = toStockItemRow(item, explicitKind, ctx.orgId, ctx.userId);
+      const { error } = await ctx.sbClient.from('stock_items').upsert(row, { onConflict: 'id' });
+      if (error) {
+        console.warn('[ForecasterSupabase] upsertStockItem warning:', error.message);
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, id: row.id, item_type: row.item_type };
+    },
+
+    upsertStockItems: async function (items, explicitKind = null) {
+      if (!Array.isArray(items) || items.length === 0) return { ok: true, count: 0 };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const rows = items.filter(Boolean).map((it) => toStockItemRow(it, explicitKind, ctx.orgId, ctx.userId));
+      return safeUpsertTable('stock_items', rows);
+    },
+
+    deleteStockItem: async function (id) {
+      if (!id) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const { error } = await ctx.sbClient
+        .from('stock_items')
+        .delete()
+        .eq('id', String(id))
+        .eq('organization_id', ctx.orgId);
+      if (error) {
+        console.warn('[ForecasterSupabase] deleteStockItem warning:', error.message);
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, deletedId: String(id) };
+    },
+
+    incrementStockItemQuantity: async function (itemOrSpec, deltaQty, extra = {}) {
+      const qtyDelta = Number(deltaQty || 0);
+      if (!itemOrSpec || !(qtyDelta > 0)) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+
+      const targetId = itemOrSpec.stockItemId || itemOrSpec.itemId || itemOrSpec.id || null;
+      const targetName = String(itemOrSpec.name || '').trim();
+      const itemType = resolveStockItemType(
+        {
+          ...itemOrSpec,
+          item_type: extra.itemType || (itemOrSpec.sourceType === 'pharmacy' ? 'pharmacy' : undefined),
+          itemType: extra.itemType || itemOrSpec.itemType
+        },
+        extra.itemType || (itemOrSpec.sourceType === 'pharmacy' ? 'pharmacy' : null)
+      );
+
+      let existing = null;
+      if (targetId) {
+        const { data: byId } = await ctx.sbClient
+          .from('stock_items')
+          .select('*')
+          .eq('id', String(targetId))
+          .eq('organization_id', ctx.orgId)
+          .maybeSingle();
+        if (byId) existing = byId;
+      }
+      if (!existing && targetName) {
+        const { data: byName } = await ctx.sbClient
+          .from('stock_items')
+          .select('*')
+          .eq('organization_id', ctx.orgId)
+          .eq('item_type', itemType)
+          .ilike('name', targetName)
+          .limit(1)
+          .maybeSingle();
+        if (byName) existing = byName;
+      }
+
+      const nowIso = new Date().toISOString();
+      if (existing) {
+        const currentQty = Number(existing.quantity ?? existing.data?.quantity ?? 0);
+        const nextQty = Number((currentQty + qtyDelta).toFixed(4));
+        const unitPrice = extra.unitPrice !== undefined && extra.unitPrice > 0
+          ? Number(extra.unitPrice.toFixed(2))
+          : Number(existing.price || 0);
+        const prevData = (existing.data && typeof existing.data === 'object') ? existing.data : {};
+        const nextData = {
+          ...prevData,
+          quantity: nextQty,
+          currentStock: nextQty,
+          price: unitPrice,
+          updatedAt: nowIso
+        };
+        const { data: updated, error } = await ctx.sbClient
+          .from('stock_items')
+          .update({
+            quantity: nextQty,
+            price: unitPrice,
+            data: nextData,
+            updated_at: nowIso
+          })
+          .eq('id', existing.id)
+          .eq('organization_id', ctx.orgId)
+          .select()
+          .maybeSingle();
+        if (error) {
+          console.warn('[ForecasterSupabase] incrementStockItemQuantity update warning:', error.message);
+          return { ok: false, error: error.message };
+        }
+        return { ok: true, id: existing.id, quantity: nextQty, item: updated };
+      }
+
+      const unitPrice = extra.unitPrice !== undefined ? Number(extra.unitPrice.toFixed(2)) : 0;
+      const newObj = {
+        id: targetId || ((itemType === 'pharmacy' ? 'phm_' : 'stk_') + Date.now() + '_' + Math.random().toString(36).slice(2, 5)),
+        name: targetName || 'Restocked Item',
+        category: extra.category || itemOrSpec.category || (itemType === 'pharmacy' ? 'Medical' : 'Groceries'),
+        quantity: qtyDelta,
+        currentStock: qtyDelta,
+        minStock: 2,
+        threshold: 2,
+        unit: itemOrSpec.unit || 'units',
+        price: unitPrice,
+        consumptionLogs: [],
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+      const row = toStockItemRow(newObj, itemType, ctx.orgId, ctx.userId);
+      const { data: inserted, error: insertErr } = await ctx.sbClient
+        .from('stock_items')
+        .insert(row)
+        .select()
+        .maybeSingle();
+      if (insertErr) {
+        console.warn('[ForecasterSupabase] incrementStockItemQuantity insert warning:', insertErr.message);
+        return { ok: false, error: insertErr.message };
+      }
+      return { ok: true, id: row.id, quantity: qtyDelta, item: inserted };
+    },
+
+    upsertVehicle: async function (vehicle) {
+      if (!vehicle || typeof vehicle !== 'object') return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const row = toVehicleRow(vehicle, ctx.orgId, ctx.userId);
+      const { error } = await ctx.sbClient.from('vehicles').upsert(row, { onConflict: 'id' });
+      if (error) {
+        console.warn('[ForecasterSupabase] upsertVehicle warning:', error.message);
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, id: row.id };
+    },
+
+    deleteVehicle: async function (id) {
+      if (!id) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const { error } = await ctx.sbClient
+        .from('vehicles')
+        .delete()
+        .eq('id', String(id))
+        .eq('organization_id', ctx.orgId);
+      if (error) {
+        console.warn('[ForecasterSupabase] deleteVehicle warning:', error.message);
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, deletedId: String(id) };
+    },
+
+    upsertVehicleFuel: async function (f) {
+      if (!f || typeof f !== 'object') return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const id = String(f.id || generateUuidV4());
+      const { error } = await ctx.sbClient.from('vehicle_fuel').upsert({
+        id,
+        organization_id: ctx.orgId,
+        vehicle_id: f.vehicleId || null,
+        date_time: f.dateTime || null,
+        odometer: Number(f.odometer || 0),
+        liters: Number(f.liters || 0),
+        cost: Number(f.cost || 0),
+        data: { ...f, id },
+        updated_at: new Date().toISOString()
+      }, { onConflict: 'id' });
+      if (error) return { ok: false, error: error.message };
+      return { ok: true, id };
+    },
+
+    deleteVehicleFuel: async function (id) {
+      if (!id) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const { error } = await ctx.sbClient.from('vehicle_fuel').delete().eq('id', String(id)).eq('organization_id', ctx.orgId);
+      if (error) return { ok: false, error: error.message };
+      return { ok: true, deletedId: String(id) };
+    },
+
+    upsertVehicleMaintenance: async function (m) {
+      if (!m || typeof m !== 'object') return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const id = String(m.id || generateUuidV4());
+      const { error } = await ctx.sbClient.from('vehicle_maintenance').upsert({
+        id,
+        organization_id: ctx.orgId,
+        vehicle_id: m.vehicleId || null,
+        date: m.date || null,
+        odometer: Number(m.odometer || 0),
+        total_cost: Number(m.totalCost || 0),
+        description: m.description || '',
+        data: { ...m, id },
+        updated_at: new Date().toISOString()
+      }, { onConflict: 'id' });
+      if (error) return { ok: false, error: error.message };
+      return { ok: true, id };
+    },
+
+    deleteVehicleMaintenance: async function (id) {
+      if (!id) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const { error } = await ctx.sbClient.from('vehicle_maintenance').delete().eq('id', String(id)).eq('organization_id', ctx.orgId);
+      if (error) return { ok: false, error: error.message };
+      return { ok: true, deletedId: String(id) };
+    },
+
+    upsertRentalContract: async function (contract) {
+      if (!contract || typeof contract !== 'object') return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const row = toRentalContractRow(contract, ctx.orgId);
+      const { error } = await ctx.sbClient.from('rental_contracts').upsert(row, { onConflict: 'id' });
+      if (error) {
+        console.warn('[ForecasterSupabase] upsertRentalContract warning:', error.message);
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, id: row.id };
+    },
+
+    deleteRentalContract: async function (id) {
+      if (!id) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const { error } = await ctx.sbClient
+        .from('rental_contracts')
+        .delete()
+        .eq('id', String(id))
+        .eq('organization_id', ctx.orgId);
+      if (error) {
+        console.warn('[ForecasterSupabase] deleteRentalContract warning:', error.message);
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, deletedId: String(id) };
+    },
+
+    deleteRestockChecklist: async function (shareToken) {
+      if (!shareToken) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const { error } = await ctx.sbClient
+        .from('restock_checklist')
+        .delete()
+        .eq('share_token', String(shareToken))
+        .eq('organization_id', ctx.orgId);
+      if (error) return { ok: false, error: error.message };
+      return { ok: true };
+    },
+
     pullWorkspaceFromSupabase: async function () {
       const sbClient = getClient();
       if (!sbClient) return { ok: false, skipped: true };
@@ -993,20 +1531,61 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         try {
           const { data, error } = await sbClient.from(tbl).select('id, data').eq('organization_id', orgId);
           if (error || !Array.isArray(data)) return null;
-          return data.map((row) => (row && row.data && typeof row.data === 'object' ? row.data : row)).filter(Boolean);
+          return data.map((row) => (row && row.data && typeof row.data === 'object' ? { ...row.data, id: row.data.id || row.id } : row)).filter(Boolean);
+        } catch (_) {
+          return null;
+        }
+      };
+
+      const readUnifiedStockItems = async () => {
+        try {
+          const { data, error } = await sbClient.from('stock_items').select('*').eq('organization_id', orgId);
+          if (error || !Array.isArray(data)) return null;
+          const inv = [];
+          const pharm = [];
+          const parts = [];
+          data.forEach((row) => {
+            if (!row) return;
+            const obj = (row.data && typeof row.data === 'object') ? { ...row.data } : {};
+            obj.id = obj.id || row.id;
+            obj.name = obj.name || row.name;
+            obj.category = obj.category ?? row.category;
+            obj.quantity = Number(row.quantity ?? obj.quantity ?? 0);
+            obj.unit = obj.unit || row.unit || 'units';
+            obj.price = Number(row.price ?? obj.price ?? 0);
+            obj.threshold = Number(row.threshold ?? obj.threshold ?? 0);
+            obj.isHidden = Boolean(row.is_hidden ?? obj.isHidden);
+            if (row.target_vehicle_or_unit && !obj.targetVehicleOrUnit) obj.targetVehicleOrUnit = row.target_vehicle_or_unit;
+            if (row.lifespan != null && obj.lifespan == null) obj.lifespan = Number(row.lifespan);
+            if (row.exp_date && !obj.expDate) obj.expDate = row.exp_date;
+            if (!Array.isArray(obj.consumptionLogs)) obj.consumptionLogs = [];
+
+            if (row.item_type === 'pharmacy') {
+              pharm.push(obj);
+            } else if (row.item_type === 'spare_part') {
+              if (!obj.itemType) obj.itemType = 'vehicle-spare-part';
+              parts.push(obj);
+              inv.push(obj);
+            } else {
+              inv.push(obj);
+            }
+          });
+          return { inv, pharm, parts };
         } catch (_) {
           return null;
         }
       };
 
       const [
-        accounts, transactions, transfers, stockData, pharmacyData,
-        spareParts, hiddenItems, vehicles, fuels, maint,
+        accounts, transactions, transfers, unifiedStock,
+        legacyStock, legacyPharm, legacyParts, hiddenItems,
+        vehicles, fuels, maint,
         rentalProperties, rentalContracts, rentalTenants, rentalReceipts, depositDeductions
       ] = await Promise.all([
         readTable('accounts'),
         readTable('transactions'),
         readTable('transfers'),
+        readUnifiedStockItems(),
         readTable('inventory_stock'),
         readTable('pharmacy_meds'),
         readTable('spare_parts'),
@@ -1021,15 +1600,33 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         readTable('deposit_deductions')
       ]);
 
+      const mergeItems = (primary, secondary) => {
+        const map = new Map();
+        [...(Array.isArray(secondary) ? secondary : []), ...(Array.isArray(primary) ? primary : [])].forEach((it) => {
+          if (it && it.id) map.set(it.id, it);
+        });
+        return Array.from(map.values());
+      };
+
+      const finalStockData = unifiedStock
+        ? (unifiedStock.inv.length > 0 ? unifiedStock.inv : mergeItems(unifiedStock.inv, [...(legacyStock || []), ...(legacyParts || [])]))
+        : mergeItems(legacyStock, legacyParts);
+      const finalPharmacyData = unifiedStock
+        ? (unifiedStock.pharm.length > 0 ? unifiedStock.pharm : (legacyPharm || []))
+        : (legacyPharm || []);
+      const finalSpareParts = unifiedStock
+        ? (unifiedStock.parts.length > 0 ? unifiedStock.parts : (legacyParts || []))
+        : (legacyParts || []);
+
       return {
         ok: true,
         vault: {
           ...(Array.isArray(accounts) ? { accounts } : {}),
           ...(Array.isArray(transactions) ? { transactions } : {}),
           ...(Array.isArray(transfers) ? { accountTransfers: transfers } : {}),
-          ...(Array.isArray(stockData) ? { stockData } : {}),
-          ...(Array.isArray(pharmacyData) ? { pharmacyData } : {}),
-          ...(Array.isArray(spareParts) ? { spareParts } : {}),
+          ...(Array.isArray(finalStockData) ? { stockData: finalStockData } : {}),
+          ...(Array.isArray(finalPharmacyData) ? { pharmacyData: finalPharmacyData } : {}),
+          ...(Array.isArray(finalSpareParts) ? { spareParts: finalSpareParts } : {}),
           ...(Array.isArray(hiddenItems) ? { hiddenItems } : {}),
           ...(Array.isArray(vehicles) ? { vehicles } : {}),
           ...(Array.isArray(fuels) ? { fuels } : {}),
@@ -1077,6 +1674,20 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       };
 
       const uid = session.user.id;
+      const unifiedStockRows = [];
+      const seenStockIds = new Set();
+      const pushUnifiedStock = (item, kindHint) => {
+        if (!item || typeof item !== 'object') return;
+        const row = toStockItemRow(item, kindHint, orgId, uid);
+        if (!seenStockIds.has(row.id)) {
+          seenStockIds.add(row.id);
+          unifiedStockRows.push(row);
+        }
+      };
+      (dataSrc.stockData || []).forEach((s) => pushUnifiedStock(s, null));
+      (dataSrc.pharmacyData || []).forEach((m) => pushUnifiedStock(m, 'pharmacy'));
+      (dataSrc.spareParts || []).forEach((p) => pushUnifiedStock(p, 'spare_part'));
+
       const tasks = [
         safeUpsertTable('accounts', (dataSrc.accounts || []).map((a) => buildOrgRow(a, orgId, uid, () => ({
           type: String(a.type || 'general'),
@@ -1086,15 +1697,7 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
           account_subtype: a.accountSubtype || null,
           initial_balance: Number(a.initialBalance || 0)
         })))),
-        safeUpsertTable('transactions', (dataSrc.transactions || []).map((t) => buildOrgRow(t, orgId, uid, () => ({
-          date: String(t.date || ''),
-          category: String(t.category || 'Others'),
-          subcategory: t.subcategory || null,
-          description: t.description || '',
-          type: String(t.type || 'expense'),
-          amount: Number(t.amount || 0),
-          account_id: t.accountId || null
-        })))),
+        safeUpsertTable('transactions', (dataSrc.transactions || []).map((t) => toTransactionRow(t, orgId, uid))),
         safeUpsertTable('transfers', (dataSrc.transfers || []).map((tr) => buildOrgRow(tr, orgId, uid, () => ({
           date: tr.date || '',
           from_account_id: tr.fromId || tr.fromAccountId || null,
@@ -1104,46 +1707,12 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
           method: tr.method || null,
           notes: tr.notes || null
         })))),
-        safeUpsertTable('inventory_stock', (dataSrc.stockData || []).map((s) => buildOrgRow(s, orgId, uid, () => ({
-          name: String(s.name || 'Item'),
-          category: s.category || null,
-          quantity: Number(s.quantity || 0),
-          unit: s.unit || null,
-          price: Number(s.price || 0),
-          threshold: Number(s.threshold || 0),
-          is_hidden: Boolean(s.isHidden)
-        })))),
-        safeUpsertTable('pharmacy_meds', (dataSrc.pharmacyData || []).map((m) => buildOrgRow(m, orgId, uid, () => ({
-          name: String(m.name || 'Medication'),
-          category: m.category || null,
-          quantity: Number(m.quantity || 0),
-          unit: m.unit || null,
-          price: Number(m.price || 0),
-          threshold: Number(m.threshold || 0),
-          exp_date: m.expDate || null,
-          is_hidden: Boolean(m.isHidden)
-        })))),
-        safeUpsertTable('spare_parts', (dataSrc.spareParts || []).map((p) => buildOrgRow(p, orgId, uid, () => ({
-          name: String(p.name || 'Part'),
-          target_vehicle_or_unit: p.targetVehicleOrUnit || null,
-          quantity: Number(p.quantity || 0),
-          unit: p.unit || null,
-          price: Number(p.price || 0),
-          threshold: Number(p.threshold || 0),
-          lifespan: p.lifespan ? Number(p.lifespan) : null,
-          is_hidden: Boolean(p.isHidden)
-        })))),
+        safeUpsertTable('stock_items', unifiedStockRows),
         safeUpsertTable('hidden_items', (dataSrc.hiddenItems || []).map((h) => buildOrgRow(h, orgId, uid, () => ({
           item_type: h.itemType || null,
           name: h.name || null
         })))),
-        safeUpsertTable('vehicles', (dataSrc.vehicles || []).map((v) => buildOrgRow(v, orgId, uid, () => ({
-          make: v.make || null,
-          model: v.model || null,
-          year: v.year ? Number(v.year) : null,
-          plate: v.plate || null,
-          odometer: Number(v.odometer || 0)
-        })))),
+        safeUpsertTable('vehicles', (dataSrc.vehicles || []).map((v) => toVehicleRow(v, orgId, uid))),
         safeUpsertTable('vehicle_fuel', (dataSrc.fuels || []).map((f) => ({
           id: String(f.id || generateUuidV4()),
           organization_id: orgId,
@@ -1177,18 +1746,7 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
           data: p,
           updated_at: new Date().toISOString()
         }))),
-        safeUpsertTable('rental_contracts', (dataSrc.rentalContracts || []).map((c) => ({
-          id: String(c.id || generateUuidV4()),
-          organization_id: orgId,
-          property_id: c.propertyId || null,
-          tenant_id: c.tenantId || null,
-          start_date: c.startDate || null,
-          end_date: c.endDate || null,
-          rent_amount: Number(c.rentAmount || 0),
-          status: c.status || null,
-          data: c,
-          updated_at: new Date().toISOString()
-        }))),
+        safeUpsertTable('rental_contracts', (dataSrc.rentalContracts || []).map((c) => toRentalContractRow(c, orgId))),
         safeUpsertTable('rental_tenants', (dataSrc.rentalTenants || []).map((t) => ({
           id: String(t.id || generateUuidV4()),
           organization_id: orgId,
@@ -1225,7 +1783,8 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     },
 
     restoreBackupToSupabase: async function (backupData, mode = 'merge', selectedModules = ['all']) {
-      if (!client || !backupData || typeof backupData !== 'object') return { ok: false, skipped: true };
+      const sbClient = getClient();
+      if (!sbClient || !backupData || typeof backupData !== 'object') return { ok: false, skipped: true };
       const session = await this.getSession();
       if (!session || !session.user) return { ok: false, skipped: true };
       const profile = await ensureProfileForUser(session.user);
@@ -1239,7 +1798,7 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       if (mode === 'replace') {
         const toClear = [];
         if (hasMod('financial')) toClear.push('accounts', 'transactions', 'transfers');
-        if (hasMod('inventory')) toClear.push('inventory_stock', 'pharmacy_meds', 'spare_parts', 'hidden_items');
+        if (hasMod('inventory')) toClear.push('stock_items', 'inventory_stock', 'pharmacy_meds', 'spare_parts', 'hidden_items');
         if (hasMod('fleet')) toClear.push('vehicles', 'vehicle_fuel', 'vehicle_maintenance');
         if (hasMod('rentals')) toClear.push('rental_properties', 'rental_contracts', 'rental_tenants', 'rental_receipts', 'deposit_deductions');
         await Promise.allSettled(toClear.map((t) => safeDeleteByOrg(t, orgId)));
@@ -1353,15 +1912,16 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       localLists.unshift(savedChecklist);
       writeLocalChecklists(localLists.slice(0, 40));
 
-      // Save to Supabase restock_checklists if authenticated
-      if (client) {
+      // Save directly to Supabase restock_checklist if authenticated
+      const sbClient = getClient();
+      if (sbClient) {
         try {
           const session = await this.getSession();
           if (session?.user) {
             const prof = await ensureProfileForUser(session.user);
             const resolvedOrg = prof?.organization_id || orgId;
-            const { data, error } = await client
-              .from('restock_checklists')
+            const { data, error } = await sbClient
+              .from('restock_checklist')
               .insert({
                 organization_id: resolvedOrg,
                 created_by: session.user.id,
@@ -1475,9 +2035,10 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       if (bodyEl) bodyEl.innerHTML = '<div class="py-10 text-center text-sm text-slate-500">Loading shopping checklist...</div>';
 
       let checklist = null;
-      if (client) {
+      const sbClient = getClient();
+      if (sbClient) {
         try {
-          const { data, error } = await client.rpc('get_restock_checklist_by_token', { p_token: token });
+          const { data, error } = await sbClient.rpc('get_restock_checklist_by_token', { p_token: token });
           if (!error && Array.isArray(data) && data.length > 0) {
             checklist = data[0];
           }
@@ -1608,9 +2169,10 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Submitting...'; }
 
       let rpcSuccess = false;
-      if (client) {
+      const sbClient = getClient();
+      if (sbClient) {
         try {
-          const { data, error } = await client.rpc('submit_restock_checkoff', {
+          const { data, error } = await sbClient.rpc('submit_restock_checkoff', {
             p_token: checklist.share_token,
             p_items: items,
             p_note: shopperNote || null
@@ -1647,20 +2209,30 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     },
 
     fetchPendingRestockApprovals: async function () {
-      const localPending = readLocalChecklists().filter((c) => c && c.status === 'pending_approval');
+      const hasRemainingUnapproved = (row) =>
+        row &&
+        Array.isArray(row.items) &&
+        row.items.some((it) => it && it.checked && !it.approved);
+
+      const localPending = readLocalChecklists().filter(
+        (c) => c && (c.status === 'pending_approval' || (c.status === 'approved' && hasRemainingUnapproved(c)))
+      );
       let remotePending = [];
-      if (client) {
+      const sbClient = getClient();
+      if (sbClient) {
         try {
           const session = await this.getSession();
           if (session?.user) {
-            const { data, error } = await client
-              .from('restock_checklists')
+            const { data, error } = await sbClient
+              .from('restock_checklist')
               .select('*')
-              .eq('status', 'pending_approval')
+              .in('status', ['pending_approval', 'approved'])
               .order('submitted_at', { ascending: false })
-              .limit(20);
+              .limit(30);
             if (!error && Array.isArray(data)) {
-              remotePending = data;
+              remotePending = data.filter(
+                (c) => c.status === 'pending_approval' || hasRemainingUnapproved(c)
+              );
             }
           }
         } catch (_) {}
@@ -1787,17 +2359,22 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       const qty = Math.max(0.01, parseFloat(document.getElementById(`apr-qty-${uid}`)?.value || item.purchasedQty || 1));
       const amount = Math.max(0, parseFloat(document.getElementById(`apr-amt-${uid}`)?.value || item.actualPriceEgp || 0));
 
-      // 1. Replenish Stock or Pharmacy Inventory
+      // 1. Replenish Stock or Pharmacy Inventory in memory + direct increment in public.stock_items
+      const unitPrice = qty > 0 && amount > 0 ? Number((amount / qty).toFixed(2)) : 0;
+      let targetStockRecord = null;
       if (item.sourceType === 'pharmacy') {
         if (!Array.isArray(window.pharmacyData)) window.pharmacyData = [];
-        const match = window.pharmacyData.find((m) => m && m.name && m.name.toLowerCase() === item.name.toLowerCase());
+        const match = window.pharmacyData.find(
+          (m) => m && ((item.id && m.id === item.id) || (m.name && m.name.toLowerCase() === item.name.toLowerCase()))
+        );
         if (match) {
           match.quantity = Number(match.quantity || 0) + qty;
-          match.currentStock = Number(match.currentStock ?? match.quantity);
-          if (qty > 0 && amount > 0) match.price = Number((amount / qty).toFixed(2));
+          match.currentStock = Number(match.quantity);
+          if (unitPrice > 0) match.price = unitPrice;
+          targetStockRecord = match;
         } else {
-          window.pharmacyData.push({
-            id: 'phm_' + Date.now(),
+          targetStockRecord = {
+            id: item.id || ('phm_' + Date.now()),
             name: item.name,
             category: 'Medical',
             quantity: qty,
@@ -1805,21 +2382,25 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
             minStock: 2,
             threshold: 2,
             unit: item.unit || 'units',
-            price: qty > 0 ? Number((amount / qty).toFixed(2)) : 0,
+            price: unitPrice,
             consumptionLogs: []
-          });
+          };
+          window.pharmacyData.push(targetStockRecord);
         }
         localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
       } else {
         if (!Array.isArray(window.stockData)) window.stockData = [];
-        const match = window.stockData.find((s) => s && s.name && s.name.toLowerCase() === item.name.toLowerCase());
+        const match = window.stockData.find(
+          (s) => s && ((item.id && s.id === item.id) || (s.name && s.name.toLowerCase() === item.name.toLowerCase()))
+        );
         if (match) {
           match.quantity = Number(match.quantity || 0) + qty;
-          match.currentStock = Number(match.currentStock ?? match.quantity);
-          if (qty > 0 && amount > 0) match.price = Number((amount / qty).toFixed(2));
+          match.currentStock = Number(match.quantity);
+          if (unitPrice > 0) match.price = unitPrice;
+          targetStockRecord = match;
         } else {
-          window.stockData.push({
-            id: 'stk_' + Date.now(),
+          targetStockRecord = {
+            id: item.id || ('stk_' + Date.now()),
             name: item.name,
             category,
             quantity: qty,
@@ -1827,9 +2408,10 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
             minStock: 2,
             threshold: 2,
             unit: item.unit || 'units',
-            price: qty > 0 ? Number((amount / qty).toFixed(2)) : 0,
+            price: unitPrice,
             consumptionLogs: []
-          });
+          };
+          window.stockData.push(targetStockRecord);
         }
         localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
       }
@@ -1848,39 +2430,49 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         accountId
       };
       window.transactions.unshift(txn);
-      if (typeof window.saveTransactionsDatabase === 'function') {
-        window.saveTransactionsDatabase();
-      } else {
-        localStorage.setItem('pro_transactions', JSON.stringify(window.transactions));
-      }
+      localStorage.setItem('pro_transactions', JSON.stringify(window.transactions));
 
-      // 3. Mark item & checklist state
+      // 3. Mark item & restock_checklist row status as 'approved'
+      const nowIso = new Date().toISOString();
       item.approved = true;
-      item.approvedAt = new Date().toISOString();
-      const remainingUnapproved = checklist.items.some((it) => it && it.checked && !it.approved);
-      const nextStatus = remainingUnapproved ? 'pending_approval' : 'approved';
-      checklist.status = nextStatus;
+      item.status = 'approved';
+      item.approvedAt = nowIso;
+      checklist.status = 'approved';
+      checklist.approved_at = nowIso;
 
       const updatedLocal = readLocalChecklists().map((c) => (c.share_token === shareToken ? checklist : c));
       writeLocalChecklists(updatedLocal);
 
-      if (client) {
+      // 4. Persist directly to Supabase tables (restock_checklist, stock_items, transactions)
+      const sbClient = getClient();
+      if (sbClient) {
         try {
           const session = await this.getSession();
           if (session?.user) {
-            await client
-              .from('restock_checklists')
+            await sbClient
+              .from('restock_checklist')
               .update({
                 items: checklist.items,
-                status: nextStatus,
-                approved_at: remainingUnapproved ? null : new Date().toISOString(),
-                approved_by: remainingUnapproved ? null : session.user.id,
-                updated_at: new Date().toISOString()
+                status: 'approved',
+                approved_at: nowIso,
+                approved_by: session.user.id,
+                updated_at: nowIso
               })
               .eq('share_token', shareToken);
-            await this.syncWorkspaceToSupabase();
+
+            const stockType = item.sourceType === 'pharmacy'
+              ? 'pharmacy'
+              : (category === 'Spare Parts' ? 'spare_part' : 'inventory');
+            await this.incrementStockItemQuantity(
+              { ...item, id: targetStockRecord?.id || item.id },
+              qty,
+              { itemType: stockType, category, unitPrice }
+            );
+            await this.upsertTransaction(txn);
           }
-        } catch (_) {}
+        } catch (err) {
+          console.warn('[ForecasterSupabase] approveRestockChecklistItem warning:', err?.message || err);
+        }
       }
 
       await this.fetchPendingRestockApprovals();
@@ -1895,9 +2487,10 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       if (!canApproveRestock()) return false;
       const updated = readLocalChecklists().map((c) => (c.share_token === shareToken ? { ...c, status: 'rejected' } : c));
       writeLocalChecklists(updated);
-      if (client) {
+      const sbClient = getClient();
+      if (sbClient) {
         try {
-          await client.from('restock_checklists').update({ status: 'rejected', updated_at: new Date().toISOString() }).eq('share_token', shareToken);
+          await sbClient.from('restock_checklist').update({ status: 'rejected', updated_at: new Date().toISOString() }).eq('share_token', shareToken);
         } catch (_) {}
       }
       await this.fetchPendingRestockApprovals();
@@ -1983,11 +2576,12 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       localFb.unshift(entry);
       writeLocalFeedback(localFb.slice(0, 100));
 
-      if (client) {
+      const sbClient = getClient();
+      if (sbClient) {
         try {
           const session = await this.getSession();
           if (session?.user) {
-            await client.from('tester_feedback').insert({
+            await sbClient.from('tester_feedback').insert({
               organization_id: entry.organization_id,
               user_id: session.user.id,
               user_email: session.user.email,
@@ -2015,9 +2609,10 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       const box = document.getElementById('admin-tester-feedback-list');
       if (!box) return;
       let items = readLocalFeedback();
-      if (client) {
+      const sbClient = getClient();
+      if (sbClient) {
         try {
-          const { data, error } = await client
+          const { data, error } = await sbClient
             .from('tester_feedback')
             .select('*')
             .order('created_at', { ascending: false })

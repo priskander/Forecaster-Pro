@@ -25,8 +25,10 @@ export interface UserSession {
   name: string;
   email: string;
   role?: string;
+  supabaseRole?: string;
   tier?: string;
   vaultId?: string;
+  organizationId?: string;
   isPrimary?: boolean;
   isMainAdmin?: boolean;
   isDemo?: boolean;

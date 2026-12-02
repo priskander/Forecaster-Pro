@@ -1,9 +1,13 @@
 import type { User } from '@supabase/supabase-js';
 import {
   disableOfflineMode,
+  fetchUserProfile,
+  isSuperAdminRole,
+  resolveSubscriptionTier,
   supabase,
   supabaseSignInWithPassword,
-  supabaseSignUp
+  supabaseSignUp,
+  type SupabaseProfileRow
 } from '../lib/supabaseClient';
 import type {
   AuditEventPayload,
@@ -30,22 +34,37 @@ const ALL_OWNER_PRIVILEGES: PrivilegeKey[] = [
   'audit:view'
 ];
 
-export function mapSupabaseUser(sbUser: User, fallbackName?: string, fallbackOrgId?: string): UserSession {
+export function mapSupabaseUser(
+  sbUser: User,
+  profile?: Partial<SupabaseProfileRow> | null,
+  fallbackName?: string,
+  fallbackOrgId?: string
+): UserSession {
   const meta = (sbUser.user_metadata || {}) as Record<string, any>;
-  const orgId = String(meta.organization_id || fallbackOrgId || sbUser.id);
+  const sbRole = String(profile?.role || meta.role || 'Owner').trim();
+  const isSuperAdmin = isSuperAdminRole(sbRole);
+  const resolvedTier = resolveSubscriptionTier(sbRole, profile?.subscription_tier || meta.subscription_tier);
+  const orgId = String(profile?.organization_id || meta.organization_id || fallbackOrgId || sbUser.id);
+  const lowerRole = sbRole.toLowerCase();
+  const isElevated = isSuperAdmin || lowerRole === 'owner' || lowerRole === 'manager';
+
   return {
     id: sbUser.id,
-    name: String(meta.full_name || fallbackName || sbUser.email?.split('@')[0] || 'Owner'),
-    email: sbUser.email || '',
-    role: 'owner',
-    tier: 'Free Tier',
+    name: String(profile?.full_name || meta.full_name || fallbackName || sbUser.email?.split('@')[0] || 'Owner'),
+    email: profile?.email || sbUser.email || '',
+    role: isSuperAdmin ? 'main_admin' : lowerRole,
+    supabaseRole: sbRole,
+    tier: resolvedTier,
+    organizationId: orgId,
     vaultId: `org_${orgId.toLowerCase()}`,
-    isPrimary: true,
-    isMainAdmin: false,
+    isPrimary: isSuperAdmin || lowerRole === 'owner',
+    isMainAdmin: isSuperAdmin,
     isDemo: false,
-    roles: ['Owner'],
-    responsibilities: ['Property & Receipt Governance'],
-    privileges: ALL_OWNER_PRIVILEGES
+    roles: isSuperAdmin ? ['super_admin', 'Main Admin', 'Owner'] : [sbRole],
+    responsibilities: isSuperAdmin
+      ? ['Super Admin Enterprise Governance', 'Property & Receipt Governance']
+      : ['Property & Receipt Governance'],
+    privileges: isElevated ? ALL_OWNER_PRIVILEGES : ['receipt:create']
   };
 }
 
@@ -87,14 +106,14 @@ export const propertyApi = {
     return {
       ok: true,
       token: data.session.access_token,
-      user: mapSupabaseUser(data.user)
+      user: mapSupabaseUser(data.user, data.profile)
     };
   },
 
   async register(name: string, email: string, password: string) {
     const data = await supabaseSignUp(name, email, password, 'landlord');
     disableOfflineMode();
-    const user = mapSupabaseUser(data.user!, name, data.organizationId);
+    const user = mapSupabaseUser(data.user!, data.profile, name, data.organizationId);
     if (!data.session) {
       return {
         ok: true,
@@ -124,9 +143,10 @@ export const propertyApi = {
       const { data } = await supabase.auth.getSession();
       if (data?.session?.user) {
         disableOfflineMode();
+        const profile = await fetchUserProfile(data.session.user.id);
         return {
           ok: true,
-          user: mapSupabaseUser(data.session.user)
+          user: mapSupabaseUser(data.session.user, profile)
         };
       }
     } catch {}
@@ -159,7 +179,8 @@ export const propertyApi = {
       const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
       if (data?.session?.user) {
         disableOfflineMode();
-        const u = mapSupabaseUser(data.session.user);
+        const profile = await fetchUserProfile(data.session.user.id);
+        const u = mapSupabaseUser(data.session.user, profile);
         const now = new Date().toISOString();
         return {
           ok: true,

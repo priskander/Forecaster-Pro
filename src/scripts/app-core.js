@@ -675,6 +675,9 @@
     if (!Array.isArray(window.transactions)) window.transactions = [];
     window.transactions.push(autoExpense);
     window.saveTransactionsDatabase();
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+      window.ForecasterSupabase.upsertTransaction(autoExpense);
+    }
     window.triggerToast(`Auto-Expense compiled: EGP ${Number(totalCost || 0).toFixed(2)} successfully logged to ${category}!`, "info");
   };
 
@@ -1514,6 +1517,9 @@
     window._lastAddedTxnId = entry.id;
     window.transactions.push(entry);
     window.saveTransactionsDatabase();
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+      window.ForecasterSupabase.upsertTransaction(entry);
+    }
     window.triggerToast(`${type.charAt(0).toUpperCase() + type.slice(1)} captured successfully!`, "success");
 
     e.target.reset();
@@ -1566,6 +1572,9 @@
     if (!Array.isArray(window.stockData)) window.stockData = [];
     window.stockData.push(asset);
     localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
+      window.ForecasterSupabase.upsertStockItem(asset, 'inventory');
+    }
 
     const computedCost = rawQty * (style === 'pack' ? rawPrice : price);
     window.logAutomaticExpense(name, computedCost, "Groceries", accountId, "General Groceries", batchId);
@@ -1631,6 +1640,9 @@
     if (!Array.isArray(window.pharmacyData)) window.pharmacyData = [];
     window.pharmacyData.push(med);
     localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
+      window.ForecasterSupabase.upsertStockItem(med, 'pharmacy');
+    }
 
     const computedCost = rawQty * (style === 'pack' ? rawPrice : price);
     window.logAutomaticExpense(name, computedCost, "Medical", accountId, "Prescription Drugs", batchId);
@@ -1787,6 +1799,9 @@
     if (!Array.isArray(window.stockData)) window.stockData = [];
     window.stockData.push(part);
     localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
+      window.ForecasterSupabase.upsertStockItem(part, 'spare_part');
+    }
 
     if (isNew && rawPrice > 0) {
       const isVehiclePart = (type === 'vehicle-spare-part');
@@ -1916,6 +1931,9 @@
       window.transactions[index].description = desc;
       window.transactions[index].accountId = accountId;
       window.saveTransactionsDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+        window.ForecasterSupabase.upsertTransaction(window.transactions[index]);
+      }
       window.triggerToast("Expense modified successfully!", "success");
     }
     window.closeModal();
@@ -1942,6 +1960,9 @@
       window.transactions[index].description = desc;
       window.transactions[index].accountId = accountId;
       window.saveTransactionsDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+        window.ForecasterSupabase.upsertTransaction(window.transactions[index]);
+      }
       window.triggerToast("Income modified successfully!", "success");
     }
     window.closeModal();
@@ -1960,34 +1981,42 @@
     window.transactions = (window.transactions || []).filter(t => t.id !== id);
     window.saveTransactionsDatabase();
 
-    const vaultId = (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.getVaultId === 'function')
-      ? window.ForecasterCloudSync.getVaultId()
-      : 'shared-main-vault';
+    const isSupabaseActive = Boolean(
+      window.ForecasterSupabase &&
+      typeof window.ForecasterSupabase.isConnected === 'function' &&
+      window.ForecasterSupabase.isConnected()
+    );
 
-    const token = (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function')
-      ? window.ForecasterAuth.getToken()
-      : (localStorage.getItem('forecaster_auth_token') || '');
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+      window.ForecasterSupabase.deleteTransaction(id);
+    }
 
-    fetch(`/api/cloud-sync/transactions/${encodeURIComponent(id)}?vaultId=${encodeURIComponent(vaultId)}`, {
-      method: 'DELETE',
-      headers: {
-        'Accept': 'application/json',
-        'Authorization': token ? `Bearer ${token}` : ''
-      }
-    }).then(async (res) => {
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        console.warn('[Delete Transaction Cloud Notice]', errBody.error || `HTTP ${res.status}`);
-        if (res.status === 403 && typeof window.triggerToast === 'function') {
-          window.triggerToast(errBody.error || 'Deleted locally; cloud deletion restricted for this role.', 'warning');
+    if (!isSupabaseActive) {
+      const vaultId = (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.getVaultId === 'function')
+        ? window.ForecasterCloudSync.getVaultId()
+        : 'shared-main-vault';
+
+      const token = (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function')
+        ? window.ForecasterAuth.getToken()
+        : (localStorage.getItem('forecaster_auth_token') || '');
+
+      fetch(`/api/cloud-sync/transactions/${encodeURIComponent(id)}?vaultId=${encodeURIComponent(vaultId)}`, {
+        method: 'DELETE',
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': token ? `Bearer ${token}` : ''
         }
-      }
-    }).catch((err) => {
-      console.warn('[Delete Transaction Offline Notice]', err?.message || err);
-    });
-
-    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.syncWorkspaceToSupabase === 'function') {
-      window.ForecasterSupabase.syncWorkspaceToSupabase();
+      }).then(async (res) => {
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          console.warn('[Delete Transaction Cloud Notice]', errBody.error || `HTTP ${res.status}`);
+          if (res.status === 403 && typeof window.triggerToast === 'function') {
+            window.triggerToast(errBody.error || 'Deleted locally; cloud deletion restricted for this role.', 'warning');
+          }
+        }
+      }).catch((err) => {
+        console.warn('[Delete Transaction Offline Notice]', err?.message || err);
+      });
     }
 
     window.triggerToast("Transaction deleted safely.", "info");
@@ -2027,6 +2056,9 @@
     const today = new Date().toISOString().split('T')[0];
     item.consumptionLogs.push({ date: today, amount: amount, type: 'consumed' });
     localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
+      window.ForecasterSupabase.upsertStockItem(item);
+    }
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
@@ -2047,6 +2079,9 @@
     const today = new Date().toISOString().split('T')[0];
     med.consumptionLogs.push({ date: today, amount: amount, type: 'consumed' });
     localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
+      window.ForecasterSupabase.upsertStockItem(med, 'pharmacy');
+    }
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
@@ -2061,6 +2096,9 @@
     }
     window.stockData = (window.stockData || []).filter(s => s.id !== id);
     localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteStockItem === 'function') {
+      window.ForecasterSupabase.deleteStockItem(id);
+    }
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
@@ -2075,10 +2113,17 @@
     }
     window.pharmacyData = (window.pharmacyData || []).filter(m => m.id !== id);
     localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteStockItem === 'function') {
+      window.ForecasterSupabase.deleteStockItem(id);
+    }
 
     if (Array.isArray(window.transactions)) {
+      const removedTxns = window.transactions.filter(t => t.batchId === id);
       window.transactions = window.transactions.filter(t => t.batchId !== id);
       window.saveTransactionsDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+        removedTxns.forEach(t => { if (t?.id) window.ForecasterSupabase.deleteTransaction(t.id); });
+      }
     }
 
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
@@ -2263,6 +2308,9 @@
     med.updatedAt = new Date().toISOString();
 
     localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
+      window.ForecasterSupabase.upsertStockItem(med, 'pharmacy');
+    }
 
     // Synchronize or create linked transaction in the audit register
     if (!Array.isArray(window.transactions)) window.transactions = [];
@@ -2277,6 +2325,9 @@
       linkedTxn.description = `Purchase: ${name}`;
       if (computedTotalCost > 0) linkedTxn.amount = computedTotalCost;
       linkedTxn.batchId = med.id;
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+        window.ForecasterSupabase.upsertTransaction(linkedTxn);
+      }
     } else {
       window.logAutomaticExpense(name, computedTotalCost, "Medical", accountId, "Prescription Drugs", med.id);
     }
@@ -2374,6 +2425,9 @@
     item.updatedAt = new Date().toISOString();
 
     localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
+      window.ForecasterSupabase.upsertStockItem(item);
+    }
 
     // Synchronize or create linked transaction in the audit register
     if (!Array.isArray(window.transactions)) window.transactions = [];
@@ -2388,6 +2442,9 @@
       linkedTxn.description = `Purchase: ${name}`;
       if (computedTotalCost > 0) linkedTxn.amount = computedTotalCost;
       linkedTxn.batchId = item.id;
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+        window.ForecasterSupabase.upsertTransaction(linkedTxn);
+      }
     } else {
       window.logAutomaticExpense(name, computedTotalCost, "Groceries", accountId, "General Groceries", item.id);
     }
@@ -3884,6 +3941,9 @@
     });
 
     localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
+      window.ForecasterSupabase.upsertStockItem(part, 'spare_part');
+    }
     if (typeof window.triggerToast === 'function') {
       window.triggerToast(`Disbursed ${consumeQty} ${part.unit || 'pcs'} of ${part.name}. Remaining: ${part.quantity}`, 'success');
     }
@@ -3906,7 +3966,8 @@
 
     let deficit = inputVal;
     const matchedBatches = window.stockData.filter(s => s.name === name).sort((a,b) => new Date(a.prodDate) - new Date(b.prodDate));
-    
+    const modifiedBatches = [];
+
     for (let i = 0; i < matchedBatches.length; i++) {
       if (deficit <= 0) break;
       const batch = matchedBatches[i];
@@ -3919,9 +3980,13 @@
         batch.consumptionLogs.push({ date: new Date().toISOString().split('T')[0], amount: batch.quantity, type: 'consumed' });
         batch.quantity = 0;
       }
+      modifiedBatches.push(batch);
     }
 
     localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItems === 'function' && modifiedBatches.length > 0) {
+      window.ForecasterSupabase.upsertStockItems(modifiedBatches);
+    }
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
@@ -3997,6 +4062,7 @@
     let deficit = doseQty;
     const today = new Date().toISOString().split('T')[0];
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const modifiedBatches = [];
 
     for (let i = 0; i < matchedBatches.length; i++) {
       if (deficit <= 0) break;
@@ -4027,9 +4093,10 @@
         });
         batch.quantity = 0;
       }
+      modifiedBatches.push(batch);
     }
 
-    return { success: true, remaining: totalAvailable - doseQty };
+    return { success: true, remaining: totalAvailable - doseQty, modifiedBatches };
   };
 
   window.consumeSingleScheduleMed = function(medName, doseQty, schedId) {
@@ -4038,6 +4105,9 @@
     const result = window.deductMedicineStock(medName, doseQty, schedLabel);
     if (result.success) {
       localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItems === 'function' && Array.isArray(result.modifiedBatches)) {
+        window.ForecasterSupabase.upsertStockItems(result.modifiedBatches, 'pharmacy');
+      }
       if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
         window.ForecasterCloudSync.notifyDataChanged();
       }
@@ -4143,6 +4213,7 @@
     
     let consumedCount = 0;
     let failedList = [];
+    const modifiedBatches = [];
 
     checkboxes.forEach(cb => {
       if (!cb.checked) return;
@@ -4152,6 +4223,7 @@
       const result = window.deductMedicineStock(medName, doseQty, scheduleLabel);
       if (result.success) {
         consumedCount++;
+        if (Array.isArray(result.modifiedBatches)) modifiedBatches.push(...result.modifiedBatches);
       } else {
         failedList.push(`${medName} (${result.reason})`);
       }
@@ -4159,6 +4231,9 @@
 
     if (consumedCount > 0) {
       localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItems === 'function' && modifiedBatches.length > 0) {
+        window.ForecasterSupabase.upsertStockItems(modifiedBatches, 'pharmacy');
+      }
       if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
         window.ForecasterCloudSync.notifyDataChanged();
       }
@@ -4493,7 +4568,8 @@
 
     let deficit = inputVal;
     const matchedBatches = window.pharmacyData.filter(m => m.name === name).sort((a,b) => new Date(a.prodDate) - new Date(b.prodDate));
-    
+    const modifiedBatches = [];
+
     for (let i = 0; i < matchedBatches.length; i++) {
       if (deficit <= 0) break;
       const batch = matchedBatches[i];
@@ -4506,9 +4582,13 @@
         batch.consumptionLogs.push({ date: new Date().toISOString().split('T')[0], amount: batch.quantity, type: 'consumed' });
         batch.quantity = 0;
       }
+      modifiedBatches.push(batch);
     }
 
     localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItems === 'function' && modifiedBatches.length > 0) {
+      window.ForecasterSupabase.upsertStockItems(modifiedBatches, 'pharmacy');
+    }
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
@@ -6575,6 +6655,9 @@
     window._lastAddedTxnId = entry.id;
     window.transactions.push(entry);
     window.saveTransactionsDatabase();
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+      window.ForecasterSupabase.upsertTransaction(entry);
+    }
     window.closeAddTransactionModal();
     window.triggerToast("Transaction entry posted to audit ledger!", "success");
     window.renderAllViews();

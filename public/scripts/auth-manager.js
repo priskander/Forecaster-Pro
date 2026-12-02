@@ -59,6 +59,61 @@
     }
   }
 
+  async function fetchSupabaseProfileRow(sbClient, userId) {
+    if (!sbClient || !userId || typeof sbClient.from !== 'function') return null;
+    try {
+      const { data, error } = await sbClient
+        .from('profiles')
+        .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+        .eq('id', userId)
+        .maybeSingle();
+      if (error) return null;
+      return data || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function mapSupabaseSessionUser(sbUser, profile, fallbackName = '', fallbackPropRole = 'tenant', fallbackOrgId = '') {
+    const meta = sbUser?.user_metadata || {};
+    const rawRole = String(profile?.role || meta.role || 'Owner').trim();
+    const roleLower = rawRole.toLowerCase();
+    const isSuperAdmin = roleLower === 'super_admin' || roleLower === 'main_admin';
+    let appRole = 'owner';
+    if (isSuperAdmin) appRole = 'main_admin';
+    else if (roleLower === 'manager') appRole = 'manager';
+    else if (roleLower === 'member') appRole = 'member';
+    else if (roleLower === 'viewer') appRole = 'viewer';
+
+    const orgId = profile?.organization_id || meta.organization_id || fallbackOrgId || sbUser?.id || '';
+    const tier = isSuperAdmin
+      ? 'Enterprise Tier'
+      : (profile?.subscription_tier || meta.subscription_tier || 'Free Tier');
+
+    return {
+      id: sbUser.id,
+      name: profile?.full_name || meta.full_name || fallbackName || sbUser.email?.split('@')[0] || 'User',
+      email: profile?.email || sbUser.email || '',
+      role: appRole,
+      supabaseRole: rawRole || (isSuperAdmin ? 'super_admin' : 'Owner'),
+      tier,
+      isPrimary: isSuperAdmin || appRole === 'owner',
+      isMainAdmin: isSuperAdmin,
+      isDemo: false,
+      organizationId: orgId,
+      vaultId: `org_${String(orgId).toLowerCase()}`,
+      propertyRole: profile?.property_role || meta.property_role || fallbackPropRole || 'tenant',
+      avatarUrl: profile?.avatar_url || '',
+      authProvider: 'supabase'
+    };
+  }
+
+  function syncSubscriptionState(userObj) {
+    if (typeof window !== 'undefined' && window.ForecasterSubscription && typeof window.ForecasterSubscription.syncFromUser === 'function') {
+      window.ForecasterSubscription.syncFromUser(userObj);
+    }
+  }
+
   function getStoredUser() {
     try {
       const u = localStorage.getItem(AUTH_USER_KEY);
@@ -212,7 +267,14 @@
     isMainAdmin: function() {
       const user = this.getUser();
       if (!user || user.isDemo) return false;
-      return !!(user.isMainAdmin || user.role === 'main_admin');
+      const rawSupaRole = String(user.supabaseRole || '').trim().toLowerCase();
+      return !!(
+        user.isMainAdmin ||
+        user.role === 'main_admin' ||
+        user.role === 'super_admin' ||
+        rawSupaRole === 'super_admin' ||
+        rawSupaRole === 'main_admin'
+      );
     },
 
     isPrimaryUser: function() {
@@ -569,27 +631,32 @@
             throw new Error('Unable to establish Supabase session.');
           }
           disableOfflineMode();
-          const meta = sbData.user.user_metadata || {};
-          const orgId = meta.organization_id || sbData.user.id;
+          let profile = await fetchSupabaseProfileRow(sbClient, sbData.user.id);
+          if (!profile && typeof sbClient.from === 'function') {
+            const meta = sbData.user.user_metadata || {};
+            const orgId = meta.organization_id || sbData.user.id;
+            const defaultRow = {
+              id: sbData.user.id,
+              email: sbData.user.email || cleanEmail,
+              full_name: meta.full_name || sbData.user.email?.split('@')[0] || 'User',
+              property_role: meta.property_role || 'tenant',
+              role: 'Owner',
+              subscription_tier: 'Free Tier',
+              organization_id: orgId
+            };
+            const { data: upserted } = await sbClient
+              .from('profiles')
+              .upsert(defaultRow, { onConflict: 'id' })
+              .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+              .maybeSingle();
+            profile = upserted || (await fetchSupabaseProfileRow(sbClient, sbData.user.id)) || defaultRow;
+          }
+          const mappedUser = mapSupabaseSessionUser(sbData.user, profile);
+          syncSubscriptionState(mappedUser);
           data = {
             ok: true,
             token: sbData.session.access_token || '',
-            user: {
-              id: sbData.user.id,
-              name: meta.full_name || sbData.user.email?.split('@')[0] || 'User',
-              email: sbData.user.email || cleanEmail,
-              role: 'owner',
-              supabaseRole: meta.role || 'Owner',
-              tier: 'Free Tier',
-              isPrimary: true,
-              isMainAdmin: false,
-              isDemo: false,
-              organizationId: orgId,
-              vaultId: `org_${String(orgId).toLowerCase()}`,
-              propertyRole: meta.property_role || 'tenant',
-              avatarUrl: '',
-              authProvider: 'supabase'
-            }
+            user: mappedUser
           };
         } else {
           const res = await fetch('/api/auth/login', {
@@ -640,6 +707,7 @@
         if (data.user && data.user.authProvider === 'supabase') {
           disableOfflineMode();
         }
+        syncSubscriptionState(data.user);
 
         // Update active user UI immediately before background cloud sync
         this.closeAuthModal();
@@ -739,25 +807,30 @@
             }
             return;
           }
+          let profile = await fetchSupabaseProfileRow(sbClient, sbData.user.id);
+          if (!profile && typeof sbClient.from === 'function') {
+            const defaultRow = {
+              id: sbData.user.id,
+              email: sbData.user.email || cleanEmail,
+              full_name: cleanName || sbData.user.email?.split('@')[0] || 'User',
+              property_role: propertyRole || 'tenant',
+              role: 'Owner',
+              subscription_tier: 'Free Tier',
+              organization_id: orgId
+            };
+            const { data: upserted } = await sbClient
+              .from('profiles')
+              .upsert(defaultRow, { onConflict: 'id' })
+              .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+              .maybeSingle();
+            profile = upserted || (await fetchSupabaseProfileRow(sbClient, sbData.user.id)) || defaultRow;
+          }
+          const mappedUser = mapSupabaseSessionUser(sbData.user, profile, cleanName, propertyRole, orgId);
+          syncSubscriptionState(mappedUser);
           data = {
             ok: true,
             token: sbData.session.access_token || '',
-            user: {
-              id: sbData.user.id,
-              name: cleanName || sbData.user.email?.split('@')[0] || 'User',
-              email: sbData.user.email || cleanEmail,
-              role: 'owner',
-              supabaseRole: 'Owner',
-              tier: 'Free Tier',
-              isPrimary: true,
-              isMainAdmin: false,
-              isDemo: false,
-              organizationId: orgId,
-              vaultId: `org_${String(orgId).toLowerCase()}`,
-              propertyRole: propertyRole || 'tenant',
-              avatarUrl: '',
-              authProvider: 'supabase'
-            }
+            user: mappedUser
           };
         } else {
           const res = await fetch('/api/auth/register', {
@@ -1917,22 +1990,93 @@
 
     loadAdminDashboard: async function() {
       try {
+        const activeUser = this.getUser();
         const token = this.getToken();
-        if (!token) return;
+        let data = null;
 
-        const res = await fetch('/api/admin/dashboard', {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
+        if (activeUser && activeUser.authProvider === 'supabase' && this.isMainAdmin()) {
+          const sbClient = getSupabaseAuthClient();
+          if (!sbClient) throw new Error('Supabase client unavailable.');
+          const [profRes, txnRes, auditRes] = await Promise.all([
+            sbClient.from('profiles').select('id, email, full_name, role, subscription_tier, organization_id, created_at').order('created_at', { ascending: false }).limit(200),
+            sbClient.from('transactions').select('id', { count: 'exact', head: true }),
+            sbClient.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100)
+          ]);
 
-        if (!res.ok) {
-          if (res.status === 403) {
-            throw new Error('Access forbidden: Master Main Admin privileges required.');
+          const profileRows = Array.isArray(profRes?.data) ? profRes.data : [];
+          const orgSet = new Set(profileRows.map(p => p.organization_id).filter(Boolean));
+          const mappedUsers = profileRows.map(p => {
+            const rLow = String(p.role || 'Owner').trim().toLowerCase();
+            const isMaster = rLow === 'super_admin' || rLow === 'main_admin';
+            return {
+              id: p.id,
+              name: p.full_name || p.email?.split('@')[0] || 'User',
+              email: p.email || '',
+              role: isMaster ? 'main_admin' : (['owner', 'manager', 'member', 'viewer'].includes(rLow) ? rLow : 'owner'),
+              tier: isMaster ? 'Enterprise Tier' : (p.subscription_tier || 'Free Tier'),
+              isMainAdmin: isMaster,
+              status: 'active',
+              vaultId: p.organization_id ? `org_${String(p.organization_id).toLowerCase()}` : '',
+              transactionCount: 0,
+              accountCount: 0,
+              activeSessionsCount: 0
+            };
+          });
+
+          const auditRows = Array.isArray(auditRes?.data) ? auditRes.data.map(a => ({
+            id: a.id,
+            action: a.action || 'EVENT',
+            actor: a.actor_email || a.actor_id || 'System',
+            details: typeof a.details === 'string' ? a.details : JSON.stringify(a.details || {}),
+            timestamp: a.created_at || new Date().toISOString()
+          })) : [];
+
+          data = {
+            ok: true,
+            telemetry: {
+              totalUsers: mappedUsers.length,
+              totalVaults: orgSet.size,
+              totalTransactions: Number(txnRes?.count || 0),
+              uptimeSeconds: 0,
+              dbSizeBytes: 0,
+              activeTokensCount: 1,
+              outboxCount: 0,
+              memoryRssMb: 0
+            },
+            environmentStatus: {
+              emailConfigured: true,
+              registrationsAllowed: true,
+              maintenanceActive: false,
+              demoModeEnabled: false
+            },
+            systemConfig: {
+              platforms: {
+                web: { version: '2.5.0', minSupportedVersion: '2.0.0', channel: 'supabase' },
+                desktop: { version: '2.5.0', minSupportedVersion: '2.0.0', channel: 'supabase' },
+                mobile: { version: '2.5.0', minSupportedVersion: '2.0.0', channel: 'supabase' }
+              }
+            },
+            users: mappedUsers,
+            auditLogs: auditRows,
+            outbox: []
+          };
+        } else {
+          if (!token) return;
+
+          const res = await fetch('/api/admin/dashboard', {
+            headers: { 'Authorization': `Bearer ${token}` }
+          });
+
+          if (!res.ok) {
+            if (res.status === 403) {
+              throw new Error('Access forbidden: Master Main Admin privileges required.');
+            }
+            throw new Error('Failed to load admin telemetry dashboard.');
           }
-          throw new Error('Failed to load admin telemetry dashboard.');
-        }
 
-        const data = await res.json();
-        if (!data || !data.ok) throw new Error(data?.error || 'Failed to load admin data');
+          data = await res.json();
+          if (!data || !data.ok) throw new Error(data?.error || 'Failed to load admin data');
+        }
 
         this._adminDashboardLoaded = true;
         this._adminData = data;
@@ -3438,8 +3582,12 @@
           dropdownRole.className = `inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold border ${roleCfg.badgeClass}`;
           dropdownRole.textContent = `${roleCfg.icon} ${roleCfg.label}`;
         }
-        if (typeof window.ForecasterSubscription !== 'undefined' && typeof window.ForecasterSubscription.updateBadge === 'function') {
-          window.ForecasterSubscription.updateBadge();
+        if (typeof window.ForecasterSubscription !== 'undefined') {
+          if (typeof window.ForecasterSubscription.syncFromUser === 'function') {
+            window.ForecasterSubscription.syncFromUser(user);
+          } else if (typeof window.ForecasterSubscription.updateBadge === 'function') {
+            window.ForecasterSubscription.updateBadge();
+          }
         }
 
         // Check for Main Admin status & show Header Admin Trigger Button
@@ -3653,11 +3801,14 @@
         } else if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') {
           window.applyPropertyRoleToBudgetBlueprints();
         }
+        if (typeof window !== 'undefined') {
+          syncSubscriptionState(userObj);
+        }
         if (window.ForecasterCloudSync && userObj.vaultId) {
           const currentVault = window.ForecasterCloudSync.getVaultId();
           window.ForecasterCloudSync.setVaultId(userObj.vaultId, false);
-          if (currentVault !== userObj.vaultId) {
-            await window.ForecasterCloudSync.pullVault(userObj.vaultId, true);
+          if (currentVault !== userObj.vaultId || userObj.authProvider === 'supabase') {
+            await window.ForecasterCloudSync.pullVault(userObj.vaultId, userObj.authProvider !== 'supabase');
           }
         }
         if (userObj.mustChangePassword) {
@@ -3684,24 +3835,28 @@
           const sbSession = sbSessData?.session || null;
           if (sbSession && sbSession.user) {
             disableOfflineMode();
-            const meta = sbSession.user.user_metadata || {};
-            const orgId = meta.organization_id || sbSession.user.id;
-            await applyAuthenticatedSession({
-              id: sbSession.user.id,
-              name: meta.full_name || sbSession.user.email?.split('@')[0] || 'User',
-              email: sbSession.user.email || '',
-              role: 'owner',
-              supabaseRole: meta.role || 'Owner',
-              tier: 'Free Tier',
-              isPrimary: true,
-              isMainAdmin: false,
-              isDemo: false,
-              organizationId: orgId,
-              vaultId: `org_${String(orgId).toLowerCase()}`,
-              propertyRole: meta.property_role || 'tenant',
-              avatarUrl: '',
-              authProvider: 'supabase'
-            }, sbSession.access_token || '');
+            let profile = await fetchSupabaseProfileRow(sbClient, sbSession.user.id);
+            if (!profile && typeof sbClient.from === 'function') {
+              const meta = sbSession.user.user_metadata || {};
+              const orgId = meta.organization_id || sbSession.user.id;
+              const defaultRow = {
+                id: sbSession.user.id,
+                email: sbSession.user.email || '',
+                full_name: meta.full_name || sbSession.user.email?.split('@')[0] || 'User',
+                property_role: meta.property_role || 'tenant',
+                role: 'Owner',
+                subscription_tier: 'Free Tier',
+                organization_id: orgId
+              };
+              const { data: upserted } = await sbClient
+                .from('profiles')
+                .upsert(defaultRow, { onConflict: 'id' })
+                .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+                .maybeSingle();
+              profile = upserted || (await fetchSupabaseProfileRow(sbClient, sbSession.user.id)) || defaultRow;
+            }
+            const mappedUser = mapSupabaseSessionUser(sbSession.user, profile);
+            await applyAuthenticatedSession(mappedUser, sbSession.access_token || '');
             supabaseRestored = true;
           }
         } catch (_) {}

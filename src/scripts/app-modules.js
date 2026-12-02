@@ -196,6 +196,9 @@
     if (!item) return;
     item.isHidden = true;
     localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
+      window.ForecasterSupabase.upsertStockItem(item);
+    }
     notifyCloudSyncChanged();
     if (typeof window.triggerToast === 'function') window.triggerToast('Batch hidden from active inventory.', 'info');
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
@@ -206,6 +209,9 @@
     if (!item) return;
     item.isHidden = false;
     localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
+      window.ForecasterSupabase.upsertStockItem(item);
+    }
     notifyCloudSyncChanged();
     if (typeof window.triggerToast === 'function') window.triggerToast('Batch restored to active inventory.', 'success');
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
@@ -217,6 +223,9 @@
     if (!item) return;
     item.isHidden = true;
     localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
+      window.ForecasterSupabase.upsertStockItem(item, 'pharmacy');
+    }
     notifyCloudSyncChanged();
     if (typeof window.triggerToast === 'function') window.triggerToast('Batch hidden from medication database.', 'info');
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
@@ -227,6 +236,9 @@
     if (!item) return;
     item.isHidden = false;
     localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
+      window.ForecasterSupabase.upsertStockItem(item, 'pharmacy');
+    }
     notifyCloudSyncChanged();
     if (typeof window.triggerToast === 'function') window.triggerToast('Batch restored to medication database.', 'success');
     if (typeof window.renderAllViews === 'function') window.renderAllViews();

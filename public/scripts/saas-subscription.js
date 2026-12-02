@@ -35,10 +35,62 @@
     }
   };
 
+  function normalizeTierId(rawTier, role) {
+    const r = String(role || '').trim().toLowerCase();
+    if (r === 'super_admin' || r === 'main_admin' || r === 'main admin') {
+      return 'enterprise';
+    }
+    const t = String(rawTier || '').trim().toLowerCase();
+    if (t.includes('enterprise') || t.includes('vip')) return 'enterprise';
+    if (t.includes('pro')) return 'pro';
+    if (t === 'free' || t.includes('free') || t.includes('starter')) return 'free';
+    return null;
+  }
+
+  function getStoredAuthUserSafe() {
+    try {
+      if (typeof window !== 'undefined' && window.ForecasterAuth && typeof window.ForecasterAuth.getUser === 'function') {
+        const u = window.ForecasterAuth.getUser();
+        if (u) return u;
+      }
+      const raw = localStorage.getItem('forecaster_auth_user');
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   window.ForecasterSubscription = {
+    normalizeTierId: normalizeTierId,
+
     getTier: function() {
+      const activeUser = getStoredAuthUserSafe();
+      if (activeUser && !activeUser.isDemo) {
+        const rawRole = String(activeUser.supabaseRole || activeUser.role || '').trim().toLowerCase();
+        if (activeUser.isMainAdmin || rawRole === 'super_admin' || rawRole === 'main_admin') {
+          return 'enterprise';
+        }
+        const fromUser = normalizeTierId(activeUser.tier, rawRole);
+        if (fromUser) return fromUser;
+      }
       const saved = localStorage.getItem(SUBSCRIPTION_STORAGE_KEY) || 'free';
       return TIERS[saved] ? saved : 'free';
+    },
+
+    syncFromUser: function(user) {
+      if (!user || typeof user !== 'object') {
+        this.updateBadge();
+        return this.getTier();
+      }
+      const rawRole = String(user.supabaseRole || user.role || '').trim().toLowerCase();
+      const resolved = (user.isMainAdmin || rawRole === 'super_admin' || rawRole === 'main_admin')
+        ? 'enterprise'
+        : (normalizeTierId(user.tier, rawRole) || 'free');
+      try {
+        localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, resolved);
+      } catch (_) {}
+      this.updateBadge();
+      return resolved;
     },
 
     setTier: function(tierId) {

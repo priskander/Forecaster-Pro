@@ -50,33 +50,101 @@ export function getSupabaseClient(): SupabaseClient {
 
 export const supabase = getSupabaseClient();
 
+export interface SupabaseProfileRow {
+  id: string;
+  email: string | null;
+  full_name: string | null;
+  role: string;
+  subscription_tier: string;
+  organization_id: string | null;
+  property_role?: 'landlord' | 'tenant' | 'both';
+  avatar_url?: string | null;
+}
+
+export function isSuperAdminRole(role: unknown): boolean {
+  const normalized = String(role || '').trim().toLowerCase();
+  return normalized === 'super_admin' || normalized === 'main_admin';
+}
+
+export function resolveSubscriptionTier(role: unknown, rawTier?: unknown): string {
+  if (isSuperAdminRole(role)) return 'Enterprise Tier';
+  const tier = String(rawTier || '').trim();
+  return tier || 'Free Tier';
+}
+
+export async function fetchUserProfile(userId: string): Promise<SupabaseProfileRow | null> {
+  if (!userId) return null;
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+    .eq('id', userId)
+    .maybeSingle();
+  if (error) {
+    console.warn('[supabaseClient] fetchUserProfile warning:', error.message);
+    return null;
+  }
+  return (data as SupabaseProfileRow | null) || null;
+}
+
 export async function ensureUserProfile(
   user: User,
   overrides: { full_name?: string; property_role?: 'landlord' | 'tenant' | 'both' } = {}
-) {
+): Promise<SupabaseProfileRow | null> {
   if (!user?.id) return null;
   const meta = (user.user_metadata || {}) as Record<string, any>;
+  const existing = await fetchUserProfile(user.id);
+  const fullName = String(
+    overrides.full_name || existing?.full_name || meta.full_name || user.email?.split('@')[0] || 'User'
+  ).trim();
+  const propertyRole = (overrides.property_role || existing?.property_role || meta.property_role || 'tenant') as
+    | 'landlord'
+    | 'tenant'
+    | 'both';
+
+  if (existing) {
+    const needsSync =
+      (user.email && existing.email !== user.email) ||
+      (overrides.full_name && existing.full_name !== fullName) ||
+      (overrides.property_role && existing.property_role !== propertyRole);
+
+    if (needsSync) {
+      const { data: updated, error: updateErr } = await supabase
+        .from('profiles')
+        .update({
+          email: user.email || existing.email || '',
+          full_name: fullName,
+          property_role: propertyRole,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', user.id)
+        .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+        .maybeSingle();
+      if (!updateErr && updated) {
+        return updated as SupabaseProfileRow;
+      }
+    }
+    return existing;
+  }
+
   const profileRow = {
     id: user.id,
     email: user.email || '',
-    full_name: String(
-      overrides.full_name || meta.full_name || user.email?.split('@')[0] || 'User'
-    ).trim(),
-    property_role: (overrides.property_role || meta.property_role || 'tenant') as
-      | 'landlord'
-      | 'tenant'
-      | 'both'
+    full_name: fullName,
+    property_role: propertyRole,
+    role: 'Owner',
+    subscription_tier: 'Free Tier',
+    ...(meta.organization_id ? { organization_id: meta.organization_id } : {})
   };
   const { data, error } = await supabase
     .from('profiles')
     .upsert(profileRow, { onConflict: 'id' })
-    .select()
+    .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
     .maybeSingle();
   if (error) {
     console.warn('[supabaseClient] ensureUserProfile warning:', error.message);
-    return null;
+    return (await fetchUserProfile(user.id)) || (profileRow as unknown as SupabaseProfileRow);
   }
-  return data || profileRow;
+  return (data as SupabaseProfileRow) || (profileRow as unknown as SupabaseProfileRow);
 }
 
 export async function supabaseSignInWithPassword(email: string, password: string) {
@@ -124,7 +192,7 @@ export async function supabaseSignUp(
     property_role: propertyRole
   });
   disableOfflineMode();
-  return { ...data, organizationId: orgId, profile };
+  return { ...data, organizationId: profile?.organization_id || orgId, profile };
 }
 
 /**
@@ -213,7 +281,27 @@ create table if not exists public.budgets (
   updated_at timestamptz not null default now()
 );
 
--- 3. INVENTORY, PHARMACY, SPARE PARTS & HIDDEN ITEMS
+-- 3. UNIFIED STOCK ITEMS (INVENTORY, PHARMACY, SPARE PARTS) + LEGACY MIRROR TABLES
+create table if not exists public.stock_items (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  item_type text not null default 'inventory' check (item_type in ('inventory', 'pharmacy', 'spare_part')),
+  name text not null,
+  category text,
+  target_vehicle_or_unit text,
+  quantity numeric not null default 0,
+  unit text,
+  price numeric not null default 0,
+  threshold numeric not null default 0,
+  lifespan numeric,
+  exp_date text,
+  is_hidden boolean not null default false,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists public.inventory_stock (
   id text primary key,
   organization_id uuid not null,
@@ -393,7 +481,7 @@ create table if not exists public.tester_feedback (
   created_at timestamptz not null default now()
 );
 
-create table if not exists public.restock_checklists (
+create table if not exists public.restock_checklist (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null,
   created_by uuid references auth.users(id) on delete set null,
@@ -411,8 +499,9 @@ create table if not exists public.restock_checklists (
 
 create index if not exists idx_tx_org on public.transactions(organization_id);
 create index if not exists idx_acc_org on public.accounts(organization_id);
-create index if not exists idx_checklist_token on public.restock_checklists(share_token);
-create index if not exists idx_checklist_org_status on public.restock_checklists(organization_id, status);
+create index if not exists idx_stock_items_org_type on public.stock_items(organization_id, item_type);
+create index if not exists idx_checklist_token on public.restock_checklist(share_token);
+create index if not exists idx_checklist_org_status on public.restock_checklist(organization_id, status);
 
 -- 7. SECURITY DEFINER HELPERS (NO HARDCODED PERSONAL EMAILS)
 create or replace function public.current_user_org_id()
@@ -499,6 +588,7 @@ alter table public.accounts enable row level security;
 alter table public.transactions enable row level security;
 alter table public.transfers enable row level security;
 alter table public.budgets enable row level security;
+alter table public.stock_items enable row level security;
 alter table public.inventory_stock enable row level security;
 alter table public.pharmacy_meds enable row level security;
 alter table public.spare_parts enable row level security;
@@ -513,7 +603,7 @@ alter table public.rental_receipts enable row level security;
 alter table public.deposit_deductions enable row level security;
 alter table public.audit_logs enable row level security;
 alter table public.tester_feedback enable row level security;
-alter table public.restock_checklists enable row level security;
+alter table public.restock_checklist enable row level security;
 
 -- Profiles Policies
 drop policy if exists "profiles_select_org" on public.profiles;
@@ -542,7 +632,7 @@ declare
   tbl text;
   all_org_tables text[] := array[
     'accounts', 'transactions', 'transfers', 'budgets',
-    'inventory_stock', 'pharmacy_meds', 'spare_parts', 'hidden_items',
+    'stock_items', 'inventory_stock', 'pharmacy_meds', 'spare_parts', 'hidden_items',
     'vehicles', 'vehicle_fuel', 'vehicle_maintenance',
     'rental_properties', 'rental_contracts', 'rental_tenants', 'rental_receipts', 'deposit_deductions'
   ];
@@ -600,24 +690,31 @@ drop policy if exists "tester_feedback_update" on public.tester_feedback;
 create policy "tester_feedback_update" on public.tester_feedback
   for update using (public.is_super_admin());
 
--- Restock Checklists Policies (Org Authenticated Users; Public Shoppers use SECURITY DEFINER RPCs)
-drop policy if exists "restock_checklists_select" on public.restock_checklists;
-create policy "restock_checklists_select" on public.restock_checklists
+-- Restock Checklist Policies (Org Authenticated Users; Public Shoppers use SECURITY DEFINER RPCs)
+drop policy if exists "restock_checklist_select" on public.restock_checklist;
+create policy "restock_checklist_select" on public.restock_checklist
   for select using (
     organization_id = public.current_user_org_id()
     or public.is_super_admin()
   );
 
-drop policy if exists "restock_checklists_insert" on public.restock_checklists;
-create policy "restock_checklists_insert" on public.restock_checklists
+drop policy if exists "restock_checklist_insert" on public.restock_checklist;
+create policy "restock_checklist_insert" on public.restock_checklist
   for insert with check (
     (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager', 'Member'))
     or public.is_super_admin()
   );
 
-drop policy if exists "restock_checklists_update" on public.restock_checklists;
-create policy "restock_checklists_update" on public.restock_checklists
+drop policy if exists "restock_checklist_update" on public.restock_checklist;
+create policy "restock_checklist_update" on public.restock_checklist
   for update using (
+    (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager'))
+    or public.is_super_admin()
+  );
+
+drop policy if exists "restock_checklist_delete" on public.restock_checklist;
+create policy "restock_checklist_delete" on public.restock_checklist
+  for delete using (
     (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager'))
     or public.is_super_admin()
   );
@@ -649,7 +746,7 @@ begin
     rc.expires_at,
     rc.submitted_at,
     rc.created_at
-  from public.restock_checklists rc
+  from public.restock_checklist rc
   where rc.share_token = p_token
     and rc.expires_at > now()
   limit 1;
@@ -667,7 +764,7 @@ security definer
 set search_path = public
 as $$
 declare
-  v_row public.restock_checklists%rowtype;
+  v_row public.restock_checklist%rowtype;
 begin
   if p_token is null or length(trim(p_token)) < 8 then
     raise exception 'Invalid checklist token.';
@@ -678,7 +775,7 @@ begin
   end if;
 
   select * into v_row
-  from public.restock_checklists
+  from public.restock_checklist
   where share_token = trim(p_token)
   limit 1;
 
@@ -694,7 +791,7 @@ begin
     raise exception 'This checklist has already been approved by the workspace owner.';
   end if;
 
-  update public.restock_checklists
+  update public.restock_checklist
   set
     items = p_items,
     shopper_note = coalesce(nullif(trim(p_note), ''), shopper_note),

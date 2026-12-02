@@ -27,10 +27,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
     try {
       if (mode === 'login') {
         const data = await supabaseSignInWithPassword(email.trim(), password);
-        onAuthenticated(data.session.access_token, mapSupabaseUser(data.user));
+        onAuthenticated(data.session.access_token, mapSupabaseUser(data.user, data.profile));
       } else {
         const data = await supabaseSignUp(name.trim(), email.trim(), password, 'landlord');
-        const mappedUser = mapSupabaseUser(data.user!, name.trim(), data.organizationId);
+        const mappedUser = mapSupabaseUser(data.user!, data.profile, name.trim(), data.organizationId);
         if (!data.session) {
           setNotice('Account created! Please confirm your email from your inbox, then sign in.');
           return;
