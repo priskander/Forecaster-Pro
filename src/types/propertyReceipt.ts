@@ -26,6 +26,7 @@ export interface UserSession {
   email: string;
   role?: string;
   supabaseRole?: string;
+  subscription_tier?: string;
   tier?: string;
   vaultId?: string;
   organizationId?: string;
@@ -279,6 +280,10 @@ export interface RbacDirectoryUser {
   name: string;
   email: string;
   baseRole: string;
+  role?: string;
+  supabaseRole?: string;
+  subscription_tier?: string;
+  tier?: string;
   status: 'active' | 'suspended';
   isPrimary?: boolean;
   isMainAdmin?: boolean;

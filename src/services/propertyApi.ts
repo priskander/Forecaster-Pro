@@ -3,6 +3,7 @@ import {
   disableOfflineMode,
   fetchUserProfile,
   isSuperAdminRole,
+  normalizeAppRole,
   resolveSubscriptionTier,
   supabase,
   supabaseSignInWithPassword,
@@ -41,30 +42,48 @@ export function mapSupabaseUser(
   fallbackOrgId?: string
 ): UserSession {
   const meta = (sbUser.user_metadata || {}) as Record<string, any>;
-  const sbRole = String(profile?.role || meta.role || 'Owner').trim();
+  const sbRole = String(profile?.role || meta.role || 'owner').trim();
+  const normalizedRole = normalizeAppRole(sbRole);
   const isSuperAdmin = isSuperAdminRole(sbRole);
   const resolvedTier = resolveSubscriptionTier(sbRole, profile?.subscription_tier || meta.subscription_tier);
   const orgId = String(profile?.organization_id || meta.organization_id || fallbackOrgId || sbUser.id);
-  const lowerRole = sbRole.toLowerCase();
-  const isElevated = isSuperAdmin || lowerRole === 'owner' || lowerRole === 'manager';
+  const isOwnerOrAdmin = isSuperAdmin || normalizedRole === 'owner';
+
+  const privileges: PrivilegeKey[] = isOwnerOrAdmin
+    ? ALL_OWNER_PRIVILEGES
+    : normalizedRole === 'manager'
+      ? ['receipt:create', 'receipt:dispatch', 'receipt:edit_data', 'template:customize', 'audit:view']
+      : normalizedRole === 'member'
+        ? ['receipt:create', 'receipt:dispatch']
+        : [];
 
   return {
     id: sbUser.id,
     name: String(profile?.full_name || meta.full_name || fallbackName || sbUser.email?.split('@')[0] || 'Owner'),
     email: profile?.email || sbUser.email || '',
-    role: isSuperAdmin ? 'main_admin' : lowerRole,
+    role: normalizedRole,
     supabaseRole: sbRole,
+    subscription_tier: resolvedTier,
     tier: resolvedTier,
     organizationId: orgId,
     vaultId: `org_${orgId.toLowerCase()}`,
-    isPrimary: isSuperAdmin || lowerRole === 'owner',
+    isPrimary: isOwnerOrAdmin,
     isMainAdmin: isSuperAdmin,
     isDemo: false,
-    roles: isSuperAdmin ? ['super_admin', 'Main Admin', 'Owner'] : [sbRole],
+    roles:
+      normalizedRole === 'super_admin'
+        ? ['super_admin', 'Main Admin', 'Owner']
+        : normalizedRole === 'admin'
+          ? ['admin', 'Admin', 'Owner']
+          : isSuperAdmin
+            ? ['main_admin', 'Main Admin', 'Owner']
+            : [sbRole],
     responsibilities: isSuperAdmin
       ? ['Super Admin Enterprise Governance', 'Property & Receipt Governance']
-      : ['Property & Receipt Governance'],
-    privileges: isElevated ? ALL_OWNER_PRIVILEGES : ['receipt:create']
+      : normalizedRole === 'viewer'
+        ? ['Read-Only Portfolio Oversight']
+        : ['Property & Receipt Governance'],
+    privileges
   };
 }
 

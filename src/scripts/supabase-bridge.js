@@ -25,7 +25,7 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   email text,
   full_name text,
-  role text not null default 'Owner' check (role in ('super_admin', 'Owner', 'Manager', 'Member', 'Viewer')),
+  role text not null default 'owner' check (lower(role) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager', 'member', 'viewer')),
   subscription_tier text not null default 'Free Tier',
   organization_id uuid not null default gen_random_uuid(),
   property_role text not null default 'tenant' check (property_role in ('landlord', 'tenant', 'both')),
@@ -33,6 +33,10 @@ create table if not exists public.profiles (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles add constraint profiles_role_check
+  check (lower(role) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager', 'member', 'viewer'));
 
 -- 2. FINANCIAL LEDGER & PAYMENT ACCOUNTS
 create table if not exists public.accounts (
@@ -346,7 +350,7 @@ set search_path = public
 as $$
   select exists (
     select 1 from public.profiles
-    where id = auth.uid() and role = 'super_admin'
+    where id = auth.uid() and lower(role) in ('super_admin', 'admin', 'main_admin')
   );
 $$;
 
@@ -427,7 +431,7 @@ create policy "profiles_select_org" on public.profiles
 
 drop policy if exists "profiles_insert_self" on public.profiles;
 create policy "profiles_insert_self" on public.profiles
-  for insert with check (id = auth.uid() and role = 'Owner');
+  for insert with check (id = auth.uid() and lower(role) = 'owner');
 
 drop policy if exists "profiles_update_self_or_admin" on public.profiles;
 create policy "profiles_update_self_or_admin" on public.profiles
@@ -458,15 +462,15 @@ begin
       tbl
     );
     execute format(
-      'create policy "%1$s_org_insert" on public.%1$s for insert with check ((organization_id = public.current_user_org_id() and public.current_user_role() in (''super_admin'',''Owner'',''Manager'',''Member'')) or public.is_super_admin());',
+      'create policy "%1$s_org_insert" on public.%1$s for insert with check ((organization_id = public.current_user_org_id() and lower(public.current_user_role()) in (''super_admin'',''admin'',''main_admin'',''owner'',''manager'',''member'')) or public.is_super_admin());',
       tbl
     );
     execute format(
-      'create policy "%1$s_org_update" on public.%1$s for update using ((organization_id = public.current_user_org_id() and public.current_user_role() in (''super_admin'',''Owner'',''Manager'')) or public.is_super_admin()) with check ((organization_id = public.current_user_org_id() and public.current_user_role() in (''super_admin'',''Owner'',''Manager'')) or public.is_super_admin());',
+      'create policy "%1$s_org_update" on public.%1$s for update using ((organization_id = public.current_user_org_id() and lower(public.current_user_role()) in (''super_admin'',''admin'',''main_admin'',''owner'',''manager'')) or public.is_super_admin()) with check ((organization_id = public.current_user_org_id() and lower(public.current_user_role()) in (''super_admin'',''admin'',''main_admin'',''owner'',''manager'')) or public.is_super_admin());',
       tbl
     );
     execute format(
-      'create policy "%1$s_org_delete" on public.%1$s for delete using ((organization_id = public.current_user_org_id() and public.current_user_role() in (''super_admin'',''Owner'',''Manager'')) or public.is_super_admin());',
+      'create policy "%1$s_org_delete" on public.%1$s for delete using ((organization_id = public.current_user_org_id() and lower(public.current_user_role()) in (''super_admin'',''admin'',''main_admin'',''owner'',''manager'')) or public.is_super_admin());',
       tbl
     );
   end loop;
@@ -475,7 +479,7 @@ end $$;
 drop policy if exists "audit_logs_select" on public.audit_logs;
 create policy "audit_logs_select" on public.audit_logs
   for select using (
-    (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager'))
+    (organization_id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager'))
     or public.is_super_admin()
   );
 
@@ -508,21 +512,21 @@ create policy "restock_checklist_select" on public.restock_checklist
 drop policy if exists "restock_checklist_insert" on public.restock_checklist;
 create policy "restock_checklist_insert" on public.restock_checklist
   for insert with check (
-    (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager', 'Member'))
+    (organization_id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager', 'member'))
     or public.is_super_admin()
   );
 
 drop policy if exists "restock_checklist_update" on public.restock_checklist;
 create policy "restock_checklist_update" on public.restock_checklist
   for update using (
-    (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager'))
+    (organization_id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager'))
     or public.is_super_admin()
   );
 
 drop policy if exists "restock_checklist_delete" on public.restock_checklist;
 create policy "restock_checklist_delete" on public.restock_checklist
   for delete using (
-    (organization_id = public.current_user_org_id() and public.current_user_role() in ('super_admin', 'Owner', 'Manager'))
+    (organization_id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager'))
     or public.is_super_admin()
   );
 
@@ -695,35 +699,38 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
 
   function isSuperAdminRole(sbRole) {
     const low = String(sbRole || '').trim().toLowerCase();
-    return low === 'super_admin' || low === 'main_admin';
+    return low === 'super_admin' || low === 'admin' || low === 'main_admin' || low === 'main admin';
   }
 
   function resolveTierFromProfile(sbRole, rawTier) {
-    if (isSuperAdminRole(sbRole)) return 'Enterprise Tier';
+    const low = String(sbRole || '').trim().toLowerCase();
+    if (low === 'super_admin' || low === 'main_admin' || low === 'main admin') return 'Enterprise Tier';
     const t = String(rawTier || '').trim();
     return t || 'Free Tier';
   }
 
   function normalizeRoleFromSupabase(sbRole) {
-    const r = String(sbRole || '').trim();
-    if (isSuperAdminRole(r)) return 'main_admin';
-    if (r === 'Owner') return 'owner';
-    if (r === 'Manager') return 'manager';
-    if (r === 'Member') return 'member';
-    if (r === 'Viewer') return 'viewer';
-    const low = r.toLowerCase();
-    if (['main_admin', 'owner', 'manager', 'member', 'viewer'].includes(low)) return low;
+    const low = String(sbRole || '').trim().toLowerCase();
+    if (low === 'super_admin') return 'super_admin';
+    if (low === 'admin') return 'admin';
+    if (low === 'main_admin' || low === 'main admin') return 'main_admin';
+    if (low === 'owner') return 'owner';
+    if (low === 'manager') return 'manager';
+    if (low === 'member') return 'member';
+    if (low === 'viewer') return 'viewer';
     return 'owner';
   }
 
   function toSupabaseRole(appRole) {
     const low = String(appRole || '').trim().toLowerCase();
-    if (low === 'main_admin' || low === 'super_admin') return 'super_admin';
-    if (low === 'owner') return 'Owner';
-    if (low === 'manager') return 'Manager';
-    if (low === 'member') return 'Member';
-    if (low === 'viewer') return 'Viewer';
-    return 'Owner';
+    if (low === 'super_admin') return 'super_admin';
+    if (low === 'admin') return 'admin';
+    if (low === 'main_admin' || low === 'main admin') return 'main_admin';
+    if (low === 'owner') return 'owner';
+    if (low === 'manager') return 'manager';
+    if (low === 'member') return 'member';
+    if (low === 'viewer') return 'viewer';
+    return 'owner';
   }
 
   function generateUuidV4() {
@@ -780,7 +787,7 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
 
   function mapProfileToUser(sbUser, profile) {
     if (!sbUser) return null;
-    const rawRole = String(profile?.role || sbUser.user_metadata?.role || 'Owner').trim();
+    const rawRole = String(profile?.role || sbUser.user_metadata?.role || 'owner').trim();
     const isMainAdmin = isSuperAdminRole(rawRole);
     const role = normalizeRoleFromSupabase(rawRole);
     const resolvedTier = resolveTierFromProfile(rawRole, profile?.subscription_tier || sbUser.user_metadata?.subscription_tier);
@@ -791,6 +798,7 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       email: profile?.email || sbUser.email || '',
       role,
       supabaseRole: rawRole,
+      subscription_tier: resolvedTier,
       tier: resolvedTier,
       isPrimary: role === 'owner' || isMainAdmin,
       isMainAdmin,
@@ -891,10 +899,54 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
   }
   const ensureProfileForUser = ensureUserProfile;
 
+  async function fetchAllProfiles() {
+    const sbClient = getClient();
+    if (!sbClient) throw new Error('Supabase client not initialized.');
+    const { data, error } = await sbClient
+      .from('profiles')
+      .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url, created_at')
+      .order('created_at', { ascending: false })
+      .limit(500);
+    if (error) {
+      throw new Error(error.message || 'Unable to fetch profiles from Supabase.');
+    }
+    return Array.isArray(data) ? data : [];
+  }
+
+  async function updateProfileRoleAndTier(userId, updates = {}) {
+    const sbClient = getClient();
+    if (!sbClient) throw new Error('Supabase client not initialized.');
+    if (!userId) throw new Error('Target user ID is required.');
+    const patch = { updated_at: new Date().toISOString() };
+    if (updates.role !== undefined) {
+      patch.role = normalizeRoleFromSupabase(updates.role);
+    }
+    const rawTier = updates.subscription_tier !== undefined ? updates.subscription_tier : updates.tier;
+    if (rawTier !== undefined) {
+      patch.subscription_tier = String(rawTier || '').trim() || 'Free Tier';
+    }
+    const { data, error } = await sbClient
+      .from('profiles')
+      .update(patch)
+      .eq('id', String(userId))
+      .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+      .maybeSingle();
+    if (error) {
+      throw new Error(error.message || 'Failed to update user role/subscription tier in Supabase.');
+    }
+    if (!data) {
+      throw new Error('Profile record not found or blocked by Row Level Security.');
+    }
+    if (_cachedProfile && _cachedProfile.id === data.id) {
+      _cachedProfile = data;
+    }
+    return data;
+  }
+
   function canApproveRestock() {
     if (window.ForecasterAuth && typeof window.ForecasterAuth.getRole === 'function') {
       const r = String(window.ForecasterAuth.getRole() || '').toLowerCase();
-      return ['owner', 'manager', 'main_admin', 'super_admin'].includes(r);
+      return ['owner', 'manager', 'main_admin', 'super_admin', 'admin'].includes(r);
     }
     return false;
   }
@@ -1109,6 +1161,9 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
 
     fetchUserProfile: fetchUserProfile,
     ensureUserProfile: ensureUserProfile,
+    fetchAllProfiles: fetchAllProfiles,
+    updateProfileRoleAndTier: updateProfileRoleAndTier,
+    isSuperAdminRole: isSuperAdminRole,
     mapProfileToUser: mapProfileToUser,
 
     restoreSession: async function () {

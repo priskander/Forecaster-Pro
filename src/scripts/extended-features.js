@@ -146,6 +146,10 @@
 
   window.handleRentalSubmit = function (event) {
     event.preventDefault();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot modify rental contracts.', 'error');
+      return;
+    }
     const start = document.getElementById('rental-start-date').value;
     const end = document.getElementById('rental-end-date').value;
     if (!start || !end || end < start) { if (typeof window.triggerToast === 'function') window.triggerToast('Lease end date must be on or after the start date.', 'error'); return; }
@@ -233,6 +237,10 @@
   };
 
   window.deleteRentalContract = function (id) {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canDeleteOrRestore === 'function' && !window.ForecasterAuth.canDeleteOrRestore()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Restricted: only Owners, Managers, or Admins can delete rental contracts.', 'error');
+      return;
+    }
     const c = rentalContracts.find(x => x.id === id); if (!c) return;
     if (!confirm(`Delete the rental contract for ${c.tenantName || 'this tenant'}?`)) return;
     rentalContracts = rentalContracts.filter(x => x.id !== id);
@@ -400,6 +408,10 @@
 
   window.handleRentalPaymentSubmit = function(event) {
     event.preventDefault();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot record rental payments.', 'error');
+      return;
+    }
     const contractId = document.getElementById('rental-pay-contract-id')?.value;
     const c = rentalContracts.find(x => x.id === contractId);
 
@@ -1224,6 +1236,10 @@
 
   window.handleVehicleRegistration=function(e){
     e.preventDefault();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot modify fleet vehicles.', 'error');
+      return;
+    }
     const getStr = (id) => (document.getElementById(id)?.value || '').trim();
     const make=getStr('vehicle-make'),model=getStr('vehicle-model'),year=Number(document.getElementById('vehicle-year').value),plate=getStr('vehicle-plate'),odo=Number(document.getElementById('vehicle-odometer').value),edit=getStr('vehicle-edit-id');
     const nextOdo=Number(document.getElementById('vehicle-next-odometer')?.value)||0;
@@ -1311,6 +1327,10 @@
   };
 
   window.deleteVehicle=function(id){
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canDeleteOrRestore === 'function' && !window.ForecasterAuth.canDeleteOrRestore()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Restricted: only Owners, Managers, or Admins can delete vehicles.', 'error');
+      return;
+    }
     if(fuels.some(x=>x.vehicleId===id)||maint.some(x=>x.vehicleId===id)){if (typeof window.triggerToast === 'function') window.triggerToast('Vehicle cannot be deleted while history exists.','error');return}
     if(!confirm('Delete this vehicle?'))return;
     vehicles=vehicles.filter(v=>v.id!==id);
@@ -1324,6 +1344,10 @@
 
   window.handleVehicleFuel=function(e){
     e.preventDefault();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot record fuel logs.', 'error');
+      return;
+    }
     const editId = document.getElementById('vehicle-fuel-edit-id')?.value || '';
     const vehicleId = document.getElementById('vehicle-fuel-vehicle').value;
     const v = vget(vehicleId);
@@ -1435,6 +1459,10 @@
   };
 
   window.deleteVehicleFuel = function(id) {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canDeleteOrRestore === 'function' && !window.ForecasterAuth.canDeleteOrRestore()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Restricted: only Owners, Managers, or Admins can delete fuel logs.', 'error');
+      return;
+    }
     const f = fuels.find(x => x.id === id);
     if (!f) return;
     if (!confirm('Delete this fuel transaction?')) return;
@@ -1530,6 +1558,10 @@
 
   window.handleVehicleMaintenance=function(e){
     e.preventDefault();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot log vehicle maintenance.', 'error');
+      return;
+    }
     const vehicleId=document.getElementById('vehicle-maint-vehicle').value,v=vget(vehicleId);
     const date=document.getElementById('vehicle-maint-date').value,od=Number(document.getElementById('vehicle-maint-odometer').value);
     const nextMaintOd=Number(document.getElementById('vehicle-maint-next-odometer')?.value)||0;
@@ -1635,6 +1667,10 @@
   };
 
   window.deleteVehicleMaintenance=function(id){
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canDeleteOrRestore === 'function' && !window.ForecasterAuth.canDeleteOrRestore()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Restricted: only Owners, Managers, or Admins can delete maintenance logs.', 'error');
+      return;
+    }
     const m=maint.find(x=>x.id===id);if(!m)return;
     if(!confirm('Delete this maintenance record, restore spare parts, and remove the synced transaction?'))return;
 

@@ -1406,6 +1406,10 @@
 
   window.handleUnifiedTxnSubmit = function(e) {
     e.preventDefault();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
+      return;
+    }
     const type = document.getElementById('form-txn-type').value;
     const date = document.getElementById('form-txn-date').value;
     const amount = parseFloat(document.getElementById('form-txn-amount').value);
@@ -1534,6 +1538,10 @@
 
   window.handleInventoryRegister = function(e) {
     e.preventDefault();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
+      return;
+    }
     const name = document.getElementById('stock-name').value.trim();
     const style = document.getElementById('stock-buy-style').value;
     const rawQty = parseFloat(document.getElementById('stock-quantity').value);
@@ -1589,6 +1597,10 @@
 
   window.handlePharmacyRegister = function(e) {
     e.preventDefault();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
+      return;
+    }
     const name = document.getElementById('pharmacy-name').value.trim();
     const style = document.getElementById('pharmacy-buy-style').value;
     const rawQty = parseFloat(document.getElementById('pharmacy-quantity').value);
@@ -1746,6 +1758,10 @@
 
   window.handleSparePartRegister = function(e) {
     e.preventDefault();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
+      return;
+    }
     const name = document.getElementById('sparepart-name').value.trim();
     const type = document.getElementById('sparepart-type').value;
     const target = document.getElementById('sparepart-target')?.value || '';
@@ -1978,6 +1994,13 @@
       if (typeof window.event.stopPropagation === 'function') window.event.stopPropagation();
     }
 
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canDeleteOrRestore === 'function' && !window.ForecasterAuth.canDeleteOrRestore()) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Restricted: Owner or Manager role required to delete transactions.', 'error');
+      }
+      return;
+    }
+
     window.transactions = (window.transactions || []).filter(t => t.id !== id);
     window.saveTransactionsDatabase();
 
@@ -2094,6 +2117,10 @@
       if (typeof evt.preventDefault === 'function') evt.preventDefault();
       if (typeof evt.stopPropagation === 'function') evt.stopPropagation();
     }
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canDeleteOrRestore === 'function' && !window.ForecasterAuth.canDeleteOrRestore()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Restricted: only Owners, Managers, or Admins can delete inventory records.', 'error');
+      return;
+    }
     window.stockData = (window.stockData || []).filter(s => s.id !== id);
     localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteStockItem === 'function') {
@@ -2110,6 +2137,10 @@
     if (evt) {
       if (typeof evt.preventDefault === 'function') evt.preventDefault();
       if (typeof evt.stopPropagation === 'function') evt.stopPropagation();
+    }
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canDeleteOrRestore === 'function' && !window.ForecasterAuth.canDeleteOrRestore()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Restricted: only Owners, Managers, or Admins can delete pharmacy records.', 'error');
+      return;
     }
     window.pharmacyData = (window.pharmacyData || []).filter(m => m.id !== id);
     localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
@@ -2979,6 +3010,12 @@
   };
 
   window.updateMainBudgets = function() {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canManageAccountsAndBudgets === 'function' && !window.ForecasterAuth.canManageAccountsAndBudgets()) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Restricted: Owner or Manager role required to modify budgets.', 'error');
+      }
+      return;
+    }
     const incVal = parseFloat(document.getElementById('budget-income-input')?.value) || 0;
     const expVal = parseFloat(document.getElementById('budget-expense-input')?.value) || 0;
     
@@ -6388,6 +6425,12 @@
   };
 
   window.confirmExecuteRestore = async function() {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canDeleteOrRestore === 'function' && !window.ForecasterAuth.canDeleteOrRestore()) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Restricted: Owner or Manager role required to execute backup restoration.', 'error');
+      }
+      return;
+    }
     if (!window._pendingBackupData || !window._pendingValidationReport || window._pendingValidationReport.valid !== true || window._pendingValidationReport.restoreAllowed === false) {
       if (typeof window.triggerToast === 'function') {
         window.triggerToast('Restoration blocked: backup has not passed integrity validation.', 'error');

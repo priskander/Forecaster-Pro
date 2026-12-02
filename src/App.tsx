@@ -300,16 +300,25 @@ export default function App() {
   };
 
   const handleCurrentUserUpdated = (updated: RbacDirectoryUser) => {
-    setUser(prev =>
-      prev
-        ? {
-            ...prev,
-            roles: updated.roles,
-            responsibilities: updated.responsibilities,
-            privileges: updated.privileges
-          }
-        : prev
-    );
+    setUser(prev => {
+      if (!prev) return prev;
+      const next: UserSession = {
+        ...prev,
+        role: updated.role || updated.baseRole || prev.role,
+        supabaseRole: updated.supabaseRole || updated.role || updated.baseRole || prev.supabaseRole,
+        subscription_tier: updated.subscription_tier || prev.subscription_tier,
+        tier: updated.tier || updated.subscription_tier || prev.tier,
+        isPrimary: typeof updated.isPrimary === 'boolean' ? updated.isPrimary : prev.isPrimary,
+        isMainAdmin: typeof updated.isMainAdmin === 'boolean' ? updated.isMainAdmin : prev.isMainAdmin,
+        roles: updated.roles,
+        responsibilities: updated.responsibilities,
+        privileges: updated.privileges
+      };
+      try {
+        window.localStorage.setItem('forecaster_auth_user', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
   };
 
   const handleQuickIssueFromProperty = (unit: PropertyUnit) => {

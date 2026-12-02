@@ -76,17 +76,24 @@
 
   function mapSupabaseSessionUser(sbUser, profile, fallbackName = '', fallbackPropRole = 'tenant', fallbackOrgId = '') {
     const meta = sbUser?.user_metadata || {};
-    const rawRole = String(profile?.role || meta.role || 'Owner').trim();
+    const rawRole = String(profile?.role || meta.role || 'owner').trim();
     const roleLower = rawRole.toLowerCase();
-    const isSuperAdmin = roleLower === 'super_admin' || roleLower === 'main_admin';
+    const isSuperAdmin =
+      roleLower === 'super_admin' ||
+      roleLower === 'admin' ||
+      roleLower === 'main_admin' ||
+      roleLower === 'main admin';
+
     let appRole = 'owner';
-    if (isSuperAdmin) appRole = 'main_admin';
+    if (roleLower === 'super_admin') appRole = 'super_admin';
+    else if (roleLower === 'admin') appRole = 'admin';
+    else if (roleLower === 'main_admin' || roleLower === 'main admin') appRole = 'main_admin';
     else if (roleLower === 'manager') appRole = 'manager';
     else if (roleLower === 'member') appRole = 'member';
     else if (roleLower === 'viewer') appRole = 'viewer';
 
     const orgId = profile?.organization_id || meta.organization_id || fallbackOrgId || sbUser?.id || '';
-    const tier = isSuperAdmin
+    const tier = (appRole === 'super_admin' || appRole === 'main_admin')
       ? 'Enterprise Tier'
       : (profile?.subscription_tier || meta.subscription_tier || 'Free Tier');
 
@@ -95,7 +102,8 @@
       name: profile?.full_name || meta.full_name || fallbackName || sbUser.email?.split('@')[0] || 'User',
       email: profile?.email || sbUser.email || '',
       role: appRole,
-      supabaseRole: rawRole || (isSuperAdmin ? 'super_admin' : 'Owner'),
+      supabaseRole: rawRole || appRole,
+      subscription_tier: tier,
       tier,
       isPrimary: isSuperAdmin || appRole === 'owner',
       isMainAdmin: isSuperAdmin,
@@ -164,6 +172,34 @@
   }
 
   const ROLE_CONFIG = {
+    super_admin: {
+      label: 'Super Admin',
+      badgeClass: 'bg-purple-50 dark:bg-purple-950/70 text-purple-700 dark:text-purple-300 border-purple-300 dark:border-purple-800 shadow-xs font-black',
+      icon: '🛡️',
+      tagline: 'Enterprise Master Administrator & System Governance',
+      description: 'Full Enterprise authority across the Master Admin Suite, user directory role & subscription tier governance, restock approvals, and multi-tenant databases.',
+      permissions: [
+        { label: 'Master Admin Suite & User Directory', allowed: true },
+        { label: 'Assign Roles & Subscription Tiers', allowed: true },
+        { label: 'Approve Restock Checklists & Expenses', allowed: true },
+        { label: 'Transactions, Inventory & Fleet Full Control', allowed: true },
+        { label: 'System Audit Logs & Tester Feedback', allowed: true }
+      ]
+    },
+    admin: {
+      label: 'Admin',
+      badgeClass: 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-800 shadow-xs font-black',
+      icon: '🛡️',
+      tagline: 'Platform Admin Suite & User Directory Governance',
+      description: 'Full access to Master Admin Suite and User Directory to manage user roles and subscription tiers across profiles, plus workspace approval governance.',
+      permissions: [
+        { label: 'Master Admin Suite & User Directory', allowed: true },
+        { label: 'Assign Roles & Subscription Tiers', allowed: true },
+        { label: 'Approve Restock Checklists & Expenses', allowed: true },
+        { label: 'Transactions, Inventory & Fleet Full Control', allowed: true },
+        { label: 'System Audit Logs & Tester Feedback', allowed: true }
+      ]
+    },
     main_admin: {
       label: 'Main Admin',
       badgeClass: 'bg-purple-50 dark:bg-purple-950/70 text-purple-700 dark:text-purple-300 border-purple-300 dark:border-purple-800 shadow-xs font-black',
@@ -267,12 +303,15 @@
     isMainAdmin: function() {
       const user = this.getUser();
       if (!user || user.isDemo) return false;
+      const rawRole = String(user.role || '').trim().toLowerCase();
       const rawSupaRole = String(user.supabaseRole || '').trim().toLowerCase();
       return !!(
         user.isMainAdmin ||
-        user.role === 'main_admin' ||
-        user.role === 'super_admin' ||
+        rawRole === 'main_admin' ||
+        rawRole === 'super_admin' ||
+        rawRole === 'admin' ||
         rawSupaRole === 'super_admin' ||
+        rawSupaRole === 'admin' ||
         rawSupaRole === 'main_admin'
       );
     },
@@ -280,18 +319,36 @@
     isPrimaryUser: function() {
       const user = this.getUser();
       if (!user) return false;
-      return user.isPrimary === true || user.role === 'owner' || this.isMainAdmin();
+      const r = String(user.role || '').trim().toLowerCase();
+      return user.isPrimary === true || r === 'owner' || this.isMainAdmin();
     },
 
     getRole: function() {
       const user = this.getUser();
       if (!user) return null;
-      return user.role || (user.isPrimary ? 'owner' : 'member');
+      return String(user.role || (user.isPrimary ? 'owner' : 'member')).trim().toLowerCase();
     },
 
     canEdit: function() {
       const role = this.getRole();
       return role !== 'viewer';
+    },
+
+    canApproveRestock: function() {
+      const role = this.getRole();
+      return ['super_admin', 'admin', 'main_admin', 'owner', 'manager'].includes(String(role || '').toLowerCase());
+    },
+
+    canManageAccountsAndBudgets: function() {
+      const role = this.getRole();
+      if (!role) return true;
+      return ['super_admin', 'admin', 'main_admin', 'owner', 'manager'].includes(role);
+    },
+
+    canDeleteOrRestore: function() {
+      const role = this.getRole();
+      if (!role) return true;
+      return ['super_admin', 'admin', 'main_admin', 'owner', 'manager'].includes(role);
     },
 
     canManageSubUsers: function() {
@@ -1996,25 +2053,41 @@
 
         if (activeUser && activeUser.authProvider === 'supabase' && this.isMainAdmin()) {
           const sbClient = getSupabaseAuthClient();
+          const sbBridge = (typeof window !== 'undefined' && window.ForecasterSupabase) ? window.ForecasterSupabase : null;
           if (!sbClient) throw new Error('Supabase client unavailable.');
-          const [profRes, txnRes, auditRes] = await Promise.all([
-            sbClient.from('profiles').select('id, email, full_name, role, subscription_tier, organization_id, created_at').order('created_at', { ascending: false }).limit(200),
+          const [profRows, txnRes, auditRes] = await Promise.all([
+            sbBridge && typeof sbBridge.fetchAllProfiles === 'function'
+              ? sbBridge.fetchAllProfiles()
+              : sbClient.from('profiles').select('id, email, full_name, role, subscription_tier, organization_id, created_at').order('created_at', { ascending: false }).limit(500).then(r => { if (r.error) throw new Error(r.error.message); return r.data || []; }),
             sbClient.from('transactions').select('id', { count: 'exact', head: true }),
             sbClient.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100)
           ]);
 
-          const profileRows = Array.isArray(profRes?.data) ? profRes.data : [];
+          const profileRows = Array.isArray(profRows) ? profRows : [];
           const orgSet = new Set(profileRows.map(p => p.organization_id).filter(Boolean));
           const mappedUsers = profileRows.map(p => {
-            const rLow = String(p.role || 'Owner').trim().toLowerCase();
-            const isMaster = rLow === 'super_admin' || rLow === 'main_admin';
+            const rLow = String(p.role || 'owner').trim().toLowerCase();
+            const normalizedRole =
+              rLow === 'super_admin'
+                ? 'super_admin'
+                : rLow === 'admin'
+                  ? 'admin'
+                  : (rLow === 'main_admin' || rLow === 'main admin')
+                    ? 'main_admin'
+                    : (['owner', 'manager', 'member', 'viewer'].includes(rLow) ? rLow : 'owner');
+            const isMaster = normalizedRole === 'super_admin' || normalizedRole === 'admin' || normalizedRole === 'main_admin';
+            const tier = (normalizedRole === 'super_admin' || normalizedRole === 'main_admin')
+              ? 'Enterprise Tier'
+              : (p.subscription_tier || 'Free Tier');
             return {
               id: p.id,
               name: p.full_name || p.email?.split('@')[0] || 'User',
               email: p.email || '',
-              role: isMaster ? 'main_admin' : (['owner', 'manager', 'member', 'viewer'].includes(rLow) ? rLow : 'owner'),
-              tier: isMaster ? 'Enterprise Tier' : (p.subscription_tier || 'Free Tier'),
+              role: normalizedRole,
+              tier,
+              subscription_tier: tier,
               isMainAdmin: isMaster,
+              isSupabaseProfile: true,
               status: 'active',
               vaultId: p.organization_id ? `org_${String(p.organization_id).toLowerCase()}` : '',
               transactionCount: 0,
@@ -2638,7 +2711,8 @@
 
       const frag = document.createDocumentFragment();
       users.forEach(u => {
-        const isMaster = !u.isDemo && (u.isMainAdmin || u.role === 'main_admin');
+        const roleLow = String(u.role || 'member').trim().toLowerCase();
+        const isMaster = !u.isDemo && (u.isMainAdmin || roleLow === 'super_admin' || roleLow === 'admin' || roleLow === 'main_admin');
         const row = makeEl('div', 'p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition');
 
         const leftWrap = makeEl('div', 'flex items-center gap-3 min-w-0');
@@ -2648,17 +2722,19 @@
         const badgesRow = makeEl('div', 'flex items-center gap-1.5 flex-wrap');
         badgesRow.appendChild(makeEl('span', 'text-xs font-bold text-slate-900 dark:text-white truncate', u.name || 'Unnamed User'));
 
-        if (isMaster) {
-          badgesRow.appendChild(makeEl('span', 'px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 border border-purple-300 dark:border-purple-800', 'Main Admin'));
+        if (roleLow === 'super_admin' || roleLow === 'main_admin') {
+          badgesRow.appendChild(makeEl('span', 'px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 border border-purple-300 dark:border-purple-800', roleLow === 'super_admin' ? 'Super Admin' : 'Main Admin'));
+        } else if (roleLow === 'admin') {
+          badgesRow.appendChild(makeEl('span', 'px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-800', 'Admin'));
         } else {
-          const roleClass = u.role === 'owner'
+          const roleClass = roleLow === 'owner'
             ? 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
-            : u.role === 'manager'
+            : roleLow === 'manager'
               ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'
-              : u.role === 'viewer'
+              : roleLow === 'viewer'
                 ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                 : 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300';
-          badgesRow.appendChild(makeEl('span', `px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${roleClass}`, u.role || 'member'));
+          badgesRow.appendChild(makeEl('span', `px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${roleClass}`, roleLow || 'member'));
         }
 
         const isSuspended = u.status === 'suspended';
@@ -2679,7 +2755,7 @@
         const metaRow = makeEl('div', 'flex items-center gap-2 text-[11px] text-slate-500 flex-wrap mt-0.5');
         metaRow.appendChild(makeEl('span', 'truncate', u.email || ''));
         metaRow.appendChild(makeEl('span', '', '·'));
-        metaRow.appendChild(makeEl('span', '', u.tier || 'Free Tier'));
+        metaRow.appendChild(makeEl('span', '', u.subscription_tier || u.tier || 'Free Tier'));
         metaRow.appendChild(makeEl('span', '', '·'));
         metaRow.appendChild(makeEl('span', 'font-mono text-[10px] bg-slate-100 dark:bg-slate-800 px-1 rounded', u.vaultId || 'No Vault'));
         metaRow.appendChild(makeEl('span', '', '·'));
@@ -2693,7 +2769,12 @@
         leftWrap.appendChild(info);
 
         const actions = makeEl('div', 'flex items-center gap-1.5 flex-wrap shrink-0 self-end sm:self-center');
-        if (!isMaster) {
+        if (u.isSupabaseProfile) {
+          const editBtn = makeEl('button', 'px-2.5 py-1 text-[11px] font-bold rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition cursor-pointer', 'Edit Role & Tier');
+          editBtn.type = 'button';
+          editBtn.addEventListener('click', () => this.openEditUserModal(u.id));
+          actions.appendChild(editBtn);
+        } else if (!isMaster) {
           if (u.isLocked) {
             const unlockBtn = makeEl('button', 'px-2.5 py-1 text-[11px] font-bold rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-800 dark:text-amber-300 transition cursor-pointer', '🔓 Unlock');
             unlockBtn.type = 'button';
@@ -2768,14 +2849,32 @@
       if (roleEl) {
         const ownerOpt = roleEl.querySelector('option[value="owner"]');
         if (ownerOpt) ownerOpt.disabled = !!user.isDemo;
-        roleEl.value = ['owner', 'manager', 'member', 'viewer'].includes(user.role) ? user.role : 'member';
+        const normalizedRole = user.role === 'main_admin' ? 'super_admin' : String(user.role || 'member').toLowerCase();
+        roleEl.value = ['super_admin', 'admin', 'owner', 'manager', 'member', 'viewer'].includes(normalizedRole)
+          ? normalizedRole
+          : 'member';
       }
-      if (tierEl) tierEl.value = user.tier || 'Free Tier';
-      if (statusEl) statusEl.value = user.status === 'suspended' ? 'suspended' : 'active';
-      if (passEl) passEl.value = '';
-      if (unlockEl) unlockEl.checked = !!user.isLocked;
-      if (forcePwEl) forcePwEl.checked = !!user.mustChangePassword;
-      if (revokeEl) revokeEl.checked = false;
+      if (tierEl) tierEl.value = user.subscription_tier || user.tier || 'Free Tier';
+      if (statusEl) {
+        statusEl.value = user.status === 'suspended' ? 'suspended' : 'active';
+        statusEl.disabled = !!user.isSupabaseProfile;
+      }
+      if (passEl) {
+        passEl.value = '';
+        passEl.disabled = !!user.isSupabaseProfile;
+      }
+      if (unlockEl) {
+        unlockEl.checked = !!user.isLocked;
+        unlockEl.disabled = !!user.isSupabaseProfile;
+      }
+      if (forcePwEl) {
+        forcePwEl.checked = !!user.mustChangePassword;
+        forcePwEl.disabled = !!user.isSupabaseProfile;
+      }
+      if (revokeEl) {
+        revokeEl.checked = false;
+        revokeEl.disabled = !!user.isSupabaseProfile;
+      }
       if (errEl) {
         errEl.textContent = '';
         errEl.classList.add('hidden');
@@ -2836,8 +2935,67 @@
 
     submitUserAccountUpdate: async function(userId, updates, onError) {
       try {
+        const activeUser = this.getUser();
+        const targetUser = (this._adminUsers || []).find(u => u.id === userId);
         const token = this.getToken();
         const payload = typeof updates === 'object' && updates !== null ? updates : {};
+
+        if (activeUser && activeUser.authProvider === 'supabase' && (targetUser?.isSupabaseProfile || !token)) {
+          const sbBridge = (typeof window !== 'undefined' && window.ForecasterSupabase) ? window.ForecasterSupabase : null;
+          const sbClient = getSupabaseAuthClient();
+          const roleToSave = payload.role || targetUser?.role || 'member';
+          const tierToSave = payload.tier || payload.subscription_tier || targetUser?.tier || 'Free Tier';
+          let updatedProfile = null;
+
+          if (sbBridge && typeof sbBridge.updateProfileRoleAndTier === 'function') {
+            updatedProfile = await sbBridge.updateProfileRoleAndTier(userId, {
+              role: roleToSave,
+              subscription_tier: tierToSave
+            });
+          } else if (sbClient) {
+            const { data: profData, error: profErr } = await sbClient
+              .from('profiles')
+              .update({
+                role: String(roleToSave).toLowerCase(),
+                subscription_tier: tierToSave,
+                updated_at: new Date().toISOString()
+              })
+              .eq('id', userId)
+              .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+              .maybeSingle();
+            if (profErr) throw new Error(profErr.message);
+            if (!profData) throw new Error('Profile update blocked by Row Level Security.');
+            updatedProfile = profData;
+          } else {
+            throw new Error('Supabase client unavailable.');
+          }
+
+          if (updatedProfile && updatedProfile.id === activeUser.id) {
+            const refreshedUser = {
+              ...activeUser,
+              role: updatedProfile.role,
+              supabaseRole: updatedProfile.role,
+              subscription_tier: updatedProfile.subscription_tier,
+              tier: (updatedProfile.role === 'super_admin' || updatedProfile.role === 'main_admin')
+                ? 'Enterprise Tier'
+                : (updatedProfile.subscription_tier || 'Free Tier'),
+              isPrimary: ['super_admin', 'admin', 'main_admin', 'owner'].includes(String(updatedProfile.role || '').toLowerCase()),
+              isMainAdmin: ['super_admin', 'admin', 'main_admin'].includes(String(updatedProfile.role || '').toLowerCase())
+            };
+            localStorage.setItem(AUTH_USER_KEY, JSON.stringify(refreshedUser));
+            syncSubscriptionState(refreshedUser);
+            this.updateUI();
+            if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+              window.dispatchEvent(new CustomEvent('forecaster:auth-changed', { detail: { user: refreshedUser } }));
+            }
+          }
+
+          if (typeof window.triggerToast === 'function') {
+            window.triggerToast(`Updated Supabase profile to ${updatedProfile?.role || roleToSave} (${updatedProfile?.subscription_tier || tierToSave}).`, 'success');
+          }
+          await this.loadAdminDashboard();
+          return true;
+        }
 
         const res = await fetch(`/api/admin/users/${encodeURIComponent(userId)}/update`, {
           method: 'POST',
@@ -3757,22 +3915,69 @@
     },
 
     applyRoleRestrictions: function(role) {
-      if (role === 'viewer') {
-        // Viewer is Read-Only
-        const formSubmitBtns = document.querySelectorAll('#txn-form button[type="submit"], #account-form button[type="submit"], #vehicle-form button[type="submit"]');
-        formSubmitBtns.forEach(btn => {
-          btn.setAttribute('data-original-text', btn.textContent || '');
-          btn.disabled = true;
-          btn.classList.add('opacity-50', 'cursor-not-allowed');
-          btn.title = 'Read-only access: Viewer role cannot modify ledger records.';
+      const r = String(role || '').trim().toLowerCase();
+
+      document.querySelectorAll('[data-rbac-locked="true"]').forEach(el => {
+        if ('disabled' in el) el.disabled = false;
+        el.classList.remove('opacity-50', 'cursor-not-allowed', 'pointer-events-none');
+        el.removeAttribute('data-rbac-locked');
+        el.removeAttribute('data-rbac-msg');
+        if (el.getAttribute('data-rbac-title-added') === 'true') {
+          el.removeAttribute('title');
+          el.removeAttribute('data-rbac-title-added');
+        }
+      });
+
+      const lockSelectors = (selectors, msg) => {
+        selectors.forEach(sel => {
+          document.querySelectorAll(sel).forEach(el => {
+            if ('disabled' in el) el.disabled = true;
+            el.setAttribute('data-rbac-locked', 'true');
+            el.setAttribute('data-rbac-msg', msg);
+            if (!el.getAttribute('title')) {
+              el.setAttribute('title', msg);
+              el.setAttribute('data-rbac-title-added', 'true');
+            }
+            el.classList.add('opacity-50', 'cursor-not-allowed');
+            if (el.tagName === 'INPUT' && el.type === 'file') {
+              el.classList.add('pointer-events-none');
+            }
+          });
         });
-      } else {
-        const formSubmitBtns = document.querySelectorAll('#txn-form button[type="submit"], #account-form button[type="submit"], #vehicle-form button[type="submit"]');
-        formSubmitBtns.forEach(btn => {
-          btn.disabled = false;
-          btn.classList.remove('opacity-50', 'cursor-not-allowed');
-          btn.removeAttribute('title');
-        });
+      };
+
+      if (r === 'viewer') {
+        lockSelectors([
+          '#unified-txn-form input, #unified-txn-form select, #unified-txn-form textarea, #unified-txn-form button[type="submit"]',
+          '#txn-form button[type="submit"]',
+          '#stock-form input, #stock-form select, #stock-form button[type="submit"]',
+          '#pharmacy-form input, #pharmacy-form select, #pharmacy-form button[type="submit"]',
+          '#spareparts-form input, #spareparts-form select, #spareparts-form button[type="submit"]',
+          '#rental-contract-form input, #rental-contract-form select, #rental-contract-form textarea, #rental-contract-form button[type="submit"]',
+          '#vehicle-registration-form input, #vehicle-registration-form select, #vehicle-registration-form button[type="submit"]',
+          '#vehicle-fuel-form input, #vehicle-fuel-form select, #vehicle-fuel-form button[type="submit"]',
+          '#vehicle-maintenance-form input, #vehicle-maintenance-form select, #vehicle-maintenance-form button[type="submit"]',
+          '#vehicle-form button[type="submit"]',
+          '#account-form input, #account-form select, #account-form button[type="submit"]',
+          '#budget-income-input, #budget-expense-input, #btn-auto-calc-allocations',
+          '#bk-confirm-restore-btn, #import-json-file, #upload-accounts-backup-file',
+          'button[onclick*="sendChecklistViaWhatsApp"]',
+          'button[onclick*="loadGenericSampleData"]',
+          'button[onclick*="approveRestockChecklistItem"]',
+          'button[onclick*="rejectRestockChecklist"]'
+        ], 'Read-only access: Viewer role cannot modify workspace records.');
+      } else if (r === 'member') {
+        lockSelectors([
+          '#account-form input, #account-form select, #account-form button[type="submit"]',
+          '#budget-income-input, #budget-expense-input, #btn-auto-calc-allocations',
+          '#bk-confirm-restore-btn, #import-json-file, #upload-accounts-backup-file',
+          'button[onclick*="approveRestockChecklistItem"]',
+          'button[onclick*="rejectRestockChecklist"]'
+        ], 'Restricted: Owner or Manager role required for accounts, budgets, restores, and approvals.');
+      }
+
+      if (typeof window !== 'undefined' && window.ForecasterSupabase && typeof window.ForecasterSupabase.renderPendingRestockApprovals === 'function') {
+        window.ForecasterSupabase.renderPendingRestockApprovals();
       }
     },
 

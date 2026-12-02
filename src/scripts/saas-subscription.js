@@ -67,10 +67,10 @@
       const activeUser = getStoredAuthUserSafe();
       if (activeUser && !activeUser.isDemo) {
         const rawRole = String(activeUser.supabaseRole || activeUser.role || '').trim().toLowerCase();
-        if (activeUser.isMainAdmin || rawRole === 'super_admin' || rawRole === 'main_admin') {
+        if (rawRole === 'super_admin' || rawRole === 'main_admin' || rawRole === 'main admin') {
           return 'enterprise';
         }
-        const fromUser = normalizeTierId(activeUser.tier, rawRole);
+        const fromUser = normalizeTierId(activeUser.subscription_tier || activeUser.tier, rawRole);
         if (fromUser) return fromUser;
       }
       const saved = localStorage.getItem(SUBSCRIPTION_STORAGE_KEY) || 'free';
@@ -83,9 +83,9 @@
         return this.getTier();
       }
       const rawRole = String(user.supabaseRole || user.role || '').trim().toLowerCase();
-      const resolved = (user.isMainAdmin || rawRole === 'super_admin' || rawRole === 'main_admin')
+      const resolved = (rawRole === 'super_admin' || rawRole === 'main_admin' || rawRole === 'main admin')
         ? 'enterprise'
-        : (normalizeTierId(user.tier, rawRole) || 'free');
+        : (normalizeTierId(user.subscription_tier || user.tier, rawRole) || 'free');
       try {
         localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, resolved);
       } catch (_) {}

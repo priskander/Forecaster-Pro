@@ -10,7 +10,17 @@ import {
   UserPlus,
   X
 } from 'lucide-react';
-import { fetchTesterFeedback, SUPABASE_SETUP_SQL } from '../lib/supabaseClient';
+import {
+  fetchAllProfiles,
+  fetchTesterFeedback,
+  isSuperAdminRole,
+  normalizeAppRole,
+  resolveSubscriptionTier,
+  supabase,
+  SUPABASE_SETUP_SQL,
+  updateProfileRoleAndTier,
+  type SupabaseProfileRow
+} from '../lib/supabaseClient';
 import type { AuditLoggerService } from '../services/auditLogger';
 import { propertyApi } from '../services/propertyApi';
 import type {
@@ -25,6 +35,31 @@ import {
   PRIVILEGE_METADATA,
   ROLE_PRESETS
 } from '../utils/privileges';
+
+const SUPABASE_ROLE_OPTIONS = [
+  { value: 'super_admin', label: 'super_admin (Full Enterprise + Master Admin)' },
+  { value: 'admin', label: 'admin (Master Admin + User Directory)' },
+  { value: 'owner', label: 'owner (Workspace Owner + Approvals)' },
+  { value: 'manager', label: 'manager (Manager + Approvals)' },
+  { value: 'member', label: 'member (Standard Entry Only)' },
+  { value: 'viewer', label: 'viewer (Read-Only)' }
+];
+
+const SUBSCRIPTION_TIER_OPTIONS = ['Free Tier', 'Pro Tier', 'Enterprise Tier'];
+
+function privilegesForAppRole(rawRole: string): PrivilegeKey[] {
+  const r = normalizeAppRole(rawRole);
+  if (r === 'super_admin' || r === 'admin' || r === 'main_admin' || r === 'owner') {
+    return [...ALL_PRIVILEGES];
+  }
+  if (r === 'manager') {
+    return ['receipt:create', 'receipt:dispatch', 'receipt:edit_data', 'template:customize', 'audit:view'];
+  }
+  if (r === 'member') {
+    return ['receipt:create', 'receipt:dispatch'];
+  }
+  return [];
+}
 
 interface AdminControlPanelProps {
   token: string;
@@ -52,10 +87,14 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
   const [feedbackRows, setFeedbackRows] = useState<any[]>([]);
   const [loadingFeedback, setLoadingFeedback] = useState(false);
 
-  // RBAC state
+  // RBAC & Supabase Directory state
   const [directoryUsers, setDirectoryUsers] = useState<RbacDirectoryUser[]>([]);
+  const [supabaseProfilesById, setSupabaseProfilesById] = useState<Record<string, SupabaseProfileRow>>({});
+  const [isSupabaseDirectory, setIsSupabaseDirectory] = useState(false);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState<string>('');
+  const [editSupaRole, setEditSupaRole] = useState('owner');
+  const [editSupaTier, setEditSupaTier] = useState('Free Tier');
   const [editRolesText, setEditRolesText] = useState('');
   const [editRespText, setEditRespText] = useState('');
   const [editPrivileges, setEditPrivileges] = useState<PrivilegeKey[]>([]);
@@ -81,6 +120,46 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
     if (!canManageRoles) return;
     setLoadingUsers(true);
     try {
+      const { data: sessData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+      const hasAdminAuthority = isSuperAdminRole(user.role || user.supabaseRole);
+      if (sessData?.session?.user && hasAdminAuthority) {
+        const profiles = await fetchAllProfiles();
+        const byId: Record<string, SupabaseProfileRow> = {};
+        const mapped: RbacDirectoryUser[] = profiles.map(p => {
+          byId[p.id] = p;
+          const appRole = normalizeAppRole(p.role);
+          const resolvedTier = resolveSubscriptionTier(appRole, p.subscription_tier);
+          return {
+            id: p.id,
+            name: p.full_name || p.email?.split('@')[0] || 'User',
+            email: p.email || '',
+            baseRole: appRole,
+            role: appRole,
+            supabaseRole: p.role || appRole,
+            subscription_tier: resolvedTier,
+            tier: resolvedTier,
+            status: 'active',
+            roles: [appRole, resolvedTier],
+            responsibilities: [
+              `Property Role: ${p.property_role || 'tenant'}`,
+              p.organization_id ? `Org: ${p.organization_id}` : ''
+            ].filter(Boolean),
+            privileges: privilegesForAppRole(appRole),
+            isPrimary: appRole === 'owner' || isSuperAdminRole(appRole),
+            isMainAdmin: isSuperAdminRole(appRole)
+          };
+        });
+        setIsSupabaseDirectory(true);
+        setSupabaseProfilesById(byId);
+        setDirectoryUsers(mapped);
+        if (mapped.length > 0) {
+          const target = mapped.find(u => u.id === selectedUserId) || mapped[0];
+          selectUserForEdit(target, byId);
+        }
+        return;
+      }
+
+      setIsSupabaseDirectory(false);
       const res = await propertyApi.fetchRbacUsers(token);
       setDirectoryUsers(res.users);
       if (res.users.length > 0 && !selectedUserId) {
@@ -140,8 +219,15 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canManageRoles, canViewAudit]);
 
-  const selectUserForEdit = (u: RbacDirectoryUser) => {
+  const selectUserForEdit = (u: RbacDirectoryUser, profilesMapOverride?: Record<string, SupabaseProfileRow>) => {
     setSelectedUserId(u.id);
+    const profMap = profilesMapOverride || supabaseProfilesById;
+    const sbProf = profMap[u.id];
+    if (sbProf) {
+      const normRole = normalizeAppRole(sbProf.role);
+      setEditSupaRole(normRole === 'main_admin' ? 'super_admin' : normRole);
+      setEditSupaTier(sbProf.subscription_tier || 'Free Tier');
+    }
     setEditRolesText(u.roles.join(', '));
     setEditRespText(u.responsibilities.join('\n'));
     setEditPrivileges([...u.privileges]);
@@ -165,6 +251,45 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
     if (!selectedUserId) return;
     setSavingRbac(true);
     try {
+      if (isSupabaseDirectory) {
+        const updatedProfile = await updateProfileRoleAndTier(selectedUserId, {
+          role: editSupaRole,
+          subscription_tier: editSupaTier
+        });
+        const normRole = normalizeAppRole(updatedProfile.role);
+        const resolvedTier = resolveSubscriptionTier(normRole, updatedProfile.subscription_tier);
+        const updatedDirectoryUser: RbacDirectoryUser = {
+          id: updatedProfile.id,
+          name: updatedProfile.full_name || updatedProfile.email?.split('@')[0] || 'User',
+          email: updatedProfile.email || '',
+          baseRole: normRole,
+          role: normRole,
+          supabaseRole: updatedProfile.role || normRole,
+          subscription_tier: resolvedTier,
+          tier: resolvedTier,
+          status: 'active',
+          roles: [normRole, resolvedTier],
+          responsibilities: [
+            `Property Role: ${updatedProfile.property_role || 'tenant'}`,
+            updatedProfile.organization_id ? `Org: ${updatedProfile.organization_id}` : ''
+          ].filter(Boolean),
+          privileges: privilegesForAppRole(normRole),
+          isPrimary: normRole === 'owner' || isSuperAdminRole(normRole),
+          isMainAdmin: isSuperAdminRole(normRole)
+        };
+        setSupabaseProfilesById(prev => ({ ...prev, [updatedProfile.id]: updatedProfile }));
+        setDirectoryUsers(prev => prev.map(u => (u.id === updatedProfile.id ? updatedDirectoryUser : u)));
+        setEditSupaRole(normRole === 'main_admin' ? 'super_admin' : normRole);
+        setEditSupaTier(resolvedTier);
+        setEditRolesText(updatedDirectoryUser.roles.join(', '));
+        setEditPrivileges(updatedDirectoryUser.privileges);
+        if (updatedProfile.id === user.id) {
+          onCurrentUserUpdated(updatedDirectoryUser);
+        }
+        onNotify('success', `Updated Supabase profile role (${normRole}) and tier (${resolvedTier}) for ${updatedDirectoryUser.name}.`);
+        return;
+      }
+
       const roles = editRolesText
         .split(',')
         .map(s => s.trim())
@@ -391,47 +516,95 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
                   </button>
                 </div>
 
-                {/* Role Presets */}
-                <div className="space-y-2">
-                  <label className="block font-semibold text-slate-600 dark:text-slate-400">Quick Role Presets</label>
-                  <div className="flex flex-wrap gap-2">
-                    {ROLE_PRESETS.map(preset => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => handleApplyPreset(preset.id)}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium cursor-pointer"
+                {isSupabaseDirectory ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/20">
+                    <div>
+                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Supabase Profile Role
+                      </label>
+                      <select
+                        value={editSupaRole}
+                        onChange={e => {
+                          const nextRole = e.target.value;
+                          setEditSupaRole(nextRole);
+                          setEditPrivileges(privilegesForAppRole(nextRole));
+                          setEditRolesText(`${nextRole}, ${editSupaTier}`);
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
                       >
-                        {preset.name}
-                      </button>
-                    ))}
+                        {SUPABASE_ROLE_OPTIONS.map(opt => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Subscription Tier
+                      </label>
+                      <select
+                        value={editSupaTier}
+                        onChange={e => {
+                          const nextTier = e.target.value;
+                          setEditSupaTier(nextTier);
+                          setEditRolesText(`${editSupaRole}, ${nextTier}`);
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                      >
+                        {SUBSCRIPTION_TIER_OPTIONS.map(tierOpt => (
+                          <option key={tierOpt} value={tierOpt}>
+                            {tierOpt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <>
+                    {/* Role Presets */}
+                    <div className="space-y-2">
+                      <label className="block font-semibold text-slate-600 dark:text-slate-400">Quick Role Presets</label>
+                      <div className="flex flex-wrap gap-2">
+                        {ROLE_PRESETS.map(preset => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => handleApplyPreset(preset.id)}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium cursor-pointer"
+                          >
+                            {preset.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      Assigned Roles (comma separated)
-                    </label>
-                    <input
-                      type="text"
-                      value={editRolesText}
-                      onChange={e => setEditRolesText(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      Responsibilities (one per line)
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={editRespText}
-                      onChange={e => setEditRespText(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                    />
-                  </div>
-                </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                          Assigned Roles (comma separated)
+                        </label>
+                        <input
+                          type="text"
+                          value={editRolesText}
+                          onChange={e => setEditRolesText(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                          Responsibilities (one per line)
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={editRespText}
+                          onChange={e => setEditRespText(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
 
                 {/* Granular 6-Privilege Matrix */}
                 <div className="space-y-2">

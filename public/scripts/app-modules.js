@@ -896,6 +896,12 @@
 
   window.handleAddAccountSubmit = function(e) {
     if (e) e.preventDefault();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canManageAccountsAndBudgets === 'function' && !window.ForecasterAuth.canManageAccountsAndBudgets()) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Restricted: Owner or Manager role required to manage payment accounts.', 'error');
+      }
+      return;
+    }
     const typeSelect = document.getElementById('account-type');
     const type = typeSelect?.value || 'general';
     const nickname = (document.getElementById('account-nickname')?.value || '').trim();
@@ -979,6 +985,13 @@
     } else if (typeof window !== 'undefined' && window.event) {
       if (typeof window.event.preventDefault === 'function') window.event.preventDefault();
       if (typeof window.event.stopPropagation === 'function') window.event.stopPropagation();
+    }
+
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canManageAccountsAndBudgets === 'function' && !window.ForecasterAuth.canManageAccountsAndBudgets()) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Restricted: Owner or Manager role required to edit payment accounts.', 'error');
+      }
+      return;
     }
 
     const acc = (window.accounts || []).find(a => a.id === id);
@@ -1065,6 +1078,13 @@
       if (typeof window.event.stopPropagation === 'function') window.event.stopPropagation();
     }
 
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canManageAccountsAndBudgets === 'function' && !window.ForecasterAuth.canManageAccountsAndBudgets()) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Restricted: Owner or Manager role required to delete payment accounts.', 'error');
+      }
+      return;
+    }
+
     const acc = (window.accounts || []).find(a => a.id === id);
     if (!acc) return;
 
@@ -1132,6 +1152,12 @@
   };
 
   window.deleteAccountTransfer = function(id) {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canDeleteOrRestore === 'function' && !window.ForecasterAuth.canDeleteOrRestore()) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Restricted: Owner or Manager role required to delete transfers.', 'error');
+      }
+      return;
+    }
     const tr = (window.accountTransfers || []).find(t => t.id === id);
     if (!tr) return;
 
