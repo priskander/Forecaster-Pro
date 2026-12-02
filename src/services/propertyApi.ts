@@ -1,9 +1,8 @@
 import type { User } from '@supabase/supabase-js';
 import {
   disableOfflineMode,
+  evaluateAdminFlags,
   fetchUserProfile,
-  isSuperAdminRole,
-  normalizeAppRole,
   resolveSubscriptionTier,
   supabase,
   supabaseSignInWithPassword,
@@ -42,12 +41,13 @@ export function mapSupabaseUser(
   fallbackOrgId?: string
 ): UserSession {
   const meta = (sbUser.user_metadata || {}) as Record<string, any>;
-  const sbRole = String(profile?.role || meta.role || 'owner').trim();
-  const normalizedRole = normalizeAppRole(sbRole);
-  const isSuperAdmin = isSuperAdminRole(sbRole);
-  const resolvedTier = resolveSubscriptionTier(sbRole, profile?.subscription_tier || meta.subscription_tier);
+  const { isSuperAdmin, isAdmin, effectiveRole } = evaluateAdminFlags(profile, sbUser);
+  const hasAdmin = isSuperAdmin || isAdmin;
+  const sbRole = String(effectiveRole || profile?.role || meta.role || 'owner').trim();
+  const normalizedRole = effectiveRole;
+  const resolvedTier = resolveSubscriptionTier(effectiveRole, profile?.subscription_tier || meta.subscription_tier);
   const orgId = String(profile?.organization_id || meta.organization_id || fallbackOrgId || sbUser.id);
-  const isOwnerOrAdmin = isSuperAdmin || normalizedRole === 'owner';
+  const isOwnerOrAdmin = hasAdmin || normalizedRole === 'owner';
 
   const privileges: PrivilegeKey[] = isOwnerOrAdmin
     ? ALL_OWNER_PRIVILEGES
@@ -68,17 +68,20 @@ export function mapSupabaseUser(
     organizationId: orgId,
     vaultId: `org_${orgId.toLowerCase()}`,
     isPrimary: isOwnerOrAdmin,
-    isMainAdmin: isSuperAdmin,
+    isMainAdmin: hasAdmin,
+    isSuperAdmin,
+    isAdmin,
+    user_metadata: meta,
     isDemo: false,
     roles:
       normalizedRole === 'super_admin'
         ? ['super_admin', 'Main Admin', 'Owner']
         : normalizedRole === 'admin'
           ? ['admin', 'Admin', 'Owner']
-          : isSuperAdmin
+          : hasAdmin
             ? ['main_admin', 'Main Admin', 'Owner']
             : [sbRole],
-    responsibilities: isSuperAdmin
+    responsibilities: hasAdmin
       ? ['Super Admin Enterprise Governance', 'Property & Receipt Governance']
       : normalizedRole === 'viewer'
         ? ['Read-Only Portfolio Oversight']

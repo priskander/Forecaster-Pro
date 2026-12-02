@@ -32,6 +32,9 @@ export interface UserSession {
   organizationId?: string;
   isPrimary?: boolean;
   isMainAdmin?: boolean;
+  isSuperAdmin?: boolean;
+  isAdmin?: boolean;
+  user_metadata?: Record<string, any>;
   isDemo?: boolean;
   roles: string[];
   responsibilities: string[];
@@ -287,6 +290,8 @@ export interface RbacDirectoryUser {
   status: 'active' | 'suspended';
   isPrimary?: boolean;
   isMainAdmin?: boolean;
+  isSuperAdmin?: boolean;
+  isAdmin?: boolean;
   roles: string[];
   responsibilities: string[];
   privileges: PrivilegeKey[];

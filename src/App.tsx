@@ -310,6 +310,8 @@ export default function App() {
         tier: updated.tier || updated.subscription_tier || prev.tier,
         isPrimary: typeof updated.isPrimary === 'boolean' ? updated.isPrimary : prev.isPrimary,
         isMainAdmin: typeof updated.isMainAdmin === 'boolean' ? updated.isMainAdmin : prev.isMainAdmin,
+        isSuperAdmin: typeof updated.isSuperAdmin === 'boolean' ? updated.isSuperAdmin : prev.isSuperAdmin,
+        isAdmin: typeof updated.isAdmin === 'boolean' ? updated.isAdmin : prev.isAdmin,
         roles: updated.roles,
         responsibilities: updated.responsibilities,
         privileges: updated.privileges

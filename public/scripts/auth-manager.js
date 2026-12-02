@@ -64,7 +64,7 @@
     try {
       const { data, error } = await sbClient
         .from('profiles')
-        .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+        .select('*')
         .eq('id', userId)
         .maybeSingle();
       if (error) return null;
@@ -74,24 +74,71 @@
     }
   }
 
+  async function ensureSupabaseProfileRow(sbClient, sbUser, fallbackName = '', fallbackPropRole = 'tenant', fallbackOrgId = '') {
+    if (!sbClient || !sbUser || !sbUser.id || typeof sbClient.from !== 'function') return null;
+    try {
+      const { data: existing, error: fetchError } = await sbClient
+        .from('profiles')
+        .select('*')
+        .eq('id', sbUser.id)
+        .maybeSingle();
+      if (fetchError) return null;
+      if (existing) return existing;
+
+      const meta = sbUser.user_metadata || {};
+      const orgId = meta.organization_id || fallbackOrgId || sbUser.id;
+      const initialRole = String(meta.role || 'Owner').trim() || 'Owner';
+      const initialLow = initialRole.toLowerCase();
+      const initialTier = String(
+        meta.subscription_tier ||
+        ((initialLow === 'super_admin' || initialLow === 'main_admin' || initialLow === 'main admin') ? 'Enterprise Tier' : 'Free Tier')
+      ).trim();
+
+      const defaultRow = {
+        id: sbUser.id,
+        email: sbUser.email || '',
+        full_name: fallbackName || meta.full_name || sbUser.email?.split('@')[0] || 'User',
+        property_role: fallbackPropRole || meta.property_role || 'tenant',
+        role: initialRole,
+        subscription_tier: initialTier,
+        organization_id: orgId
+      };
+      const { data: upserted } = await sbClient
+        .from('profiles')
+        .upsert(defaultRow, { onConflict: 'id', ignoreDuplicates: true })
+        .select('*')
+        .maybeSingle();
+      return upserted || (await fetchSupabaseProfileRow(sbClient, sbUser.id)) || defaultRow;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function isElevatedRoleValue(val) {
+    const low = String(val || '').trim().toLowerCase();
+    return low === 'super_admin' || low === 'admin' || low === 'main_admin' || low === 'main admin';
+  }
+
   function mapSupabaseSessionUser(sbUser, profile, fallbackName = '', fallbackPropRole = 'tenant', fallbackOrgId = '') {
     const meta = sbUser?.user_metadata || {};
-    const rawRole = String(profile?.role || meta.role || 'owner').trim();
-    const roleLower = rawRole.toLowerCase();
-    const isSuperAdmin =
-      roleLower === 'super_admin' ||
-      roleLower === 'admin' ||
-      roleLower === 'main_admin' ||
-      roleLower === 'main admin';
+    const profileRoleLow = String(profile?.role || '').trim().toLowerCase();
+    const metaRoleLow = String(meta.role || '').trim().toLowerCase();
+    const isSuperAdmin = isElevatedRoleValue(profileRoleLow) || isElevatedRoleValue(metaRoleLow);
+    const isAdmin = isElevatedRoleValue(profileRoleLow) || isElevatedRoleValue(metaRoleLow);
 
     let appRole = 'owner';
-    if (roleLower === 'super_admin') appRole = 'super_admin';
-    else if (roleLower === 'admin') appRole = 'admin';
-    else if (roleLower === 'main_admin' || roleLower === 'main admin') appRole = 'main_admin';
-    else if (roleLower === 'manager') appRole = 'manager';
-    else if (roleLower === 'member') appRole = 'member';
-    else if (roleLower === 'viewer') appRole = 'viewer';
+    if (profileRoleLow === 'super_admin' || metaRoleLow === 'super_admin') appRole = 'super_admin';
+    else if (profileRoleLow === 'admin' || metaRoleLow === 'admin') appRole = 'admin';
+    else if (profileRoleLow === 'main_admin' || profileRoleLow === 'main admin' || metaRoleLow === 'main_admin' || metaRoleLow === 'main admin') appRole = 'main_admin';
+    else {
+      const fallbackRole = String(profile?.role || meta.role || 'owner').trim().toLowerCase();
+      if (fallbackRole === 'manager') appRole = 'manager';
+      else if (fallbackRole === 'member') appRole = 'member';
+      else if (fallbackRole === 'viewer') appRole = 'viewer';
+      else appRole = 'owner';
+    }
 
+    const rawRole = String(appRole || profile?.role || meta.role || 'owner').trim();
     const orgId = profile?.organization_id || meta.organization_id || fallbackOrgId || sbUser?.id || '';
     const tier = (appRole === 'super_admin' || appRole === 'main_admin')
       ? 'Enterprise Tier'
@@ -105,8 +152,11 @@
       supabaseRole: rawRole || appRole,
       subscription_tier: tier,
       tier,
-      isPrimary: isSuperAdmin || appRole === 'owner',
-      isMainAdmin: isSuperAdmin,
+      isPrimary: isSuperAdmin || isAdmin || appRole === 'owner',
+      isMainAdmin: isSuperAdmin || isAdmin,
+      isSuperAdmin,
+      isAdmin,
+      user_metadata: meta,
       isDemo: false,
       organizationId: orgId,
       vaultId: `org_${String(orgId).toLowerCase()}`,
@@ -297,30 +347,45 @@
     _cookieSessionActive: false,
 
     isLoggedIn: function() {
-      return !!(this.getUser() && (this.getToken() || this._cookieSessionActive));
+      return !!(this.getUser() && (this.getToken() || this._cookieSessionActive || (typeof window !== 'undefined' && window.__forecasterSupabaseConnected)));
+    },
+
+    isSuperAdmin: function() {
+      const user = this.getUser();
+      if (!user || user.isDemo) return false;
+      return !!(
+        user.isSuperAdmin ||
+        user.isMainAdmin ||
+        isElevatedRoleValue(user.role) ||
+        isElevatedRoleValue(user.supabaseRole) ||
+        isElevatedRoleValue(user.profile?.role) ||
+        isElevatedRoleValue(user.user_metadata?.role)
+      );
+    },
+
+    isAdmin: function() {
+      const user = this.getUser();
+      if (!user || user.isDemo) return false;
+      return !!(
+        user.isAdmin ||
+        user.isSuperAdmin ||
+        user.isMainAdmin ||
+        isElevatedRoleValue(user.role) ||
+        isElevatedRoleValue(user.supabaseRole) ||
+        isElevatedRoleValue(user.profile?.role) ||
+        isElevatedRoleValue(user.user_metadata?.role)
+      );
     },
 
     isMainAdmin: function() {
-      const user = this.getUser();
-      if (!user || user.isDemo) return false;
-      const rawRole = String(user.role || '').trim().toLowerCase();
-      const rawSupaRole = String(user.supabaseRole || '').trim().toLowerCase();
-      return !!(
-        user.isMainAdmin ||
-        rawRole === 'main_admin' ||
-        rawRole === 'super_admin' ||
-        rawRole === 'admin' ||
-        rawSupaRole === 'super_admin' ||
-        rawSupaRole === 'admin' ||
-        rawSupaRole === 'main_admin'
-      );
+      return this.isSuperAdmin() || this.isAdmin();
     },
 
     isPrimaryUser: function() {
       const user = this.getUser();
       if (!user) return false;
       const r = String(user.role || '').trim().toLowerCase();
-      return user.isPrimary === true || r === 'owner' || this.isMainAdmin();
+      return user.isPrimary === true || r === 'owner' || this.isSuperAdmin() || this.isAdmin();
     },
 
     getRole: function() {
@@ -688,26 +753,7 @@
             throw new Error('Unable to establish Supabase session.');
           }
           disableOfflineMode();
-          let profile = await fetchSupabaseProfileRow(sbClient, sbData.user.id);
-          if (!profile && typeof sbClient.from === 'function') {
-            const meta = sbData.user.user_metadata || {};
-            const orgId = meta.organization_id || sbData.user.id;
-            const defaultRow = {
-              id: sbData.user.id,
-              email: sbData.user.email || cleanEmail,
-              full_name: meta.full_name || sbData.user.email?.split('@')[0] || 'User',
-              property_role: meta.property_role || 'tenant',
-              role: 'Owner',
-              subscription_tier: 'Free Tier',
-              organization_id: orgId
-            };
-            const { data: upserted } = await sbClient
-              .from('profiles')
-              .upsert(defaultRow, { onConflict: 'id' })
-              .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
-              .maybeSingle();
-            profile = upserted || (await fetchSupabaseProfileRow(sbClient, sbData.user.id)) || defaultRow;
-          }
+          const profile = await ensureSupabaseProfileRow(sbClient, sbData.user);
           const mappedUser = mapSupabaseSessionUser(sbData.user, profile);
           syncSubscriptionState(mappedUser);
           data = {
@@ -864,24 +910,7 @@
             }
             return;
           }
-          let profile = await fetchSupabaseProfileRow(sbClient, sbData.user.id);
-          if (!profile && typeof sbClient.from === 'function') {
-            const defaultRow = {
-              id: sbData.user.id,
-              email: sbData.user.email || cleanEmail,
-              full_name: cleanName || sbData.user.email?.split('@')[0] || 'User',
-              property_role: propertyRole || 'tenant',
-              role: 'Owner',
-              subscription_tier: 'Free Tier',
-              organization_id: orgId
-            };
-            const { data: upserted } = await sbClient
-              .from('profiles')
-              .upsert(defaultRow, { onConflict: 'id' })
-              .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
-              .maybeSingle();
-            profile = upserted || (await fetchSupabaseProfileRow(sbClient, sbData.user.id)) || defaultRow;
-          }
+          const profile = await ensureSupabaseProfileRow(sbClient, sbData.user, cleanName, propertyRole, orgId);
           const mappedUser = mapSupabaseSessionUser(sbData.user, profile, cleanName, propertyRole, orgId);
           syncSubscriptionState(mappedUser);
           data = {
@@ -1976,7 +2005,7 @@
      * user account governance, database vault resets, telemetry, and audit logs.
      * ------------------------------------------------------------------------- */
     openMainAdminPanel: function(tab = 'overview') {
-      if (!this.isMainAdmin()) {
+      if (!this.isSuperAdmin() && !this.isAdmin() && !this.isMainAdmin()) {
         if (typeof window.triggerToast === 'function') {
           window.triggerToast('Access restricted: Master Main Admin privileges required.', 'error');
         }
@@ -2051,16 +2080,16 @@
         const token = this.getToken();
         let data = null;
 
-        if (activeUser && activeUser.authProvider === 'supabase' && this.isMainAdmin()) {
+        if (activeUser && (activeUser.authProvider === 'supabase' || !token) && (this.isSuperAdmin() || this.isAdmin() || this.isMainAdmin())) {
           const sbClient = getSupabaseAuthClient();
           const sbBridge = (typeof window !== 'undefined' && window.ForecasterSupabase) ? window.ForecasterSupabase : null;
           if (!sbClient) throw new Error('Supabase client unavailable.');
           const [profRows, txnRes, auditRes] = await Promise.all([
             sbBridge && typeof sbBridge.fetchAllProfiles === 'function'
               ? sbBridge.fetchAllProfiles()
-              : sbClient.from('profiles').select('id, email, full_name, role, subscription_tier, organization_id, created_at').order('created_at', { ascending: false }).limit(500).then(r => { if (r.error) throw new Error(r.error.message); return r.data || []; }),
-            sbClient.from('transactions').select('id', { count: 'exact', head: true }),
-            sbClient.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100)
+              : sbClient.from('profiles').select('*').limit(500).then(r => { if (r.error) throw new Error(r.error.message); return r.data || []; }),
+            sbClient.from('transactions').select('id', { count: 'exact', head: true }).then(r => r, () => ({ count: 0 })),
+            sbClient.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100).then(r => r, () => ({ data: [] }))
           ]);
 
           const profileRows = Array.isArray(profRows) ? profRows : [];
@@ -2961,7 +2990,7 @@
                 updated_at: new Date().toISOString()
               })
               .eq('id', userId)
-              .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+              .select('*')
               .maybeSingle();
             if (profErr) throw new Error(profErr.message);
             if (!profData) throw new Error('Profile update blocked by Row Level Security.');
@@ -2971,6 +3000,10 @@
           }
 
           if (updatedProfile && updatedProfile.id === activeUser.id) {
+            const updRoleLow = String(updatedProfile.role || '').toLowerCase();
+            const metaRoleLow = String(activeUser.user_metadata?.role || '').toLowerCase();
+            const nextSuperAdmin = isElevatedRoleValue(updRoleLow) || isElevatedRoleValue(metaRoleLow);
+            const nextAdmin = isElevatedRoleValue(updRoleLow) || isElevatedRoleValue(metaRoleLow);
             const refreshedUser = {
               ...activeUser,
               role: updatedProfile.role,
@@ -2979,8 +3012,10 @@
               tier: (updatedProfile.role === 'super_admin' || updatedProfile.role === 'main_admin')
                 ? 'Enterprise Tier'
                 : (updatedProfile.subscription_tier || 'Free Tier'),
-              isPrimary: ['super_admin', 'admin', 'main_admin', 'owner'].includes(String(updatedProfile.role || '').toLowerCase()),
-              isMainAdmin: ['super_admin', 'admin', 'main_admin'].includes(String(updatedProfile.role || '').toLowerCase())
+              isPrimary: nextSuperAdmin || nextAdmin || updRoleLow === 'owner',
+              isMainAdmin: nextSuperAdmin || nextAdmin,
+              isSuperAdmin: nextSuperAdmin,
+              isAdmin: nextAdmin
             };
             localStorage.setItem(AUTH_USER_KEY, JSON.stringify(refreshedUser));
             syncSubscriptionState(refreshedUser);
@@ -3748,8 +3783,8 @@
           }
         }
 
-        // Check for Main Admin status & show Header Admin Trigger Button
-        const isMainAdmin = this.isMainAdmin();
+        // Check for Super Admin / Admin status & show Header Admin Trigger Button + Complete User Directory tab
+        const isMainAdmin = this.isSuperAdmin() || this.isAdmin() || this.isMainAdmin();
         const mainAdminBtn = document.getElementById('header-main-admin-btn');
         if (mainAdminBtn) {
           if (isLoggedIn && isMainAdmin) {
@@ -3760,11 +3795,15 @@
             mainAdminBtn.classList.remove('flex');
           }
         }
+        const adminUsersTabBtn = document.getElementById('admin-tab-btn-users');
+        if (adminUsersTabBtn) {
+          adminUsersTabBtn.classList.toggle('hidden', !isMainAdmin);
+        }
 
-        // Dynamically inject "Team & Sub-Users" menu item for Primary User only
-        this.syncSubUserMenuButton(isPrimary);
+        // Dynamically inject "Team & Sub-Users" menu item for Primary/Admin User
+        this.syncSubUserMenuButton(isPrimary || isMainAdmin);
 
-        // Dynamically inject "Master Admin Control Panel" menu item for Main Admin only
+        // Dynamically inject "Master Admin Control Panel" menu item for Super Admin & Admin
         this.syncMainAdminMenuButton(isMainAdmin);
 
         // Check if user still needs to change temporary password
@@ -4040,26 +4079,7 @@
           const sbSession = sbSessData?.session || null;
           if (sbSession && sbSession.user) {
             disableOfflineMode();
-            let profile = await fetchSupabaseProfileRow(sbClient, sbSession.user.id);
-            if (!profile && typeof sbClient.from === 'function') {
-              const meta = sbSession.user.user_metadata || {};
-              const orgId = meta.organization_id || sbSession.user.id;
-              const defaultRow = {
-                id: sbSession.user.id,
-                email: sbSession.user.email || '',
-                full_name: meta.full_name || sbSession.user.email?.split('@')[0] || 'User',
-                property_role: meta.property_role || 'tenant',
-                role: 'Owner',
-                subscription_tier: 'Free Tier',
-                organization_id: orgId
-              };
-              const { data: upserted } = await sbClient
-                .from('profiles')
-                .upsert(defaultRow, { onConflict: 'id' })
-                .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
-                .maybeSingle();
-              profile = upserted || (await fetchSupabaseProfileRow(sbClient, sbSession.user.id)) || defaultRow;
-            }
+            const profile = await ensureSupabaseProfileRow(sbClient, sbSession.user);
             const mappedUser = mapSupabaseSessionUser(sbSession.user, profile);
             await applyAuthenticatedSession(mappedUser, sbSession.access_token || '');
             supabaseRestored = true;

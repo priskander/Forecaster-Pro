@@ -82,30 +82,65 @@ export function normalizeAppRole(role: unknown): NormalizedAppRole {
   return 'owner';
 }
 
-export function isSuperAdminRole(role: unknown): boolean {
+export function isAdminRole(role: unknown): boolean {
   const normalized = String(role || '').trim().toLowerCase();
   return normalized === 'super_admin' || normalized === 'admin' || normalized === 'main_admin' || normalized === 'main admin';
 }
 
+export function isSuperAdminRole(role: unknown): boolean {
+  return isAdminRole(role);
+}
+
+export function evaluateAdminFlags(
+  profile?: Partial<SupabaseProfileRow> | null,
+  user?: { user_metadata?: Record<string, any> | null } | null
+): { isSuperAdmin: boolean; isAdmin: boolean; effectiveRole: NormalizedAppRole } {
+  const profileRole = String(profile?.role || '').trim().toLowerCase();
+  const metaRole = String(user?.user_metadata?.role || '').trim().toLowerCase();
+  const hasAdmin = isAdminRole(profileRole) || isAdminRole(metaRole);
+
+  let effectiveRole: NormalizedAppRole;
+  if (profileRole === 'super_admin' || metaRole === 'super_admin') {
+    effectiveRole = 'super_admin';
+  } else if (profileRole === 'admin' || metaRole === 'admin') {
+    effectiveRole = 'admin';
+  } else if (profileRole === 'main_admin' || profileRole === 'main admin' || metaRole === 'main_admin' || metaRole === 'main admin') {
+    effectiveRole = 'main_admin';
+  } else {
+    effectiveRole = normalizeAppRole(profile?.role || user?.user_metadata?.role || 'owner');
+  }
+
+  return {
+    isSuperAdmin: hasAdmin,
+    isAdmin: hasAdmin,
+    effectiveRole
+  };
+}
+
 export function resolveSubscriptionTier(role: unknown, rawTier?: unknown): string {
   const normalized = String(role || '').trim().toLowerCase();
-  if (normalized === 'super_admin' || normalized === 'main_admin') return 'Enterprise Tier';
+  if (normalized === 'super_admin' || normalized === 'main_admin' || normalized === 'main admin') return 'Enterprise Tier';
   const tier = String(rawTier || '').trim();
   return tier || 'Free Tier';
 }
 
-export async function fetchUserProfile(userId: string): Promise<SupabaseProfileRow | null> {
-  if (!userId) return null;
+async function fetchUserProfileWithStatus(userId: string): Promise<{ data: SupabaseProfileRow | null; error: any }> {
+  if (!userId) return { data: null, error: null };
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+    .select('*')
     .eq('id', userId)
     .maybeSingle();
   if (error) {
     console.warn('[supabaseClient] fetchUserProfile warning:', error.message);
-    return null;
+    return { data: null, error };
   }
-  return (data as SupabaseProfileRow | null) || null;
+  return { data: (data as SupabaseProfileRow | null) || null, error: null };
+}
+
+export async function fetchUserProfile(userId: string): Promise<SupabaseProfileRow | null> {
+  const res = await fetchUserProfileWithStatus(userId);
+  return res.data;
 }
 
 export async function ensureUserProfile(
@@ -114,7 +149,12 @@ export async function ensureUserProfile(
 ): Promise<SupabaseProfileRow | null> {
   if (!user?.id) return null;
   const meta = (user.user_metadata || {}) as Record<string, any>;
-  const existing = await fetchUserProfile(user.id);
+  const { data: existing, error: fetchError } = await fetchUserProfileWithStatus(user.id);
+  if (fetchError) {
+    // Do not overwrite existing DB profile if lookup failed transiently or due to RLS
+    return null;
+  }
+
   const fullName = String(
     overrides.full_name || existing?.full_name || meta.full_name || user.email?.split('@')[0] || 'User'
   ).trim();
@@ -139,7 +179,7 @@ export async function ensureUserProfile(
           updated_at: new Date().toISOString()
         })
         .eq('id', user.id)
-        .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+        .select('*')
         .maybeSingle();
       if (!updateErr && updated) {
         return updated as SupabaseProfileRow;
@@ -148,34 +188,42 @@ export async function ensureUserProfile(
     return existing;
   }
 
+  const initialRole = String(meta.role || 'Owner').trim() || 'Owner';
+  const initialTier = String(
+    meta.subscription_tier || (isSuperAdminRole(initialRole) ? 'Enterprise Tier' : 'Free Tier')
+  ).trim();
   const profileRow = {
     id: user.id,
     email: user.email || '',
     full_name: fullName,
     property_role: propertyRole,
-    role: 'Owner',
-    subscription_tier: 'Free Tier',
+    role: initialRole,
+    subscription_tier: initialTier,
     ...(meta.organization_id ? { organization_id: meta.organization_id } : {})
   };
   const { data, error } = await supabase
     .from('profiles')
-    .upsert(profileRow, { onConflict: 'id' })
-    .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+    .upsert(profileRow, { onConflict: 'id', ignoreDuplicates: true })
+    .select('*')
     .maybeSingle();
   if (error) {
     console.warn('[supabaseClient] ensureUserProfile warning:', error.message);
     return (await fetchUserProfile(user.id)) || (profileRow as unknown as SupabaseProfileRow);
   }
-  return (data as SupabaseProfileRow) || (profileRow as unknown as SupabaseProfileRow);
+  return (data as SupabaseProfileRow) || (await fetchUserProfile(user.id)) || (profileRow as unknown as SupabaseProfileRow);
 }
 
 export async function fetchAllProfiles(): Promise<SupabaseProfileRow[]> {
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('profiles')
-    .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+    .select('*')
     .order('email', { ascending: true })
     .limit(500);
   if (error) {
+    const fallback = await supabase.from('profiles').select('*').limit(500);
+    if (!fallback.error) {
+      return (fallback.data as SupabaseProfileRow[]) || [];
+    }
     throw new Error(error.message || 'Unable to load public.profiles directory.');
   }
   return (data as SupabaseProfileRow[]) || [];
@@ -202,7 +250,7 @@ export async function updateProfileRoleAndTier(
     .from('profiles')
     .update(patch)
     .eq('id', userId)
-    .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+    .select('*')
     .maybeSingle();
 
   if (error) {

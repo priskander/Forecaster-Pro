@@ -67,7 +67,8 @@
       const activeUser = getStoredAuthUserSafe();
       if (activeUser && !activeUser.isDemo) {
         const rawRole = String(activeUser.supabaseRole || activeUser.role || '').trim().toLowerCase();
-        if (rawRole === 'super_admin' || rawRole === 'main_admin' || rawRole === 'main admin') {
+        const metaRole = String(activeUser.user_metadata?.role || '').trim().toLowerCase();
+        if (rawRole === 'super_admin' || rawRole === 'main_admin' || rawRole === 'main admin' || metaRole === 'super_admin' || metaRole === 'main_admin') {
           return 'enterprise';
         }
         const fromUser = normalizeTierId(activeUser.subscription_tier || activeUser.tier, rawRole);
@@ -83,7 +84,8 @@
         return this.getTier();
       }
       const rawRole = String(user.supabaseRole || user.role || '').trim().toLowerCase();
-      const resolved = (rawRole === 'super_admin' || rawRole === 'main_admin' || rawRole === 'main admin')
+      const metaRole = String(user.user_metadata?.role || '').trim().toLowerCase();
+      const resolved = (rawRole === 'super_admin' || rawRole === 'main_admin' || rawRole === 'main admin' || metaRole === 'super_admin' || metaRole === 'main_admin')
         ? 'enterprise'
         : (normalizeTierId(user.subscription_tier || user.tier, rawRole) || 'free');
       try {

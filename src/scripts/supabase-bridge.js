@@ -697,9 +697,36 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
 
   client = createClientSafe();
 
-  function isSuperAdminRole(sbRole) {
+  function isAdminRole(sbRole) {
     const low = String(sbRole || '').trim().toLowerCase();
     return low === 'super_admin' || low === 'admin' || low === 'main_admin' || low === 'main admin';
+  }
+
+  function isSuperAdminRole(sbRole) {
+    return isAdminRole(sbRole);
+  }
+
+  function evaluateAdminFlags(profile, sbUser) {
+    const profileRole = String(profile?.role || '').trim().toLowerCase();
+    const metaRole = String(sbUser?.user_metadata?.role || '').trim().toLowerCase();
+    const elevated = isAdminRole(profileRole) || isAdminRole(metaRole);
+
+    let effectiveRole;
+    if (profileRole === 'super_admin' || metaRole === 'super_admin') {
+      effectiveRole = 'super_admin';
+    } else if (profileRole === 'admin' || metaRole === 'admin') {
+      effectiveRole = 'admin';
+    } else if (profileRole === 'main_admin' || profileRole === 'main admin' || metaRole === 'main_admin' || metaRole === 'main admin') {
+      effectiveRole = 'main_admin';
+    } else {
+      effectiveRole = normalizeRoleFromSupabase(profile?.role || sbUser?.user_metadata?.role || 'owner');
+    }
+
+    return {
+      isSuperAdmin: elevated,
+      isAdmin: elevated,
+      effectiveRole
+    };
   }
 
   function resolveTierFromProfile(sbRole, rawTier) {
@@ -787,14 +814,16 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
 
   function mapProfileToUser(sbUser, profile) {
     if (!sbUser) return null;
-    const rawRole = String(profile?.role || sbUser.user_metadata?.role || 'owner').trim();
-    const isMainAdmin = isSuperAdminRole(rawRole);
-    const role = normalizeRoleFromSupabase(rawRole);
-    const resolvedTier = resolveTierFromProfile(rawRole, profile?.subscription_tier || sbUser.user_metadata?.subscription_tier);
-    const orgId = profile?.organization_id || sbUser.user_metadata?.organization_id || sbUser.id;
+    const meta = sbUser.user_metadata || {};
+    const { isSuperAdmin, isAdmin, effectiveRole } = evaluateAdminFlags(profile, sbUser);
+    const isMainAdmin = isSuperAdmin || isAdmin;
+    const role = effectiveRole;
+    const rawRole = String(effectiveRole || profile?.role || meta.role || 'owner').trim();
+    const resolvedTier = resolveTierFromProfile(rawRole, profile?.subscription_tier || meta.subscription_tier);
+    const orgId = profile?.organization_id || meta.organization_id || sbUser.id;
     return {
       id: sbUser.id,
-      name: profile?.full_name || sbUser.user_metadata?.full_name || sbUser.email?.split('@')[0] || 'User',
+      name: profile?.full_name || meta.full_name || sbUser.email?.split('@')[0] || 'User',
       email: profile?.email || sbUser.email || '',
       role,
       supabaseRole: rawRole,
@@ -802,10 +831,13 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       tier: resolvedTier,
       isPrimary: role === 'owner' || isMainAdmin,
       isMainAdmin,
+      isSuperAdmin,
+      isAdmin,
+      user_metadata: meta,
       isDemo: false,
       organizationId: orgId,
       vaultId: `org_${String(orgId).toLowerCase()}`,
-      propertyRole: profile?.property_role || sbUser.user_metadata?.property_role || 'tenant',
+      propertyRole: profile?.property_role || meta.property_role || 'tenant',
       avatarUrl: profile?.avatar_url || '',
       authProvider: 'supabase'
     };
@@ -817,35 +849,45 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     }
   }
 
-  async function fetchUserProfile(userId) {
+  async function fetchUserProfileWithStatus(userId) {
     const sbClient = getClient();
-    if (!sbClient || !userId) return null;
+    if (!sbClient || !userId) return { data: null, error: null };
     try {
       const { data, error } = await sbClient
         .from('profiles')
-        .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+        .select('*')
         .eq('id', userId)
         .maybeSingle();
       if (error) {
         console.warn('[ForecasterSupabase] fetchUserProfile warning:', error.message);
-        return null;
+        return { data: null, error };
       }
       if (data) _cachedProfile = data;
-      return data || null;
-    } catch (_) {
-      return null;
+      return { data: data || null, error: null };
+    } catch (err) {
+      return { data: null, error: err };
     }
+  }
+
+  async function fetchUserProfile(userId) {
+    const res = await fetchUserProfileWithStatus(userId);
+    return res.data;
   }
 
   async function ensureUserProfile(sbUser, extras = {}) {
     const sbClient = getClient();
     if (!sbClient || !sbUser || !sbUser.id) return null;
     try {
-      const existing = await fetchUserProfile(sbUser.id);
+      const { data: existing, error: fetchErr } = await fetchUserProfileWithStatus(sbUser.id);
+      if (fetchErr) {
+        return null;
+      }
+
+      const meta = sbUser.user_metadata || {};
       const resolvedName = String(
-        extras.fullName || existing?.full_name || sbUser.user_metadata?.full_name || sbUser.email?.split('@')[0] || 'User'
+        extras.fullName || existing?.full_name || meta.full_name || sbUser.email?.split('@')[0] || 'User'
       ).trim();
-      const resolvedPropRole = extras.propertyRole || existing?.property_role || sbUser.user_metadata?.property_role || 'tenant';
+      const resolvedPropRole = extras.propertyRole || existing?.property_role || meta.property_role || 'tenant';
 
       if (existing) {
         _cachedProfile = existing;
@@ -863,7 +905,7 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
               updated_at: new Date().toISOString()
             })
             .eq('id', sbUser.id)
-            .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+            .select('*')
             .maybeSingle();
           if (updated) {
             _cachedProfile = updated;
@@ -873,25 +915,29 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         return existing;
       }
 
-      const orgId = sbUser.user_metadata?.organization_id || generateUuidV4();
+      const orgId = meta.organization_id || generateUuidV4();
+      const initialRole = String(meta.role || 'Owner').trim() || 'Owner';
+      const initialTier = String(
+        meta.subscription_tier || (isSuperAdminRole(initialRole) ? 'Enterprise Tier' : 'Free Tier')
+      ).trim();
       const row = {
         id: sbUser.id,
         email: sbUser.email || '',
         full_name: resolvedName,
         property_role: resolvedPropRole,
-        role: 'Owner',
-        subscription_tier: 'Free Tier',
+        role: initialRole,
+        subscription_tier: initialTier,
         organization_id: orgId
       };
       const { data: upserted, error: upsertErr } = await sbClient
         .from('profiles')
-        .upsert(row, { onConflict: 'id' })
-        .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+        .upsert(row, { onConflict: 'id', ignoreDuplicates: true })
+        .select('*')
         .maybeSingle();
       if (upsertErr) {
         return (await fetchUserProfile(sbUser.id)) || row;
       }
-      _cachedProfile = upserted || row;
+      _cachedProfile = upserted || (await fetchUserProfile(sbUser.id)) || row;
       return _cachedProfile;
     } catch (_) {
       return null;
@@ -902,12 +948,16 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
   async function fetchAllProfiles() {
     const sbClient = getClient();
     if (!sbClient) throw new Error('Supabase client not initialized.');
-    const { data, error } = await sbClient
+    let { data, error } = await sbClient
       .from('profiles')
-      .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url, created_at')
-      .order('created_at', { ascending: false })
+      .select('*')
+      .order('email', { ascending: true })
       .limit(500);
     if (error) {
+      const fallback = await sbClient.from('profiles').select('*').limit(500);
+      if (!fallback.error) {
+        return Array.isArray(fallback.data) ? fallback.data : [];
+      }
       throw new Error(error.message || 'Unable to fetch profiles from Supabase.');
     }
     return Array.isArray(data) ? data : [];
@@ -929,7 +979,7 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       .from('profiles')
       .update(patch)
       .eq('id', String(userId))
-      .select('id, email, full_name, role, subscription_tier, organization_id, property_role, avatar_url')
+      .select('*')
       .maybeSingle();
     if (error) {
       throw new Error(error.message || 'Failed to update user role/subscription tier in Supabase.');
@@ -1163,7 +1213,15 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     ensureUserProfile: ensureUserProfile,
     fetchAllProfiles: fetchAllProfiles,
     updateProfileRoleAndTier: updateProfileRoleAndTier,
+    isAdminRole: isAdminRole,
     isSuperAdminRole: isSuperAdminRole,
+    evaluateAdminFlags: evaluateAdminFlags,
+    isSuperAdmin: function (profile, sbUser) {
+      return evaluateAdminFlags(profile, sbUser).isSuperAdmin;
+    },
+    isAdmin: function (profile, sbUser) {
+      return evaluateAdminFlags(profile, sbUser).isAdmin;
+    },
     mapProfileToUser: mapProfileToUser,
 
     restoreSession: async function () {

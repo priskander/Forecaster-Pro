@@ -11,8 +11,10 @@ import {
   X
 } from 'lucide-react';
 import {
+  evaluateAdminFlags,
   fetchAllProfiles,
   fetchTesterFeedback,
+  isAdminRole,
   isSuperAdminRole,
   normalizeAppRole,
   resolveSubscriptionTier,
@@ -121,7 +123,18 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
     setLoadingUsers(true);
     try {
       const { data: sessData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-      const hasAdminAuthority = isSuperAdminRole(user.role || user.supabaseRole);
+      const adminFlags = evaluateAdminFlags(
+        { role: user.role || user.supabaseRole },
+        { user_metadata: user.user_metadata || sessData?.session?.user?.user_metadata }
+      );
+      const hasAdminAuthority = Boolean(
+        user.isSuperAdmin ||
+          user.isAdmin ||
+          user.isMainAdmin ||
+          adminFlags.isSuperAdmin ||
+          adminFlags.isAdmin ||
+          isAdminRole(user.role || user.supabaseRole)
+      );
       if (sessData?.session?.user && hasAdminAuthority) {
         const profiles = await fetchAllProfiles();
         const byId: Record<string, SupabaseProfileRow> = {};
@@ -129,6 +142,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
           byId[p.id] = p;
           const appRole = normalizeAppRole(p.role);
           const resolvedTier = resolveSubscriptionTier(appRole, p.subscription_tier);
+          const elevated = isSuperAdminRole(appRole) || isAdminRole(appRole);
           return {
             id: p.id,
             name: p.full_name || p.email?.split('@')[0] || 'User',
@@ -145,8 +159,10 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
               p.organization_id ? `Org: ${p.organization_id}` : ''
             ].filter(Boolean),
             privileges: privilegesForAppRole(appRole),
-            isPrimary: appRole === 'owner' || isSuperAdminRole(appRole),
-            isMainAdmin: isSuperAdminRole(appRole)
+            isPrimary: appRole === 'owner' || elevated,
+            isMainAdmin: elevated,
+            isSuperAdmin: elevated,
+            isAdmin: elevated
           };
         });
         setIsSupabaseDirectory(true);
@@ -274,8 +290,10 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
             updatedProfile.organization_id ? `Org: ${updatedProfile.organization_id}` : ''
           ].filter(Boolean),
           privileges: privilegesForAppRole(normRole),
-          isPrimary: normRole === 'owner' || isSuperAdminRole(normRole),
-          isMainAdmin: isSuperAdminRole(normRole)
+          isPrimary: normRole === 'owner' || isSuperAdminRole(normRole) || isAdminRole(normRole),
+          isMainAdmin: isSuperAdminRole(normRole) || isAdminRole(normRole),
+          isSuperAdmin: isSuperAdminRole(normRole) || isAdminRole(normRole),
+          isAdmin: isSuperAdminRole(normRole) || isAdminRole(normRole)
         };
         setSupabaseProfilesById(prev => ({ ...prev, [updatedProfile.id]: updatedProfile }));
         setDirectoryUsers(prev => prev.map(u => (u.id === updatedProfile.id ? updatedDirectoryUser : u)));
