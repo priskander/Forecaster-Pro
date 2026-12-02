@@ -24,6 +24,7 @@ export function disableOfflineMode(): void {
 
 let _client: SupabaseClient | null = null;
 let _authListenerBound = false;
+let _authSubscription: { unsubscribe?: () => void } | null = null;
 
 export function getSupabaseClient(): SupabaseClient {
   if (!_client) {
@@ -34,18 +35,27 @@ export function getSupabaseClient(): SupabaseClient {
         detectSessionInUrl: true
       }
     });
-    if (!_authListenerBound && typeof window !== 'undefined') {
+    if (!_authListenerBound && typeof window !== 'undefined' && _client?.auth?.onAuthStateChange) {
       _authListenerBound = true;
-      _client.auth.onAuthStateChange((event, session) => {
-        if (session && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED')) {
-          disableOfflineMode();
-        } else if (event === 'SIGNED_OUT') {
-          (window as any).__forecasterSupabaseConnected = false;
-        }
-      });
+      _authSubscription?.unsubscribe?.();
+      const { data } =
+        _client.auth.onAuthStateChange((event, session) => {
+          if (session && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED')) {
+            disableOfflineMode();
+          } else if (event === 'SIGNED_OUT') {
+            (window as any).__forecasterSupabaseConnected = false;
+          }
+        }) ?? {};
+      _authSubscription = data?.subscription ?? null;
     }
   }
   return _client;
+}
+
+export function cleanupAuthListener(): void {
+  _authSubscription?.unsubscribe?.();
+  _authSubscription = null;
+  _authListenerBound = false;
 }
 
 export const supabase = getSupabaseClient();

@@ -656,6 +656,7 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
 
   let client = null;
   let authListenerBound = false;
+  let authSubscription = null;
 
   function createClientSafe() {
     try {
@@ -669,13 +670,16 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         });
         if (sb && !authListenerBound && sb.auth && typeof sb.auth.onAuthStateChange === 'function') {
           authListenerBound = true;
-          sb.auth.onAuthStateChange((event, session) => {
-            if (session && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED')) {
-              disableOfflineMode();
-            } else if (event === 'SIGNED_OUT' && typeof window !== 'undefined') {
-              window.__forecasterSupabaseConnected = false;
-            }
-          });
+          authSubscription?.unsubscribe?.();
+          const { data } =
+            sb.auth.onAuthStateChange((event, session) => {
+              if (session && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED')) {
+                disableOfflineMode();
+              } else if (event === 'SIGNED_OUT' && typeof window !== 'undefined') {
+                window.__forecasterSupabaseConnected = false;
+              }
+            }) || {};
+          authSubscription = data?.subscription || null;
         }
         return sb;
       }
