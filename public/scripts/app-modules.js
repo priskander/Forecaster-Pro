@@ -525,9 +525,17 @@
     const startEl = document.getElementById('spend7d-date-start');
     const endEl = document.getElementById('spend7d-date-end');
 
-    if (totalEl) totalEl.innerText = `EGP ${totalExpense7d.toFixed(2)}`;
-    if (incomeEl) incomeEl.innerText = `EGP ${totalIncome7d.toFixed(2)}`;
-    if (expenseEl) expenseEl.innerText = `EGP ${totalExpense7d.toFixed(2)}`;
+    const exp7dTxt = `EGP ${totalExpense7d.toFixed(2)}`;
+    const inc7dTxt = `EGP ${totalIncome7d.toFixed(2)}`;
+    if (window.ForecasterPrivacy?.setElementText) {
+      if (totalEl) window.ForecasterPrivacy.setElementText(totalEl, exp7dTxt, '••••••');
+      if (incomeEl) window.ForecasterPrivacy.setElementText(incomeEl, inc7dTxt, '••••••');
+      if (expenseEl) window.ForecasterPrivacy.setElementText(expenseEl, exp7dTxt, '••••••');
+    } else {
+      if (totalEl) totalEl.innerText = exp7dTxt;
+      if (incomeEl) incomeEl.innerText = inc7dTxt;
+      if (expenseEl) expenseEl.innerText = exp7dTxt;
+    }
     if (startEl) startEl.innerText = dayLabel(days[0]);
     if (endEl) endEl.innerText = dayLabel(days[days.length - 1]);
 
@@ -609,12 +617,13 @@
     tbody.innerHTML = data.map(d => `
       <tr class="hover:bg-slate-50 dark:hover:bg-slate-800 transition">
         <td class="py-2 px-2 font-semibold text-slate-900 dark:text-white">${window.accountIcon(d.acc.type)} ${d.acc.label}</td>
-        <td class="py-2 px-2 text-right text-emerald-700 dark:text-emerald-400 font-bold">EGP ${d.income.toFixed(2)}</td>
-        <td class="py-2 px-2 text-right text-rose-600 dark:text-rose-400 font-bold">EGP ${d.expense.toFixed(2)}</td>
-        <td class="py-2 px-2 text-right text-indigo-700 dark:text-indigo-400 font-bold">+${d.transfersIn.toFixed(0)} / -${d.transfersOut.toFixed(0)}</td>
-        <td class="py-2 px-2 text-right font-extrabold ${d.netBalance < 0 ? 'text-rose-600' : 'text-slate-900 dark:text-white'}">EGP ${d.netBalance.toFixed(2)}</td>
+        <td data-privacy-field="money" class="py-2 px-2 text-right text-emerald-700 dark:text-emerald-400 font-bold">EGP ${d.income.toFixed(2)}</td>
+        <td data-privacy-field="money" class="py-2 px-2 text-right text-rose-600 dark:text-rose-400 font-bold">EGP ${d.expense.toFixed(2)}</td>
+        <td data-privacy-field="money" class="py-2 px-2 text-right text-indigo-700 dark:text-indigo-400 font-bold">+${d.transfersIn.toFixed(0)} / -${d.transfersOut.toFixed(0)}</td>
+        <td data-privacy-field="money" class="py-2 px-2 text-right font-extrabold ${d.netBalance < 0 ? 'text-rose-600' : 'text-slate-900 dark:text-white'}">EGP ${d.netBalance.toFixed(2)}</td>
       </tr>
     `).join('') || `<tr><td colspan="5" class="py-6 text-center text-slate-404 font-semibold">No accounts registered yet.</td></tr>`;
+    window.ForecasterPrivacy?.applyMasking?.(tbody);
 
     if (!canvas || typeof Chart === 'undefined') return;
     const chartData = data.filter(d => d.expense > 0);
@@ -1312,17 +1321,18 @@
             <div class="pt-2 border-t border-slate-200/70 dark:border-slate-700/60 flex items-end justify-between">
               <div>
                 <span class="text-[10px] font-bold text-slate-404 uppercase">Current Balance</span>
-                <p class="text-lg font-black ${netBalance < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}">EGP ${netBalance.toFixed(2)}</p>
+                <p data-privacy-field="money" class="text-lg font-black ${netBalance < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}">EGP ${netBalance.toFixed(2)}</p>
               </div>
               <div class="text-right text-[10px] space-y-0.5">
-                <p class="text-emerald-600 dark:text-emerald-400 font-bold">+EGP ${income.toFixed(0)} in</p>
-                <p class="text-rose-600 dark:text-rose-400 font-bold">-EGP ${expense.toFixed(0)} out</p>
+                <p data-privacy-field="money" class="text-emerald-600 dark:text-emerald-400 font-bold">+EGP ${income.toFixed(0)} in</p>
+                <p data-privacy-field="money" class="text-rose-600 dark:text-rose-400 font-bold">-EGP ${expense.toFixed(0)} out</p>
               </div>
             </div>
           </div>
         `;
       }).join('');
     }
+    window.ForecasterPrivacy?.applyMasking?.(cardsContainer);
 
     if (transfersContainer) {
       const transfers = Array.isArray(window.accountTransfers) ? window.accountTransfers : [];
@@ -1352,7 +1362,7 @@
               </div>
             </div>
             <div class="flex items-center gap-3">
-              <span class="text-sm font-black text-indigo-600 dark:text-indigo-400">EGP ${parseFloat(tr.amount || 0).toFixed(2)}</span>
+              <span data-privacy-field="money" class="text-sm font-black text-indigo-600 dark:text-indigo-400">EGP ${parseFloat(tr.amount || 0).toFixed(2)}</span>
               <button type="button" onclick="window.deleteAccountTransfer('${tr.id}')" class="text-slate-400 hover:text-rose-600 p-1" title="Delete Transfer">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
               </button>
@@ -1360,6 +1370,7 @@
           </div>
         `).join('');
       }
+      window.ForecasterPrivacy?.applyMasking?.(transfersContainer);
     }
   };
 
@@ -1433,6 +1444,9 @@
         if (typeof window.renderSpend7DaysWidget === 'function') window.renderSpend7DaysWidget();
         if (typeof window.renderRentalManagement === 'function') window.renderRentalManagement();
         if (typeof window.renderVehicleManagement === 'function') window.renderVehicleManagement();
+        if (window.ForecasterPrivacy && typeof window.ForecasterPrivacy.applyMasking === 'function') {
+          window.ForecasterPrivacy.applyMasking();
+        }
       } catch(err) {
         console.error('[Forecaster Modules] render error:', err);
       }

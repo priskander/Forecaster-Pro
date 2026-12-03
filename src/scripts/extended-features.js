@@ -553,9 +553,9 @@
       const paymentClass = paymentState === 'overdue' ? 'text-rose-600 font-black' : paymentState === 'upcoming' ? 'text-amber-700 font-bold' : 'text-slate-707';
       const renewalText = days !== null && days >= 0 && days <= (parseInt(c.alertDays,10)||60) ? `<div class="text-[9px] text-amber-700 font-bold mt-1">Renewal in ${days}d</div>` : days !== null && days < 0 ? `<div class="text-[9px] text-rose-600 font-bold mt-1">Expired ${Math.abs(days)}d ago</div>` : '';
       return `<tr>
-        <td class="py-3 px-2 align-top"><div class="font-black text-slate-800">${rentalEscape(c.tenantName)}</div><div class="text-[10px] text-slate-404 mt-0.5">${rentalEscape(c.phone)}</div><div class="text-[10px] text-slate-505 font-semibold mt-1">🏠 ${rentalEscape(c.property)}</div></td>
+        <td class="py-3 px-2 align-top"><div class="font-black text-slate-800">${rentalEscape(c.tenantName)}</div><div data-privacy-field="phone" class="text-[10px] text-slate-404 mt-0.5">${rentalEscape(c.phone)}</div><div class="text-[10px] text-slate-505 font-semibold mt-1">🏠 ${rentalEscape(c.property)}</div></td>
         <td class="py-3 px-2 align-top"><div class="font-semibold">${rentalFormatDate(c.startDate)}</div><div class="text-[10px] text-slate-404">to ${rentalFormatDate(c.endDate)}</div>${renewalText}</td>
-        <td class="py-3 px-2 align-top"><div class="font-black text-slate-900">${rentalFormatMoney(c.rentAmount)}</div><div class="text-[9px] text-slate-404">${rentalEscape(c.frequency)}</div></td>
+        <td class="py-3 px-2 align-top"><div data-privacy-field="money" class="font-black text-slate-900">${rentalFormatMoney(c.rentAmount)}</div><div class="text-[9px] text-slate-404">${rentalEscape(c.frequency)}</div></td>
         <td class="py-3 px-2 align-top">${rentalStatusBadge(effective)}${c.renewalDecision==='non-renew' ? '<div class="text-[9px] text-rose-600 font-bold mt-1">Non-renewal flagged</div>' : ''}</td>
         <td class="py-3 px-2 align-top ${paymentClass}">${rentalEscape(paymentText)}</td>
         <td class="py-3 px-2 align-top"><div class="flex flex-wrap gap-2 justify-center">
@@ -570,6 +570,7 @@
         </div></td>
       </tr>`;
     }).join('') : `<tr><td colspan="6" class="py-10 text-center text-xs font-semibold text-slate-404">No rental contracts match current filters.</td></tr>`;
+    window.ForecasterPrivacy?.applyMasking?.(table);
     renderRentalNotificationLog();
   }
 
@@ -1813,7 +1814,7 @@
             const ls = Number(p.lifespan || (pRecord && pRecord.lifespan) || 0);
             return `${esc(p.name)} × ${p.quantity}${ls > 0 ? ` <span class="text-blue-600 dark:text-blue-400 font-bold">(Lifespan: +${ls.toLocaleString()} km)</span>` : ''}`;
           }).join(', ')||'None';
-          return `<tr><td class="py-3 px-2">${esc(x.date)}</td><td class="py-3 px-2 font-bold">${v?esc(v.make+' '+v.model):'Unknown'}</td><td class="py-3 px-2"><div class="font-semibold">${esc(x.description)}</div><div class="text-[9px] text-slate-404 mt-1">Labor ${money(x.laborCost)} • ${plist}</div></td><td class="py-3 px-2 font-semibold">${Number(x.odometer||0).toFixed(1)} km</td><td class="py-3 px-2 text-right">${money(x.laborCost)}</td><td class="py-3 px-2 text-right">${money(x.partsCost)}</td><td class="py-3 px-2 text-right font-black text-rose-600">${money(x.totalCost)}</td><td class="py-3 px-2 text-center"><button onclick="deleteVehicleMaintenance('${esc(x.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button></td></tr>`;
+          return `<tr><td class="py-3 px-2">${esc(x.date)}</td><td class="py-3 px-2 font-bold">${v?esc(v.make+' '+v.model):'Unknown'}</td><td class="py-3 px-2"><div class="font-semibold">${esc(x.description)}</div><div class="text-[9px] text-slate-404 mt-1">Labor ${money(x.laborCost)} • ${plist}</div></td><td class="py-3 px-2 font-semibold">${Number(x.odometer||0).toFixed(1)} km</td><td data-privacy-field="money" class="py-3 px-2 text-right">${money(x.laborCost)}</td><td data-privacy-field="money" class="py-3 px-2 text-right">${money(x.partsCost)}</td><td data-privacy-field="money" class="py-3 px-2 text-right font-black text-rose-600">${money(x.totalCost)}</td><td class="py-3 px-2 text-center"><button onclick="deleteVehicleMaintenance('${esc(x.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button></td></tr>`;
         }).join('')||'<tr><td colspan="8" class="py-8 text-center text-xs text-slate-404">No maintenance records found.</td></tr>';
       }
 
@@ -1831,7 +1832,7 @@
           const dtStr = x.dateTime ? String(x.dateTime).replace('T', ' ') : 'N/A';
           const acc = (window.accounts || []).find(a => a && a.id === x.accountId);
           const accLabel = acc ? acc.label : (x.accountId || 'General');
-          return `<tr><td class="py-3 px-2 font-semibold text-slate-600 dark:text-slate-300">${esc(dtStr)}</td><td class="py-3 px-2 font-bold">${v?esc(v.make+' '+v.model):'Unknown'}</td><td class="py-3 px-2 font-semibold">${Number(x.odometer||0).toFixed(1)} km</td><td class="py-3 px-2 text-right font-bold text-blue-600">${Number(x.liters||0).toFixed(2)} L</td><td class="py-3 px-2 text-right font-black text-rose-600">${money(x.cost)}</td><td class="py-3 px-2 text-slate-500">${esc(accLabel)}</td><td class="py-3 px-2 text-slate-500 italic">${esc(x.notes||'—')}</td><td class="py-3 px-2 text-center whitespace-nowrap"><button onclick="editVehicleFuel('${esc(x.id)}')" class="text-[10px] text-blue-600 font-bold hover:underline">Edit</button><span class="text-slate-300 mx-1">|</span><button onclick="deleteVehicleFuel('${esc(x.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button></td></tr>`;
+          return `<tr><td class="py-3 px-2 font-semibold text-slate-600 dark:text-slate-300">${esc(dtStr)}</td><td class="py-3 px-2 font-bold">${v?esc(v.make+' '+v.model):'Unknown'}</td><td class="py-3 px-2 font-semibold">${Number(x.odometer||0).toFixed(1)} km</td><td class="py-3 px-2 text-right font-bold text-blue-600">${Number(x.liters||0).toFixed(2)} L</td><td data-privacy-field="money" class="py-3 px-2 text-right font-black text-rose-600">${money(x.cost)}</td><td class="py-3 px-2 text-slate-500">${esc(accLabel)}</td><td class="py-3 px-2 text-slate-500 italic">${esc(x.notes||'—')}</td><td class="py-3 px-2 text-center whitespace-nowrap"><button onclick="editVehicleFuel('${esc(x.id)}')" class="text-[10px] text-blue-600 font-bold hover:underline">Edit</button><span class="text-slate-300 mx-1">|</span><button onclick="deleteVehicleFuel('${esc(x.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button></td></tr>`;
         }).join('')||'<tr><td colspan="8" class="py-8 text-center text-xs text-slate-404">No fueling records found.</td></tr>';
       }
 
@@ -1863,7 +1864,7 @@
             ? `<button onclick="deleteVehicleMaintenance('${esc(x.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button>`
             : `<button onclick="editVehicleFuel('${esc(x.id)}')" class="text-[10px] text-blue-600 font-bold hover:underline">Edit</button><span class="text-slate-300 mx-1">|</span><button onclick="deleteVehicleFuel('${esc(x.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button>`;
 
-          return `<tr><td class="py-3 px-2">${esc(x._sortDate)}</td><td class="py-3 px-2">${typeBadge}</td><td class="py-3 px-2 font-bold">${v?esc(v.make+' '+v.model):'Unknown'}</td><td class="py-3 px-2 font-semibold">${Number(x.odometer||0).toFixed(1)} km</td><td class="py-3 px-2">${details}</td><td class="py-3 px-2 text-right font-black text-rose-600">${money(amt)}</td><td class="py-3 px-2 text-center whitespace-nowrap">${actionBtn}</td></tr>`;
+          return `<tr><td class="py-3 px-2">${esc(x._sortDate)}</td><td class="py-3 px-2">${typeBadge}</td><td class="py-3 px-2 font-bold">${v?esc(v.make+' '+v.model):'Unknown'}</td><td class="py-3 px-2 font-semibold">${Number(x.odometer||0).toFixed(1)} km</td><td class="py-3 px-2">${details}</td><td data-privacy-field="money" class="py-3 px-2 text-right font-black text-rose-600">${money(amt)}</td><td class="py-3 px-2 text-center whitespace-nowrap">${actionBtn}</td></tr>`;
         }).join('')||'<tr><td colspan="7" class="py-8 text-center text-xs text-slate-404">No vehicle activity records found.</td></tr>';
       }
 
@@ -1877,10 +1878,16 @@
 
       const fc=document.getElementById('vehicle-kpi-count'),ff=document.getElementById('vehicle-kpi-fuel'),fml=document.getElementById('vehicle-kpi-maint-labor'),fmp=document.getElementById('vehicle-kpi-maint-parts'),fp=document.getElementById('vehicle-kpi-parts');
       if(fc)fc.textContent=(vehicles||[]).length;
-      if(ff)ff.textContent=money((fuels||[]).reduce((s,x)=>s+Number(x?.cost||0),0));
-      if(fml)fml.textContent=money((maint||[]).reduce((s,x)=>s+Number(x?.laborCost||0),0));
-      if(fmp)fmp.textContent=money((maint||[]).reduce((s,x)=>s+Number(x?.partsCost||0),0));
-      if(fp)fp.textContent=money(parts().reduce((s,p)=>s+Number(p?.quantity||0)*Number(p?.price||0),0));
+      const setVStat = (el, val) => {
+        if (!el) return;
+        const txt = money(val);
+        if (window.ForecasterPrivacy?.setElementText) window.ForecasterPrivacy.setElementText(el, txt, '••••••');
+        else el.textContent = txt;
+      };
+      setVStat(ff, (fuels||[]).reduce((s,x)=>s+Number(x?.cost||0),0));
+      setVStat(fml, (maint||[]).reduce((s,x)=>s+Number(x?.laborCost||0),0));
+      setVStat(fmp, (maint||[]).reduce((s,x)=>s+Number(x?.partsCost||0),0));
+      setVStat(fp, parts().reduce((s,p)=>s+Number(p?.quantity||0)*Number(p?.price||0),0));
 
       // Vehicle Maintenance Health Widget Rendering
       const healthContainer = document.getElementById('vehicle-health-cards-container');
@@ -1960,6 +1967,7 @@
       }
 
       window.updateVehiclePartsTotal();
+      window.ForecasterPrivacy?.applyMasking?.();
     } catch(err) {
       console.error('[Forecaster] renderVehicleManagement error:', err);
     }

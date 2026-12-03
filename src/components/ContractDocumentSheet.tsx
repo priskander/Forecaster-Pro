@@ -1,6 +1,7 @@
 import React from 'react';
 import type { LeaseContractRecord } from '../types/propertyReceipt';
 import { interpolateContractBody } from '../utils/contractTemplate';
+import { MaskedValue } from './MaskedValue';
 
 interface ContractDocumentSheetProps {
   contract: LeaseContractRecord;
@@ -84,7 +85,7 @@ export const ContractDocumentSheet: React.FC<ContractDocumentSheetProps> = ({
             <p>
               ويحمل رقم قومي /{' '}
               <span className="font-bold tabular-nums tracking-wide">
-                {landlord.nationalId || '........................'}
+                <MaskedValue value={landlord.nationalId || '........................'} maskText="••••••••••••••" />
               </span>
             </p>
             <span className="font-extrabold text-[14px] shrink-0">(طرف أول مؤجر)</span>
@@ -107,7 +108,7 @@ export const ContractDocumentSheet: React.FC<ContractDocumentSheetProps> = ({
             <p>
               ويحمل رقم قومي /{' '}
               <span className="font-bold tabular-nums tracking-wide">
-                {tenant.nationalId || '........................'}
+                <MaskedValue value={tenant.nationalId || '........................'} maskText="••••••••••••••" />
               </span>
               {tenant.idIssuePlace ? ` — ${tenant.idIssuePlace}` : ''}
             </p>

@@ -357,14 +357,34 @@ export async function supabaseSignUp(
  * Zero hardcoded emails — super_admin privileges strictly depend on profiles.role = 'super_admin'.
  */
 export const SUPABASE_SETUP_SQL = `-- ============================================================================
--- FORECASTER PRO — SUPABASE POSTGRESQL SCHEMA, RLS & WHATSAPP CHECKLIST RPCs
--- Copy & run this entire script inside your Supabase SQL Editor.
+-- FORECASTER PRO — MASTER ADMIN SUPABASE POSTGRESQL SCHEMA, RLS & TRIGGERS
+-- Copy & run this entire script inside your Supabase Dashboard -> SQL Editor.
 -- Idempotent: safe to re-run without destroying existing data.
 -- ============================================================================
 
 create extension if not exists pgcrypto;
 
--- 1. PROFILES & ORGANIZATION MEMBERSHIP
+-- 0. SHARED UPDATED_AT TRIGGER HELPER
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+-- 1. ORGANIZATIONS & PROFILES
+create table if not exists public.organizations (
+  id uuid primary key default gen_random_uuid(),
+  name text not null default 'Personal Workspace',
+  owner_id uuid references auth.users(id) on delete set null,
+  plan_tier text not null default 'Free Tier',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   email text,
@@ -385,6 +405,21 @@ alter table public.profiles add constraint profiles_role_check
   check (lower(role) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager', 'member', 'viewer'));
 
 -- 2. FINANCIAL LEDGER & PAYMENT ACCOUNTS
+create table if not exists public.payment_accounts (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  type text not null default 'general',
+  label text not null,
+  nickname text,
+  bank text,
+  account_subtype text,
+  initial_balance numeric not null default 0,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists public.accounts (
   id text primary key,
   organization_id uuid not null,
@@ -441,10 +476,31 @@ create table if not exists public.budgets (
   allocations_month text,
   custom_categories jsonb not null default '[]'::jsonb,
   custom_subcategories jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
--- 3. UNIFIED STOCK ITEMS (INVENTORY, PHARMACY, SPARE PARTS) + LEGACY MIRROR TABLES
+-- 3. UNIFIED INVENTORY ITEMS (HOUSEHOLD, PHARMACY, SPARE PARTS) + LEGACY COMPATIBILITY TABLES
+create table if not exists public.inventory_items (
+  id text primary key,
+  organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
+  item_type text not null default 'inventory' check (item_type in ('inventory', 'pharmacy', 'spare_part')),
+  name text not null,
+  category text,
+  target_vehicle_or_unit text,
+  quantity numeric not null default 0,
+  unit text,
+  price numeric not null default 0,
+  threshold numeric not null default 0,
+  lifespan numeric,
+  exp_date text,
+  is_hidden boolean not null default false,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists public.stock_items (
   id text primary key,
   organization_id uuid not null,
@@ -533,8 +589,11 @@ create table if not exists public.vehicles (
   plate text,
   odometer numeric,
   data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.vehicles add column if not exists created_at timestamptz not null default now();
 
 create table if not exists public.vehicle_fuel (
   id text primary key,
@@ -576,6 +635,7 @@ create table if not exists public.rental_properties (
 create table if not exists public.rental_contracts (
   id text primary key,
   organization_id uuid not null,
+  user_id uuid references auth.users(id) on delete set null,
   property_id text,
   tenant_id text,
   start_date text,
@@ -583,8 +643,12 @@ create table if not exists public.rental_contracts (
   rent_amount numeric,
   status text,
   data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.rental_contracts add column if not exists user_id uuid references auth.users(id) on delete set null;
+alter table public.rental_contracts add column if not exists created_at timestamptz not null default now();
 
 create table if not exists public.rental_tenants (
   id text primary key,
@@ -618,7 +682,7 @@ create table if not exists public.deposit_deductions (
   updated_at timestamptz not null default now()
 );
 
--- 6. GOVERNANCE, FEEDBACK & INTERACTIVE WHATSAPP RESTOCK CHECKLISTS
+-- 6. GOVERNANCE, FEEDBACK & INTERACTIVE WHATSAPP CHECKLISTS
 create table if not exists public.audit_logs (
   id text primary key,
   organization_id uuid,
@@ -641,7 +705,26 @@ create table if not exists public.tester_feedback (
   description text not null,
   page_context text,
   status text not null default 'open' check (status in ('open', 'in_review', 'resolved', 'closed')),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.tester_feedback add column if not exists updated_at timestamptz not null default now();
+
+create table if not exists public.whatsapp_checklists (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null,
+  created_by uuid references auth.users(id) on delete set null,
+  share_token text unique not null,
+  items jsonb not null default '[]'::jsonb,
+  status text not null default 'open' check (status in ('open', 'pending_approval', 'approved', 'rejected', 'expired')),
+  shopper_note text,
+  expires_at timestamptz not null default (now() + interval '7 days'),
+  submitted_at timestamptz,
+  approved_at timestamptz,
+  approved_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 
 create table if not exists public.restock_checklist (
@@ -660,13 +743,25 @@ create table if not exists public.restock_checklist (
   updated_at timestamptz not null default now()
 );
 
-create index if not exists idx_tx_org on public.transactions(organization_id);
+-- 7. PERFORMANCE & MULTI-TENANT INDEXES
+create index if not exists idx_orgs_owner on public.organizations(owner_id);
+create index if not exists idx_profiles_org on public.profiles(organization_id);
+create index if not exists idx_pay_acc_org on public.payment_accounts(organization_id);
+create index if not exists idx_pay_acc_user on public.payment_accounts(user_id);
 create index if not exists idx_acc_org on public.accounts(organization_id);
+create index if not exists idx_tx_org on public.transactions(organization_id);
+create index if not exists idx_tx_user_created on public.transactions(user_id, created_at desc);
+create index if not exists idx_inv_items_org_type on public.inventory_items(organization_id, item_type);
 create index if not exists idx_stock_items_org_type on public.stock_items(organization_id, item_type);
+create index if not exists idx_rental_contracts_org on public.rental_contracts(organization_id);
+create index if not exists idx_vehicles_org on public.vehicles(organization_id);
+create index if not exists idx_wa_checklist_token on public.whatsapp_checklists(share_token);
+create index if not exists idx_wa_checklist_org_status on public.whatsapp_checklists(organization_id, status);
 create index if not exists idx_checklist_token on public.restock_checklist(share_token);
 create index if not exists idx_checklist_org_status on public.restock_checklist(organization_id, status);
+create index if not exists idx_feedback_created on public.tester_feedback(created_at desc);
 
--- 7. SECURITY DEFINER HELPERS (NO HARDCODED PERSONAL EMAILS)
+-- 8. SECURITY DEFINER HELPERS (NO HARDCODED PERSONAL EMAILS)
 create or replace function public.current_user_org_id()
 returns uuid
 language sql
@@ -700,7 +795,7 @@ as $$
   );
 $$;
 
--- Auto-create profile for newly registered Supabase users with isolated workspace organization_id
+-- Auto-create organization & profile for newly registered Supabase users
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
@@ -709,12 +804,22 @@ set search_path = public
 as $$
 declare
   requested_org uuid;
+  resolved_org uuid;
   requested_prop_role text;
+  requested_legal_ts timestamptz;
+  resolved_name text;
 begin
   begin
     requested_org := nullif(new.raw_user_meta_data->>'organization_id', '')::uuid;
   exception when others then
     requested_org := null;
+  end;
+  resolved_org := coalesce(requested_org, gen_random_uuid());
+
+  begin
+    requested_legal_ts := nullif(new.raw_user_meta_data->>'legal_accepted_at', '')::timestamptz;
+  exception when others then
+    requested_legal_ts := null;
   end;
 
   requested_prop_role := coalesce(new.raw_user_meta_data->>'property_role', 'tenant');
@@ -722,19 +827,27 @@ begin
     requested_prop_role := 'tenant';
   end if;
 
-  insert into public.profiles (id, email, full_name, role, subscription_tier, organization_id, property_role)
+  resolved_name := coalesce(nullif(new.raw_user_meta_data->>'full_name', ''), split_part(coalesce(new.email, 'User'), '@', 1));
+
+  insert into public.organizations (id, name, owner_id, plan_tier)
+  values (resolved_org, resolved_name || ' Workspace', new.id, 'Free Tier')
+  on conflict (id) do nothing;
+
+  insert into public.profiles (id, email, full_name, role, subscription_tier, organization_id, property_role, legal_accepted_at)
   values (
     new.id,
     new.email,
-    coalesce(nullif(new.raw_user_meta_data->>'full_name', ''), split_part(coalesce(new.email, 'User'), '@', 1)),
-    'Owner',
+    resolved_name,
+    'owner',
     'Free Tier',
-    coalesce(requested_org, gen_random_uuid()),
-    requested_prop_role
+    resolved_org,
+    requested_prop_role,
+    requested_legal_ts
   )
   on conflict (id) do update
     set email = excluded.email,
         full_name = coalesce(nullif(excluded.full_name, ''), public.profiles.full_name),
+        legal_accepted_at = coalesce(public.profiles.legal_accepted_at, excluded.legal_accepted_at),
         updated_at = now();
   return new;
 end;
@@ -745,12 +858,36 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute procedure public.handle_new_user();
 
--- 8. ENABLE ROW LEVEL SECURITY ON EVERY TABLE
+-- Attach updated_at triggers idempotently across tables
+do $$
+declare
+  tbl text;
+  ts_tables text[] := array[
+    'organizations', 'profiles', 'payment_accounts', 'accounts', 'transactions', 'transfers', 'budgets',
+    'inventory_items', 'stock_items', 'inventory_stock', 'pharmacy_meds', 'spare_parts', 'hidden_items',
+    'vehicles', 'vehicle_fuel', 'vehicle_maintenance',
+    'rental_properties', 'rental_contracts', 'rental_tenants', 'rental_receipts', 'deposit_deductions',
+    'tester_feedback', 'whatsapp_checklists', 'restock_checklist'
+  ];
+begin
+  foreach tbl in array ts_tables loop
+    execute format('drop trigger if exists trg_%1$s_updated_at on public.%1$s;', tbl);
+    execute format(
+      'create trigger trg_%1$s_updated_at before update on public.%1$s for each row execute procedure public.set_updated_at();',
+      tbl
+    );
+  end loop;
+end $$;
+
+-- 9. ENABLE ROW LEVEL SECURITY ON EVERY TABLE
+alter table public.organizations enable row level security;
 alter table public.profiles enable row level security;
+alter table public.payment_accounts enable row level security;
 alter table public.accounts enable row level security;
 alter table public.transactions enable row level security;
 alter table public.transfers enable row level security;
 alter table public.budgets enable row level security;
+alter table public.inventory_items enable row level security;
 alter table public.stock_items enable row level security;
 alter table public.inventory_stock enable row level security;
 alter table public.pharmacy_meds enable row level security;
@@ -766,7 +903,29 @@ alter table public.rental_receipts enable row level security;
 alter table public.deposit_deductions enable row level security;
 alter table public.audit_logs enable row level security;
 alter table public.tester_feedback enable row level security;
+alter table public.whatsapp_checklists enable row level security;
 alter table public.restock_checklist enable row level security;
+
+-- Organizations Policies
+drop policy if exists "organizations_select" on public.organizations;
+create policy "organizations_select" on public.organizations
+  for select using (
+    owner_id = auth.uid()
+    or id = public.current_user_org_id()
+    or public.is_super_admin()
+  );
+
+drop policy if exists "organizations_insert" on public.organizations;
+create policy "organizations_insert" on public.organizations
+  for insert with check (auth.uid() is not null);
+
+drop policy if exists "organizations_update" on public.organizations;
+create policy "organizations_update" on public.organizations
+  for update using (
+    owner_id = auth.uid()
+    or (id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner'))
+    or public.is_super_admin()
+  );
 
 -- Profiles Policies
 drop policy if exists "profiles_select_org" on public.profiles;
@@ -794,8 +953,8 @@ do $$
 declare
   tbl text;
   all_org_tables text[] := array[
-    'accounts', 'transactions', 'transfers', 'budgets',
-    'stock_items', 'inventory_stock', 'pharmacy_meds', 'spare_parts', 'hidden_items',
+    'payment_accounts', 'accounts', 'transactions', 'transfers', 'budgets',
+    'inventory_items', 'stock_items', 'inventory_stock', 'pharmacy_meds', 'spare_parts', 'hidden_items',
     'vehicles', 'vehicle_fuel', 'vehicle_maintenance',
     'rental_properties', 'rental_contracts', 'rental_tenants', 'rental_receipts', 'deposit_deductions'
   ];
@@ -853,7 +1012,32 @@ drop policy if exists "tester_feedback_update" on public.tester_feedback;
 create policy "tester_feedback_update" on public.tester_feedback
   for update using (public.is_super_admin());
 
--- Restock Checklist Policies (Org Authenticated Users; Public Shoppers use SECURITY DEFINER RPCs)
+-- WhatsApp Checklists & Restock Checklist Policies (Public Shoppers use SECURITY DEFINER RPCs)
+drop policy if exists "whatsapp_checklists_select" on public.whatsapp_checklists;
+create policy "whatsapp_checklists_select" on public.whatsapp_checklists
+  for select using (organization_id = public.current_user_org_id() or public.is_super_admin());
+
+drop policy if exists "whatsapp_checklists_insert" on public.whatsapp_checklists;
+create policy "whatsapp_checklists_insert" on public.whatsapp_checklists
+  for insert with check (
+    (organization_id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager', 'member'))
+    or public.is_super_admin()
+  );
+
+drop policy if exists "whatsapp_checklists_update" on public.whatsapp_checklists;
+create policy "whatsapp_checklists_update" on public.whatsapp_checklists
+  for update using (
+    (organization_id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager'))
+    or public.is_super_admin()
+  );
+
+drop policy if exists "whatsapp_checklists_delete" on public.whatsapp_checklists;
+create policy "whatsapp_checklists_delete" on public.whatsapp_checklists
+  for delete using (
+    (organization_id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager'))
+    or public.is_super_admin()
+  );
+
 drop policy if exists "restock_checklist_select" on public.restock_checklist;
 create policy "restock_checklist_select" on public.restock_checklist
   for select using (
@@ -882,7 +1066,7 @@ create policy "restock_checklist_delete" on public.restock_checklist
     or public.is_super_admin()
   );
 
--- 9. PUBLIC MOBILE WHATSAPP RESTOCK CHECKLIST RPCs (NO LOGIN REQUIRED)
+-- 10. PUBLIC MOBILE WHATSAPP RESTOCK CHECKLIST RPCs (NO LOGIN REQUIRED)
 create or replace function public.get_restock_checklist_by_token(p_token text)
 returns table (
   id uuid,
@@ -976,6 +1160,65 @@ $$;
 grant execute on function public.get_restock_checklist_by_token(text) to anon, authenticated;
 grant execute on function public.submit_restock_checkoff(text, jsonb, text) to anon, authenticated;
 `;
+
+export const CORE_SCHEMA_TABLES = [
+  'organizations',
+  'profiles',
+  'payment_accounts',
+  'transactions',
+  'inventory_items',
+  'rental_contracts',
+  'vehicles',
+  'whatsapp_checklists',
+  'tester_feedback'
+] as const;
+
+export interface SchemaTableCheckResult {
+  table: string;
+  status: 'ready' | 'missing' | 'restricted';
+  detail: string;
+}
+
+export async function verifySupabaseSchemaHealth(): Promise<{
+  checkedAt: string;
+  readyCount: number;
+  totalCount: number;
+  results: SchemaTableCheckResult[];
+}> {
+  const results = await Promise.all(
+    CORE_SCHEMA_TABLES.map(async (tableName): Promise<SchemaTableCheckResult> => {
+      try {
+        const { error } = await supabase.from(tableName).select('id').limit(1);
+        if (!error) {
+          return { table: tableName, status: 'ready', detail: 'Active & reachable' };
+        }
+        const msg = String(error.message || '');
+        const code = String((error as any).code || '');
+        if (code === '42501' || msg.toLowerCase().includes('permission denied')) {
+          return { table: tableName, status: 'restricted', detail: 'Exists (RLS protected)' };
+        }
+        if (
+          code === '42P01' ||
+          code === 'PGRST205' ||
+          msg.toLowerCase().includes('schema cache') ||
+          msg.toLowerCase().includes('does not exist')
+        ) {
+          return { table: tableName, status: 'missing', detail: 'Not provisioned yet' };
+        }
+        return { table: tableName, status: 'missing', detail: msg || 'Unavailable' };
+      } catch (err: any) {
+        return { table: tableName, status: 'missing', detail: err?.message || 'Check failed' };
+      }
+    })
+  );
+
+  return {
+    checkedAt: new Date().toISOString(),
+    readyCount: results.filter(r => r.status !== 'missing').length,
+    totalCount: results.length,
+    results
+  };
+}
 
 export interface TesterFeedbackInput {
   feedbackType: 'bug' | 'feature' | 'ux' | 'other';

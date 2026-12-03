@@ -22,6 +22,7 @@ import type {
   UserSession
 } from '../types/propertyReceipt';
 import { hasPrivilege } from '../utils/privileges';
+import { MaskedValue } from './MaskedValue';
 import { ReceiptPreviewSheet } from './ReceiptPreviewSheet';
 
 interface ReceiptWorkspaceProps {
@@ -537,7 +538,9 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
 
                       <div className="text-right">
                         <p className="text-xs font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                          {item.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })} {item.currency}
+                          <MaskedValue
+                            value={`${item.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })} ${item.currency}`}
+                          />
                         </p>
                         <p className="text-[11px] font-mono text-slate-400 mt-0.5">{item.paymentDate}</p>
                       </div>
@@ -908,10 +911,15 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <div className="font-mono text-xs tabular-nums">
-                  <span className="text-slate-500">VAT: {livePreviewTotals.vat.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+                  <span className="text-slate-500">
+                    VAT: <MaskedValue value={livePreviewTotals.vat.toLocaleString('en-US', { minimumFractionDigits: 2 })} />
+                  </span>
                   <span className="mx-2 text-slate-300">|</span>
                   <span className="font-bold text-slate-900 dark:text-white">
-                    Total: {livePreviewTotals.total.toLocaleString('en-US', { minimumFractionDigits: 2 })} {currency}
+                    Total:{' '}
+                    <MaskedValue
+                      value={`${livePreviewTotals.total.toLocaleString('en-US', { minimumFractionDigits: 2 })} ${currency}`}
+                    />
                   </span>
                 </div>
                 <div className="flex items-center gap-2">

@@ -2879,8 +2879,16 @@
       const regIncEl = document.getElementById('alloc-registered-income');
       const regExpEl = document.getElementById('alloc-registered-expenses');
       const regTrEl = document.getElementById('alloc-registered-transfers');
-      if (regIncEl) regIncEl.innerText = `EGP ${registeredIncome.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-      if (regExpEl) regExpEl.innerText = `EGP ${registeredExpenses.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      const regIncTxt = `EGP ${registeredIncome.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      const regExpTxt = `EGP ${registeredExpenses.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      if (regIncEl) {
+        if (window.ForecasterPrivacy && typeof window.ForecasterPrivacy.setElementText === 'function') window.ForecasterPrivacy.setElementText(regIncEl, regIncTxt, '••••••');
+        else regIncEl.innerText = regIncTxt;
+      }
+      if (regExpEl) {
+        if (window.ForecasterPrivacy && typeof window.ForecasterPrivacy.setElementText === 'function') window.ForecasterPrivacy.setElementText(regExpEl, regExpTxt, '••••••');
+        else regExpEl.innerText = regExpTxt;
+      }
       const histData = (typeof window.getHistoricalFinancialForecast === 'function')
         ? window.getHistoricalFinancialForecast(activeMonth)
         : null;
@@ -2890,7 +2898,9 @@
         const forecastInfo = (histData && histData.totalTransferForecast > 0)
           ? ` • Forecast: EGP ${histData.totalTransferForecast.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
           : '';
-        regTrEl.innerText = `${count} (EGP ${totalTransfersAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${totalTransferFees > 0 ? ` + EGP ${totalTransferFees.toFixed(2)} fee` : ''})${forecastInfo}`;
+        const regTrTxt = `${count} (EGP ${totalTransfersAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${totalTransferFees > 0 ? ` + EGP ${totalTransferFees.toFixed(2)} fee` : ''})${forecastInfo}`;
+        if (window.ForecasterPrivacy && typeof window.ForecasterPrivacy.setElementText === 'function') window.ForecasterPrivacy.setElementText(regTrEl, regTrTxt, '••••••');
+        else regTrEl.innerText = regTrTxt;
       }
 
       const modeInc = document.getElementById('label-income-calc-mode');
@@ -2986,10 +2996,18 @@
     const bgtEl = document.getElementById('stat-budget-limit');
     const pctEl = document.getElementById('stat-expense-percentage');
 
-    if (incEl) incEl.innerText = `EGP ${totalIncome.toFixed(2)}`;
-    if (expEl) expEl.innerText = `EGP ${totalExpenses.toFixed(2)}`;
-    if (savEl) savEl.innerText = `EGP ${netSavings.toFixed(2)}`;
-    if (bgtEl) bgtEl.innerText = `EGP ${window.budgetLimits.expense.toFixed(2)}`;
+    const setPrivacyStat = (el, txt) => {
+      if (!el) return;
+      if (window.ForecasterPrivacy && typeof window.ForecasterPrivacy.setElementText === 'function') {
+        window.ForecasterPrivacy.setElementText(el, txt, '••••••');
+      } else {
+        el.innerText = txt;
+      }
+    };
+    setPrivacyStat(incEl, `EGP ${totalIncome.toFixed(2)}`);
+    setPrivacyStat(expEl, `EGP ${totalExpenses.toFixed(2)}`);
+    setPrivacyStat(savEl, `EGP ${netSavings.toFixed(2)}`);
+    setPrivacyStat(bgtEl, `EGP ${window.budgetLimits.expense.toFixed(2)}`);
 
     const pctUsed = window.budgetLimits.expense > 0 ? (totalExpenses / window.budgetLimits.expense * 100) : 0;
     if (pctEl) pctEl.innerText = `${pctUsed.toFixed(1)}% of total budget limit`;
@@ -3186,8 +3204,8 @@
             ${incTrend}
           </div>
           <div class="flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
-            <span>Reg: <strong class="font-bold text-emerald-600 dark:text-emerald-400">EGP ${registered.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
-            <span>Forecast: <strong class="font-semibold text-slate-700 dark:text-slate-300">EGP ${forecasted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+            <span>Reg: <strong data-privacy-field="money" class="font-bold text-emerald-600 dark:text-emerald-400">EGP ${registered.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+            <span>Forecast: <strong data-privacy-field="money" class="font-semibold text-slate-700 dark:text-slate-300">EGP ${forecasted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
           </div>
         </div>
       `;
@@ -3284,8 +3302,8 @@
             ${expTrend}
           </div>
           <div class="flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
-            <span>Reg: <strong class="font-bold ${isOver ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}">EGP ${registered.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
-            <span>Forecast: <strong class="font-semibold text-slate-700 dark:text-slate-300">EGP ${forecasted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+            <span>Reg: <strong data-privacy-field="money" class="font-bold ${isOver ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}">EGP ${registered.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+            <span>Forecast: <strong data-privacy-field="money" class="font-semibold text-slate-700 dark:text-slate-300">EGP ${forecasted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
           </div>
         </div>
       `;
@@ -3294,10 +3312,14 @@
     const incTotalsEl = document.getElementById('blueprint-income-totals');
     const expTotalsEl = document.getElementById('blueprint-expense-totals');
     if (incTotalsEl) {
-      incTotalsEl.innerText = `EGP ${totalRegisteredIncome.toFixed(0)} / EGP ${totalForecastedIncome.toFixed(0)}`;
+      const txt = `EGP ${totalRegisteredIncome.toFixed(0)} / EGP ${totalForecastedIncome.toFixed(0)}`;
+      if (window.ForecasterPrivacy?.setElementText) window.ForecasterPrivacy.setElementText(incTotalsEl, txt, '•••••• / ••••••');
+      else incTotalsEl.innerText = txt;
     }
     if (expTotalsEl) {
-      expTotalsEl.innerText = `EGP ${totalRegisteredExpense.toFixed(0)} / EGP ${totalForecastedExpense.toFixed(0)}`;
+      const txt = `EGP ${totalRegisteredExpense.toFixed(0)} / EGP ${totalForecastedExpense.toFixed(0)}`;
+      if (window.ForecasterPrivacy?.setElementText) window.ForecasterPrivacy.setElementText(expTotalsEl, txt, '•••••• / ••••••');
+      else expTotalsEl.innerText = txt;
     }
 
     // 3. Account Transfers Forecast Blueprint
@@ -3374,8 +3396,8 @@
                 </div>
               </div>
               <div class="flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-404">
-                <span>Reg: <strong class="font-bold text-indigo-600 dark:text-indigo-400">EGP ${act.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>${act.fee > 0 ? ` <span class="text-[9px] text-amber-600 font-semibold">(Fee: ${act.fee.toFixed(2)})</span>` : ''}</span>
-                <span>Forecast: <strong class="font-semibold text-slate-700 dark:text-slate-300">EGP ${forecasted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+                <span>Reg: <strong data-privacy-field="money" class="font-bold text-indigo-600 dark:text-indigo-400">EGP ${act.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>${act.fee > 0 ? ` <span class="text-[9px] text-amber-600 font-semibold">(Fee: ${act.fee.toFixed(2)})</span>` : ''}</span>
+                <span>Forecast: <strong data-privacy-field="money" class="font-semibold text-slate-700 dark:text-slate-300">EGP ${forecasted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
               </div>
             </div>
           `;
@@ -3383,13 +3405,16 @@
       }
 
       if (trTotalsEl) {
-        trTotalsEl.innerText = `EGP ${totalRegisteredTransfers.toFixed(0)} / EGP ${totalForecastedTransfers.toFixed(0)}`;
+        const txt = `EGP ${totalRegisteredTransfers.toFixed(0)} / EGP ${totalForecastedTransfers.toFixed(0)}`;
+        if (window.ForecasterPrivacy?.setElementText) window.ForecasterPrivacy.setElementText(trTotalsEl, txt, '•••••• / ••••••');
+        else trTotalsEl.innerText = txt;
       }
     }
 
     if (typeof lucide !== 'undefined' && lucide.createIcons) {
       lucide.createIcons();
     }
+    window.ForecasterPrivacy?.applyMasking?.();
     } catch(err) {
       console.error('[renderDashboardBlueprintItems] Error:', err);
     }
@@ -3433,8 +3458,16 @@
 
     const totalExpEl = document.getElementById('footprint-total-expense');
     const totalIncEl = document.getElementById('footprint-total-income');
-    if (totalExpEl) totalExpEl.innerText = `EGP ${totalExpenses.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    if (totalIncEl) totalIncEl.innerText = `EGP ${totalIncome.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const expTxt = `EGP ${totalExpenses.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const incTxt = `EGP ${totalIncome.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (totalExpEl) {
+      if (window.ForecasterPrivacy?.setElementText) window.ForecasterPrivacy.setElementText(totalExpEl, expTxt, '••••••');
+      else totalExpEl.innerText = expTxt;
+    }
+    if (totalIncEl) {
+      if (window.ForecasterPrivacy?.setElementText) window.ForecasterPrivacy.setElementText(totalIncEl, incTxt, '••••••');
+      else totalIncEl.innerText = incTxt;
+    }
 
     // Render Expense Ratios by Category (Monthly)
     if (expContainer) {
@@ -3459,7 +3492,7 @@
                 </span>
                 <div class="flex items-center gap-2">
                   <span class="text-slate-500 dark:text-slate-404 font-mono text-[11px] font-bold">${pct.toFixed(1)}%</span>
-                  <span class="font-bold text-slate-900 dark:text-white">EGP ${amt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <span data-privacy-field="money" class="font-bold text-slate-900 dark:text-white">EGP ${amt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
               </div>
               <div class="w-full h-2 bg-slate-100 dark:bg-slate-700/60 rounded-full overflow-hidden">
@@ -3494,7 +3527,7 @@
                 </span>
                 <div class="flex items-center gap-2">
                   <span class="text-slate-500 dark:text-slate-404 font-mono text-[11px] font-bold">${pct.toFixed(1)}%</span>
-                  <span class="font-bold text-slate-900 dark:text-white">EGP ${amt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <span data-privacy-field="money" class="font-bold text-slate-900 dark:text-white">EGP ${amt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
               </div>
               <div class="w-full h-2 bg-slate-100 dark:bg-slate-700/60 rounded-full overflow-hidden">
@@ -3505,6 +3538,7 @@
         incContainer.innerHTML = html;
       }
     }
+    window.ForecasterPrivacy?.applyMasking?.();
     } catch(err) {
       console.error('[renderHouseholdFinancialFootprint] Error:', err);
     }
@@ -3610,7 +3644,7 @@
                 <span class="text-indigo-600 dark:text-indigo-400 font-extrabold">${window.escapeHtml(r.toLabel)}</span>
               </span>
             </td>
-            <td class="py-3 px-2 text-right font-black text-indigo-600 dark:text-indigo-400">
+            <td data-privacy-field="money" class="py-3 px-2 text-right font-black text-indigo-600 dark:text-indigo-400">
               EGP ${r.amount.toFixed(2)}
             </td>
             <td class="py-3 px-2 text-center whitespace-nowrap space-x-1.5">
@@ -3646,7 +3680,7 @@
             <td class="py-3 px-2 whitespace-nowrap text-xs font-semibold text-slate-700 dark:text-slate-300">
               ${accLabel}
             </td>
-            <td class="py-3 px-2 text-right font-black ${r.type === 'income' ? 'text-emerald-600' : 'text-rose-600'}">
+            <td data-privacy-field="money" class="py-3 px-2 text-right font-black ${r.type === 'income' ? 'text-emerald-600' : 'text-rose-600'}">
               EGP ${r.amount.toFixed(2)}
             </td>
             <td class="py-3 px-2 text-center whitespace-nowrap space-x-1.5">
@@ -3707,7 +3741,7 @@
               </div>
             </div>
             <div class="text-right">
-              <p class="text-xs font-black ${amountColor}">
+              <p data-privacy-field="money" class="text-xs font-black ${amountColor}">
                 ${prefix}EGP ${td.amount.toFixed(2)}
               </p>
               <span class="text-[9px] text-slate-404 font-semibold">${td.date}</span>
@@ -3722,6 +3756,7 @@
         setTimeout(() => { window._lastAddedTxnId = null; }, 4000);
       }
     }
+    window.ForecasterPrivacy?.applyMasking?.();
     } catch(err) {
       console.error('[renderConsolidatedTableRegistry] Error:', err);
     }
@@ -3770,7 +3805,7 @@
           <div class="bg-slate-50 dark:bg-slate-900/50 p-3 rounded-xl flex items-center justify-between text-xs font-medium">
             <div class="space-y-0.5">
               <span class="text-[10px] text-slate-400 block uppercase font-bold">Avg Value</span>
-              <span class="font-extrabold text-slate-900 dark:text-slate-100">EGP ${Number(batches[0]?.price || 0).toFixed(2)} / base</span>
+              <span data-privacy-field="money" class="font-extrabold text-slate-900 dark:text-slate-100">EGP ${Number(batches[0]?.price || 0).toFixed(2)} / base</span>
             </div>
             <div class="space-y-0.5 text-right">
               <span class="text-[10px] text-slate-404 block uppercase font-bold">Buffer Limit</span>
@@ -3828,6 +3863,7 @@
     if (generalStock.length === 0) {
       container.innerHTML = `<div class="col-span-2 text-center py-12 text-slate-404 font-semibold bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">No general assets currently logged. Use registration form.</div>`;
     }
+    window.ForecasterPrivacy?.applyMasking?.(container);
   };
 
   /* SPARE PARTS LEDGER & CONSUMPTION CONTROLLER */
@@ -3871,7 +3907,11 @@
     const kpiVal = document.getElementById('spareparts-kpi-val');
     const kpiLow = document.getElementById('spareparts-kpi-low');
     if (kpiCount) kpiCount.textContent = `${allParts.length} parts (${totalCount.toFixed(1)} qty)`;
-    if (kpiVal) kpiVal.textContent = `EGP ${totalVal.toFixed(2)}`;
+    if (kpiVal) {
+      const kpiTxt = `EGP ${totalVal.toFixed(2)}`;
+      if (window.ForecasterPrivacy?.setElementText) window.ForecasterPrivacy.setElementText(kpiVal, kpiTxt, '••••••');
+      else kpiVal.textContent = kpiTxt;
+    }
     if (kpiLow) kpiLow.textContent = `${lowCount} item${lowCount === 1 ? '' : 's'}`;
 
     const filter = window.sparePartsFilter || 'all';
@@ -3923,11 +3963,11 @@
           <div class="bg-slate-50 dark:bg-slate-900/50 p-3 rounded-xl flex items-center justify-between text-xs font-medium">
             <div>
               <span class="text-[10px] text-slate-400 block uppercase font-bold">Unit Price</span>
-              <span class="font-extrabold text-slate-900 dark:text-slate-100">EGP ${Number(p.price || 0).toFixed(2)}</span>
+              <span data-privacy-field="money" class="font-extrabold text-slate-900 dark:text-slate-100">EGP ${Number(p.price || 0).toFixed(2)}</span>
             </div>
             <div class="text-center">
               <span class="text-[10px] text-slate-400 block uppercase font-bold">Total Value</span>
-              <span class="font-extrabold text-blue-600 dark:text-blue-400">EGP ${(qty * Number(p.price || 0)).toFixed(2)}</span>
+              <span data-privacy-field="money" class="font-extrabold text-blue-600 dark:text-blue-400">EGP ${(qty * Number(p.price || 0)).toFixed(2)}</span>
             </div>
             <div class="text-right">
               <span class="text-[10px] text-slate-400 block uppercase font-bold">Reorder Alert</span>
@@ -4707,12 +4747,17 @@
           <td class="py-2 px-2 font-bold">${daysSupply > 100 ? 'Safe reserve' : daysSupply.toFixed(0) + ' Days'}</td>
           <td class="py-2 px-2 text-slate-555 tabular-nums">${safetyBuffer.toFixed(0)} ${window.escapeHtml(data.unit)}</td>
           <td class="py-2 px-2 font-bold tabular-nums ${deficit > 0 ? 'text-rose-600' : 'text-emerald-600'}">${deficit.toFixed(0)} ${window.escapeHtml(data.unit)}</td>
-          <td class="py-2 px-2 text-right font-black tabular-nums text-slate-900 dark:text-white">EGP ${estimatedCost.toFixed(2)}</td>
+          <td data-privacy-field="money" class="py-2 px-2 text-right font-black tabular-nums text-slate-900 dark:text-white">EGP ${estimatedCost.toFixed(2)}</td>
         </tr>
       `;
     });
 
-    if (totalDisplay) totalDisplay.innerText = `EGP ${cumulativeBudget.toFixed(2)}`;
+    if (totalDisplay) {
+      const budgetTxt = `EGP ${cumulativeBudget.toFixed(2)}`;
+      if (window.ForecasterPrivacy?.setElementText) window.ForecasterPrivacy.setElementText(totalDisplay, budgetTxt, '••••••');
+      else totalDisplay.innerText = budgetTxt;
+    }
+    window.ForecasterPrivacy?.applyMasking?.(tbody);
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.renderPendingRestockApprovals === 'function') {
       window.ForecasterSupabase.renderPendingRestockApprovals();
     }

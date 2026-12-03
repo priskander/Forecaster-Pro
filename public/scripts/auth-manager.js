@@ -1068,6 +1068,9 @@
         if (typeof window.triggerToast === 'function') {
           window.triggerToast(data.message || `Account created! Your clean private workspace is ready.`, 'success');
         }
+        if (window.ForecasterPresets && typeof window.ForecasterPresets.maybePromptAfterSignup === 'function') {
+          window.ForecasterPresets.maybePromptAfterSignup(data.user);
+        }
       } catch (err) {
         this.showAuthError(err?.message || 'Registration failed. Please try again.');
       }
@@ -3891,7 +3894,13 @@
         }
 
         if (dropdownName) dropdownName.textContent = user.name || 'Member';
-        if (dropdownEmail) dropdownEmail.textContent = user.email || '';
+        if (dropdownEmail) {
+          if (window.ForecasterPrivacy && typeof window.ForecasterPrivacy.setElementText === 'function') {
+            window.ForecasterPrivacy.setElementText(dropdownEmail, user.email || '', '•••••@••••');
+          } else {
+            dropdownEmail.textContent = user.email || '';
+          }
+        }
         
         // Show role badge in dropdown
         const dropdownRole = document.getElementById('dropdown-user-role');
@@ -3987,6 +3996,12 @@
       }
       if (typeof window !== 'undefined' && typeof window.updateHeaderSyncStatusPill === 'function') {
         window.updateHeaderSyncStatusPill();
+      }
+      if (typeof window !== 'undefined' && window.ForecasterSettings && typeof window.ForecasterSettings.syncRoleVisibility === 'function') {
+        window.ForecasterSettings.syncRoleVisibility();
+      }
+      if (typeof window !== 'undefined' && window.ForecasterPrivacy && typeof window.ForecasterPrivacy.applyMasking === 'function') {
+        window.ForecasterPrivacy.applyMasking();
       }
     },
 

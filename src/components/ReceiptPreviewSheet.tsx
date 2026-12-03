@@ -1,5 +1,6 @@
 import React from 'react';
 import type { PropertyReceipt, ReceiptTemplateConfig } from '../types/propertyReceipt';
+import { MaskedValue } from './MaskedValue';
 
 interface ReceiptPreviewSheetProps {
   receipt: PropertyReceipt;
@@ -51,7 +52,7 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
           <p className="text-xs font-medium text-slate-600">{template.headerTitleEN}</p>
           {template.taxIdLabel && (
             <p className="text-[11px] font-mono text-slate-500 pt-1">
-              Tax Ref: {template.taxIdLabel}
+              Tax Ref: <MaskedValue value={template.taxIdLabel} maskText="••••••••••" />
             </p>
           )}
         </div>
@@ -94,7 +95,7 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
           <p className="text-sm font-semibold text-slate-900">{receipt.tenantName}</p>
           {(receipt.tenantPhone || receipt.tenantEmail) && (
             <p className="text-[11px] text-slate-500 font-mono">
-              {[receipt.tenantPhone, receipt.tenantEmail].filter(Boolean).join(' • ')}
+              <MaskedValue value={[receipt.tenantPhone, receipt.tenantEmail].filter(Boolean).join(' • ')} maskText="•••••••• • ••••••••" />
             </p>
           )}
         </div>
@@ -165,7 +166,7 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
               <td className="py-2.5 px-4 font-medium text-slate-800">{lBaseRent.en}</td>
               <td dir="rtl" className="py-2.5 px-4 text-right font-arabic text-slate-700">{lBaseRent.ar}</td>
               <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums">
-                {formatMoney(receipt.baseRent, receipt.currency)}
+                <MaskedValue value={formatMoney(receipt.baseRent, receipt.currency)} maskText={`•••••• ${receipt.currency}`} />
               </td>
             </tr>
 
@@ -174,7 +175,7 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
                 <td className="py-2.5 px-4 font-medium text-slate-800">{lUtilities.en}</td>
                 <td dir="rtl" className="py-2.5 px-4 text-right font-arabic text-slate-700">{lUtilities.ar}</td>
                 <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums">
-                  {formatMoney(receipt.utilitiesAmount, receipt.currency)}
+                  <MaskedValue value={formatMoney(receipt.utilitiesAmount, receipt.currency)} maskText={`•••••• ${receipt.currency}`} />
                 </td>
               </tr>
             )}
@@ -184,7 +185,7 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
                 <td className="py-2.5 px-4 font-medium text-slate-800">{lDeposit.en}</td>
                 <td dir="rtl" className="py-2.5 px-4 text-right font-arabic text-slate-700">{lDeposit.ar}</td>
                 <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums">
-                  {formatMoney(receipt.securityDepositAmount, receipt.currency)}
+                  <MaskedValue value={formatMoney(receipt.securityDepositAmount, receipt.currency)} maskText={`•••••• ${receipt.currency}`} />
                 </td>
               </tr>
             )}
@@ -198,7 +199,7 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
                   {lVat.ar} ({receipt.vatRate}%)
                 </td>
                 <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums">
-                  {formatMoney(receipt.vatAmount, receipt.currency)}
+                  <MaskedValue value={formatMoney(receipt.vatAmount, receipt.currency)} maskText={`•••••• ${receipt.currency}`} />
                 </td>
               </tr>
             )}
@@ -208,7 +209,7 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
               <td className="py-3 px-4 font-bold">{lTotal.en}</td>
               <td dir="rtl" className="py-3 px-4 text-right font-arabic font-bold">{lTotal.ar}</td>
               <td className="py-3 px-4 text-right font-mono text-sm font-bold tabular-nums">
-                {formatMoney(receipt.totalAmount, receipt.currency)}
+                <MaskedValue value={formatMoney(receipt.totalAmount, receipt.currency)} maskText={`•••••• ${receipt.currency}`} />
               </td>
             </tr>
           </tfoot>

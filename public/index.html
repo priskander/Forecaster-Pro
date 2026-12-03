@@ -378,6 +378,49 @@
         <span class="hidden lg:inline">Report Bug / Missing Feature</span>
       </button>
 
+      <!-- Global Privacy Mask Toggle (Alt + H) -->
+      <button type="button" id="header-privacy-toggle-btn" onclick="window.ForecasterPrivacy?.toggle()" title="Toggle Privacy Mask (Alt + H)" aria-pressed="false" class="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition">
+        <span id="header-privacy-icon" class="text-sm leading-none">👁</span>
+        <span id="header-privacy-label" class="hidden">Privacy On</span>
+      </button>
+
+      <!-- Unified Settings Dropdown -->
+      <div class="relative" id="header-settings-wrap">
+        <button type="button" id="header-settings-btn" onclick="window.ForecasterSettings?.toggleDropdown(event)" title="Workspace Settings" class="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition">
+          <span>⚙️</span>
+          <span class="hidden sm:inline">Settings</span>
+          <svg class="w-3 h-3 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"></path></svg>
+        </button>
+
+        <div id="settings-dropdown-menu" class="hidden fixed sm:absolute inset-x-3 sm:inset-x-auto sm:right-0 top-16 sm:top-full mt-1 sm:mt-2 w-auto sm:w-64 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl z-[80] py-1.5 text-xs divide-y divide-slate-100 dark:divide-slate-700/80">
+          <div class="px-1.5 py-1 space-y-0.5">
+            <button type="button" onclick="window.ForecasterSettings?.openModal('presets')" class="w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 text-left font-bold text-slate-800 dark:text-slate-100 flex items-center justify-between cursor-pointer">
+              <span>🎛️ Workspace &amp; Presets</span>
+              <span id="settings-dropdown-preset-badge" class="text-[10px] font-mono text-slate-400">all_in_one</span>
+            </button>
+            <button type="button" onclick="window.ForecasterPrivacy?.toggle(); window.ForecasterSettings?.closeDropdown()" class="w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 text-left font-bold text-slate-800 dark:text-slate-100 flex items-center justify-between cursor-pointer">
+              <span id="settings-dropdown-privacy-label">Enable Privacy Mask</span>
+              <kbd class="text-[10px] font-mono text-slate-400">Alt+H</kbd>
+            </button>
+            <button type="button" onclick="toggleDarkMode(); window.ForecasterSettings?.closeDropdown()" class="w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 text-left font-bold text-slate-800 dark:text-slate-100 flex items-center justify-between cursor-pointer">
+              <span>🌓 Dark / Light Theme</span>
+              <span class="text-[10px] font-mono text-slate-400">Toggle</span>
+            </button>
+            <button type="button" onclick="window.ForecasterSettings?.openModal('sync')" class="w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 text-left font-bold text-slate-800 dark:text-slate-100 cursor-pointer">
+              <span>☁️ Sync, Backups &amp; Role</span>
+            </button>
+            <button type="button" onclick="window.ForecasterSettings?.openModal('legal')" class="w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 text-left font-bold text-slate-800 dark:text-slate-100 cursor-pointer">
+              <span>⚖️ Legal &amp; Compliance</span>
+            </button>
+          </div>
+          <div id="settings-dropdown-admin-btn" class="hidden px-1.5 py-1">
+            <button type="button" onclick="window.ForecasterSettings?.openModal('admin')" class="w-full px-3 py-2 rounded-xl hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-left font-bold text-indigo-700 dark:text-indigo-300 cursor-pointer">
+              <span>🛡️ Admin &amp; SQL Setup</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
       <!-- Theme Toggle (Sun & Moon Icon) -->
       <button aria-label="Toggle dark mode" class="relative p-2 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition shadow-xs flex items-center justify-center cursor-pointer" id="header-theme-toggle-btn" onclick="toggleDarkMode()" title="Toggle Dark / Light Mode" type="button">
         <span class="moon-icon text-base leading-none">🌙</span>
@@ -2404,13 +2447,13 @@
         <button type="button" class="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl text-left flex items-center gap-2.5 border border-slate-100 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" onclick="switchView('transactions'); window.toggleMobileDrawer(false)">
           <span>🧾</span> Ledger
         </button>
-        <button type="button" class="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl text-left flex items-center gap-2.5 border border-slate-100 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" onclick="switchView('stock'); setStockPharmacyModule('inventory'); window.toggleMobileDrawer(false)">
+        <button type="button" data-preset-module="stock" class="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl text-left flex items-center gap-2.5 border border-slate-100 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" onclick="switchView('stock'); setStockPharmacyModule('inventory'); window.toggleMobileDrawer(false)">
           <span>📦</span> Stock &amp; Inventory
         </button>
-        <button type="button" class="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl text-left flex items-center gap-2.5 border border-slate-100 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" onclick="switchView('vehicles'); window.toggleMobileDrawer(false)">
+        <button type="button" data-preset-module="vehicles" class="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl text-left flex items-center gap-2.5 border border-slate-100 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" onclick="switchView('vehicles'); window.toggleMobileDrawer(false)">
           <span>🚗</span> Vehicles Fleet
         </button>
-        <button type="button" class="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl text-left flex items-center gap-2.5 border border-slate-100 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" onclick="switchView('rentals'); window.toggleMobileDrawer(false)">
+        <button type="button" data-preset-module="rentals" class="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl text-left flex items-center gap-2.5 border border-slate-100 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" onclick="switchView('rentals'); window.toggleMobileDrawer(false)">
           <span>🏠</span> Rentals &amp; Units
         </button>
         <button type="button" class="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl text-left flex items-center gap-2.5 border border-slate-100 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" onclick="switchView('accounts'); window.toggleMobileDrawer(false)">
@@ -4797,14 +4840,174 @@
       <div class="flex items-start justify-between gap-3">
         <div>
           <h4 class="text-base font-extrabold text-slate-900 dark:text-white">🗄️ Supabase PostgreSQL Schema, RLS &amp; Checklist RPC Setup</h4>
-          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Copy and run this complete idempotent script in your Supabase SQL Editor. Strictly isolates organizations by organization_id and grants super_admin oversight via profiles.role.</p>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Run this complete idempotent script in Supabase Dashboard &rarr; SQL Editor to provision organizations, profiles, payment_accounts, transactions, inventory_items, rental_contracts, vehicles, whatsapp_checklists, tester_feedback, RLS policies, and triggers.</p>
         </div>
         <button type="button" onclick="window.ForecasterSupabase?.closeSqlSetupModal()" class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer">&times;</button>
       </div>
+      <div id="supabase-schema-health-output" class="hidden p-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] font-mono max-h-40 overflow-y-auto"></div>
       <textarea id="supabase-sql-script-text" readonly rows="18" class="w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-950 text-emerald-300 font-mono text-[11px] p-3.5 custom-scrollbar"></textarea>
-      <div class="flex items-center justify-end gap-2">
-        <button type="button" onclick="window.ForecasterSupabase?.closeSqlSetupModal()" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">Close</button>
-        <button type="button" onclick="window.ForecasterSupabase?.copySqlSetupScript()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer">📋 Copy Full SQL Script</button>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <button type="button" onclick="window.ForecasterSupabase?.verifySchemaHealth()" class="px-3.5 py-2 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 text-blue-700 dark:text-blue-300 text-xs font-extrabold cursor-pointer">🔍 Verify Schema Status</button>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="window.ForecasterSupabase?.closeSqlSetupModal()" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">Close</button>
+          <button type="button" onclick="window.ForecasterSupabase?.copySqlSetupScript()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer">📋 Copy Full SQL Script</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ROLE-BASED ONBOARDING PRESET MODAL -->
+  <div id="onboarding-preset-modal" class="hidden fixed inset-0 z-[142] overflow-y-auto bg-slate-950/80 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="onboarding-preset-modal-title">
+    <div class="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 p-5 sm:p-6 space-y-5 my-auto" onclick="event.stopPropagation()">
+      <div class="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+        <div>
+          <h4 id="onboarding-preset-modal-title" class="text-lg font-extrabold text-slate-900 dark:text-white">Choose Your Workspace Focus</h4>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Select a preset to configure your active navigation modules cleanly. Zero demo records are added.</p>
+        </div>
+        <button type="button" onclick="window.ForecasterPresets?.skipOnboarding()" class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer" aria-label="Skip setup">&times;</button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <button type="button" data-preset-card="personal" onclick="window.ForecasterPresets?.applyPreset('personal', { navigate: true })" class="text-left p-4 rounded-2xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition space-y-2 cursor-pointer">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-extrabold text-sm text-slate-900 dark:text-white">🏠 Personal &amp; Household</span>
+            <span data-preset-active-badge class="hidden px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold">Active</span>
+          </div>
+          <p class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">For individuals &amp; families</p>
+          <p class="text-slate-600 dark:text-slate-300 leading-relaxed">Focuses on household budgets, expense tracking, grocery inventory, and medication expiry safety.</p>
+        </button>
+
+        <button type="button" data-preset-card="landlord" onclick="window.ForecasterPresets?.applyPreset('landlord', { navigate: true })" class="text-left p-4 rounded-2xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition space-y-2 cursor-pointer">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-extrabold text-sm text-slate-900 dark:text-white">🏢 Landlord &amp; Property Manager</span>
+            <span data-preset-active-badge class="hidden px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold">Active</span>
+          </div>
+          <p class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">For rental owners &amp; agents</p>
+          <p class="text-slate-600 dark:text-slate-300 leading-relaxed">Prioritizes rental leases, tenant payment collection, bilingual receipts, and income ledgers.</p>
+        </button>
+
+        <button type="button" data-preset-card="fleet" onclick="window.ForecasterPresets?.applyPreset('fleet', { navigate: true })" class="text-left p-4 rounded-2xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition space-y-2 cursor-pointer">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-extrabold text-sm text-slate-900 dark:text-white">🚗 Vehicle &amp; Fleet Operator</span>
+            <span data-preset-active-badge class="hidden px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold">Active</span>
+          </div>
+          <p class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">For drivers &amp; fleet managers</p>
+          <p class="text-slate-600 dark:text-slate-300 leading-relaxed">Highlights vehicle odometer schedules, fuel logs, maintenance history, and spare parts inventory.</p>
+        </button>
+
+        <button type="button" data-preset-card="all_in_one" onclick="window.ForecasterPresets?.applyPreset('all_in_one', { navigate: true })" class="text-left p-4 rounded-2xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition space-y-2 cursor-pointer">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-extrabold text-sm text-slate-900 dark:text-white">⚡ All-in-One Power User</span>
+            <span data-preset-active-badge class="hidden px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold">Active</span>
+          </div>
+          <p class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Full integrated suite</p>
+          <p class="text-slate-600 dark:text-slate-300 leading-relaxed">Unlocks every module across financial ledger, rentals, fleet operations, inventory, and reports.</p>
+        </button>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+        <button type="button" onclick="window.ForecasterPresets?.skipOnboarding()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">Skip for Now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- UNIFIED ROLE-AWARE WORKSPACE SETTINGS MODAL -->
+  <div id="unified-settings-modal" class="hidden fixed inset-0 z-[142] overflow-y-auto bg-slate-950/80 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center" style="display: none;" onclick="if (event.target === this) window.ForecasterSettings?.closeModal()" role="dialog" aria-modal="true" aria-labelledby="unified-settings-modal-title">
+    <div class="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden my-auto" onclick="event.stopPropagation()">
+      <div class="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+        <div>
+          <h4 id="unified-settings-modal-title" class="text-base font-extrabold text-slate-900 dark:text-white">⚙️ Workspace Settings</h4>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Configure role presets, privacy masking, sync &amp; backups, and legal compliance.</p>
+        </div>
+        <button type="button" onclick="window.ForecasterSettings?.closeModal()" class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer" aria-label="Close settings">&times;</button>
+      </div>
+
+      <div class="px-6 pt-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap gap-1.5 bg-slate-50/70 dark:bg-slate-950/40 text-xs font-bold">
+        <button type="button" id="settings-tab-btn-presets" onclick="window.ForecasterSettings?.switchTab('presets')" class="px-3 py-2 rounded-t-xl border-b-2 border-blue-600 text-blue-700 dark:text-blue-400 bg-white dark:bg-slate-900 cursor-pointer">Workspace &amp; Presets</button>
+        <button type="button" id="settings-tab-btn-privacy" onclick="window.ForecasterSettings?.switchTab('privacy')" class="px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer">Privacy &amp; Display</button>
+        <button type="button" id="settings-tab-btn-sync" onclick="window.ForecasterSettings?.switchTab('sync')" class="px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer">Sync &amp; Backups</button>
+        <button type="button" id="settings-tab-btn-legal" onclick="window.ForecasterSettings?.switchTab('legal')" class="px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer">Legal &amp; Compliance</button>
+        <button type="button" id="settings-tab-btn-admin" onclick="window.ForecasterSettings?.switchTab('admin')" class="hidden px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer">Admin &amp; SQL</button>
+      </div>
+
+      <div class="p-6 max-h-[70vh] overflow-y-auto space-y-4 text-xs">
+        <div id="settings-pane-presets" class="space-y-3">
+          <p class="text-slate-600 dark:text-slate-300">Switch between tailored module configurations anytime without altering your saved records:</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button type="button" data-preset-card="personal" onclick="window.ForecasterPresets?.applyPreset('personal', { navigate: true }); window.ForecasterSettings?.closeModal()" class="text-left p-4 rounded-2xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition space-y-1.5 cursor-pointer">
+              <div class="flex items-center justify-between"><span class="font-extrabold text-slate-900 dark:text-white">🏠 Personal &amp; Household</span><span data-preset-active-badge class="hidden px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px]">Active</span></div>
+              <p class="text-slate-500 dark:text-slate-400">Budgets, household expenses, groceries, and pharmacy safety.</p>
+            </button>
+            <button type="button" data-preset-card="landlord" onclick="window.ForecasterPresets?.applyPreset('landlord', { navigate: true }); window.ForecasterSettings?.closeModal()" class="text-left p-4 rounded-2xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition space-y-1.5 cursor-pointer">
+              <div class="flex items-center justify-between"><span class="font-extrabold text-slate-900 dark:text-white">🏢 Landlord &amp; Property Manager</span><span data-preset-active-badge class="hidden px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px]">Active</span></div>
+              <p class="text-slate-500 dark:text-slate-400">Leases, tenant receipts, rent collection, and cashflow.</p>
+            </button>
+            <button type="button" data-preset-card="fleet" onclick="window.ForecasterPresets?.applyPreset('fleet', { navigate: true }); window.ForecasterSettings?.closeModal()" class="text-left p-4 rounded-2xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition space-y-1.5 cursor-pointer">
+              <div class="flex items-center justify-between"><span class="font-extrabold text-slate-900 dark:text-white">🚗 Vehicle &amp; Fleet Operator</span><span data-preset-active-badge class="hidden px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px]">Active</span></div>
+              <p class="text-slate-500 dark:text-slate-400">Vehicles, fuel economy, maintenance alerts, and spare parts.</p>
+            </button>
+            <button type="button" data-preset-card="all_in_one" onclick="window.ForecasterPresets?.applyPreset('all_in_one', { navigate: true }); window.ForecasterSettings?.closeModal()" class="text-left p-4 rounded-2xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition space-y-1.5 cursor-pointer">
+              <div class="flex items-center justify-between"><span class="font-extrabold text-slate-900 dark:text-white">⚡ All-in-One Power User</span><span data-preset-active-badge class="hidden px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px]">Active</span></div>
+              <p class="text-slate-500 dark:text-slate-400">All financial, property, fleet, and supply modules visible.</p>
+            </button>
+          </div>
+        </div>
+
+        <div id="settings-pane-privacy" class="hidden space-y-3">
+          <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-4">
+            <div>
+              <h5 class="font-extrabold text-sm text-slate-900 dark:text-white">Global Privacy Masking</h5>
+              <p class="text-slate-500 dark:text-slate-400 mt-0.5">Masks financial totals, balances, rents, and emails on screen. Shortcut: <kbd class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-mono text-[10px]">Alt + H</kbd>.</p>
+            </div>
+            <button type="button" id="unified-settings-privacy-btn" onclick="window.ForecasterPrivacy?.toggle()" class="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer">👁 Mask Sensitive Numbers</button>
+          </div>
+          <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-4">
+            <div>
+              <h5 class="font-extrabold text-sm text-slate-900 dark:text-white">Workspace Appearance</h5>
+              <p class="text-slate-500 dark:text-slate-400 mt-0.5">Switch between Light and Dark theme modes.</p>
+            </div>
+            <button type="button" onclick="toggleDarkMode()" class="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-slate-800 dark:text-slate-200 cursor-pointer">Toggle Light / Dark</button>
+          </div>
+        </div>
+
+        <div id="settings-pane-sync" class="hidden space-y-3">
+          <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h5 class="font-extrabold text-sm text-slate-900 dark:text-white">Cloud Sync, GitHub Backup &amp; JSON Export</h5>
+              <p class="text-slate-500 dark:text-slate-400 mt-0.5">Jump to the Data Portability &amp; Encrypted Backup panel inside Reports.</p>
+            </div>
+            <button type="button" onclick="window.ForecasterSettings?.closeModal(); switchView('reports')" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer whitespace-nowrap shrink-0">Open Reports &amp; Backups</button>
+          </div>
+          <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h5 class="font-extrabold text-sm text-slate-900 dark:text-white">Bilingual Rental Receipts &amp; Contracts Suite</h5>
+              <p class="text-slate-500 dark:text-slate-400 mt-0.5">Open the dedicated Property Management workspace for Egyptian furnished leases and VAT receipts.</p>
+            </div>
+            <a href="/property-management.html" class="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0">Open Property Suite</a>
+          </div>
+        </div>
+
+        <div id="settings-pane-legal" class="hidden space-y-3">
+          <p class="text-slate-600 dark:text-slate-300">Review the English / Arabic Legal &amp; Compliance documents (Operator: Peter Iskander, Cairo, Egypt):</p>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <button type="button" onclick="window.ForecasterSettings?.closeModal(); window.openLegalModal?.('terms')" class="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left font-bold text-slate-800 dark:text-slate-200 cursor-pointer">Terms of Service (Beta)</button>
+            <button type="button" onclick="window.ForecasterSettings?.closeModal(); window.openLegalModal?.('privacy')" class="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left font-bold text-slate-800 dark:text-slate-200 cursor-pointer">Privacy Policy (PDPL)</button>
+            <button type="button" onclick="window.ForecasterSettings?.closeModal(); window.openLegalModal?.('disclaimers')" class="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left font-bold text-slate-800 dark:text-slate-200 cursor-pointer">Safety Disclaimers</button>
+          </div>
+        </div>
+
+        <div id="settings-pane-admin" class="hidden space-y-3">
+          <div class="p-4 rounded-2xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50/70 dark:bg-indigo-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h5 class="font-extrabold text-sm text-slate-900 dark:text-white">Master Admin Control Panel &amp; SQL Setup</h5>
+              <p class="text-slate-600 dark:text-slate-300 mt-0.5">Access user directory, tester feedback queue, and the idempotent PostgreSQL + RLS setup script.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <button type="button" onclick="window.ForecasterSettings?.closeModal(); window.ForecasterSupabase?.openSqlSetupModal()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer">🗄️ SQL Setup Script</button>
+              <button type="button" onclick="window.ForecasterSettings?.closeModal(); window.ForecasterAuth?.openMainAdminPanel()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer">🛡️ Open Admin Suite</button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -4856,6 +5059,7 @@
   <script src="/scripts/saas-subscription.js"></script>
   <script src="/scripts/cloud-sync.js"></script>
   <script src="/scripts/legal-modal.js"></script>
+  <script src="/scripts/workspace-controls.js"></script>
   <script src="/scripts/auth-manager.js"></script>
 </body>
 </html>

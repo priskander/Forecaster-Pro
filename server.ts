@@ -64,7 +64,9 @@ const REQUIRED_PRODUCTION_ASSETS = [
   'scripts/saas-subscription.js',
   'scripts/cloud-sync.js',
   'scripts/auth-manager.js',
-  'scripts/supabase-bridge.js'
+  'scripts/supabase-bridge.js',
+  'scripts/legal-modal.js',
+  'scripts/workspace-controls.js'
 ];
 
 function validateProductionBuild(distDir: string): { valid: boolean; errors: string[]; distDir: string } {

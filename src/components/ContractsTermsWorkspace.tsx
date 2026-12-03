@@ -33,6 +33,7 @@ import {
 } from '../utils/contractTemplate';
 import { hasPrivilege } from '../utils/privileges';
 import { ContractDocumentSheet } from './ContractDocumentSheet';
+import { MaskedValue } from './MaskedValue';
 
 type SubTab = 'contracts' | 'parties' | 'terms';
 
@@ -774,7 +775,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                           Unit {ctr.unitSnapshot.unitNumber || ctr.unitSnapshot.unitCode}
                         </span>
                         <span className="font-mono tabular-nums">
-                          {ctr.unitSnapshot.monthlyRent.toLocaleString('en-US')} {ctr.unitSnapshot.currency}/mo
+                          <MaskedValue value={ctr.unitSnapshot.monthlyRent.toLocaleString('en-US')} maskText="••••••" /> {ctr.unitSnapshot.currency}/mo
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 tabular-nums">
@@ -838,8 +839,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                       {selectedContract.contractNumber} — {selectedContract.unitSnapshot.unitCode}
                     </p>
                     <p className="text-slate-500">
-                      Landlord ID: <span className="font-mono">{selectedContract.landlordSnapshot.nationalId || '—'}</span> · Tenant ID:{' '}
-                      <span className="font-mono">{selectedContract.tenantSnapshot.nationalId || '—'}</span>
+                      Landlord ID: <span className="font-mono"><MaskedValue value={selectedContract.landlordSnapshot.nationalId || '—'} maskText="••••••••••••••" /></span> · Tenant ID:{' '}
+                      <span className="font-mono"><MaskedValue value={selectedContract.tenantSnapshot.nationalId || '—'} maskText="••••••••••••••" /></span>
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1087,10 +1088,16 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                           <p className="text-[11px] text-slate-500">
                             {t.nationalityAR} {t.religionAR ? `· ${t.religionAR}` : ''}
                           </p>
-                          {t.phone && <p className="text-[11px] font-mono text-slate-400">{t.phone}</p>}
+                          {t.phone && (
+                            <p className="text-[11px] font-mono text-slate-400">
+                              <MaskedValue value={t.phone} maskText="••••••••••" />
+                            </p>
+                          )}
                         </td>
                         <td className="py-3 px-4 font-mono tabular-nums">
-                          <p className="font-semibold text-slate-800 dark:text-slate-200">{t.nationalId || '—'}</p>
+                          <p className="font-semibold text-slate-800 dark:text-slate-200">
+                            <MaskedValue value={t.nationalId || '—'} maskText="••••••••••••••" />
+                          </p>
                           {t.idIssuePlace && (
                             <p dir="rtl" className="font-arabic text-[11px] text-slate-500 text-left">
                               {t.idIssuePlace}

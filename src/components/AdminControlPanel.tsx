@@ -21,6 +21,8 @@ import {
   supabase,
   SUPABASE_SETUP_SQL,
   updateProfileRoleAndTier,
+  verifySupabaseSchemaHealth,
+  type SchemaTableCheckResult,
   type SupabaseProfileRow
 } from '../lib/supabaseClient';
 import type { AuditLoggerService } from '../services/auditLogger';
@@ -91,6 +93,13 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
   // Supabase SQL & Tester Feedback state
   const [showSqlModal, setShowSqlModal] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
+  const [checkingSchema, setCheckingSchema] = useState(false);
+  const [schemaResults, setSchemaResults] = useState<{
+    checkedAt: string;
+    readyCount: number;
+    totalCount: number;
+    results: SchemaTableCheckResult[];
+  } | null>(null);
   const [feedbackRows, setFeedbackRows] = useState<any[]>([]);
   const [loadingFeedback, setLoadingFeedback] = useState(false);
 
@@ -232,6 +241,23 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
       setTimeout(() => setCopiedSql(false), 2500);
     } catch {
       onNotify('error', 'Clipboard copy failed — select and copy manually.');
+    }
+  };
+
+  const handleVerifySchema = async () => {
+    setCheckingSchema(true);
+    try {
+      const report = await verifySupabaseSchemaHealth();
+      setSchemaResults(report);
+      if (report.readyCount === report.totalCount) {
+        onNotify('success', `All ${report.totalCount} core Supabase tables verified.`);
+      } else {
+        onNotify('error', `${report.readyCount}/${report.totalCount} core tables ready — run the SQL script in Supabase SQL Editor.`);
+      }
+    } catch (err: any) {
+      onNotify('error', err?.message || 'Unable to verify schema status.');
+    } finally {
+      setCheckingSchema(false);
     }
   };
 
@@ -853,16 +879,25 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
             className="w-full max-w-4xl max-h-[88vh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 text-xs"
             onClick={e => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
               <div>
                 <h4 className="text-base font-bold text-slate-900 dark:text-white">
                   Supabase PostgreSQL Schema, RLS &amp; RPC Setup Script
                 </h4>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Run once in Supabase Dashboard → SQL Editor to provision all 20 tables, organization RLS, and WhatsApp checklist RPCs.
+                  Run once in Supabase Dashboard &rarr; SQL Editor to provision organizations, profiles, payment_accounts, transactions, inventory_items, rental_contracts, vehicles, whatsapp_checklists, tester_feedback, RLS policies, and triggers.
                 </p>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleVerifySchema}
+                  disabled={checkingSchema}
+                  className="px-3.5 py-2 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 text-blue-700 dark:text-blue-300 font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <Database className={`w-3.5 h-3.5 ${checkingSchema ? 'animate-pulse' : ''}`} />
+                  <span>{checkingSchema ? 'Checking...' : 'Verify Schema Status'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleCopySql}
@@ -880,6 +915,40 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
                 </button>
               </div>
             </div>
+
+            {schemaResults && (
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 space-y-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-slate-800 dark:text-slate-100">
+                    Schema Health: {schemaResults.readyCount}/{schemaResults.totalCount} core tables ready
+                  </span>
+                  <span className="font-mono text-slate-400">
+                    {new Date(schemaResults.checkedAt).toLocaleTimeString()}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 font-mono text-[11px]">
+                  {schemaResults.results.map(item => (
+                    <div
+                      key={item.table}
+                      title={item.detail}
+                      className={`px-2.5 py-1 rounded-lg flex items-center justify-between gap-2 ${
+                        item.status === 'ready'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : item.status === 'restricted'
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                      }`}
+                    >
+                      <span className="font-bold truncate">{item.table}</span>
+                      <span className="text-[10px] shrink-0">
+                        {item.status === 'missing' ? 'Missing' : 'OK'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <pre className="flex-1 overflow-auto p-4 rounded-xl bg-slate-950 text-emerald-300 font-mono text-[11px] leading-relaxed select-all">
               {SUPABASE_SETUP_SQL}
             </pre>

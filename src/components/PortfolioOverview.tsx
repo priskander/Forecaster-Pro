@@ -4,6 +4,7 @@ import { propertyApi } from '../services/propertyApi';
 import type { PropertyReceipt, PropertyUnit, TenantProfile, UserSession } from '../types/propertyReceipt';
 import { STANDARD_FURNISHED_INVENTORY_ITEMS } from '../utils/contractTemplate';
 import { hasPrivilege } from '../utils/privileges';
+import { MaskedValue } from './MaskedValue';
 
 interface PortfolioOverviewProps {
   token: string;
@@ -212,27 +213,30 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         <div className="p-5">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Collected Revenue</p>
           <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1.5">
-            {paidTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })} <span className="text-xs font-normal text-slate-500">EGP</span>
+            <MaskedValue value={paidTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })} maskText="••••••" />{' '}
+            <span className="text-xs font-normal text-slate-500">EGP</span>
           </p>
           <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium mt-1">
-            {receipts.filter(r => r.status === 'Paid').length} settled receipts
+            <MaskedValue value={receipts.filter(r => r.status === 'Paid').length} maskText="••" /> settled receipts
           </p>
         </div>
 
         <div className="p-5">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Pending &amp; Overdue</p>
           <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1.5">
-            {pendingTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })} <span className="text-xs font-normal text-slate-500">EGP</span>
+            <MaskedValue value={pendingTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })} maskText="••••••" />{' '}
+            <span className="text-xs font-normal text-slate-500">EGP</span>
           </p>
           <p className="text-xs text-amber-600 dark:text-amber-400 font-medium mt-1">
-            {receipts.filter(r => r.status === 'Pending' || r.status === 'Overdue').length} awaiting collection
+            <MaskedValue value={receipts.filter(r => r.status === 'Pending' || r.status === 'Overdue').length} maskText="••" /> awaiting collection
           </p>
         </div>
 
         <div className="p-5">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Security Deposits Recorded</p>
           <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1.5">
-            {depositTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })} <span className="text-xs font-normal text-slate-500">EGP</span>
+            <MaskedValue value={depositTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })} maskText="••••••" />{' '}
+            <span className="text-xs font-normal text-slate-500">EGP</span>
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Escrow &amp; lease custody</p>
         </div>
@@ -240,10 +244,10 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         <div className="p-5">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Portfolio Occupancy</p>
           <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1.5">
-            {occupancyRate}%
+            <MaskedValue value={`${occupancyRate}%`} maskText="••%" />
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
-            {occupiedCount} of {properties.length} units leased
+            <MaskedValue value={`${occupiedCount} of ${properties.length}`} maskText="•• of ••" /> units leased
           </p>
         </div>
       </div>
@@ -343,7 +347,9 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                     <td className="py-3 px-4">
                       <p className="font-medium text-slate-800 dark:text-slate-200">{unit.tenantName || '—'}</p>
                       {unit.tenantPhone && (
-                        <p className="text-[11px] font-mono text-slate-500">{unit.tenantPhone}</p>
+                        <p className="text-[11px] font-mono text-slate-500">
+                          <MaskedValue value={unit.tenantPhone} maskText="••••••••••" />
+                        </p>
                       )}
                     </td>
                     <td className="py-3 px-4">
@@ -360,7 +366,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
-                      {unit.monthlyRent.toLocaleString('en-US', { minimumFractionDigits: 2 })} {unit.currency}
+                      <MaskedValue value={unit.monthlyRent.toLocaleString('en-US', { minimumFractionDigits: 2 })} maskText="••••••" /> {unit.currency}
                     </td>
                     <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
                       {canCreate && (

@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
+  ChevronDown,
+  Eye,
+  EyeOff,
   FileText,
   LayoutDashboard,
   LogOut,
@@ -8,6 +11,7 @@ import {
   Moon,
   Plus,
   ScrollText,
+  Settings,
   Settings2,
   ShieldCheck,
   Sun,
@@ -17,9 +21,12 @@ import { AdminControlPanel } from './components/AdminControlPanel';
 import { AuthScreen } from './components/AuthScreen';
 import { ContractsTermsWorkspace } from './components/ContractsTermsWorkspace';
 import { LegalModal, type LegalTab } from './components/LegalModal';
+import { MaskedValue, PrivacyProvider, usePrivacy } from './components/MaskedValue';
+import { OnboardingPresetModal } from './components/OnboardingPresetModal';
 import { PortfolioOverview } from './components/PortfolioOverview';
 import { ReceiptWorkspace } from './components/ReceiptWorkspace';
 import { TemplateCustomizer } from './components/TemplateCustomizer';
+import { UnifiedSettingsModal, type UnifiedSettingsTab } from './components/UnifiedSettingsModal';
 import {
   evaluateAdminFlags,
   fetchAllProfiles,
@@ -45,11 +52,20 @@ import type {
   UserSession
 } from './types/propertyReceipt';
 import { createDefaultContractTemplate } from './utils/contractTemplate';
-import { ALL_PRIVILEGES, hasAnyPrivilege, hasPrivilege } from './utils/privileges';
+import { ALL_PRIVILEGES, hasPrivilege } from './utils/privileges';
+import {
+  hasCompletedOnboarding,
+  ONBOARDING_DONE_KEY,
+  readWorkspacePreset,
+  saveWorkspacePreset,
+  WORKSPACE_PRESETS,
+  type WorkspacePresetId
+} from './utils/workspacePresets';
 
 type ActiveTab = 'overview' | 'receipts' | 'contracts' | 'template' | 'admin';
 
-export default function App() {
+function AppShell() {
+  const { isPrivacyMasked, togglePrivacyMask } = usePrivacy();
   const [token, setToken] = useState<string>('');
   const tokenRef = useRef<string>('');
   const [user, setUser] = useState<UserSession | null>(null);
@@ -75,11 +91,34 @@ export default function App() {
   const [updatingProfileId, setUpdatingProfileId] = useState<string | null>(null);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab>('terms');
+  const [workspacePreset, setWorkspacePreset] = useState<WorkspacePresetId>(() => readWorkspacePreset());
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [settingsModalTab, setSettingsModalTab] = useState<UnifiedSettingsTab>('presets');
+  const settingsMenuRef = useRef<HTMLDivElement | null>(null);
 
   const openLegalModal = useCallback((tab: LegalTab) => {
     setLegalModalTab(tab);
     setLegalModalOpen(true);
   }, []);
+
+  const openUnifiedSettings = useCallback((tab: UnifiedSettingsTab = 'presets') => {
+    setSettingsMenuOpen(false);
+    setSettingsModalTab(tab);
+    setSettingsModalOpen(true);
+  }, []);
+
+  useEffect(() => {
+    if (!settingsMenuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (settingsMenuRef.current && !settingsMenuRef.current.contains(e.target as Node)) {
+        setSettingsMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [settingsMenuOpen]);
 
   useEffect(() => {
     tokenRef.current = token;
@@ -233,6 +272,9 @@ export default function App() {
             }
           } catch {}
           loadWorkspace(activeTok);
+          if (!enrichedUser.isDemo && !hasCompletedOnboarding()) {
+            setOnboardingOpen(true);
+          }
         }
       } catch {
         // Not signed in yet or session expired
@@ -269,6 +311,9 @@ export default function App() {
       }
     } catch {}
     loadWorkspace(resolvedTok);
+    if (!enrichedUser.isDemo && !hasCompletedOnboarding()) {
+      setOnboardingOpen(true);
+    }
   };
 
   const handleLogout = async () => {
@@ -494,6 +539,24 @@ export default function App() {
     );
   };
 
+  const handleApplyWorkspacePreset = (presetId: WorkspacePresetId) => {
+    saveWorkspacePreset(presetId);
+    setWorkspacePreset(presetId);
+    setOnboardingOpen(false);
+    const def = WORKSPACE_PRESETS.find(p => p.id === presetId);
+    if (def) {
+      setActiveTab(def.defaultPropertyTab);
+      notify('success', `Applied "${def.name}" workspace preset.`);
+    }
+  };
+
+  const handleSkipOnboarding = () => {
+    try {
+      window.localStorage.setItem(ONBOARDING_DONE_KEY, 'true');
+    } catch {}
+    setOnboardingOpen(false);
+  };
+
   const sidebarContent = (
     <div className="flex flex-col h-full justify-between p-4 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
       <div className="space-y-6">
@@ -562,7 +625,7 @@ export default function App() {
           </p>
           {user.vaultId && (
             <p className="text-[10px] font-mono text-slate-500 truncate">
-              Vault: {user.vaultId}
+              Vault: <MaskedValue value={user.vaultId} maskText="••••-••••" />
             </p>
           )}
           <div className="pt-1 space-y-1">
@@ -586,7 +649,9 @@ export default function App() {
       <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2 px-1">
         <div className="text-xs">
           <p className="font-semibold text-slate-900 dark:text-white truncate">{user.name}</p>
-          <p className="text-[11px] font-mono text-slate-500 truncate">{user.email}</p>
+          <p className="text-[11px] font-mono text-slate-500 truncate">
+            <MaskedValue value={user.email} maskText="•••••@••••" />
+          </p>
         </div>
         <a
           href="/"
@@ -658,14 +723,108 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setDarkMode(d => !d)}
-              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
-              aria-label="Toggle theme"
+              onClick={togglePrivacyMask}
+              title="Toggle Privacy Mask (Alt + H)"
+              aria-pressed={isPrivacyMasked}
+              className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                isPrivacyMasked
+                  ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300'
+                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
             >
-              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              {isPrivacyMasked ? (
+                <>
+                  <EyeOff className="w-3.5 h-3.5" />
+                  <span>🙈 Privacy On</span>
+                </>
+              ) : (
+                <>
+                  <Eye className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">👁</span>
+                </>
+              )}
             </button>
 
-            <span className="hidden sm:inline-flex px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold">
+            <div className="relative" ref={settingsMenuRef}>
+              <button
+                type="button"
+                onClick={() => setSettingsMenuOpen(open => !open)}
+                className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                aria-expanded={settingsMenuOpen}
+                aria-label="Workspace settings menu"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Settings</span>
+                <ChevronDown className="w-3 h-3 opacity-70" />
+              </button>
+
+              {settingsMenuOpen && (
+                <div className="absolute right-0 mt-2 w-60 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl py-1.5 z-50 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => openUnifiedSettings('presets')}
+                    className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 font-semibold flex items-center justify-between cursor-pointer"
+                  >
+                    <span>Workspace &amp; Presets</span>
+                    <span className="text-[10px] font-mono text-slate-400">
+                      {WORKSPACE_PRESETS.find(p => p.id === workspacePreset)?.id}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      togglePrivacyMask();
+                      setSettingsMenuOpen(false);
+                    }}
+                    className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 font-semibold flex items-center justify-between cursor-pointer"
+                  >
+                    <span>{isPrivacyMasked ? 'Disable Privacy Mask' : 'Enable Privacy Mask'}</span>
+                    <kbd className="text-[10px] font-mono text-slate-400">Alt+H</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDarkMode(d => !d);
+                      setSettingsMenuOpen(false);
+                    }}
+                    className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 font-semibold flex items-center justify-between cursor-pointer"
+                  >
+                    <span>{darkMode ? 'Light Theme' : 'Dark Theme'}</span>
+                    {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                  </button>
+                  {canCustomizeTemplate && (
+                    <button
+                      type="button"
+                      onClick={() => openUnifiedSettings('property')}
+                      className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 font-semibold cursor-pointer"
+                    >
+                      Property &amp; Billing Settings
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openUnifiedSettings('legal')}
+                    className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 font-semibold cursor-pointer"
+                  >
+                    Legal &amp; Compliance
+                  </button>
+                  {canAccessAdmin && (
+                    <>
+                      <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+                      <button
+                        type="button"
+                        onClick={() => openUnifiedSettings('admin')}
+                        className="w-full px-3.5 py-2 text-left hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-semibold cursor-pointer"
+                      >
+                        Admin &amp; SQL Setup
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <span className="hidden md:inline-flex px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold whitespace-nowrap shrink-0">
               {user.subscription_tier || user.tier || resolveSubscriptionTier(user.role || user.supabaseRole)}
             </span>
 
@@ -673,7 +832,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('admin')}
-                className="px-3 py-2 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>Admin Panel</span>
@@ -688,7 +847,7 @@ export default function App() {
                   setActiveTab('receipts');
                   setCreateReceiptNonce(n => n + 1);
                 }}
-                className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>New Receipt</span>
@@ -895,6 +1054,34 @@ export default function App() {
         </main>
       </div>
       <LegalModal open={legalModalOpen} initialTab={legalModalTab} onClose={() => setLegalModalOpen(false)} />
+      <UnifiedSettingsModal
+        open={settingsModalOpen}
+        initialTab={settingsModalTab}
+        onClose={() => setSettingsModalOpen(false)}
+        currentPreset={workspacePreset}
+        onSelectPreset={handleApplyWorkspacePreset}
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode(d => !d)}
+        canCustomizeTemplate={canCustomizeTemplate}
+        isStrictSuperAdmin={isStrictSuperAdmin}
+        onOpenTemplateCustomizer={() => setActiveTab('template')}
+        onOpenLegal={openLegalModal}
+        onOpenAdminPanel={() => setActiveTab('admin')}
+      />
+      <OnboardingPresetModal
+        open={onboardingOpen}
+        initialPreset={workspacePreset}
+        onApplyPreset={handleApplyWorkspacePreset}
+        onSkip={handleSkipOnboarding}
+      />
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <PrivacyProvider>
+      <AppShell />
+    </PrivacyProvider>
   );
 }
