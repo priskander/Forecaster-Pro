@@ -247,6 +247,10 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
           </p>
         </div>
       </div>
+
+      <p className="pt-3 border-t border-slate-100 text-[10px] text-slate-500 italic text-center">
+        Administrative record only — does not replace stamped legal leases or official ETA electronic receipts.
+      </p>
     </div>
   );
 };

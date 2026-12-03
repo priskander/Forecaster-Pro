@@ -69,6 +69,7 @@ export interface SupabaseProfileRow {
   organization_id: string | null;
   property_role?: 'landlord' | 'tenant' | 'both';
   avatar_url?: string | null;
+  legal_accepted_at?: string | null;
 }
 
 export type NormalizedAppRole =
@@ -155,7 +156,7 @@ export async function fetchUserProfile(userId: string): Promise<SupabaseProfileR
 
 export async function ensureUserProfile(
   user: User,
-  overrides: { full_name?: string; property_role?: 'landlord' | 'tenant' | 'both' } = {}
+  overrides: { full_name?: string; property_role?: 'landlord' | 'tenant' | 'both'; legal_accepted_at?: string } = {}
 ): Promise<SupabaseProfileRow | null> {
   if (!user?.id) return null;
   const meta = (user.user_metadata || {}) as Record<string, any>;
@@ -172,25 +173,41 @@ export async function ensureUserProfile(
     | 'landlord'
     | 'tenant'
     | 'both';
+  const legalAcceptedAt = overrides.legal_accepted_at || existing?.legal_accepted_at || meta.legal_accepted_at || null;
 
   if (existing) {
+    const needsLegalSync = Boolean(legalAcceptedAt && !existing.legal_accepted_at);
     const needsSync =
       (user.email && existing.email !== user.email) ||
       (overrides.full_name && existing.full_name !== fullName) ||
-      (overrides.property_role && existing.property_role !== propertyRole);
+      (overrides.property_role && existing.property_role !== propertyRole) ||
+      needsLegalSync;
 
     if (needsSync) {
-      const { data: updated, error: updateErr } = await supabase
+      const updatePayload: Record<string, any> = {
+        email: user.email || existing.email || '',
+        full_name: fullName,
+        property_role: propertyRole,
+        updated_at: new Date().toISOString()
+      };
+      if (needsLegalSync) updatePayload.legal_accepted_at = legalAcceptedAt;
+      let { data: updated, error: updateErr } = await supabase
         .from('profiles')
-        .update({
-          email: user.email || existing.email || '',
-          full_name: fullName,
-          property_role: propertyRole,
-          updated_at: new Date().toISOString()
-        })
+        .update(updatePayload)
         .eq('id', user.id)
         .select('*')
         .maybeSingle();
+      if (updateErr && needsLegalSync && String(updateErr.message || '').includes('legal_accepted_at')) {
+        delete updatePayload.legal_accepted_at;
+        const retryRes = await supabase
+          .from('profiles')
+          .update(updatePayload)
+          .eq('id', user.id)
+          .select('*')
+          .maybeSingle();
+        updated = retryRes.data;
+        updateErr = retryRes.error;
+      }
       if (!updateErr && updated) {
         return updated as SupabaseProfileRow;
       }
@@ -202,20 +219,31 @@ export async function ensureUserProfile(
   const initialTier = String(
     meta.subscription_tier || (isSuperAdminRole(initialRole) ? 'Enterprise Tier' : 'Free Tier')
   ).trim();
-  const profileRow = {
+  const profileRow: Record<string, any> = {
     id: user.id,
     email: user.email || '',
     full_name: fullName,
     property_role: propertyRole,
     role: initialRole,
     subscription_tier: initialTier,
-    ...(meta.organization_id ? { organization_id: meta.organization_id } : {})
+    ...(meta.organization_id ? { organization_id: meta.organization_id } : {}),
+    ...(legalAcceptedAt ? { legal_accepted_at: legalAcceptedAt } : {})
   };
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('profiles')
     .upsert(profileRow, { onConflict: 'id', ignoreDuplicates: true })
     .select('*')
     .maybeSingle();
+  if (error && profileRow.legal_accepted_at && String(error.message || '').includes('legal_accepted_at')) {
+    delete profileRow.legal_accepted_at;
+    const retryRes = await supabase
+      .from('profiles')
+      .upsert(profileRow, { onConflict: 'id', ignoreDuplicates: true })
+      .select('*')
+      .maybeSingle();
+    data = retryRes.data;
+    error = retryRes.error;
+  }
   if (error) {
     console.warn('[supabaseClient] ensureUserProfile warning:', error.message);
     return (await fetchUserProfile(user.id)) || (profileRow as unknown as SupabaseProfileRow);
@@ -290,12 +318,14 @@ export async function supabaseSignUp(
   name: string,
   email: string,
   password: string,
-  propertyRole: 'landlord' | 'tenant' | 'both' = 'landlord'
+  propertyRole: 'landlord' | 'tenant' | 'both' = 'landlord',
+  legalAcceptedAt?: string
 ) {
   const orgId =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `org-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const acceptedAt = legalAcceptedAt || new Date().toISOString();
 
   const { data, error } = await supabase.auth.signUp({
     email: email.trim().toLowerCase(),
@@ -304,7 +334,8 @@ export async function supabaseSignUp(
       data: {
         full_name: name.trim(),
         property_role: propertyRole,
-        organization_id: orgId
+        organization_id: orgId,
+        legal_accepted_at: acceptedAt
       }
     }
   });
@@ -314,7 +345,8 @@ export async function supabaseSignUp(
   }
   const profile = await ensureUserProfile(data.user, {
     full_name: name.trim(),
-    property_role: propertyRole
+    property_role: propertyRole,
+    legal_accepted_at: acceptedAt
   });
   disableOfflineMode();
   return { ...data, organizationId: profile?.organization_id || orgId, profile };
@@ -342,10 +374,12 @@ create table if not exists public.profiles (
   organization_id uuid not null default gen_random_uuid(),
   property_role text not null default 'tenant' check (property_role in ('landlord', 'tenant', 'both')),
   avatar_url text,
+  legal_accepted_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
+alter table public.profiles add column if not exists legal_accepted_at timestamptz;
 alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles add constraint profiles_role_check
   check (lower(role) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager', 'member', 'viewer'));

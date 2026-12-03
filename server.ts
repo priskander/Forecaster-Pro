@@ -148,6 +148,7 @@ interface UserRecord {
   failedLoginAttempts?: number;
   lockoutUntil?: number;
   resetTokenExpiresAt?: number;
+  legal_accepted_at?: string;
   createdAt: string;
   lastLogin: string;
 }
@@ -2480,10 +2481,11 @@ async function startServer() {
   // Sign Up / Register
   app.post('/api/auth/register', registerLimiter, (req, res) => {
     try {
-      const { name, email, password, propertyRole } = req.body || {};
+      const { name, email, password, propertyRole, legal_accepted_at } = req.body || {};
       const cleanEmail = (email || '').trim().toLowerCase();
       const cleanName = (name || '').trim();
       const cleanPropertyRole = ['landlord', 'tenant', 'both'].includes(propertyRole) ? propertyRole : 'tenant';
+      const cleanLegalAcceptedAt = typeof legal_accepted_at === 'string' && legal_accepted_at.trim() ? legal_accepted_at.trim() : undefined;
 
       if (!cleanName || !cleanEmail || !password) {
         return res.status(400).json({ ok: false, error: 'Full name, email address, and password are required.' });
@@ -2598,6 +2600,7 @@ async function startServer() {
         vaultId: userVaultId,
         propertyRole: cleanPropertyRole,
         mustChangePassword: false,
+        ...(cleanLegalAcceptedAt ? { legal_accepted_at: cleanLegalAcceptedAt } : {}),
         createdAt: new Date().toISOString(),
         lastLogin: new Date().toISOString()
       };
@@ -2628,6 +2631,7 @@ async function startServer() {
           isPrimary: user.isPrimary,
           vaultId: user.vaultId,
           mustChangePassword: false,
+          ...(user.legal_accepted_at ? { legal_accepted_at: user.legal_accepted_at } : {}),
           ...resolveUserRbac(user),
           createdAt: user.createdAt
         }

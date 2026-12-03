@@ -74,7 +74,7 @@
     }
   }
 
-  async function ensureSupabaseProfileRow(sbClient, sbUser, fallbackName = '', fallbackPropRole = 'tenant', fallbackOrgId = '') {
+  async function ensureSupabaseProfileRow(sbClient, sbUser, fallbackName = '', fallbackPropRole = 'tenant', fallbackOrgId = '', legalAcceptedAt = '') {
     if (!sbClient || !sbUser || !sbUser.id || typeof sbClient.from !== 'function') return null;
     try {
       const { data: existing, error: fetchError } = await sbClient
@@ -83,9 +83,23 @@
         .eq('id', sbUser.id)
         .maybeSingle();
       if (fetchError) return null;
-      if (existing) return existing;
-
       const meta = sbUser.user_metadata || {};
+      const resolvedLegalAcceptedAt = legalAcceptedAt || existing?.legal_accepted_at || meta.legal_accepted_at || null;
+      if (existing) {
+        if (resolvedLegalAcceptedAt && !existing.legal_accepted_at) {
+          try {
+            const { data: updated } = await sbClient
+              .from('profiles')
+              .update({ legal_accepted_at: resolvedLegalAcceptedAt, updated_at: new Date().toISOString() })
+              .eq('id', sbUser.id)
+              .select('*')
+              .maybeSingle();
+            if (updated) return updated;
+          } catch (_) {}
+        }
+        return existing;
+      }
+
       const orgId = meta.organization_id || fallbackOrgId || sbUser.id;
       const initialRole = String(meta.role || 'Owner').trim() || 'Owner';
       const initialLow = initialRole.toLowerCase();
@@ -103,11 +117,21 @@
         subscription_tier: initialTier,
         organization_id: orgId
       };
-      const { data: upserted } = await sbClient
+      if (resolvedLegalAcceptedAt) defaultRow.legal_accepted_at = resolvedLegalAcceptedAt;
+      let { data: upserted, error: upsertErr } = await sbClient
         .from('profiles')
         .upsert(defaultRow, { onConflict: 'id', ignoreDuplicates: true })
         .select('*')
         .maybeSingle();
+      if (upsertErr && defaultRow.legal_accepted_at && String(upsertErr.message || '').includes('legal_accepted_at')) {
+        delete defaultRow.legal_accepted_at;
+        const retryRes = await sbClient
+          .from('profiles')
+          .upsert(defaultRow, { onConflict: 'id', ignoreDuplicates: true })
+          .select('*')
+          .maybeSingle();
+        upserted = retryRes.data;
+      }
       return upserted || (await fetchSupabaseProfileRow(sbClient, sbUser.id)) || defaultRow;
     } catch (_) {
       return null;
@@ -162,6 +186,7 @@
       vaultId: `org_${String(orgId).toLowerCase()}`,
       propertyRole: profile?.property_role || meta.property_role || fallbackPropRole || 'tenant',
       avatarUrl: profile?.avatar_url || '',
+      legal_accepted_at: profile?.legal_accepted_at || meta.legal_accepted_at || null,
       authProvider: 'supabase'
     };
   }
@@ -468,6 +493,14 @@
       }
     },
 
+    syncRegisterSubmitState: function() {
+      const consentEl = document.getElementById('register-legal-consent');
+      const submitBtn = document.getElementById('auth-register-submit-btn');
+      if (submitBtn) {
+        submitBtn.disabled = consentEl ? !consentEl.checked : false;
+      }
+    },
+
     toggleAuthTab: function(tab) {
       const loginTabBtn = document.getElementById('auth-tab-login');
       const registerTabBtn = document.getElementById('auth-tab-register');
@@ -492,6 +525,7 @@
         if (forgotForm) forgotForm.classList.add('hidden');
         if (titleEl) titleEl.textContent = 'Create Primary Account';
         if (subtitleEl) subtitleEl.textContent = 'Set up your primary ledger workspace and invite sub-users';
+        this.syncRegisterSubmitState();
       } else if (tab === 'forgot') {
         if (loginTabBtn) loginTabBtn.className = inactiveTabStyle;
         if (registerTabBtn) registerTabBtn.className = inactiveTabStyle;
@@ -847,12 +881,18 @@
       }
     },
 
-    register: async function(name, email, password, confirmPassword, propertyRole = 'tenant') {
+    register: async function(name, email, password, confirmPassword, propertyRole = 'tenant', legalAcceptedAt = '') {
       try {
         this.clearAuthErrors();
         const cleanName = String(name || '').trim();
         const cleanEmail = String(email || '').trim().toLowerCase();
         const rawPassword = String(password || '');
+
+        const consentEl = typeof document !== 'undefined' ? document.getElementById('register-legal-consent') : null;
+        if (consentEl && !consentEl.checked && !legalAcceptedAt) {
+          throw new Error('Please read and agree to the Terms of Service, Privacy Policy, and Medical & Financial Disclaimers.');
+        }
+        const acceptedAt = legalAcceptedAt || new Date().toISOString();
 
         const strength = this.evaluatePasswordStrength(rawPassword);
         if (!strength.meetsMinimum) {
@@ -868,7 +908,7 @@
         const sbClient = getSupabaseAuthClient();
 
         if (sbBridge && sbBridge.isConfigured()) {
-          const sbRes = await sbBridge.signUp(cleanName, cleanEmail, rawPassword, propertyRole);
+          const sbRes = await sbBridge.signUp(cleanName, cleanEmail, rawPassword, propertyRole, acceptedAt);
           disableOfflineMode();
           if (sbRes && sbRes.requiresEmailConfirmation) {
             this.showAuthNotice('Account created! Please confirm your email from your inbox, then sign in.');
@@ -892,7 +932,8 @@
               data: {
                 full_name: cleanName,
                 property_role: propertyRole || 'tenant',
-                organization_id: orgId
+                organization_id: orgId,
+                legal_accepted_at: acceptedAt
               }
             }
           });
@@ -910,8 +951,9 @@
             }
             return;
           }
-          const profile = await ensureSupabaseProfileRow(sbClient, sbData.user, cleanName, propertyRole, orgId);
+          const profile = await ensureSupabaseProfileRow(sbClient, sbData.user, cleanName, propertyRole, orgId, acceptedAt);
           const mappedUser = mapSupabaseSessionUser(sbData.user, profile, cleanName, propertyRole, orgId);
+          mappedUser.legal_accepted_at = mappedUser.legal_accepted_at || acceptedAt;
           syncSubscriptionState(mappedUser);
           data = {
             ok: true,
@@ -923,13 +965,23 @@
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: cleanName, email: cleanEmail, password: rawPassword, propertyRole })
+            body: JSON.stringify({
+              name: cleanName,
+              email: cleanEmail,
+              password: rawPassword,
+              propertyRole,
+              legal_accepted_at: acceptedAt
+            })
           });
 
           data = await res.json();
           if (!res.ok || !data.ok) {
             throw new Error(data.error || 'Registration failed.');
           }
+        }
+
+        if (data?.user && !data.user.legal_accepted_at) {
+          data.user.legal_accepted_at = acceptedAt;
         }
 
         localStorage.removeItem('forecaster_pre_pull_local_snapshot_v1');
@@ -946,6 +998,7 @@
           prof.name = data.user.name;
           prof.email = data.user.email;
           prof.propertyRole = data.user.propertyRole || propertyRole;
+          prof.legal_accepted_at = data.user.legal_accepted_at || acceptedAt;
           localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
         } catch (e) {}
 
@@ -2088,8 +2141,8 @@
             sbBridge && typeof sbBridge.fetchAllProfiles === 'function'
               ? sbBridge.fetchAllProfiles()
               : sbClient.from('profiles').select('*').limit(500).then(r => { if (r.error) throw new Error(r.error.message); return r.data || []; }),
-            sbClient.from('transactions').select('id', { count: 'exact', head: true }).then(r => r, () => ({ count: 0 })),
-            sbClient.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100).then(r => r, () => ({ data: [] }))
+            Promise.resolve(sbClient.from('transactions').select('id', { count: 'exact', head: true })).catch(() => ({ count: 0 })),
+            Promise.resolve(sbClient.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100)).catch(() => ({ data: [] }))
           ]);
 
           const profileRows = Array.isArray(profRows) ? profRows : [];
@@ -4217,11 +4270,18 @@
     const password = document.getElementById('register-password')?.value;
     const confirmPass = document.getElementById('register-confirm-password')?.value;
     const propertyRole = document.querySelector('input[name="register-property-role"]:checked')?.value || 'tenant';
+    const consentEl = document.getElementById('register-legal-consent');
+    if (consentEl && !consentEl.checked) {
+      window.ForecasterAuth.showAuthError('Please read and agree to the Terms of Service, Privacy Policy, and Medical & Financial Disclaimers.');
+      window.ForecasterAuth.syncRegisterSubmitState();
+      return;
+    }
+    const legalAcceptedAt = new Date().toISOString();
     if (submitBtn) submitBtn.disabled = true;
     try {
-      await window.ForecasterAuth.register(name, email, password, confirmPass, propertyRole);
+      await window.ForecasterAuth.register(name, email, password, confirmPass, propertyRole, legalAcceptedAt);
     } finally {
-      if (submitBtn) submitBtn.disabled = false;
+      window.ForecasterAuth.syncRegisterSubmitState();
     }
   };
 

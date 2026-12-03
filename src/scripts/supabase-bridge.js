@@ -30,10 +30,12 @@ create table if not exists public.profiles (
   organization_id uuid not null default gen_random_uuid(),
   property_role text not null default 'tenant' check (property_role in ('landlord', 'tenant', 'both')),
   avatar_url text,
+  legal_accepted_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
+alter table public.profiles add column if not exists legal_accepted_at timestamptz;
 alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles add constraint profiles_role_check
   check (lower(role) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager', 'member', 'viewer'));
@@ -843,6 +845,7 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       vaultId: `org_${String(orgId).toLowerCase()}`,
       propertyRole: profile?.property_role || meta.property_role || 'tenant',
       avatarUrl: profile?.avatar_url || '',
+      legal_accepted_at: profile?.legal_accepted_at || meta.legal_accepted_at || null,
       authProvider: 'supabase'
     };
   }
@@ -892,25 +895,40 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         extras.fullName || existing?.full_name || meta.full_name || sbUser.email?.split('@')[0] || 'User'
       ).trim();
       const resolvedPropRole = extras.propertyRole || existing?.property_role || meta.property_role || 'tenant';
+      const resolvedLegalAcceptedAt = extras.legalAcceptedAt || existing?.legal_accepted_at || meta.legal_accepted_at || null;
 
       if (existing) {
         _cachedProfile = existing;
+        const needsLegalSync = Boolean(resolvedLegalAcceptedAt && !existing.legal_accepted_at);
         const needsSync =
           (sbUser.email && existing.email !== sbUser.email) ||
           (extras.fullName && existing.full_name !== resolvedName) ||
-          (extras.propertyRole && existing.property_role !== resolvedPropRole);
+          (extras.propertyRole && existing.property_role !== resolvedPropRole) ||
+          needsLegalSync;
         if (needsSync) {
-          const { data: updated } = await sbClient
+          const updatePayload = {
+            email: sbUser.email || existing.email || '',
+            full_name: resolvedName,
+            property_role: resolvedPropRole,
+            updated_at: new Date().toISOString()
+          };
+          if (needsLegalSync) updatePayload.legal_accepted_at = resolvedLegalAcceptedAt;
+          let { data: updated, error: updateErr } = await sbClient
             .from('profiles')
-            .update({
-              email: sbUser.email || existing.email || '',
-              full_name: resolvedName,
-              property_role: resolvedPropRole,
-              updated_at: new Date().toISOString()
-            })
+            .update(updatePayload)
             .eq('id', sbUser.id)
             .select('*')
             .maybeSingle();
+          if (updateErr && needsLegalSync && String(updateErr.message || '').includes('legal_accepted_at')) {
+            delete updatePayload.legal_accepted_at;
+            const retryRes = await sbClient
+              .from('profiles')
+              .update(updatePayload)
+              .eq('id', sbUser.id)
+              .select('*')
+              .maybeSingle();
+            updated = retryRes.data;
+          }
           if (updated) {
             _cachedProfile = updated;
             return updated;
@@ -933,11 +951,22 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         subscription_tier: initialTier,
         organization_id: orgId
       };
-      const { data: upserted, error: upsertErr } = await sbClient
+      if (resolvedLegalAcceptedAt) row.legal_accepted_at = resolvedLegalAcceptedAt;
+      let { data: upserted, error: upsertErr } = await sbClient
         .from('profiles')
         .upsert(row, { onConflict: 'id', ignoreDuplicates: true })
         .select('*')
         .maybeSingle();
+      if (upsertErr && row.legal_accepted_at && String(upsertErr.message || '').includes('legal_accepted_at')) {
+        delete row.legal_accepted_at;
+        const retryRes = await sbClient
+          .from('profiles')
+          .upsert(row, { onConflict: 'id', ignoreDuplicates: true })
+          .select('*')
+          .maybeSingle();
+        upserted = retryRes.data;
+        upsertErr = retryRes.error;
+      }
       if (upsertErr) {
         return (await fetchUserProfile(sbUser.id)) || row;
       }
@@ -1240,10 +1269,11 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       return { session, user: mapped, profile, token: session.access_token };
     },
 
-    signUp: async function (name, email, password, propertyRole = 'tenant') {
+    signUp: async function (name, email, password, propertyRole = 'tenant', legalAcceptedAt = '') {
       const sbClient = getClient();
       if (!sbClient) throw new Error('Supabase SDK not loaded.');
       const orgId = generateUuidV4();
+      const acceptedAt = legalAcceptedAt || new Date().toISOString();
       const { data, error } = await sbClient.auth.signUp({
         email: String(email || '').trim().toLowerCase(),
         password: String(password || ''),
@@ -1251,14 +1281,19 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
           data: {
             full_name: String(name || '').trim(),
             property_role: propertyRole || 'tenant',
-            organization_id: orgId
+            organization_id: orgId,
+            legal_accepted_at: acceptedAt
           }
         }
       });
       if (error) throw new Error(error.message);
       if (!data?.user) throw new Error('Registration did not return a user.');
 
-      const profile = await ensureUserProfile(data.user, { fullName: name, propertyRole });
+      const profile = await ensureUserProfile(data.user, {
+        fullName: name,
+        propertyRole,
+        legalAcceptedAt: acceptedAt
+      });
       disableOfflineMode();
       const mappedUser = mapProfileToUser(data.user, profile || {
         full_name: name,
@@ -1266,7 +1301,8 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         role: 'Owner',
         subscription_tier: 'Free Tier',
         organization_id: orgId,
-        property_role: propertyRole
+        property_role: propertyRole,
+        legal_accepted_at: acceptedAt
       });
       syncSubscriptionFromUser(mappedUser);
       return {

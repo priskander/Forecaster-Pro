@@ -3,6 +3,7 @@ import { Building2, KeyRound, Lock, Mail, ShieldCheck, Sparkles, UserPlus } from
 import { supabaseSignInWithPassword, supabaseSignUp } from '../lib/supabaseClient';
 import { mapSupabaseUser, propertyApi } from '../services/propertyApi';
 import type { UserSession } from '../types/propertyReceipt';
+import { LegalModal, type LegalTab } from './LegalModal';
 
 interface AuthScreenProps {
   demoModeEnabled: boolean;
@@ -16,20 +17,33 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [legalConsent, setLegalConsent] = useState(false);
+  const [legalModalOpen, setLegalModalOpen] = useState(false);
+  const [legalModalTab, setLegalModalTab] = useState<LegalTab>('terms');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const openLegal = (tab: LegalTab) => {
+    setLegalModalTab(tab);
+    setLegalModalOpen(true);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setNotice(null);
+    if (mode === 'register' && !legalConsent) {
+      setError('Please read and agree to the Terms of Service, Privacy Policy, and Medical & Financial Disclaimers.');
+      return;
+    }
     setSubmitting(true);
     try {
       if (mode === 'login') {
         const data = await supabaseSignInWithPassword(email.trim(), password);
         onAuthenticated(data.session.access_token, mapSupabaseUser(data.user, data.profile));
       } else {
-        const data = await supabaseSignUp(name.trim(), email.trim(), password, 'landlord');
+        const legalAcceptedAt = new Date().toISOString();
+        const data = await supabaseSignUp(name.trim(), email.trim(), password, 'landlord', legalAcceptedAt);
         const mappedUser = mapSupabaseUser(data.user!, data.profile, name.trim(), data.organizationId);
         if (!data.session) {
           setNotice('Account created! Please confirm your email from your inbox, then sign in.');
@@ -233,10 +247,63 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
               </div>
             </div>
 
+            {mode === 'register' && (
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
+                <label className="flex items-start gap-2.5 cursor-pointer text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={legalConsent}
+                    onChange={e => setLegalConsent(e.target.checked)}
+                    required
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500 shrink-0 cursor-pointer"
+                  />
+                  <span>
+                    I have read and agree to the{' '}
+                    <button
+                      type="button"
+                      onClick={e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openLegal('terms');
+                      }}
+                      className="font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      Terms of Service
+                    </button>
+                    ,{' '}
+                    <button
+                      type="button"
+                      onClick={e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openLegal('privacy');
+                      }}
+                      className="font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      Privacy Policy (including cross-border cloud storage)
+                    </button>
+                    , and{' '}
+                    <button
+                      type="button"
+                      onClick={e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openLegal('disclaimers');
+                      }}
+                      className="font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      Medical &amp; Financial Disclaimers
+                    </button>
+                    .
+                  </span>
+                </label>
+              </div>
+            )}
+
             <button
               type="submit"
-              disabled={submitting}
-              className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              disabled={submitting || (mode === 'register' && !legalConsent)}
+              className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               <KeyRound className="w-4 h-4" />
               <span>{submitting ? 'Authenticating...' : mode === 'login' ? 'Sign In' : 'Create Workspace'}</span>
@@ -260,6 +327,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
           )}
         </div>
       </div>
+      <LegalModal open={legalModalOpen} initialTab={legalModalTab} onClose={() => setLegalModalOpen(false)} />
     </div>
   );
 };

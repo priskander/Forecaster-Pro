@@ -174,6 +174,9 @@ export const ContractDocumentSheet: React.FC<ContractDocumentSheetProps> = ({
             <span>Contract Ref: {contract.contractNumber}</span>
             <span>Unit: {contract.unitSnapshot.unitCode}</span>
           </div>
+          <p dir="ltr" className="text-[10px] text-slate-500 italic text-center pt-1">
+            Administrative record only — does not replace stamped legal leases or official ETA electronic receipts.
+          </p>
         </footer>
       </div>
     </div>

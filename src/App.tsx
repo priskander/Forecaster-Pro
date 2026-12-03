@@ -16,6 +16,7 @@ import {
 import { AdminControlPanel } from './components/AdminControlPanel';
 import { AuthScreen } from './components/AuthScreen';
 import { ContractsTermsWorkspace } from './components/ContractsTermsWorkspace';
+import { LegalModal, type LegalTab } from './components/LegalModal';
 import { PortfolioOverview } from './components/PortfolioOverview';
 import { ReceiptWorkspace } from './components/ReceiptWorkspace';
 import { TemplateCustomizer } from './components/TemplateCustomizer';
@@ -72,6 +73,13 @@ export default function App() {
   const [supabaseProfiles, setSupabaseProfiles] = useState<SupabaseProfileRow[]>([]);
   const [loadingDirectory, setLoadingDirectory] = useState(false);
   const [updatingProfileId, setUpdatingProfileId] = useState<string | null>(null);
+  const [legalModalOpen, setLegalModalOpen] = useState(false);
+  const [legalModalTab, setLegalModalTab] = useState<LegalTab>('terms');
+
+  const openLegalModal = useCallback((tab: LegalTab) => {
+    setLegalModalTab(tab);
+    setLegalModalOpen(true);
+  }, []);
 
   useEffect(() => {
     tokenRef.current = token;
@@ -848,8 +856,38 @@ export default function App() {
               />
             </div>
           ) : null}
+
+          <footer className="mt-10 pt-5 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+            <p className="tabular-nums">&copy; 2026 Forecaster Pro. All rights reserved.</p>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => openLegalModal('terms')}
+                className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors cursor-pointer"
+              >
+                Terms of Service
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => openLegalModal('privacy')}
+                className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors cursor-pointer"
+              >
+                Privacy Policy
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => openLegalModal('disclaimers')}
+                className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors cursor-pointer"
+              >
+                Disclaimers
+              </button>
+            </div>
+          </footer>
         </main>
       </div>
+      <LegalModal open={legalModalOpen} initialTab={legalModalTab} onClose={() => setLegalModalOpen(false)} />
     </div>
   );
 }
