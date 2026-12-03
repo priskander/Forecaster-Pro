@@ -143,7 +143,10 @@
       window.isOfflineMode = false;
       if (banner) banner.classList.add('hidden');
     } else if (banner) {
-      banner.classList.remove('hidden');
+      banner.classList.add('hidden');
+    }
+    if (typeof window.updateHeaderSyncStatusPill === 'function') {
+      window.updateHeaderSyncStatusPill();
     }
   }
 

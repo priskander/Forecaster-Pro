@@ -1352,6 +1352,10 @@
         }
       }
 
+      if (typeof window !== 'undefined' && typeof window.updateHeaderSyncStatusPill === 'function') {
+        window.updateHeaderSyncStatusPill();
+      }
+
       // 2. Database Sync Card UI in Reports & Backups
       const statusBadge = document.getElementById('cloud-sync-status-badge');
       if (statusBadge) {

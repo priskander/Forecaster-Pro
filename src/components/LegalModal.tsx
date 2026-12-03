@@ -99,7 +99,7 @@ const LEGAL_COPY: Record<
           {
             title: '4. Data Portability & Right to Erasure',
             body:
-              'You may exercise your right to Data Portability at any time via the built-in JSON and Excel (XLSX) full-workspace export tools. You may exercise your Right to Erasure immediately using the built-in "Delete All Database Input" action in your account menu to wipe local and synced workspace records, or by contacting the operator for full account removal.'
+              'You may exercise your right to Data Portability at any time via the built-in JSON and Excel (XLSX) full-workspace export tools. You may exercise your Right to Erasure immediately using the built-in "Reset My Workspace Data" action in your account menu to wipe local workspace records, or by contacting the operator for full account removal.'
           }
         ]
       },
@@ -197,7 +197,7 @@ const LEGAL_COPY: Record<
           {
             title: '٤. الحق في نقل البيانات والحق في المحو',
             body:
-              'يمكنك ممارسة حقك في نقل البيانات في أي وقت عبر أدوات التصدير المدمجة بصيغتي JSON و Excel (XLSX). كما يمكنك ممارسة حقك في محو البيانات فوراً عبر خيار "Delete All Database Input" في قائمة الحساب لحذف كافة البيانات المحلية والمتزامنة، أو بطلب حذف الحساب بالكامل من المشغّل.'
+              'يمكنك ممارسة حقك في نقل البيانات في أي وقت عبر أدوات التصدير المدمجة بصيغتي JSON و Excel (XLSX). كما يمكنك ممارسة حقك في محو البيانات فوراً عبر خيار "Reset My Workspace Data" في قائمة الحساب لحذف كافة بيانات مساحة العمل المحلية، أو بطلب حذف الحساب بالكامل من المشغّل.'
           }
         ]
       },

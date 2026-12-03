@@ -654,6 +654,9 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         window.ForecasterCloudSync.updateUI(false);
       }
     }
+    if (typeof window.updateHeaderSyncStatusPill === 'function') {
+      window.updateHeaderSyncStatusPill();
+    }
   }
 
   let client = null;
@@ -709,7 +712,7 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
   }
 
   function isSuperAdminRole(sbRole) {
-    return isAdminRole(sbRole);
+    return String(sbRole || '').trim().toLowerCase() === 'super_admin';
   }
 
   function evaluateAdminFlags(profile, sbUser) {
@@ -728,8 +731,9 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       effectiveRole = normalizeRoleFromSupabase(profile?.role || sbUser?.user_metadata?.role || 'owner');
     }
 
+    const strictSuperAdmin = effectiveRole === 'super_admin';
     return {
-      isSuperAdmin: elevated,
+      isSuperAdmin: strictSuperAdmin,
       isAdmin: elevated,
       effectiveRole
     };
@@ -2654,6 +2658,11 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
      * COPYABLE SQL SETUP SCRIPT MODAL & TESTER FEEDBACK MODAL
      * ----------------------------------------------------------------------- */
     openSqlSetupModal: function () {
+      const isSuperAdmin = !!(typeof window !== 'undefined' && window.ForecasterAuth && typeof window.ForecasterAuth.isSuperAdmin === 'function' && window.ForecasterAuth.isSuperAdmin());
+      if (!isSuperAdmin) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Restricted: Super Admin privileges required.', 'error');
+        return;
+      }
       const modal = document.getElementById('supabase-sql-setup-modal');
       const pre = document.getElementById('supabase-sql-script-text');
       if (pre) pre.value = FORECASTER_SUPABASE_SQL;
@@ -2672,6 +2681,11 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     },
 
     copySqlSetupScript: async function () {
+      const isSuperAdmin = !!(typeof window !== 'undefined' && window.ForecasterAuth && typeof window.ForecasterAuth.isSuperAdmin === 'function' && window.ForecasterAuth.isSuperAdmin());
+      if (!isSuperAdmin) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Restricted: Super Admin privileges required.', 'error');
+        return;
+      }
       const text = document.getElementById('supabase-sql-script-text')?.value || FORECASTER_SUPABASE_SQL;
       try {
         await navigator.clipboard.writeText(text);
@@ -2761,6 +2775,11 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     renderAdminFeedbackList: async function () {
       const box = document.getElementById('admin-tester-feedback-list');
       if (!box) return;
+      const isSuperAdmin = !!(typeof window !== 'undefined' && window.ForecasterAuth && typeof window.ForecasterAuth.isSuperAdmin === 'function' && window.ForecasterAuth.isSuperAdmin());
+      if (!isSuperAdmin) {
+        box.innerHTML = '';
+        return;
+      }
       let items = readLocalFeedback();
       const sbClient = getClient();
       if (sbClient) {

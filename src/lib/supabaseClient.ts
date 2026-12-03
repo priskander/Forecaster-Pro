@@ -99,7 +99,7 @@ export function isAdminRole(role: unknown): boolean {
 }
 
 export function isSuperAdminRole(role: unknown): boolean {
-  return isAdminRole(role);
+  return String(role || '').trim().toLowerCase() === 'super_admin';
 }
 
 export function evaluateAdminFlags(
@@ -122,7 +122,7 @@ export function evaluateAdminFlags(
   }
 
   return {
-    isSuperAdmin: hasAdmin,
+    isSuperAdmin: effectiveRole === 'super_admin',
     isAdmin: hasAdmin,
     effectiveRole
   };

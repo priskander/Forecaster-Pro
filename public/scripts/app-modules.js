@@ -80,22 +80,56 @@
   window.confirmRefreshSandbox = function() {
     const menu = document.getElementById('settings-dropdown-menu');
     if (menu) menu.classList.add('hidden');
+    const isSuperAdmin = !!(
+      typeof window !== 'undefined' &&
+      window.ForecasterAuth &&
+      typeof window.ForecasterAuth.isSuperAdmin === 'function' &&
+      window.ForecasterAuth.isSuperAdmin()
+    );
+    if (!isSuperAdmin) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Restricted: Super Admin privileges required.', 'error');
+      }
+      return false;
+    }
     if (typeof window.triggerToast === 'function') {
       window.triggerToast('Refreshing sandbox environment...', 'info');
     }
     setTimeout(() => location.reload(), 500);
+    return true;
   };
 
-  window.confirmDeleteAllData = function() {
+  window.confirmDeleteAllData = async function() {
     const menu = document.getElementById('settings-dropdown-menu');
     if (menu) menu.classList.add('hidden');
 
-    const sure = confirm(
-      'This will PERMANENTLY delete ALL data in this sandbox — every transaction, ' +
-      'inventory batch, pharmacy record, payment account, and transfer. ' +
-      'This cannot be undone.\n\nAre you sure you want to continue?'
+    const isSuperAdmin = !!(
+      typeof window !== 'undefined' &&
+      window.ForecasterAuth &&
+      typeof window.ForecasterAuth.isSuperAdmin === 'function' &&
+      window.ForecasterAuth.isSuperAdmin()
     );
-    if (!sure) return;
+
+    const modalTitle = isSuperAdmin ? 'Delete All Database Input' : 'Reset My Workspace Data';
+    const modalMessage = isSuperAdmin
+      ? 'This will PERMANENTLY delete ALL local sandbox database input — every transaction, inventory batch, pharmacy record, payment account, vehicle, and transfer. This cannot be undone.'
+      : 'This will permanently clear all of your personal/local workspace records on this device (transactions, inventory batches, pharmacy logs, accounts, vehicles, and rentals). Global records and other users are unaffected. This action cannot be undone.';
+    const confirmLabel = isSuperAdmin ? 'Delete All Data' : 'Reset My Workspace';
+
+    let confirmed = false;
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.showAdminConfirm === 'function') {
+      confirmed = await window.ForecasterAuth.showAdminConfirm(
+        modalTitle,
+        modalMessage,
+        confirmLabel,
+        true,
+        { requireConfirmText: 'DELETE' }
+      );
+    } else if (typeof prompt === 'function') {
+      const typed = prompt(modalMessage + '\n\nType DELETE to confirm:');
+      confirmed = String(typed || '').trim() === 'DELETE';
+    }
+    if (!confirmed) return false;
 
     const keysToWipe = [
       'pro_transactions', 'pro_stock', 'pro_pharmacy', 'pro_budget_limits',
@@ -108,9 +142,15 @@
     });
 
     if (typeof window.triggerToast === 'function') {
-      window.triggerToast('All database input deleted. Reloading a fresh sandbox...', 'success');
+      window.triggerToast(
+        isSuperAdmin
+          ? 'All database input deleted. Reloading a fresh sandbox...'
+          : 'Your workspace data has been reset. Reloading clean workspace...',
+        'success'
+      );
     }
     setTimeout(() => location.reload(), 700);
+    return true;
   };
 
   /* -------------------------------------------------------------------------

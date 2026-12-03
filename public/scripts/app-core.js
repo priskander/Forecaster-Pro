@@ -4719,6 +4719,19 @@
   };
 
   window.loadGenericSampleData = function() {
+    const isSuperAdmin = !!(
+      typeof window !== 'undefined' &&
+      window.ForecasterAuth &&
+      typeof window.ForecasterAuth.isSuperAdmin === 'function' &&
+      window.ForecasterAuth.isSuperAdmin()
+    );
+    if (!isSuperAdmin) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Restricted: Super Admin privileges required to load sample data.', 'error');
+      }
+      return false;
+    }
+
     const confirmed = confirm(
       'Load strictly fictional generic sample data (Sample Bank, Sample Item A, Generic Sedan, Unit 101)?\n\nExisting workspace records will be preserved alongside the sample items.'
     );

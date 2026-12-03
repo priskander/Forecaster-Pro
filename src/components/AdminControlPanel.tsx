@@ -78,8 +78,13 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
   onCurrentUserUpdated,
   onNotify
 }) => {
-  const canManageRoles = hasPrivilege(user, 'admin:manage_roles');
-  const canViewAudit = hasPrivilege(user, 'audit:view');
+  const isSuperAdmin = Boolean(
+    user &&
+      !user.isDemo &&
+      String(user.role || '').trim().toLowerCase() === 'super_admin'
+  );
+  const canManageRoles = isSuperAdmin && hasPrivilege(user, 'admin:manage_roles');
+  const canViewAudit = isSuperAdmin && hasPrivilege(user, 'audit:view');
 
   const [tab, setTab] = useState<'roles' | 'audit' | 'feedback'>(canManageRoles ? 'roles' : 'audit');
 
@@ -119,7 +124,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
   const [offlinePendingCount, setOfflinePendingCount] = useState<number>(() => auditLogger.getOfflineQueue().length);
 
   const loadDirectoryUsers = async () => {
-    if (!canManageRoles) return;
+    if (!isSuperAdmin || !canManageRoles) return;
     setLoadingUsers(true);
     try {
       const { data: sessData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
@@ -189,7 +194,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
   };
 
   const loadAuditHistory = async () => {
-    if (!canViewAudit) return;
+    if (!isSuperAdmin || !canViewAudit) return;
     setLoadingAudit(true);
     try {
       const events = await auditLogger.fetchHistory({
@@ -207,6 +212,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
   };
 
   const loadFeedback = async () => {
+    if (!isSuperAdmin) return;
     setLoadingFeedback(true);
     try {
       const rows = await fetchTesterFeedback();
@@ -264,7 +270,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
   };
 
   const handleSaveUserRbac = async () => {
-    if (!selectedUserId) return;
+    if (!isSuperAdmin || !selectedUserId) return;
     setSavingRbac(true);
     try {
       if (isSupabaseDirectory) {
@@ -340,6 +346,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isSuperAdmin) return;
     setCreatingUser(true);
     try {
       const preset = ROLE_PRESETS.find(p => p.id === newPresetId) || ROLE_PRESETS[2];
@@ -378,6 +385,10 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
   };
 
   const selectedTargetUser = directoryUsers.find(u => u.id === selectedUserId) || null;
+
+  if (!isSuperAdmin) {
+    return null;
+  }
 
   return (
     <div className="space-y-6">

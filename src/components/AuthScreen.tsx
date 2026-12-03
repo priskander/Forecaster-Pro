@@ -22,6 +22,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
   const [legalModalTab, setLegalModalTab] = useState<LegalTab>('terms');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const isDemoQueryExplicit =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('demo') === 'true';
 
   const openLegal = (tab: LegalTab) => {
     setLegalModalTab(tab);
@@ -310,7 +313,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
             </button>
           </form>
 
-          {demoModeEnabled && (
+          {demoModeEnabled && isDemoQueryExplicit && (
             <div className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 Interactive demo environment enabled

@@ -148,7 +148,7 @@ export default function App() {
         privileges: mergedPrivileges
       };
 
-      if (hasAdmin) {
+      if (adminFlags.isSuperAdmin) {
         setLoadingDirectory(true);
         try {
           const profiles = await fetchAllProfiles();
@@ -290,6 +290,7 @@ export default function App() {
   };
 
   const handleDirectoryRoleChange = async (profileId: string, nextRole: string) => {
+    if (!isStrictSuperAdmin) return;
     setUpdatingProfileId(profileId);
     try {
       const target = supabaseProfiles.find(p => p.id === profileId);
@@ -313,9 +314,12 @@ export default function App() {
 
   const canCreateReceipt = hasPrivilege(user, 'receipt:create');
   const canCustomizeTemplate = hasPrivilege(user, 'template:customize');
-  const canAccessAdmin =
-    hasAnyPrivilege(user, ['admin:manage_roles', 'audit:view']) ||
-    Boolean(user?.isSuperAdmin || user?.isAdmin || user?.isMainAdmin);
+  const isStrictSuperAdmin = Boolean(
+    user &&
+      !user.isDemo &&
+      String(user.role || '').trim().toLowerCase() === 'super_admin'
+  );
+  const canAccessAdmin = isStrictSuperAdmin;
 
   // Keep active tab valid if user's own privileges change dynamically
   useEffect(() => {
@@ -639,6 +643,9 @@ export default function App() {
               <a href="/" className="text-slate-500 hover:text-slate-900 dark:hover:text-white hidden sm:inline">
                 Forecaster Pro
               </a>
+              <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300/80 dark:border-amber-700/70">
+                BETA
+              </span>
               <span className="text-slate-300 hidden sm:inline">/</span>
               <span className="text-slate-400 hidden md:inline">Property Portfolio</span>
               <span className="text-slate-300 hidden md:inline">/</span>
