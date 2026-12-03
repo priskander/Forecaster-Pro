@@ -199,3 +199,33 @@ button, a, input, select, textarea {
   0% { transform: translateX(-100%); }
   50%, 100% { transform: translateX(100%); }
 }
+
+.pb-safe {
+  padding-bottom: max(var(--safe-bottom, env(safe-area-inset-bottom, 0px)), 14px);
+}
+
+@keyframes settingsSheetSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 767px) {
+  #settings-drawer-panel {
+    animation: settingsSheetSlideUp 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+.settings-accordion-body {
+  transition: opacity 0.16s ease;
+}
+
+html[dir="rtl"] .settings-chevron-collapsed {
+  transform: rotate(180deg);
+}
+

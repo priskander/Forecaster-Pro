@@ -1285,6 +1285,65 @@
       });
     },
 
+    quickSetPropertyRole: async function(role) {
+      const normalized = ['tenant', 'landlord', 'both'].includes(String(role || '').toLowerCase())
+        ? String(role).toLowerCase()
+        : 'tenant';
+      try { localStorage.setItem('pro_property_role', normalized); } catch (_) {}
+
+      const currentUser = this.getUser() || {};
+      if (currentUser && typeof currentUser === 'object' && Object.keys(currentUser).length > 0) {
+        currentUser.propertyRole = normalized;
+        try { localStorage.setItem(AUTH_USER_KEY, JSON.stringify(currentUser)); } catch (_) {}
+      }
+      try {
+        const prof = JSON.parse(localStorage.getItem('forecaster_profile_user') || '{}');
+        prof.propertyRole = normalized;
+        localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
+      } catch (_) {}
+
+      if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') {
+        window.applyPropertyRoleToBudgetBlueprints();
+      }
+      if (typeof window.refreshRentCategoryForPropertyRole === 'function') {
+        window.refreshRentCategoryForPropertyRole();
+      }
+      if (window.ForecasterSettings && typeof window.ForecasterSettings.syncPropertyRolePills === 'function') {
+        window.ForecasterSettings.syncPropertyRolePills();
+      }
+
+      if (this.isLoggedIn() && !currentUser.isDemo) {
+        try {
+          const token = this.getToken() || '';
+          const res = await fetch('/api/auth/profile', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': token ? `Bearer ${token}` : '',
+              'X-User-Email': currentUser.email || ''
+            },
+            body: JSON.stringify({
+              name: currentUser.name || 'User',
+              propertyRole: normalized,
+              email: currentUser.email || '',
+              avatarUrl: currentUser.avatarUrl || ''
+            })
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data && data.ok && data.user) {
+              if (data.token) localStorage.setItem(AUTH_TOKEN_KEY, data.token);
+              localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(`Property role set to ${normalized.toUpperCase()}.`, 'success');
+      }
+    },
+
     _pendingAvatarUrl: null,
 
     openEditProfileModal: function() {
@@ -2133,6 +2192,9 @@
       });
 
       if (tab === 'sync') {
+        if (window.ForecasterSettings && typeof window.ForecasterSettings.mountSharedSyncPanel === 'function') {
+          window.ForecasterSettings.mountSharedSyncPanel('admin');
+        }
         if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.updateUI === 'function') {
           window.ForecasterCloudSync.updateUI(false);
         }
@@ -3997,8 +4059,13 @@
       if (typeof window !== 'undefined' && typeof window.updateHeaderSyncStatusPill === 'function') {
         window.updateHeaderSyncStatusPill();
       }
-      if (typeof window !== 'undefined' && window.ForecasterSettings && typeof window.ForecasterSettings.syncRoleVisibility === 'function') {
-        window.ForecasterSettings.syncRoleVisibility();
+      if (typeof window !== 'undefined' && window.ForecasterSettings) {
+        if (typeof window.ForecasterSettings.syncRoleVisibility === 'function') {
+          window.ForecasterSettings.syncRoleVisibility();
+        }
+        if (typeof window.ForecasterSettings.renderAccordion === 'function') {
+          window.ForecasterSettings.renderAccordion();
+        }
       }
       if (typeof window !== 'undefined' && window.ForecasterPrivacy && typeof window.ForecasterPrivacy.applyMasking === 'function') {
         window.ForecasterPrivacy.applyMasking();

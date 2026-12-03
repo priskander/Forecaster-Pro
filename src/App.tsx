@@ -8,13 +8,11 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  Moon,
   Plus,
   ScrollText,
   Settings,
   Settings2,
   ShieldCheck,
-  Sun,
   X
 } from 'lucide-react';
 import { AdminControlPanel } from './components/AdminControlPanel';
@@ -25,6 +23,7 @@ import { MaskedValue, PrivacyProvider, usePrivacy } from './components/MaskedVal
 import { OnboardingPresetModal } from './components/OnboardingPresetModal';
 import { PortfolioOverview } from './components/PortfolioOverview';
 import { ReceiptWorkspace } from './components/ReceiptWorkspace';
+import { SettingsAccordionMenu, type ThemeModePref } from './components/SettingsAccordionMenu';
 import { TemplateCustomizer } from './components/TemplateCustomizer';
 import { UnifiedSettingsModal, type UnifiedSettingsTab } from './components/UnifiedSettingsModal';
 import {
@@ -81,9 +80,23 @@ function AppShell() {
   const [createReceiptNonce, setCreateReceiptNonce] = useState(0);
   const [createContractNonce, setCreateContractNonce] = useState(0);
 
+  const [themeMode, setThemeMode] = useState<ThemeModePref>(() => {
+    try {
+      const saved = window.localStorage.getItem('pro_theme');
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    } catch {}
+    return 'system';
+  });
   const [darkMode, setDarkMode] = useState<boolean>(() =>
     typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
   );
+  const [appLang, setAppLang] = useState<'en' | 'ar'>(() => {
+    try {
+      return window.localStorage.getItem('forecaster_lang') === 'ar' ? 'ar' : 'en';
+    } catch {
+      return 'en';
+    }
+  });
 
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [supabaseProfiles, setSupabaseProfiles] = useState<SupabaseProfileRow[]>([]);
@@ -131,10 +144,38 @@ function AppShell() {
       .catch(() => {});
   }, []);
 
+  const handleChangeThemeMode = useCallback((mode: ThemeModePref) => {
+    setThemeMode(mode);
+    try {
+      window.localStorage.setItem('pro_theme', mode);
+    } catch {}
+    const prefersDark =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    setDarkMode(mode === 'dark' || (mode === 'system' && prefersDark));
+  }, []);
+
+  const handleChangeLang = useCallback((nextLang: 'en' | 'ar') => {
+    setAppLang(nextLang);
+    try {
+      window.localStorage.setItem('forecaster_lang', nextLang);
+    } catch {}
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = nextLang;
+      document.documentElement.dir = nextLang === 'ar' ? 'rtl' : 'ltr';
+    }
+  }, []);
+
   useEffect(() => {
     if (typeof document === 'undefined') return;
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.lang = appLang;
+    document.documentElement.dir = appLang === 'ar' ? 'rtl' : 'ltr';
+  }, [appLang]);
 
   const notify = useCallback((type: 'success' | 'error', message: string) => {
     setToast({ type, message });
@@ -754,74 +795,30 @@ function AppShell() {
                 aria-label="Workspace settings menu"
               >
                 <Settings className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Settings</span>
+                <span className="hidden sm:inline">{appLang === 'ar' ? 'الإعدادات' : 'Settings'}</span>
                 <ChevronDown className="w-3 h-3 opacity-70" />
               </button>
 
-              {settingsMenuOpen && (
-                <div className="absolute right-0 mt-2 w-60 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl py-1.5 z-50 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => openUnifiedSettings('presets')}
-                    className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 font-semibold flex items-center justify-between cursor-pointer"
-                  >
-                    <span>Workspace &amp; Presets</span>
-                    <span className="text-[10px] font-mono text-slate-400">
-                      {WORKSPACE_PRESETS.find(p => p.id === workspacePreset)?.id}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      togglePrivacyMask();
-                      setSettingsMenuOpen(false);
-                    }}
-                    className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 font-semibold flex items-center justify-between cursor-pointer"
-                  >
-                    <span>{isPrivacyMasked ? 'Disable Privacy Mask' : 'Enable Privacy Mask'}</span>
-                    <kbd className="text-[10px] font-mono text-slate-400">Alt+H</kbd>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDarkMode(d => !d);
-                      setSettingsMenuOpen(false);
-                    }}
-                    className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 font-semibold flex items-center justify-between cursor-pointer"
-                  >
-                    <span>{darkMode ? 'Light Theme' : 'Dark Theme'}</span>
-                    {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-                  </button>
-                  {canCustomizeTemplate && (
-                    <button
-                      type="button"
-                      onClick={() => openUnifiedSettings('property')}
-                      className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 font-semibold cursor-pointer"
-                    >
-                      Property &amp; Billing Settings
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => openUnifiedSettings('legal')}
-                    className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 font-semibold cursor-pointer"
-                  >
-                    Legal &amp; Compliance
-                  </button>
-                  {canAccessAdmin && (
-                    <>
-                      <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
-                      <button
-                        type="button"
-                        onClick={() => openUnifiedSettings('admin')}
-                        className="w-full px-3.5 py-2 text-left hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-semibold cursor-pointer"
-                      >
-                        Admin &amp; SQL Setup
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
+              <SettingsAccordionMenu
+                open={settingsMenuOpen}
+                onClose={() => setSettingsMenuOpen(false)}
+                themeMode={themeMode}
+                onChangeThemeMode={handleChangeThemeMode}
+                lang={appLang}
+                onChangeLang={handleChangeLang}
+                currentPreset={workspacePreset}
+                onSelectPreset={presetId => {
+                  saveWorkspacePreset(presetId);
+                  setWorkspacePreset(presetId);
+                  notify('success', `Workspace preset updated to ${presetId}.`);
+                }}
+                canCustomizeTemplate={canCustomizeTemplate}
+                isStrictSuperAdmin={canAccessAdmin}
+                onOpenTemplateTab={() => setActiveTab('template')}
+                onOpenUnifiedSettings={openUnifiedSettings}
+                onOpenLegal={openLegalModal}
+                onOpenAdminTab={() => setActiveTab('admin')}
+              />
             </div>
 
             <span className="hidden md:inline-flex px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold whitespace-nowrap shrink-0">

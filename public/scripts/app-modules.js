@@ -8,8 +8,40 @@
   'use strict';
 
   /* -------------------------------------------------------------------------
-   * 1. THEME & DARK MODE CONTROLLER
+   * 1. THEME & DARK MODE CONTROLLER (Light / Dark / System)
    * ------------------------------------------------------------------------- */
+  window.getThemeMode = function() {
+    try {
+      const saved = localStorage.getItem('pro_theme');
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    } catch (err) {}
+    return 'system';
+  };
+
+  window.applyThemeFromPreference = function() {
+    const mode = window.getThemeMode();
+    let prefersDark = false;
+    try {
+      prefersDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    } catch (err) {}
+    const shouldBeDark = mode === 'dark' || (mode === 'system' && prefersDark);
+    document.documentElement.classList.toggle('dark', shouldBeDark);
+    window.syncThemeIcons();
+    window.syncChartDefaultsToTheme();
+    if (window.ForecasterSettings && typeof window.ForecasterSettings.syncThemePills === 'function') {
+      window.ForecasterSettings.syncThemePills();
+    }
+  };
+
+  window.setThemeMode = function(mode) {
+    const normalized = (mode === 'light' || mode === 'dark' || mode === 'system') ? mode : 'system';
+    try { localStorage.setItem('pro_theme', normalized); } catch (err) {}
+    window.applyThemeFromPreference();
+    if (typeof window.renderAllViews === 'function') {
+      window.renderAllViews();
+    }
+  };
+
   window.syncChartDefaultsToTheme = function() {
     try {
       if (typeof Chart === 'undefined' || !Chart.defaults) return;
@@ -30,17 +62,21 @@
   };
 
   window.toggleDarkMode = function() {
-    const isDark = document.documentElement.classList.toggle('dark');
-    try { localStorage.setItem('pro_theme', isDark ? 'dark' : 'light'); } catch (err) {}
-    
-    // Update theme toggle icons everywhere (header, dropdown, drawer)
-    window.syncThemeIcons();
-
-    window.syncChartDefaultsToTheme();
-    if (typeof window.renderAllViews === 'function') {
-      window.renderAllViews();
-    }
+    const isDark = !document.documentElement.classList.contains('dark');
+    window.setThemeMode(isDark ? 'dark' : 'light');
   };
+
+  try {
+    const media = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+    if (media && typeof media.addEventListener === 'function') {
+      media.addEventListener('change', function() {
+        if (window.getThemeMode() === 'system') {
+          window.applyThemeFromPreference();
+          if (typeof window.renderAllViews === 'function') window.renderAllViews();
+        }
+      });
+    }
+  } catch (err) {}
 
   // Mobile "More" Drawer Controller
   window.toggleMobileDrawer = function(forceOpen) {
@@ -64,18 +100,14 @@
    * 2. SETTINGS DROPDOWN & SANDBOX CONTROLLER
    * ------------------------------------------------------------------------- */
   window.toggleSettingsMenu = function(e) {
+    if (window.ForecasterSettings && typeof window.ForecasterSettings.toggleDropdown === 'function') {
+      window.ForecasterSettings.toggleDropdown(e);
+      return;
+    }
     if (e) e.stopPropagation();
     const menu = document.getElementById('settings-dropdown-menu');
     if (menu) menu.classList.toggle('hidden');
   };
-
-  document.addEventListener('click', function(e) {
-    const menu = document.getElementById('settings-dropdown-menu');
-    if (!menu || menu.classList.contains('hidden')) return;
-    if (!menu.contains(e.target) && !e.target.closest('[title="Configuration"]')) {
-      menu.classList.add('hidden');
-    }
-  });
 
   window.confirmRefreshSandbox = function() {
     const menu = document.getElementById('settings-dropdown-menu');

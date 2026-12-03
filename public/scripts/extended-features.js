@@ -106,12 +106,22 @@
     box.classList.remove('hidden');
   };
 
+  function getGlobalRentalRenewalWindow() {
+    try {
+      const cfg = window.ForecasterSettings && typeof window.ForecasterSettings.getAlertThresholds === 'function'
+        ? window.ForecasterSettings.getAlertThresholds()
+        : null;
+      const n = parseInt(cfg && cfg.rentalRenewalDays, 10);
+      return n > 0 ? n : 60;
+    } catch (_) { return 60; }
+  }
+
   function rentalEffectiveStatus(c) {
     const days = rentalDaysUntil(c.endDate);
     if (c.status === 'Terminated') return 'Terminated';
     if (days !== null && days < 0) return 'Expired';
     if (c.renewalDecision === 'non-renew') return 'Pending Renewal';
-    if (days !== null && days <= (parseInt(c.alertDays, 10) || 60)) return 'Pending Renewal';
+    if (days !== null && days <= (parseInt(c.alertDays, 10) || getGlobalRentalRenewalWindow())) return 'Pending Renewal';
     return c.status || 'Active';
   }
 
@@ -526,9 +536,10 @@
       ['Payments Overdue', overdue, 'text-indigo-700', 'bg-indigo-50']
     ].map(x => `<div class="${x[3]} border border-slate-100 rounded-xl p-3"><div class="text-[9px] uppercase tracking-wider font-black text-slate-404">${x[0]}</div><div class="text-xl font-black ${x[2]} mt-1">${x[1]}</div></div>`).join('');
 
+    const defaultRenewalWindow = getGlobalRentalRenewalWindow();
     const alerts = document.getElementById('rental-renewal-alerts');
     const upcoming = rentalContracts.filter(c => {
-      const d = rentalDaysUntil(c.endDate); return d !== null && d >= 0 && d <= (parseInt(c.alertDays,10) || 60) && rentalEffectiveStatus(c) !== 'Terminated';
+      const d = rentalDaysUntil(c.endDate); return d !== null && d >= 0 && d <= (parseInt(c.alertDays,10) || defaultRenewalWindow) && rentalEffectiveStatus(c) !== 'Terminated';
     }).sort((a,b) => rentalDaysUntil(a.endDate) - rentalDaysUntil(b.endDate));
     
     if (alerts) alerts.innerHTML = upcoming.slice(0, 5).map(c => {
@@ -551,7 +562,7 @@
       const days = rentalDaysUntil(c.endDate);
       const paymentText = !c.nextPaymentDate ? 'Not set' : `${rentalFormatDate(c.nextPaymentDate)}${paymentState === 'overdue' ? ' • OVERDUE' : paymentState === 'upcoming' ? ` • ${rentalDaysUntil(c.nextPaymentDate)}d` : ''}`;
       const paymentClass = paymentState === 'overdue' ? 'text-rose-600 font-black' : paymentState === 'upcoming' ? 'text-amber-700 font-bold' : 'text-slate-707';
-      const renewalText = days !== null && days >= 0 && days <= (parseInt(c.alertDays,10)||60) ? `<div class="text-[9px] text-amber-700 font-bold mt-1">Renewal in ${days}d</div>` : days !== null && days < 0 ? `<div class="text-[9px] text-rose-600 font-bold mt-1">Expired ${Math.abs(days)}d ago</div>` : '';
+      const renewalText = days !== null && days >= 0 && days <= (parseInt(c.alertDays,10)||defaultRenewalWindow) ? `<div class="text-[9px] text-amber-700 font-bold mt-1">Renewal in ${days}d</div>` : days !== null && days < 0 ? `<div class="text-[9px] text-rose-600 font-bold mt-1">Expired ${Math.abs(days)}d ago</div>` : '';
       return `<tr>
         <td class="py-3 px-2 align-top"><div class="font-black text-slate-800">${rentalEscape(c.tenantName)}</div><div data-privacy-field="phone" class="text-[10px] text-slate-404 mt-0.5">${rentalEscape(c.phone)}</div><div class="text-[10px] text-slate-505 font-semibold mt-1">🏠 ${rentalEscape(c.property)}</div></td>
         <td class="py-3 px-2 align-top"><div class="font-semibold">${rentalFormatDate(c.startDate)}</div><div class="text-[10px] text-slate-404">to ${rentalFormatDate(c.endDate)}</div>${renewalText}</td>
@@ -686,7 +697,7 @@
       if (c.status === 'Terminated') continue;
       const renewalDays = rentalDaysUntil(c.endDate);
       const paymentDays = rentalDaysUntil(c.nextPaymentDate);
-      const alertWindow = parseInt(c.alertDays, 10) || 60;
+      const alertWindow = parseInt(c.alertDays, 10) || getGlobalRentalRenewalWindow();
       const renewalDue = renewalDays !== null && renewalDays >= 0 && renewalDays <= alertWindow;
       const paymentDue = paymentDays !== null && paymentDays <= 7;
       const overdue = paymentDays !== null && paymentDays < 0;

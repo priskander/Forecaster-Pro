@@ -1481,6 +1481,10 @@
 
     openModal: function() {
       this.populateForm();
+      if (window.ForecasterSettings && typeof window.ForecasterSettings.openModal === 'function') {
+        window.ForecasterSettings.openModal('sync', 'github');
+        return;
+      }
       if (window.ForecasterAuth && typeof window.ForecasterAuth.openMainAdminPanel === 'function') {
         window.ForecasterAuth.openMainAdminPanel('sync');
       }

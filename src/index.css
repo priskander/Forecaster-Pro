@@ -18,6 +18,10 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  .pb-safe {
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), 14px);
+  }
 }
 
 @media print {

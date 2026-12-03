@@ -728,6 +728,9 @@
       const profile = raw ? JSON.parse(raw) : null;
       if (profile && profile.propertyRole) return profile.propertyRole;
 
+      const direct = localStorage.getItem('pro_property_role');
+      if (direct === 'tenant' || direct === 'landlord' || direct === 'both') return direct;
+
       return 'tenant';
     } catch (e) { return 'tenant'; }
   };
@@ -4902,15 +4905,33 @@
       groupedPharmacy[key].batches.push(m);
     });
 
+    const alertCfg = (typeof window !== 'undefined' && window.ForecasterSettings && typeof window.ForecasterSettings.getAlertThresholds === 'function')
+      ? window.ForecasterSettings.getAlertThresholds()
+      : { lowStockDays: 14, rentalRenewalDays: 60 };
+    const lowStockDaysThreshold = Math.max(1, parseInt(alertCfg.lowStockDays, 10) || 14);
+    const expiryHorizonDays = Math.max(14, lowStockDaysThreshold * 2);
+
     Object.values(groupedStock).forEach(group => {
-      if (group.totalQty <= group.totalThreshold) {
+      let avgDailyUse = 0;
+      const logs = group.batches.flatMap(b => Array.isArray(b.consumptionLogs) ? b.consumptionLogs : []);
+      if (logs.length > 0) {
+        const consumedTotal = logs.reduce((s, l) => s + (parseFloat(l.amount || 0)), 0);
+        const daysSpan = Math.max(1, logs.length);
+        avgDailyUse = consumedTotal / Math.max(daysSpan, 7);
+      }
+      const estDaysLeft = avgDailyUse > 0 ? Math.floor(group.totalQty / avgDailyUse) : null;
+      const velocityLow = estDaysLeft !== null && estDaysLeft <= lowStockDaysThreshold;
+      if (group.totalQty <= group.totalThreshold || velocityLow) {
         lowCount++;
+        const reason = group.totalQty <= group.totalThreshold
+          ? `Low inventory: ${group.totalQty.toFixed(1)} ${group.unit} remaining (Safety threshold: ${group.totalThreshold.toFixed(1)} ${group.unit}). Immediate replenishment advised.`
+          : `Projected depletion in ~${estDaysLeft} day(s) (within ${lowStockDaysThreshold}-day alert window).`;
         alerts.push(`
           <div class="flex items-start gap-2.5 p-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border border-rose-200/60 dark:border-rose-900/40 text-xs">
             <span class="text-base shrink-0">🚨</span>
             <div class="min-w-0">
               <h5 class="font-extrabold text-xs text-rose-900 dark:text-rose-200">Reorder Alert: ${group.name}</h5>
-              <p class="text-[11px] text-rose-700 dark:text-rose-300 mt-0.5">Low inventory: ${group.totalQty.toFixed(1)} ${group.unit} remaining (Safety threshold: ${group.totalThreshold.toFixed(1)} ${group.unit}). Immediate replenishment advised.</p>
+              <p class="text-[11px] text-rose-700 dark:text-rose-300 mt-0.5">${reason}</p>
             </div>
           </div>
         `);
@@ -4947,7 +4968,7 @@
                 </div>
               </div>
             `);
-          } else if (daysLeft <= 30) {
+          } else if (daysLeft <= expiryHorizonDays) {
             alerts.push(`
               <div class="flex items-start gap-2.5 p-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200/60 dark:border-amber-900/40 text-xs">
                 <span class="text-base shrink-0">⏳</span>
