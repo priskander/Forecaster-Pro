@@ -465,11 +465,15 @@
       this.syncDemoLoginButtonVisibility();
       this.clearAuthErrors();
       modal.classList.remove('hidden');
+      if (modal.style) modal.style.display = 'flex';
     },
 
     closeAuthModal: function() {
       const modal = document.getElementById('auth-modal');
-      if (modal) modal.classList.add('hidden');
+      if (modal) {
+        modal.classList.add('hidden');
+        if (modal.style) modal.style.display = 'none';
+      }
       this.clearAuthErrors();
     },
 

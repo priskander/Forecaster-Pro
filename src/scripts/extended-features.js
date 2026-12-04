@@ -359,6 +359,7 @@
     if (typeof window.closeModal === 'function') window.closeModal();
 
     modal.classList.remove('hidden');
+    if (modal.style) modal.style.display = 'flex';
     payModal.classList.remove('hidden');
 
     document.getElementById('rental-pay-contract-id').value = c.id;
@@ -2028,12 +2029,18 @@
     rpmLoad();
     window.rpmRenderModalList();
     const wrap = document.getElementById('rpm-modal-backdrop');
-    if (wrap) wrap.classList.remove('hidden');
+    if (wrap) {
+      wrap.classList.remove('hidden');
+      if (wrap.style) wrap.style.display = 'flex';
+    }
   };
 
   window.closePropertyManagerModal = function() {
     const wrap = document.getElementById('rpm-modal-backdrop');
-    if (wrap) wrap.classList.add('hidden');
+    if (wrap) {
+      wrap.classList.add('hidden');
+      if (wrap.style) wrap.style.display = 'none';
+    }
   };
 
   window.rpmAddProperty = function(event) {

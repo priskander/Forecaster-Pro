@@ -134,12 +134,14 @@
       const shouldOpen = (typeof forceOpen === 'boolean') ? forceOpen : !isCurrentlyOpen;
       if (shouldOpen) {
         drawer.classList.remove('hidden');
+        drawer.style.display = 'flex';
         document.body.classList.add('overflow-hidden');
         try {
           if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
         } catch (e) {}
       } else {
         drawer.classList.add('hidden');
+        drawer.style.display = 'none';
         document.body.classList.remove('overflow-hidden');
       }
     };
@@ -161,24 +163,21 @@
       }
     });
 
-    // Capture-phase event delegator for bulletproof link clicking
+    // Capture-phase event delegator for declarative [data-view]/[data-tab] triggers
     document.addEventListener('click', function(e) {
-      const trigger = e.target.closest('[onclick*="switchView"], [onclick*="switchTab"], [data-view], [data-tab]');
-      if (trigger) {
-        let viewName = '';
-        const oc = trigger.getAttribute('onclick') || '';
-        const match = oc.match(/(?:switchView|switchTab)\(['"]([^'"]+)['"]/);
-        if (match && match[1]) {
-          viewName = match[1];
-        } else if (trigger.getAttribute('data-view')) {
-          viewName = trigger.getAttribute('data-view');
-        } else if (trigger.getAttribute('data-tab')) {
-          viewName = trigger.getAttribute('data-tab');
-        }
-        if (viewName) {
-          try { e.preventDefault(); } catch(err) {}
-          window.switchView(viewName, trigger);
-        }
+      const trigger = e.target && e.target.closest ? e.target.closest('[data-view], [data-tab]') : null;
+      if (!trigger) return;
+      if (trigger.closest('#unified-settings-modal, #legal-modal, #main-admin-panel-modal, #sub-users-modal, #auth-modal, #settings-dropdown-menu')) {
+        return;
+      }
+      const oc = trigger.getAttribute('onclick') || '';
+      if (/\bswitchView\s*\(/.test(oc)) {
+        return;
+      }
+      const viewName = trigger.getAttribute('data-view') || trigger.getAttribute('data-tab') || '';
+      if (viewName) {
+        try { e.preventDefault(); } catch(err) {}
+        window.switchView(viewName, trigger);
       }
     }, true);
   </script>
@@ -397,7 +396,7 @@
           <svg class="w-3 h-3 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"></path></svg>
         </button>
 
-        <div id="settings-dropdown-menu" role="dialog" aria-modal="true" aria-label="Workspace Settings Drawer" class="hidden fixed inset-0 z-[95] bg-slate-950/60 backdrop-blur-xs flex items-end justify-center md:bg-transparent md:backdrop-blur-none md:inset-auto md:absolute md:end-0 md:top-full md:mt-2 md:block md:w-[376px] md:z-[85]">
+        <div id="settings-dropdown-menu" role="dialog" aria-modal="true" aria-label="Workspace Settings Drawer" class="hidden fixed inset-0 z-[95] bg-slate-950/60 backdrop-blur-xs flex items-end justify-center md:bg-transparent md:backdrop-blur-none md:inset-auto md:absolute md:end-0 md:top-full md:mt-2 md:block md:w-[376px] md:z-[85]" style="display: none;">
           <div id="settings-drawer-panel" onclick="event.stopPropagation()" class="w-full max-w-full bg-white dark:bg-slate-900 border-t md:border border-slate-200 dark:border-slate-700 rounded-t-3xl md:rounded-2xl shadow-2xl max-h-[86vh] md:max-h-[80vh] flex flex-col overflow-hidden">
             <!-- Mobile Drag Handle Pill -->
             <div class="md:hidden pt-2.5 pb-1 flex justify-center shrink-0">
@@ -620,7 +619,7 @@
   </nav>
 
   <!-- TOAST NOTIFICATION HOST -->
-  <div class="hidden fixed bottom-6 right-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-4 rounded-xl shadow-2xl max-w-md flex items-center gap-3 transition-all duration-300 transform translate-y-2 opacity-0" id="toast">
+  <div class="hidden fixed bottom-6 right-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-4 rounded-xl shadow-2xl max-w-md flex items-center gap-3 transition-all duration-300 transform translate-y-2 opacity-0" id="toast" style="display: none;">
     <span id="toast-icon">💡</span>
     <span class="text-sm font-semibold text-slate-800 dark:text-slate-200" id="toast-message"></span>
   </div>
@@ -1561,6 +1560,7 @@
           </div>
 
           <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700 pb-3">
               <div class="flex items-center gap-2.5">
                 <h2 class="text-base font-bold text-slate-900 dark:text-white">Pharmacy Audit Register</h2>
               </div>
@@ -1660,15 +1660,14 @@
                 <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="sparepart-lifespan" placeholder="E.g., 10000" min="0" step="100" type="number"/>
               </div>
             </div>
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Alert Replenishment Method</label>
-                <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="sparepart-alert-method">
-                  <option value="loose">By Remaining Units / Pieces</option>
-                  <option value="pack">By Whole Pack / Set Quantities</option>
-                  <option value="smart">Intelligent Curve (Alert if buffer &lt; Min)</option>
-                </select>
-              </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Alert Replenishment Method</label>
+              <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="sparepart-alert-method">
+                <option value="loose">By Remaining Units / Pieces</option>
+                <option value="pack">By Whole Pack / Set Quantities</option>
+                <option value="smart">Intelligent Curve (Alert if buffer &lt; Min)</option>
+              </select>
+            </div>
             <div class="grid grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Acquisition / Purchase Date</label>
@@ -1740,7 +1739,6 @@
         </div>
       </div>
     </div>
-  </div>
   </div>
 
     <!-- =================== RENTAL MANAGEMENT TAB =================== -->
@@ -2413,7 +2411,7 @@
   </nav>
 
   <!-- =================== MOBILE "MORE" DRAWER =================== -->
-  <div id="mobile-more-drawer" class="hidden md:hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex flex-col justify-end" onclick="if (event.target === this) window.toggleMobileDrawer(false)">
+  <div id="mobile-more-drawer" class="hidden md:hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex flex-col justify-end" style="display: none;" onclick="if (event.target === this) window.toggleMobileDrawer(false)">
     <div class="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 rounded-t-3xl p-6 space-y-4 max-h-[85vh] overflow-y-auto pb-safe">
       <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
         <h3 class="font-extrabold text-base text-slate-900 dark:text-white flex items-center gap-2">
@@ -2513,7 +2511,7 @@
   </div>
 
   <!-- =================== DIALOG MODALS OVERLAY SYSTEM =================== -->
-  <div class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4" id="custom-modal">
+  <div class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4" id="custom-modal" style="display: none;">
     <!-- EDIT EXPENSE MODAL -->
     <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl relative text-slate-900 dark:text-white" id="edit-expense-modal">
       <h3 class="text-base font-black mb-4"><i class="fa-solid fa-pen-to-square mr-2 text-blue-600"></i>Modify Expense Log</h3>
@@ -2935,7 +2933,7 @@
   </div>
 
   <!-- =================== RENTAL PROPERTY / UNIT MANAGER MODAL =================== -->
-  <div class="hidden fixed inset-0 z-[75] overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4" id="rpm-modal-backdrop" onclick="if (event.target === this) window.closePropertyManagerModal()" role="dialog" aria-modal="true" aria-labelledby="rpm-modal-title">
+  <div class="hidden fixed inset-0 z-[75] overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4" id="rpm-modal-backdrop" style="display: none;" onclick="if (event.target === this) window.closePropertyManagerModal()" role="dialog" aria-modal="true" aria-labelledby="rpm-modal-title">
     <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 text-slate-900 dark:text-white" onclick="event.stopPropagation()">
       <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
         <div>
@@ -2956,7 +2954,7 @@
   </div>
 
   <!-- =================== SAAS SUBSCRIPTION MODAL =================== -->
-  <div class="hidden fixed inset-0 z-[70] overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4" id="saas-subscription-modal">
+  <div class="hidden fixed inset-0 z-[70] overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4" id="saas-subscription-modal" style="display: none;">
     <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-3xl max-w-4xl w-full p-6 md:p-8 shadow-2xl relative space-y-6 max-h-[90vh] overflow-y-auto">
       <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
         <div>
@@ -3028,7 +3026,7 @@
   </div>
 
   <!-- =================== ENTERPRISE BACKUP RESTORATION & REVIEW MODAL =================== -->
-  <div class="hidden fixed inset-0 z-[135] overflow-y-auto bg-slate-950/80 backdrop-blur-md p-3 sm:p-6 flex items-center justify-center transition-all duration-200" id="backup-restore-review-modal" role="dialog" aria-modal="true" aria-labelledby="backup-review-modal-title">
+  <div class="hidden fixed inset-0 z-[135] overflow-y-auto bg-slate-950/80 backdrop-blur-md p-3 sm:p-6 flex items-center justify-center transition-all duration-200" id="backup-restore-review-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="backup-review-modal-title">
     <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-2xl w-full p-6 sm:p-7 shadow-2xl relative text-slate-900 dark:text-white space-y-5 animate-in fade-in zoom-in-95 duration-150">
       <div class="flex items-start justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
         <div class="flex items-center gap-3">
@@ -3138,7 +3136,7 @@
   </div>
 
   <!-- =================== IOS PWA INSTALLATION GUIDE MODAL =================== -->
-  <div class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" id="pwa-ios-guide-modal">
+  <div class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" id="pwa-ios-guide-modal" style="display: none;">
     <div class="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-800 p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
@@ -3156,7 +3154,7 @@
   </div>
 
   <!-- =================== ANDROID APK & WEBAPK INSTALLATION MODAL =================== -->
-  <div class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" id="pwa-android-apk-modal" role="dialog" aria-modal="true" aria-labelledby="android-apk-modal-title">
+  <div class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" id="pwa-android-apk-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="android-apk-modal-title">
     <div class="w-full max-w-md rounded-2xl bg-white dark:bg-slate-800 p-6 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-4 animate-in fade-in zoom-in-95 duration-150">
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2.5">
@@ -3215,7 +3213,7 @@
   </div>
 
   <!-- =================== SECURE SIGN IN & SIGN UP MODAL =================== -->
-  <div class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" id="auth-modal">
+  <div class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" id="auth-modal" style="display: none;">
     <div class="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-3xl bg-white dark:bg-slate-800 p-6 sm:p-7 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-5 animate-in fade-in zoom-in-95 duration-200">
       
       <!-- Modal Header -->

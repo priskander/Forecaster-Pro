@@ -114,22 +114,34 @@
 
   window.openIOSInstallGuide = function() {
     const modal = document.getElementById('pwa-ios-guide-modal');
-    if (modal) modal.classList.remove('hidden');
+    if (modal) {
+      modal.classList.remove('hidden');
+      if (modal.style) modal.style.display = 'flex';
+    }
   };
 
   window.closeIOSInstallGuide = function() {
     const modal = document.getElementById('pwa-ios-guide-modal');
-    if (modal) modal.classList.add('hidden');
+    if (modal) {
+      modal.classList.add('hidden');
+      if (modal.style) modal.style.display = 'none';
+    }
   };
 
   window.openAndroidAPKModal = function() {
     const modal = document.getElementById('pwa-android-apk-modal');
-    if (modal) modal.classList.remove('hidden');
+    if (modal) {
+      modal.classList.remove('hidden');
+      if (modal.style) modal.style.display = 'flex';
+    }
   };
 
   window.closeAndroidAPKModal = function() {
     const modal = document.getElementById('pwa-android-apk-modal');
-    if (modal) modal.classList.add('hidden');
+    if (modal) {
+      modal.classList.add('hidden');
+      if (modal.style) modal.style.display = 'none';
+    }
   };
 
   // 4. Offline Connectivity Listener

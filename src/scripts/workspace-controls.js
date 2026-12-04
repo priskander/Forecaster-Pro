@@ -1470,6 +1470,7 @@
       this.syncRoleVisibility();
       ForecasterPrivacy.syncHeaderButton();
       menu.classList.remove('hidden');
+      if (menu.style) menu.style.display = '';
       const headerBtn = document.getElementById('header-settings-btn');
       if (headerBtn) headerBtn.setAttribute('aria-expanded', 'true');
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
@@ -1496,7 +1497,10 @@
     closeDropdown: function () {
       if (!hasDoc()) return;
       const menu = document.getElementById('settings-dropdown-menu');
-      if (menu) menu.classList.add('hidden');
+      if (menu) {
+        menu.classList.add('hidden');
+        if (menu.style) menu.style.display = 'none';
+      }
       const headerBtn = document.getElementById('header-settings-btn');
       if (headerBtn) headerBtn.setAttribute('aria-expanded', 'false');
       document.body.classList.remove('overflow-hidden');

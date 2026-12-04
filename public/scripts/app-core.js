@@ -357,6 +357,7 @@
     toastMessage.innerText = message;
     toast.classList.remove('hidden', 'translate-y-2', 'opacity-0');
     toast.classList.add('translate-y-0', 'opacity-100');
+    if (toast.style) toast.style.display = 'flex';
 
     if (variant === "success") {
       toastIcon.innerText = "🟢";
@@ -369,10 +370,15 @@
       toast.className = "fixed bottom-6 right-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 border-l-4 border-l-blue-500 p-4 rounded-xl shadow-2xl max-w-md flex items-center gap-3 transition-all duration-300";
     }
 
-    setTimeout(() => {
+    if (window._toastHideTimer) clearTimeout(window._toastHideTimer);
+    if (window._toastFadeTimer) clearTimeout(window._toastFadeTimer);
+    window._toastFadeTimer = setTimeout(() => {
       toast.classList.remove('translate-y-0', 'opacity-100');
       toast.classList.add('translate-y-2', 'opacity-0');
-      setTimeout(() => { toast.classList.add('hidden'); }, 300);
+      window._toastHideTimer = setTimeout(() => {
+        toast.classList.add('hidden');
+        if (toast.style) toast.style.display = 'none';
+      }, 300);
     }, 3000);
   };
 
@@ -444,6 +450,7 @@
       const drawer = document.getElementById('mobile-more-drawer');
       if (drawer && !drawer.classList.contains('hidden')) {
         drawer.classList.add('hidden');
+        if (drawer.style) drawer.style.display = 'none';
       }
     }
 
@@ -1848,7 +1855,10 @@
 
   window.closeModal = function() {
     const modal = document.getElementById('custom-modal');
-    if (modal) modal.classList.add('hidden');
+    if (modal) {
+      modal.classList.add('hidden');
+      if (modal.style) modal.style.display = 'none';
+    }
     ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('hidden');
@@ -1880,7 +1890,11 @@
     const txn = window.transactions.find(t => t.id === id);
     if (!txn) return;
 
-    document.getElementById('custom-modal').classList.remove('hidden');
+    const customModalEl = document.getElementById('custom-modal');
+    if (customModalEl) {
+      customModalEl.classList.remove('hidden');
+      if (customModalEl.style) customModalEl.style.display = 'flex';
+    }
     const role = window.getPropertyRole();
 
     if (txn.type === 'expense') {
@@ -2190,6 +2204,7 @@
     if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
 
     customModal.classList.remove('hidden');
+    if (customModal.style) customModal.style.display = 'flex';
     pharmacyModal.classList.remove('hidden');
 
     const idInput = document.getElementById('edit-pharmacy-id');
@@ -2396,6 +2411,7 @@
     if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
 
     customModal.classList.remove('hidden');
+    if (customModal.style) customModal.style.display = 'flex';
     stockModal.classList.remove('hidden');
 
     const idInput = document.getElementById('edit-stock-id');
@@ -4283,6 +4299,7 @@
     }
 
     customModal.classList.remove('hidden');
+    if (customModal.style) customModal.style.display = 'flex';
     modal.classList.remove('hidden');
   };
 
@@ -6291,7 +6308,10 @@
 
   window.closeBackupReviewModal = function() {
     const modal = document.getElementById('backup-restore-review-modal');
-    if (modal) modal.classList.add('hidden');
+    if (modal) {
+      modal.classList.add('hidden');
+      if (modal.style) modal.style.display = 'none';
+    }
     window._pendingBackupData = null;
     window._pendingValidationReport = null;
     const confirmBtn = document.getElementById('bk-confirm-restore-btn');
@@ -6475,6 +6495,7 @@
 
         // Open Modal (with Confirm button strictly disabled whenever !isAuthorizedToRestore)
         modal.classList.remove('hidden');
+        if (modal.style) modal.style.display = 'flex';
 
         if (!isAuthorizedToRestore) {
           const errSummary = (report.errors && report.errors[0]?.reason) || 'Integrity or schema validation failed.';
@@ -6492,7 +6513,10 @@
           confirmBtn.classList.add('opacity-50', 'cursor-not-allowed');
         }
         const modal = document.getElementById('backup-restore-review-modal');
-        if (modal) modal.classList.add('hidden');
+        if (modal) {
+          modal.classList.add('hidden');
+          if (modal.style) modal.style.display = 'none';
+        }
         fileInput.value = '';
         if (typeof window.triggerToast === 'function') {
           window.triggerToast('Failed to validate backup file: ' + err.message, 'error');
@@ -6702,8 +6726,13 @@
 
   /* QUICK ADD TRANSACTION MODAL */
   window.openAddTransactionModal = function() {
-    document.getElementById('custom-modal').classList.remove('hidden');
-    document.getElementById('add-txn-modal').classList.remove('hidden');
+    const customModalEl = document.getElementById('custom-modal');
+    if (customModalEl) {
+      customModalEl.classList.remove('hidden');
+      if (customModalEl.style) customModalEl.style.display = 'flex';
+    }
+    const addTxnModalEl = document.getElementById('add-txn-modal');
+    if (addTxnModalEl) addTxnModalEl.classList.remove('hidden');
     const today = new Date().toISOString().split('T')[0];
     const dateInput = document.getElementById('input-date');
     if (dateInput) dateInput.value = today;
@@ -6714,7 +6743,10 @@
     const modal = document.getElementById('add-txn-modal');
     if (modal) modal.classList.add('hidden');
     const customModal = document.getElementById('custom-modal');
-    if (customModal) customModal.classList.add('hidden');
+    if (customModal) {
+      customModal.classList.add('hidden');
+      if (customModal.style) customModal.style.display = 'none';
+    }
     const form = document.getElementById('modal-form');
     if (form) form.reset();
   };

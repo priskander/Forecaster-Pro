@@ -86,12 +86,14 @@
     const shouldOpen = (typeof forceOpen === 'boolean') ? forceOpen : !isCurrentlyOpen;
     if (shouldOpen) {
       drawer.classList.remove('hidden');
+      if (drawer.style) drawer.style.display = 'flex';
       document.body.classList.add('overflow-hidden');
       try {
         if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
       } catch (e) {}
     } else {
       drawer.classList.add('hidden');
+      if (drawer.style) drawer.style.display = 'none';
       document.body.classList.remove('overflow-hidden');
     }
   };
@@ -106,12 +108,22 @@
     }
     if (e) e.stopPropagation();
     const menu = document.getElementById('settings-dropdown-menu');
-    if (menu) menu.classList.toggle('hidden');
+    if (menu) {
+      menu.classList.toggle('hidden');
+      if (menu.style) menu.style.display = menu.classList.contains('hidden') ? 'none' : '';
+    }
   };
 
   window.confirmRefreshSandbox = function() {
-    const menu = document.getElementById('settings-dropdown-menu');
-    if (menu) menu.classList.add('hidden');
+    if (window.ForecasterSettings && typeof window.ForecasterSettings.closeDropdown === 'function') {
+      window.ForecasterSettings.closeDropdown();
+    } else {
+      const menu = document.getElementById('settings-dropdown-menu');
+      if (menu) {
+        menu.classList.add('hidden');
+        if (menu.style) menu.style.display = 'none';
+      }
+    }
     const isSuperAdmin = !!(
       typeof window !== 'undefined' &&
       window.ForecasterAuth &&
@@ -132,8 +144,15 @@
   };
 
   window.confirmDeleteAllData = async function() {
-    const menu = document.getElementById('settings-dropdown-menu');
-    if (menu) menu.classList.add('hidden');
+    if (window.ForecasterSettings && typeof window.ForecasterSettings.closeDropdown === 'function') {
+      window.ForecasterSettings.closeDropdown();
+    } else {
+      const menu = document.getElementById('settings-dropdown-menu');
+      if (menu) {
+        menu.classList.add('hidden');
+        if (menu.style) menu.style.display = 'none';
+      }
+    }
 
     const isSuperAdmin = !!(
       typeof window !== 'undefined' &&
@@ -189,8 +208,15 @@
    * 3. HIDE & UNHIDE ITEMS MODAL
    * ------------------------------------------------------------------------- */
   window.openUnhideItemsModal = function() {
-    const menu = document.getElementById('settings-dropdown-menu');
-    if (menu) menu.classList.add('hidden');
+    if (window.ForecasterSettings && typeof window.ForecasterSettings.closeDropdown === 'function') {
+      window.ForecasterSettings.closeDropdown();
+    } else {
+      const menu = document.getElementById('settings-dropdown-menu');
+      if (menu) {
+        menu.classList.add('hidden');
+        if (menu.style) menu.style.display = 'none';
+      }
+    }
 
     const hiddenSpareParts = (window.stockData || []).filter(s => s.isHidden && (s.itemType === 'vehicle-spare-part' || s.itemType === 'residential-spare-part' || s.category === 'Spare Parts'));
     const hiddenStock = (window.stockData || []).filter(s => s.isHidden && s.itemType !== 'vehicle-spare-part' && s.itemType !== 'residential-spare-part' && s.category !== 'Spare Parts');
@@ -252,7 +278,10 @@
     }
 
     const modal = document.getElementById('custom-modal');
-    if (modal) modal.classList.remove('hidden');
+    if (modal) {
+      modal.classList.remove('hidden');
+      if (modal.style) modal.style.display = 'flex';
+    }
     const unhideModal = document.getElementById('unhide-items-modal');
     if (unhideModal) unhideModal.classList.remove('hidden');
   };
