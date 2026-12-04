@@ -102,27 +102,20 @@
    * 2. SETTINGS DROPDOWN & SANDBOX CONTROLLER
    * ------------------------------------------------------------------------- */
   window.toggleSettingsMenu = function(e) {
-    if (window.ForecasterSettings && typeof window.ForecasterSettings.toggleDropdown === 'function') {
-      window.ForecasterSettings.toggleDropdown(e);
-      return;
+    if (e) {
+      try { e.preventDefault(); e.stopPropagation(); } catch (_) {}
     }
-    if (e) e.stopPropagation();
-    const menu = document.getElementById('settings-dropdown-menu');
-    if (menu) {
-      menu.classList.toggle('hidden');
-      if (menu.style) menu.style.display = menu.classList.contains('hidden') ? 'none' : '';
+    if (window.ForecasterSettings && typeof window.ForecasterSettings.openModal === 'function') {
+      window.ForecasterSettings.openModal('general');
     }
   };
 
   window.confirmRefreshSandbox = function() {
-    if (window.ForecasterSettings && typeof window.ForecasterSettings.closeDropdown === 'function') {
-      window.ForecasterSettings.closeDropdown();
-    } else {
-      const menu = document.getElementById('settings-dropdown-menu');
-      if (menu) {
-        menu.classList.add('hidden');
-        if (menu.style) menu.style.display = 'none';
-      }
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.closeProfileDropdown === 'function') {
+      window.ForecasterAuth.closeProfileDropdown();
+    }
+    if (window.ForecasterSettings && typeof window.ForecasterSettings.closeModal === 'function') {
+      window.ForecasterSettings.closeModal();
     }
     const isSuperAdmin = !!(
       typeof window !== 'undefined' &&
@@ -144,14 +137,11 @@
   };
 
   window.confirmDeleteAllData = async function() {
-    if (window.ForecasterSettings && typeof window.ForecasterSettings.closeDropdown === 'function') {
-      window.ForecasterSettings.closeDropdown();
-    } else {
-      const menu = document.getElementById('settings-dropdown-menu');
-      if (menu) {
-        menu.classList.add('hidden');
-        if (menu.style) menu.style.display = 'none';
-      }
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.closeProfileDropdown === 'function') {
+      window.ForecasterAuth.closeProfileDropdown();
+    }
+    if (window.ForecasterSettings && typeof window.ForecasterSettings.closeModal === 'function') {
+      window.ForecasterSettings.closeModal();
     }
 
     const isSuperAdmin = !!(
@@ -208,14 +198,11 @@
    * 3. HIDE & UNHIDE ITEMS MODAL
    * ------------------------------------------------------------------------- */
   window.openUnhideItemsModal = function() {
-    if (window.ForecasterSettings && typeof window.ForecasterSettings.closeDropdown === 'function') {
-      window.ForecasterSettings.closeDropdown();
-    } else {
-      const menu = document.getElementById('settings-dropdown-menu');
-      if (menu) {
-        menu.classList.add('hidden');
-        if (menu.style) menu.style.display = 'none';
-      }
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.closeProfileDropdown === 'function') {
+      window.ForecasterAuth.closeProfileDropdown();
+    }
+    if (window.ForecasterSettings && typeof window.ForecasterSettings.closeModal === 'function') {
+      window.ForecasterSettings.closeModal();
     }
 
     const hiddenSpareParts = (window.stockData || []).filter(s => s.isHidden && (s.itemType === 'vehicle-spare-part' || s.itemType === 'residential-spare-part' || s.category === 'Spare Parts'));

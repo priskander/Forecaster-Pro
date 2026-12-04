@@ -3037,8 +3037,14 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     renderAdminFeedbackList: async function () {
       const box = document.getElementById('admin-tester-feedback-list');
       if (!box) return;
-      const isSuperAdmin = !!(typeof window !== 'undefined' && window.ForecasterAuth && typeof window.ForecasterAuth.isSuperAdmin === 'function' && window.ForecasterAuth.isSuperAdmin());
-      if (!isSuperAdmin) {
+      const hasAdminAccess = !!(
+        typeof window !== 'undefined' &&
+        window.ForecasterAuth &&
+        (typeof window.ForecasterAuth.hasAdminPanelAccess === 'function'
+          ? window.ForecasterAuth.hasAdminPanelAccess()
+          : (typeof window.ForecasterAuth.isAdmin === 'function' && window.ForecasterAuth.isAdmin()))
+      );
+      if (!hasAdminAccess) {
         box.innerHTML = '';
         return;
       }

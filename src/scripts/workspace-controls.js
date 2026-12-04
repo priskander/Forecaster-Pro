@@ -60,7 +60,7 @@
       shortAr: 'عقارات',
       audience: 'For rental owners & agents',
       description: 'Prioritizes rental leases, tenant payment collection, income tracking, and bilingual property ledgers.',
-      modules: ['dashboard', 'insights', 'transactions', 'rentals', 'accounts', 'reports'],
+      modules: ['dashboard', 'insights', 'transactions', 'rentals', 'stock', 'accounts', 'reports'],
       defaultView: 'rentals',
       propertyRole: 'landlord'
     },
@@ -116,6 +116,17 @@
     }
   }
 
+  function hasAdminPanelAccessSafe() {
+    try {
+      if (window.ForecasterAuth && typeof window.ForecasterAuth.hasAdminPanelAccess === 'function') {
+        return Boolean(window.ForecasterAuth.hasAdminPanelAccess());
+      }
+      return Boolean(window.ForecasterAuth && typeof window.ForecasterAuth.isAdmin === 'function' && window.ForecasterAuth.isAdmin());
+    } catch (_) {
+      return false;
+    }
+  }
+
   function makeEl(tag, className, text) {
     const el = document.createElement(tag);
     if (className) el.className = className;
@@ -155,12 +166,8 @@
       const lang = langOverride === 'ar' || langOverride === 'en' ? langOverride : this.getLang();
       document.documentElement.lang = lang;
       document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
-      const headerLabel = document.getElementById('header-settings-label');
-      if (headerLabel) headerLabel.textContent = lang === 'ar' ? 'الإعدادات' : 'Settings';
-      const drawerTitle = document.getElementById('settings-drawer-title-text');
-      if (drawerTitle) drawerTitle.textContent = lang === 'ar' ? 'الإعدادات والتخصيص' : 'Settings';
-      const drawerSubtitle = document.getElementById('settings-drawer-subtitle');
-      if (drawerSubtitle) drawerSubtitle.textContent = lang === 'ar' ? 'الأقسام حسب صلاحية الحساب' : 'Categorized workspace controls';
+      const modalTitle = document.getElementById('unified-settings-modal-title');
+      if (modalTitle) modalTitle.textContent = lang === 'ar' ? '⚙️ إعدادات مساحة العمل' : '⚙️ Workspace Settings';
       const mobileBottomSettingsLabel = document.getElementById('mobile-nav-settings-label');
       if (mobileBottomSettingsLabel) mobileBottomSettingsLabel.textContent = lang === 'ar' ? 'الإعدادات' : 'Settings';
     }
@@ -353,6 +360,7 @@
       const mods = this.getModules();
 
       const viewEnabled = function (viewKey) {
+        if (viewKey === 'stock') return true;
         if (!presetAllowed.has(viewKey)) return false;
         if (viewKey === 'rentals') return mods.rentals;
         if (viewKey === 'vehicles') return mods.vehicles;
@@ -380,7 +388,7 @@
       });
 
       document.querySelectorAll('.btn-switch-pharmacy').forEach(btn => {
-        btn.classList.toggle('hidden', !mods.pharmacy);
+        btn.classList.remove('hidden');
       });
       document.querySelectorAll('.btn-switch-spareparts').forEach(btn => {
         btn.classList.toggle('hidden', !mods.spareparts);
@@ -1121,7 +1129,6 @@
           [
             { key: 'rentals', icon: '🏠', label: isAr ? 'الإيجارات والعقود' : 'Rentals & Leases' },
             { key: 'vehicles', icon: '🚗', label: isAr ? 'المركبات والأسطول' : 'Vehicles & Fleet' },
-            { key: 'pharmacy', icon: '💊', label: isAr ? 'الصيدلية والأدوية' : 'Pharmacy & Meds' },
             { key: 'spareparts', icon: '🧰', label: isAr ? 'قطع الغيار' : 'Spare Parts' }
           ].forEach(m => {
             modCard.appendChild(
@@ -1132,8 +1139,24 @@
 
           panel.appendChild(
             this.buildActionRow(
+              '📦',
+              isAr ? 'فتح المخزون والأدوية' : 'Open Inventory / Medicines',
+              isAr ? 'الانتقال مباشرة لوحدة المخزون والصيدلية' : 'Navigate to Stock, Pharmacy & Expiry Guard',
+              null,
+              () => {
+                if (typeof window.openInventoryAndMedicinesView === 'function') {
+                  window.openInventoryAndMedicinesView();
+                } else {
+                  window.switchView?.('stock');
+                }
+              }
+            )
+          );
+
+          panel.appendChild(
+            this.buildActionRow(
               '👁️',
-              isAr ? 'إظهار المخزون والأدوية المخفية' : 'Unhide Inventory / Medicines',
+              isAr ? 'إظهار الدفعات المخفية' : 'Restore Hidden Batches',
               isAr ? 'فتح مدير العناصر المخفية' : 'Opens Hidden Items Manager',
               null,
               () => { window.openUnhideItemsModal?.(); }
@@ -1469,60 +1492,12 @@
       }
     },
 
-    positionDropdown: function () {
-      if (!hasDoc()) return;
-      const menu = document.getElementById('settings-dropdown-menu');
-      if (!menu || !menu.style) return;
-      const vw = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : 1280;
-      if (vw < 768) {
-        menu.style.top = '';
-        menu.style.right = '';
-        menu.style.bottom = '';
-        menu.style.left = '';
-        return;
-      }
-      const btn = document.getElementById('header-settings-btn');
-      const rect = (btn && typeof btn.getBoundingClientRect === 'function') ? btn.getBoundingClientRect() : null;
-      const popW = 376;
-      const topPx = (rect && rect.bottom > 0) ? Math.round(rect.bottom + 8) : 64;
-      menu.style.top = `${topPx}px`;
-      menu.style.bottom = 'auto';
-      if (ForecasterI18n.isRtl()) {
-        const rawLeft = rect ? Math.round(rect.left) : 16;
-        const clampedLeft = Math.max(12, Math.min(rawLeft, vw - popW - 12));
-        menu.style.left = `${clampedLeft}px`;
-        menu.style.right = 'auto';
-      } else {
-        const rawRight = rect ? Math.round(vw - rect.right) : 16;
-        const clampedRight = Math.max(12, Math.min(rawRight, vw - popW - 12));
-        menu.style.right = `${clampedRight}px`;
-        menu.style.left = 'auto';
-      }
-    },
-
     openSettingsDrawer: function (e) {
       if (e) {
         e.preventDefault();
         e.stopPropagation();
       }
-      if (!hasDoc()) return;
-      if (typeof window !== 'undefined' && typeof window.toggleMobileDrawer === 'function') {
-        window.toggleMobileDrawer(false);
-      }
-      const menu = document.getElementById('settings-dropdown-menu');
-      if (!menu) return;
-      this.syncRoleVisibility();
-      ForecasterPrivacy.syncHeaderButton();
-      menu.classList.remove('hidden');
-      if (menu.style) menu.style.display = '';
-      this.positionDropdown();
-      const headerBtn = document.getElementById('header-settings-btn');
-      if (headerBtn) headerBtn.setAttribute('aria-expanded', 'true');
-      if (typeof window !== 'undefined' && window.innerWidth < 768) {
-        document.body.classList.add('overflow-hidden');
-      } else {
-        document.body.classList.remove('overflow-hidden');
-      }
+      this.openModal('general');
     },
 
     toggleDropdown: function (e) {
@@ -1531,41 +1506,36 @@
         e.stopPropagation();
       }
       if (!hasDoc()) return;
-      const menu = document.getElementById('settings-dropdown-menu');
-      if (!menu) return;
-      const willOpen = menu.classList.contains('hidden');
-      if (willOpen) {
-        this.openSettingsDrawer(e);
+      const modal = document.getElementById('unified-settings-modal');
+      if (modal && !modal.classList.contains('hidden') && modal.style.display !== 'none') {
+        this.closeModal();
       } else {
-        this.closeDropdown();
+        this.openModal('general');
       }
     },
 
     closeDropdown: function () {
-      if (!hasDoc()) return;
-      const menu = document.getElementById('settings-dropdown-menu');
-      if (menu) {
-        menu.classList.add('hidden');
-        if (menu.style) menu.style.display = 'none';
-      }
-      const headerBtn = document.getElementById('header-settings-btn');
-      if (headerBtn) headerBtn.setAttribute('aria-expanded', 'false');
-      document.body.classList.remove('overflow-hidden');
+      this.closeModal();
     },
 
     openModal: function (tab, focusTarget) {
-      this.closeDropdown();
+      if (typeof window !== 'undefined') {
+        try { window.ForecasterAuth?.closeProfileDropdown?.(); } catch (_) {}
+        try { window.toggleMobileDrawer?.(false); } catch (_) {}
+      }
       if (!hasDoc()) return;
       const modal = document.getElementById('unified-settings-modal');
       if (!modal) return;
       this.syncRoleVisibility();
       ForecasterPrivacy.syncHeaderButton();
       ForecasterPresets.syncPresetCardsUI();
-      const targetTab = (tab === 'admin' && !isSuperAdminSafe()) ? 'presets' : (tab || 'presets');
+      const canAccessAdminTab = hasAdminPanelAccessSafe();
+      const targetTab = (tab === 'admin' && !canAccessAdminTab) ? 'general' : (tab || 'general');
       this.switchTab(targetTab);
       modal.classList.remove('hidden');
       modal.style.display = 'flex';
       document.body.classList.add('overflow-hidden');
+      try { window.ForecasterAuth?.syncProfileMenuActiveState?.(); } catch (_) {}
       if (targetTab === 'sync' && focusTarget === 'github') {
         setTimeout(() => {
           document.getElementById('github-sync-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1576,16 +1546,21 @@
     closeModal: function () {
       if (!hasDoc()) return;
       const modal = document.getElementById('unified-settings-modal');
-      if (!modal) return;
-      modal.classList.add('hidden');
-      modal.style.display = 'none';
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.style.display = 'none';
+      }
       document.body.classList.remove('overflow-hidden');
+      try { window.ForecasterAuth?.syncProfileMenuActiveState?.(); } catch (_) {}
     },
 
     switchTab: function (tab) {
       if (!hasDoc()) return;
-      const safeTab = (tab === 'admin' && !isSuperAdminSafe()) ? 'presets' : tab;
-      if (safeTab === 'sync') {
+      const canAccessAdminTab = hasAdminPanelAccessSafe();
+      const safeTab = (tab === 'admin' && !canAccessAdminTab) ? 'general' : (tab || 'general');
+      if (safeTab === 'general') {
+        this.renderAccordion();
+      } else if (safeTab === 'sync') {
         this.mountSharedSyncPanel('settings');
         if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.updateUI === 'function') {
           window.ForecasterCloudSync.updateUI(false);
@@ -1594,7 +1569,7 @@
           window.ForecasterGitHubSync.populateForm();
         }
       }
-      ['presets', 'privacy', 'sync', 'legal', 'admin'].forEach(key => {
+      ['general', 'presets', 'privacy', 'sync', 'legal', 'admin'].forEach(key => {
         const pane = document.getElementById(`settings-pane-${key}`);
         const btn = document.getElementById(`settings-tab-btn-${key}`);
         const active = key === safeTab;
@@ -1613,11 +1588,16 @@
 
     syncRoleVisibility: function () {
       if (!hasDoc()) return;
-      const isAdmin = isSuperAdminSafe();
+      const hasAdminAccess = hasAdminPanelAccessSafe();
+      const isSuperAdmin = isSuperAdminSafe();
       const modalAdminTabBtn = document.getElementById('settings-tab-btn-admin');
       const modalAdminPane = document.getElementById('settings-pane-admin');
-      if (modalAdminTabBtn) modalAdminTabBtn.classList.toggle('hidden', !isAdmin);
-      if (!isAdmin && modalAdminPane) modalAdminPane.classList.add('hidden');
+      if (modalAdminTabBtn) modalAdminTabBtn.classList.toggle('hidden', !hasAdminAccess);
+      if (!hasAdminAccess && modalAdminPane) modalAdminPane.classList.add('hidden');
+      if (modalAdminPane) {
+        const sqlBtn = modalAdminPane.querySelector('[onclick*="openSqlSetupModal"]');
+        if (sqlBtn) sqlBtn.classList.toggle('hidden', !isSuperAdmin);
+      }
       this.renderAccordion();
     }
   };
@@ -1636,19 +1616,7 @@
           e.preventDefault();
           ForecasterPrivacy.toggle();
         } else if (e.key === 'Escape') {
-          ForecasterSettings.closeDropdown();
-        }
-      });
-
-      window.addEventListener('resize', function () {
-        if (!hasDoc()) return;
-        const menu = document.getElementById('settings-dropdown-menu');
-        if (!menu || menu.classList.contains('hidden')) return;
-        ForecasterSettings.positionDropdown();
-        if (window.innerWidth < 768) {
-          document.body.classList.add('overflow-hidden');
-        } else {
-          document.body.classList.remove('overflow-hidden');
+          ForecasterSettings.closeModal();
         }
       });
 
@@ -1671,22 +1639,6 @@
   }
 
   if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
-    document.addEventListener('click', function (e) {
-      const menu = document.getElementById('settings-dropdown-menu');
-      if (!menu || menu.classList.contains('hidden')) return;
-      const wrap = document.getElementById('header-settings-wrap');
-      const mobileTrigger = document.getElementById('mobile-nav-settings-btn');
-      const panel = document.getElementById('settings-drawer-panel');
-      if (e.target === menu) {
-        ForecasterSettings.closeDropdown();
-        return;
-      }
-      if ((wrap && wrap.contains(e.target)) || (mobileTrigger && mobileTrigger.contains(e.target)) || (panel && panel.contains(e.target))) {
-        return;
-      }
-      ForecasterSettings.closeDropdown();
-    });
-
     document.addEventListener('DOMContentLoaded', function () {
       ForecasterI18n.applyDocumentDirection();
       ForecasterPrivacy.syncHeaderButton();

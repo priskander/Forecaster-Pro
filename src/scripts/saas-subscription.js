@@ -128,6 +128,7 @@
         modal.classList.remove('hidden');
         if (modal.style) modal.style.display = 'flex';
         this.renderPlans('monthly');
+        try { window.ForecasterAuth?.syncProfileMenuActiveState?.(); } catch (_) {}
       }
     },
 
@@ -137,6 +138,7 @@
         modal.classList.add('hidden');
         if (modal.style) modal.style.display = 'none';
       }
+      try { window.ForecasterAuth?.syncProfileMenuActiveState?.(); } catch (_) {}
     },
 
     renderPlans: function(billingCycle = 'monthly') {

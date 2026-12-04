@@ -387,7 +387,13 @@
     if (typeof event !== 'undefined' && event) {
       try { event.preventDefault(); } catch(e) {}
     }
-    const requestedStockModule = (viewId === 'pharmacy' || viewId === 'inventory' || viewId === 'spareparts') ? viewId : null;
+    const normalizedInput = String(viewId || 'dashboard').toLowerCase();
+    const requestedStockModule =
+      (normalizedInput === 'pharmacy' || normalizedInput === 'medicines')
+        ? 'pharmacy'
+        : (normalizedInput === 'inventory' || normalizedInput === 'spareparts')
+          ? normalizedInput
+          : null;
     if (requestedStockModule) viewId = 'stock';
 
     const cleanId = String(viewId || 'dashboard').replace(/^view-/, '');
@@ -478,6 +484,12 @@
       }
     }
 
+    try {
+      if (window.ForecasterAuth && typeof window.ForecasterAuth.syncProfileMenuActiveState === 'function') {
+        window.ForecasterAuth.syncProfileMenuActiveState(cleanId);
+      }
+    } catch (_) {}
+
     setTimeout(() => {
       try {
         if (typeof lucide !== 'undefined' && lucide.createIcons) {
@@ -487,6 +499,22 @@
     }, 30);
   };
   window.switchTab = window.switchView;
+
+  window.openInventoryAndMedicinesView = function(preferredSubModule) {
+    try {
+      if (window.ForecasterModules && typeof window.ForecasterModules.setModules === 'function') {
+        window.ForecasterModules.setModules({ pharmacy: true }, { silent: true });
+      }
+    } catch (_) {}
+    const stockNav = document.getElementById('nav-tab-stock');
+    if (stockNav) stockNav.classList.remove('hidden');
+    document.querySelectorAll('.btn-switch-pharmacy').forEach(btn => btn.classList.remove('hidden'));
+    window.switchView('stock', stockNav || undefined);
+    if (typeof window.setStockPharmacyModule === 'function') {
+      const sub = (preferredSubModule === 'pharmacy' || preferredSubModule === 'spareparts') ? preferredSubModule : 'inventory';
+      window.setStockPharmacyModule(sub);
+    }
+  };
 
   /* STOCK, PHARMACY & SPARE PARTS SWITCHER */
   window.setStockPharmacyModule = function(module) {

@@ -384,6 +384,14 @@
       return String(user.role || '').trim().toLowerCase() === 'super_admin';
     },
 
+    hasAdminPanelAccess: function() {
+      if (!this.isLoggedIn()) return false;
+      const user = this.getUser();
+      if (!user || user.isDemo) return false;
+      const r = String(user.role || '').trim().toLowerCase();
+      return r === 'super_admin' || r === 'admin' || r === 'main_admin' || r === 'main admin';
+    },
+
     isAdmin: function() {
       if (!this.isLoggedIn()) return false;
       const user = this.getUser();
@@ -1231,27 +1239,86 @@
       }
     },
 
+    syncProfileMenuActiveState: function(activeViewOverride) {
+      if (typeof document === 'undefined') return;
+      const profileMenu = document.getElementById('profile-dropdown-menu');
+      if (!profileMenu) return;
+
+      let activeKey = '';
+      const isModalOpen = (id) => {
+        const el = document.getElementById(id);
+        return !!(el && !el.classList.contains('hidden') && el.style?.display !== 'none');
+      };
+
+      if (isModalOpen('main-admin-panel-modal')) {
+        activeKey = 'admin';
+      } else if (isModalOpen('unified-settings-modal')) {
+        activeKey = 'settings';
+      } else if (isModalOpen('saas-subscription-modal')) {
+        activeKey = 'subscription';
+      } else {
+        let currentView = activeViewOverride ? String(activeViewOverride).replace(/^view-/, '') : '';
+        if (!currentView) {
+          const activeSection = document.querySelector('.view-section.active');
+          if (activeSection && activeSection.id) {
+            currentView = activeSection.id.replace(/^view-/, '');
+          }
+        }
+        if (currentView === 'accounts') activeKey = 'accounts';
+        else if (currentView === 'stock') activeKey = 'stock';
+      }
+
+      profileMenu.querySelectorAll('[data-profile-menu-item]').forEach(btn => {
+        const key = btn.getAttribute('data-profile-menu-item');
+        const isActive = Boolean(activeKey && key === activeKey);
+        const indicator = btn.querySelector('[data-active-indicator]');
+        btn.setAttribute('aria-current', isActive ? 'true' : 'false');
+        if (key === 'admin') {
+          btn.classList.toggle('ring-2', isActive);
+          btn.classList.toggle('ring-purple-500/40', isActive);
+        } else {
+          btn.classList.toggle('bg-blue-50', isActive);
+          btn.classList.toggle('dark:bg-blue-950/50', isActive);
+          btn.classList.toggle('text-blue-700', isActive);
+          btn.classList.toggle('dark:text-blue-300', isActive);
+          btn.classList.toggle('ring-1', isActive);
+          btn.classList.toggle('ring-blue-200', isActive);
+          btn.classList.toggle('dark:ring-blue-800/70', isActive);
+        }
+        if (indicator) {
+          indicator.classList.toggle('hidden', !isActive);
+        }
+      });
+    },
+
     toggleProfileDropdown: function(event) {
       if (event) {
         event.preventDefault();
         event.stopPropagation();
       }
       const menu = document.getElementById('profile-dropdown-menu');
+      const btn = document.getElementById('header-profile-btn');
       if (!menu) return;
       const isHidden = menu.classList.contains('hidden');
 
       // Close notifications if opening profile dropdown
       if (isHidden) {
         const notif = document.getElementById('notification-dropdown');
+        const bell = document.getElementById('notification-bell-btn');
         if (notif) notif.classList.add('hidden');
+        if (bell) bell.setAttribute('aria-expanded', 'false');
+        this.syncProfileMenuActiveState();
       }
 
       menu.classList.toggle('hidden', !isHidden);
+      if (btn) btn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
     },
 
     closeProfileDropdown: function() {
       const menu = document.getElementById('profile-dropdown-menu');
+      const btn = document.getElementById('header-profile-btn');
       if (menu) menu.classList.add('hidden');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
     },
 
     /* -------------------------------------------------------------------------
@@ -2142,9 +2209,9 @@
      * user account governance, database vault resets, telemetry, and audit logs.
      * ------------------------------------------------------------------------- */
     openMainAdminPanel: function(tab = 'overview') {
-      if (!this.isSuperAdmin()) {
+      if (!this.hasAdminPanelAccess()) {
         if (typeof window.triggerToast === 'function') {
-          window.triggerToast('Access restricted: Super Admin privileges required.', 'error');
+          window.triggerToast('Access restricted: Admin or Super Admin privileges required.', 'error');
         }
         return;
       }
@@ -2157,12 +2224,16 @@
       const modal = document.getElementById('main-admin-panel-modal');
       if (!modal) return;
 
+      const sqlSetupBtn = modal.querySelector('[onclick*="openSqlSetupModal"]');
+      if (sqlSetupBtn) sqlSetupBtn.classList.toggle('hidden', !this.isSuperAdmin());
+
       modal.classList.remove('hidden');
       modal.style.display = 'flex';
       document.body.classList.add('overflow-hidden');
 
       this.switchAdminTab(tab);
       this.loadAdminDashboard();
+      this.syncProfileMenuActiveState();
     },
 
     closeMainAdminPanel: function() {
@@ -2172,10 +2243,11 @@
         modal.style.display = 'none';
       }
       document.body.classList.remove('overflow-hidden');
+      this.syncProfileMenuActiveState();
     },
 
     switchAdminTab: function(tab) {
-      if (!this.isSuperAdmin()) {
+      if (!this.hasAdminPanelAccess()) {
         this.closeMainAdminPanel();
         return;
       }
@@ -2219,13 +2291,13 @@
     },
 
     loadAdminDashboard: async function() {
-      if (!this.isSuperAdmin()) return;
+      if (!this.hasAdminPanelAccess()) return;
       try {
         const activeUser = this.getUser();
         const token = this.getToken();
         let data = null;
 
-        if (activeUser && (activeUser.authProvider === 'supabase' || !token) && this.isSuperAdmin()) {
+        if (activeUser && (activeUser.authProvider === 'supabase' || !token) && this.hasAdminPanelAccess()) {
           const sbClient = getSupabaseAuthClient();
           const sbBridge = (typeof window !== 'undefined' && window.ForecasterSupabase) ? window.ForecasterSupabase : null;
           if (!sbClient) throw new Error('Supabase client unavailable.');
@@ -2472,7 +2544,7 @@
     },
 
     focusSmtpSettings: function() {
-      if (!this.isSuperAdmin()) return;
+      if (!this.hasAdminPanelAccess()) return;
       this.switchAdminTab('releases');
       setTimeout(() => {
         const hostInput = document.getElementById('admin-smtp-host');
@@ -2554,7 +2626,7 @@
     },
 
     prepareReleaseModal: function(platform) {
-      if (!this.isSuperAdmin()) return;
+      if (!this.hasAdminPanelAccess()) return;
       const selectEl = document.getElementById('admin-release-platform');
       if (selectEl) selectEl.value = platform;
       this.switchAdminTab('releases');
@@ -3043,7 +3115,7 @@
     },
 
     openEditUserModal: function(userId) {
-      if (!this.isSuperAdmin()) return;
+      if (!this.hasAdminPanelAccess()) return;
       const user = (this._adminUsers || []).find(u => u.id === userId);
       if (!user) return;
 
@@ -3110,7 +3182,7 @@
 
     submitAdminEditUserModal: async function(event) {
       if (event) event.preventDefault();
-      if (!this.isSuperAdmin()) return;
+      if (!this.hasAdminPanelAccess()) return;
       const userId = document.getElementById('admin-edit-user-id')?.value || '';
       const role = document.getElementById('admin-edit-user-role')?.value || 'member';
       const tier = document.getElementById('admin-edit-user-tier')?.value || 'Free Tier';
@@ -3151,7 +3223,7 @@
     },
 
     submitUserAccountUpdate: async function(userId, updates, onError) {
-      if (!this.isSuperAdmin()) return false;
+      if (!this.hasAdminPanelAccess()) return false;
       try {
         const activeUser = this.getUser();
         const targetUser = (this._adminUsers || []).find(u => u.id === userId);
@@ -3191,7 +3263,7 @@
           if (updatedProfile && updatedProfile.id === activeUser.id) {
             const updRoleLow = String(updatedProfile.role || '').toLowerCase();
             const metaRoleLow = String(activeUser.user_metadata?.role || '').toLowerCase();
-            const nextSuperAdmin = isElevatedRoleValue(updRoleLow) || isElevatedRoleValue(metaRoleLow);
+            const nextSuperAdmin = updRoleLow === 'super_admin' || metaRoleLow === 'super_admin';
             const nextAdmin = isElevatedRoleValue(updRoleLow) || isElevatedRoleValue(metaRoleLow);
             const refreshedUser = {
               ...activeUser,
@@ -3982,21 +4054,12 @@
           }
         }
 
-        // Check for strict Super Admin status (role === 'super_admin') for Master Admin Suite, Sandbox Refresh & Sample Data controls
+        // Strict Super Admin vs Admin Panel access gates
         const isSuperAdmin = this.isSuperAdmin();
-        const mainAdminBtn = document.getElementById('header-main-admin-btn');
-        if (mainAdminBtn) {
-          if (isLoggedIn && isSuperAdmin) {
-            mainAdminBtn.classList.remove('hidden');
-            mainAdminBtn.classList.add('flex');
-          } else {
-            mainAdminBtn.classList.add('hidden');
-            mainAdminBtn.classList.remove('flex');
-          }
-        }
+        const hasAdminAccess = this.hasAdminPanelAccess();
         const adminUsersTabBtn = document.getElementById('admin-tab-btn-users');
         if (adminUsersTabBtn) {
-          adminUsersTabBtn.classList.toggle('hidden', !isSuperAdmin);
+          adminUsersTabBtn.classList.toggle('hidden', !hasAdminAccess);
         }
         const sampleDataBtn = document.getElementById('btn-load-sample-data');
         if (sampleDataBtn) {
@@ -4010,16 +4073,16 @@
         if (resetWorkspaceLabel) {
           resetWorkspaceLabel.textContent = isSuperAdmin ? 'Delete All Database Input' : 'Reset My Workspace Data';
         }
-        if (!isSuperAdmin) {
+        if (!hasAdminAccess) {
           this.closeMainAdminPanel();
         }
         this.syncDemoLoginButtonVisibility();
 
-        // Dynamically inject "Team & Sub-Users" menu item for Primary/Admin User
+        // Sync Mobile Drawer Team button (profile dropdown remains consolidated cleanly to 7 core items)
         this.syncSubUserMenuButton(isPrimary || isSuperAdmin);
 
-        // Dynamically inject "Master Admin Control Panel" menu item exclusively for Super Admin
-        this.syncMainAdminMenuButton(isSuperAdmin);
+        // Conditionally render Admin Panel inside profile dropdown & mobile drawer exclusively for Admin / Super Admin
+        this.syncMainAdminMenuButton(hasAdminAccess);
 
         // Check if user still needs to change temporary password
         if (user.mustChangePassword) {
@@ -4043,11 +4106,6 @@
         if (headerLabel) headerLabel.textContent = 'Account';
         if (dropdownName) dropdownName.textContent = 'Not signed in';
         if (dropdownEmail) dropdownEmail.textContent = 'Sign in to sync your workspace';
-        const mainAdminBtn = document.getElementById('header-main-admin-btn');
-        if (mainAdminBtn) {
-          mainAdminBtn.classList.add('hidden');
-          mainAdminBtn.classList.remove('flex');
-        }
         const sampleDataBtn = document.getElementById('btn-load-sample-data');
         if (sampleDataBtn) sampleDataBtn.classList.add('hidden');
         const refreshSandboxBtn = document.getElementById('menu-refresh-sandbox-btn');
@@ -4074,37 +4132,13 @@
       if (typeof window !== 'undefined' && window.ForecasterPrivacy && typeof window.ForecasterPrivacy.applyMasking === 'function') {
         window.ForecasterPrivacy.applyMasking();
       }
+      this.syncProfileMenuActiveState();
     },
 
     syncSubUserMenuButton: function(isPrimary) {
-      // In Profile Dropdown
-      const profileMenu = document.getElementById('profile-dropdown-menu');
-      if (profileMenu) {
-        let teamBtn = document.getElementById('profile-menu-sub-users-btn');
-        if (isPrimary) {
-          if (!teamBtn) {
-            teamBtn = document.createElement('button');
-            teamBtn.id = 'profile-menu-sub-users-btn';
-            teamBtn.type = 'button';
-            teamBtn.className = 'w-full text-left px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 transition flex items-center justify-between cursor-pointer';
-            teamBtn.onclick = () => window.ForecasterAuth.openSubUsersModal();
-            teamBtn.innerHTML = `
-              <span class="flex items-center gap-2.5">
-                <span>👥</span>
-                <span class="font-bold text-blue-600 dark:text-blue-400">Team &amp; Sub-Users</span>
-              </span>
-              <span class="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">Owner</span>
-            `;
-            // Insert right before theme toggle or payment accounts
-            const utilitySection = profileMenu.querySelector('.space-y-0\\.5');
-            if (utilitySection) {
-              utilitySection.insertBefore(teamBtn, utilitySection.firstChild);
-            }
-          }
-        } else if (teamBtn) {
-          teamBtn.remove();
-        }
-      }
+      // Remove any legacy Team button from profile dropdown so the menu retains its 7 consolidated items
+      const legacyTeamBtn = document.getElementById('profile-menu-sub-users-btn');
+      if (legacyTeamBtn) legacyTeamBtn.remove();
 
       // In Mobile More Drawer
       const mobileDrawer = document.getElementById('mobile-more-drawer');
@@ -4132,35 +4166,81 @@
       }
     },
 
-    syncMainAdminMenuButton: function(isMainAdmin) {
-      // In Profile Dropdown
+    syncMainAdminMenuButton: function(hasAdminAccess) {
+      const isSuperAdmin = this.isSuperAdmin();
+      const roleLabel = isSuperAdmin ? 'Super Admin' : 'Admin';
+
+      // In Consolidated Profile Dropdown (strictly gated & separated before Sign Out)
       const profileMenu = document.getElementById('profile-dropdown-menu');
       if (profileMenu) {
-        let adminBtn = document.getElementById('profile-menu-main-admin-btn');
-        if (isMainAdmin) {
-          if (!adminBtn) {
-            adminBtn = document.createElement('button');
+        let adminWrap = document.getElementById('profile-menu-admin-wrap');
+        if (hasAdminAccess) {
+          if (!adminWrap) {
+            adminWrap = document.createElement('div');
+            adminWrap.id = 'profile-menu-admin-wrap';
+            adminWrap.className = 'p-2';
+
+            const adminBtn = document.createElement('button');
             adminBtn.id = 'profile-menu-main-admin-btn';
             adminBtn.type = 'button';
-            adminBtn.className = 'w-full text-left px-3 py-2.5 rounded-xl bg-purple-50 hover:bg-purple-100/80 dark:bg-purple-950/40 dark:hover:bg-purple-900/50 text-purple-900 dark:text-purple-200 transition flex items-center justify-between cursor-pointer border border-purple-200/80 dark:border-purple-800/60 shadow-xs mb-1';
-            adminBtn.onclick = () => window.ForecasterAuth.openMainAdminPanel();
-            adminBtn.innerHTML = `
-              <span class="flex items-center gap-2.5">
-                <span class="text-base">🛡️</span>
-                <div>
-                  <div class="font-extrabold text-xs text-purple-700 dark:text-purple-300">Master Admin Control Panel</div>
-                  <div class="text-[9px] text-purple-600/80 dark:text-purple-400">Web • Desktop • Mobile Governance</div>
-                </div>
-              </span>
-              <span class="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-purple-200 dark:bg-purple-800 text-purple-900 dark:text-purple-100">Full Access</span>
-            `;
-            const utilitySection = profileMenu.querySelector('.space-y-0\\.5');
-            if (utilitySection) {
-              utilitySection.insertBefore(adminBtn, utilitySection.firstChild);
+            adminBtn.setAttribute('role', 'menuitem');
+            adminBtn.setAttribute('data-profile-menu-item', 'admin');
+            adminBtn.className = 'w-full min-h-[44px] text-left px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100/80 dark:bg-purple-950/40 dark:hover:bg-purple-900/50 text-purple-900 dark:text-purple-200 transition flex items-center justify-between gap-2 cursor-pointer border border-purple-200/80 dark:border-purple-800/60 shadow-xs';
+            adminBtn.onclick = () => {
+              window.ForecasterAuth.openMainAdminPanel();
+              window.ForecasterAuth.closeProfileDropdown();
+            };
+
+            const left = document.createElement('span');
+            left.className = 'flex items-center gap-2.5 min-w-0';
+            const icon = document.createElement('span');
+            icon.className = 'text-base shrink-0';
+            icon.textContent = '🛡️';
+            const textWrap = document.createElement('span');
+            textWrap.className = 'min-w-0';
+            const titleEl = document.createElement('span');
+            titleEl.className = 'block font-extrabold text-xs text-purple-700 dark:text-purple-300 truncate';
+            titleEl.textContent = 'Admin Panel';
+            const subEl = document.createElement('span');
+            subEl.className = 'block text-[10px] text-purple-600/80 dark:text-purple-400 truncate';
+            subEl.textContent = 'Users, governance & platform controls';
+            textWrap.appendChild(titleEl);
+            textWrap.appendChild(subEl);
+            left.appendChild(icon);
+            left.appendChild(textWrap);
+
+            const right = document.createElement('span');
+            right.className = 'flex items-center gap-1 shrink-0';
+            const roleBadge = document.createElement('span');
+            roleBadge.id = 'profile-menu-admin-role-badge';
+            roleBadge.className = 'text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-purple-200 dark:bg-purple-800 text-purple-900 dark:text-purple-100';
+            roleBadge.textContent = roleLabel;
+            const activePill = document.createElement('span');
+            activePill.setAttribute('data-active-indicator', '');
+            activePill.className = 'hidden px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-purple-600 text-white';
+            activePill.textContent = 'Active';
+            right.appendChild(roleBadge);
+            right.appendChild(activePill);
+
+            adminBtn.appendChild(left);
+            adminBtn.appendChild(right);
+            adminWrap.appendChild(adminBtn);
+
+            const signOutBtn = document.getElementById('profile-menu-signout-btn');
+            const signOutWrap = signOutBtn ? signOutBtn.closest('div') : null;
+            if (signOutWrap && signOutWrap.parentElement === profileMenu) {
+              profileMenu.insertBefore(adminWrap, signOutWrap);
+            } else {
+              profileMenu.appendChild(adminWrap);
             }
+          } else {
+            const roleBadge = document.getElementById('profile-menu-admin-role-badge');
+            if (roleBadge) roleBadge.textContent = roleLabel;
           }
-        } else if (adminBtn) {
-          adminBtn.remove();
+        } else {
+          if (adminWrap) adminWrap.remove();
+          const strayAdminBtn = document.getElementById('profile-menu-main-admin-btn');
+          if (strayAdminBtn) strayAdminBtn.remove();
         }
       }
 
@@ -4168,7 +4248,7 @@
       const mobileDrawer = document.getElementById('mobile-more-drawer');
       if (mobileDrawer) {
         let drawerAdminBtn = document.getElementById('drawer-main-admin-btn');
-        if (isMainAdmin) {
+        if (hasAdminAccess) {
           if (!drawerAdminBtn) {
             drawerAdminBtn = document.createElement('button');
             drawerAdminBtn.id = 'drawer-main-admin-btn';
@@ -4176,8 +4256,8 @@
             drawerAdminBtn.className = 'w-full p-2.5 bg-gradient-to-r from-purple-100 to-indigo-100 dark:from-purple-950/60 dark:to-indigo-950/60 text-purple-900 dark:text-purple-200 border border-purple-300 dark:border-purple-800 rounded-xl text-xs font-black flex items-center justify-between cursor-pointer shadow-xs mb-2';
             drawerAdminBtn.onclick = () => window.ForecasterAuth.openMainAdminPanel();
             drawerAdminBtn.innerHTML = `
-              <span class="flex items-center gap-2"><span>🛡️</span> Master Admin Control Panel</span>
-              <span class="text-[10px] font-extrabold text-purple-700 dark:text-purple-300">Full Authority</span>
+              <span class="flex items-center gap-2"><span>🛡️</span> Admin Panel</span>
+              <span class="text-[10px] font-extrabold text-purple-700 dark:text-purple-300">${roleLabel}</span>
             `;
             const toolsSection = mobileDrawer.querySelector('.pt-2.border-t');
             if (toolsSection) {
@@ -4413,7 +4493,7 @@
     if (!wrap || !menu || menu.classList.contains('hidden')) return;
 
     if (!wrap.contains(event.target)) {
-      menu.classList.add('hidden');
+      window.ForecasterAuth.closeProfileDropdown();
     }
   }
 
