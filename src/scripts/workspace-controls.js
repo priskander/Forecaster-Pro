@@ -673,7 +673,15 @@
         if (isOpen && shouldScroll && typeof window !== 'undefined' && window.innerWidth < 768) {
           try {
             setTimeout(() => {
-              section.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+              const bodyRect = typeof body.getBoundingClientRect === 'function' ? body.getBoundingClientRect() : null;
+              const secRect = typeof section.getBoundingClientRect === 'function' ? section.getBoundingClientRect() : null;
+              if (bodyRect && secRect) {
+                if (secRect.bottom > bodyRect.bottom) {
+                  body.scrollTop += (secRect.bottom - bodyRect.bottom + 8);
+                } else if (secRect.top < bodyRect.top) {
+                  body.scrollTop -= (bodyRect.top - secRect.top + 8);
+                }
+              }
             }, 40);
           } catch (_) {}
         }
@@ -692,8 +700,14 @@
       top.appendChild(left);
       wrap.appendChild(top);
 
-      const pillGroup = makeEl('div', 'grid gap-1.5 bg-slate-200/70 dark:bg-slate-900/80 p-1 rounded-xl');
-      pillGroup.style.gridTemplateColumns = `repeat(${buttons.length}, minmax(0, 1fr))`;
+      const pillGroup = makeEl(
+        'div',
+        'grid gap-1.5 bg-slate-200/70 dark:bg-slate-900/80 p-1 rounded-xl ' +
+        (buttons.length >= 4 ? 'grid-cols-2 sm:grid-cols-4' : '')
+      );
+      if (buttons.length < 4) {
+        pillGroup.style.gridTemplateColumns = `repeat(${buttons.length}, minmax(0, 1fr))`;
+      }
       buttons.forEach(cfg => {
         const b = makeEl(
           'button',
@@ -1455,6 +1469,37 @@
       }
     },
 
+    positionDropdown: function () {
+      if (!hasDoc()) return;
+      const menu = document.getElementById('settings-dropdown-menu');
+      if (!menu || !menu.style) return;
+      const vw = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : 1280;
+      if (vw < 768) {
+        menu.style.top = '';
+        menu.style.right = '';
+        menu.style.bottom = '';
+        menu.style.left = '';
+        return;
+      }
+      const btn = document.getElementById('header-settings-btn');
+      const rect = (btn && typeof btn.getBoundingClientRect === 'function') ? btn.getBoundingClientRect() : null;
+      const popW = 376;
+      const topPx = (rect && rect.bottom > 0) ? Math.round(rect.bottom + 8) : 64;
+      menu.style.top = `${topPx}px`;
+      menu.style.bottom = 'auto';
+      if (ForecasterI18n.isRtl()) {
+        const rawLeft = rect ? Math.round(rect.left) : 16;
+        const clampedLeft = Math.max(12, Math.min(rawLeft, vw - popW - 12));
+        menu.style.left = `${clampedLeft}px`;
+        menu.style.right = 'auto';
+      } else {
+        const rawRight = rect ? Math.round(vw - rect.right) : 16;
+        const clampedRight = Math.max(12, Math.min(rawRight, vw - popW - 12));
+        menu.style.right = `${clampedRight}px`;
+        menu.style.left = 'auto';
+      }
+    },
+
     openSettingsDrawer: function (e) {
       if (e) {
         e.preventDefault();
@@ -1466,15 +1511,17 @@
       }
       const menu = document.getElementById('settings-dropdown-menu');
       if (!menu) return;
-      this.renderAccordion();
       this.syncRoleVisibility();
       ForecasterPrivacy.syncHeaderButton();
       menu.classList.remove('hidden');
       if (menu.style) menu.style.display = '';
+      this.positionDropdown();
       const headerBtn = document.getElementById('header-settings-btn');
       if (headerBtn) headerBtn.setAttribute('aria-expanded', 'true');
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
         document.body.classList.add('overflow-hidden');
+      } else {
+        document.body.classList.remove('overflow-hidden');
       }
     },
 
@@ -1590,6 +1637,18 @@
           ForecasterPrivacy.toggle();
         } else if (e.key === 'Escape') {
           ForecasterSettings.closeDropdown();
+        }
+      });
+
+      window.addEventListener('resize', function () {
+        if (!hasDoc()) return;
+        const menu = document.getElementById('settings-dropdown-menu');
+        if (!menu || menu.classList.contains('hidden')) return;
+        ForecasterSettings.positionDropdown();
+        if (window.innerWidth < 768) {
+          document.body.classList.add('overflow-hidden');
+        } else {
+          document.body.classList.remove('overflow-hidden');
         }
       });
 

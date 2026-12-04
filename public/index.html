@@ -346,19 +346,19 @@
   </div>
 
   <!-- APPLICATION HEADER -->
-  <header class="bg-white dark:bg-slate-900 px-4 md:px-8 py-3.5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 backdrop-blur-md bg-white/95 dark:bg-slate-900/95">
-    <div class="flex items-center gap-3">
-      <div class="bg-gradient-to-tr from-blue-700 to-blue-500 p-2.5 rounded-2xl text-white shadow-md shadow-blue-500/25 flex-shrink-0">
+  <header class="bg-white/95 dark:bg-slate-900/95 px-3 sm:px-4 md:px-8 py-3 sm:py-3.5 flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-[45]">
+    <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+      <div class="bg-gradient-to-tr from-blue-700 to-blue-500 p-2 sm:p-2.5 rounded-xl sm:rounded-2xl text-white shadow-md shadow-blue-500/25 flex-shrink-0">
         <svg class="w-5 h-5 md:w-6 md:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"></path>
         </svg>
       </div>
-      <div>
-        <div class="flex items-center gap-2 flex-wrap">
-          <h1 class="text-base md:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">Forecaster Pro</h1>
-          <span class="hidden sm:inline text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">V. 01.06.12</span>
-          <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300/80 dark:border-amber-700/70" title="Forecaster Pro Beta Evaluation Release">BETA</span>
-          <a href="/landing" class="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition" title="View Product Landing Page & Tour">
+      <div class="min-w-0">
+        <div class="flex items-center gap-1.5 sm:gap-2 flex-nowrap">
+          <h1 class="text-sm sm:text-base md:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight truncate">Forecaster Pro</h1>
+          <span class="hidden sm:inline text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">V. 01.06.12</span>
+          <span class="inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded-md text-[9px] sm:text-[10px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300/80 dark:border-amber-700/70 shrink-0" title="Forecaster Pro Beta Evaluation Release">BETA</span>
+          <a href="/landing" class="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition shrink-0" title="View Product Landing Page & Tour">
             <span>🌐</span> Landing Page
           </a>
         </div>
@@ -367,9 +367,9 @@
     </div>
 
     <!-- Header Actions (Top Right: Status Pill + Feedback + Theme Toggle + Notification Bell + Profile Dropdown) -->
-    <div class="flex items-center gap-2">
+    <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
       <!-- Subtle Cloud / Local Mode Status Pill -->
-      <div id="header-sync-status-pill" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300 transition-colors whitespace-nowrap" title="Workspace synchronization mode">
+      <div id="header-sync-status-pill" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300 transition-colors whitespace-nowrap" title="Workspace synchronization mode">
         <svg id="header-sync-status-icon" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z"></path>
         </svg>
@@ -377,52 +377,28 @@
       </div>
 
       <!-- Report Bug / Missing Feature -->
-      <button type="button" onclick="window.ForecasterSupabase?.openFeedbackModal()" class="px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition text-xs font-bold flex items-center gap-1.5 cursor-pointer" title="Report Bug or Missing Feature">
+      <button type="button" onclick="window.ForecasterSupabase?.openFeedbackModal()" class="hidden sm:flex px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition text-xs font-bold items-center gap-1.5 cursor-pointer" title="Report Bug or Missing Feature">
         <span>🐛</span>
         <span class="hidden lg:inline">Report Bug / Missing Feature</span>
       </button>
 
       <!-- Global Privacy Mask Toggle (Alt + H) -->
-      <button type="button" id="header-privacy-toggle-btn" onclick="window.ForecasterPrivacy?.toggle()" title="Toggle Privacy Mask (Alt + H)" aria-pressed="false" class="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition">
+      <button type="button" id="header-privacy-toggle-btn" onclick="window.ForecasterPrivacy?.toggle()" title="Toggle Privacy Mask (Alt + H)" aria-pressed="false" class="px-2 sm:px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition">
         <span id="header-privacy-icon" class="text-sm leading-none">👁</span>
         <span id="header-privacy-label" class="hidden">Privacy On</span>
       </button>
 
-      <!-- Unified Responsive Settings Popover (Desktop) / Bottom-Sheet Drawer (Mobile) -->
+      <!-- Unified Responsive Settings Trigger (Popover on Desktop / Bottom-Sheet Drawer on Mobile) -->
       <div class="relative" id="header-settings-wrap">
-        <button type="button" id="header-settings-btn" onclick="window.ForecasterSettings?.toggleDropdown(event)" title="Workspace Settings" aria-expanded="false" aria-haspopup="dialog" class="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition">
+        <button type="button" id="header-settings-btn" onclick="window.ForecasterSettings?.toggleDropdown(event)" title="Workspace Settings" aria-expanded="false" aria-haspopup="dialog" class="px-2 sm:px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition">
           <span>⚙️</span>
           <span id="header-settings-label" class="hidden sm:inline">Settings</span>
-          <svg class="w-3 h-3 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"></path></svg>
+          <svg class="hidden sm:block w-3 h-3 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"></path></svg>
         </button>
-
-        <div id="settings-dropdown-menu" role="dialog" aria-modal="true" aria-label="Workspace Settings Drawer" class="hidden fixed inset-0 z-[95] bg-slate-950/60 backdrop-blur-xs flex items-end justify-center md:bg-transparent md:backdrop-blur-none md:inset-auto md:absolute md:end-0 md:top-full md:mt-2 md:block md:w-[376px] md:z-[85]" style="display: none;">
-          <div id="settings-drawer-panel" onclick="event.stopPropagation()" class="w-full max-w-full bg-white dark:bg-slate-900 border-t md:border border-slate-200 dark:border-slate-700 rounded-t-3xl md:rounded-2xl shadow-2xl max-h-[86vh] md:max-h-[80vh] flex flex-col overflow-hidden">
-            <!-- Mobile Drag Handle Pill -->
-            <div class="md:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-              <span class="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 block"></span>
-            </div>
-
-            <!-- Sticky Drawer / Popover Header -->
-            <div class="sticky top-0 z-10 px-4 py-3 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-              <div class="flex items-center gap-2 min-w-0">
-                <span class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-sm shrink-0">⚙️</span>
-                <div class="min-w-0">
-                  <h4 id="settings-drawer-title-text" class="text-sm font-extrabold text-slate-900 dark:text-white leading-tight truncate">Settings</h4>
-                  <p id="settings-drawer-subtitle" class="text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">Categorized workspace controls</p>
-                </div>
-              </div>
-              <button type="button" onclick="window.ForecasterSettings?.closeDropdown()" aria-label="Close settings" class="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold text-base flex items-center justify-center cursor-pointer shrink-0 transition">✕</button>
-            </div>
-
-            <!-- Scrollable Categorized Accordions -->
-            <div id="settings-accordion-body" class="flex-1 overflow-y-auto overflow-x-hidden p-3 space-y-2 pb-safe md:pb-3 custom-scrollbar"></div>
-          </div>
-        </div>
       </div>
 
       <!-- Theme Toggle (Sun & Moon Icon) -->
-      <button aria-label="Toggle dark mode" class="relative p-2 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition shadow-xs flex items-center justify-center cursor-pointer" id="header-theme-toggle-btn" onclick="toggleDarkMode()" title="Toggle Dark / Light Mode" type="button">
+      <button aria-label="Toggle dark mode" class="hidden md:flex relative p-2 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition shadow-xs items-center justify-center cursor-pointer" id="header-theme-toggle-btn" onclick="toggleDarkMode()" title="Toggle Dark / Light Mode" type="button">
         <span class="moon-icon text-base leading-none">🌙</span>
         <span class="sun-icon text-base leading-none hidden">☀️</span>
       </button>
@@ -598,8 +574,8 @@
       </div>
 
       <!-- Logged-Out Sign In / Register Button -->
-      <button type="button" id="header-login-btn" onclick="window.ForecasterAuth.openAuthModal('login')" class="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-1.5 cursor-pointer">
-        <span>👤</span> Sign In / Register
+      <button type="button" id="header-login-btn" onclick="window.ForecasterAuth.openAuthModal('login')" class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer">
+        <span>👤</span> <span class="hidden sm:inline">Sign In / Register</span><span class="sm:hidden">Sign In</span>
       </button>
 
       <div id="fp-profile-auth-root"></div>
@@ -2507,6 +2483,31 @@
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- =================== UNIFIED RESPONSIVE SETTINGS POPOVER (DESKTOP) / BOTTOM-SHEET DRAWER (MOBILE) =================== -->
+  <div id="settings-dropdown-menu" role="dialog" aria-modal="true" aria-label="Workspace Settings Drawer" class="hidden fixed inset-0 z-[95] bg-slate-950/60 backdrop-blur-sm flex items-end justify-center p-0 md:bg-transparent md:backdrop-blur-none md:inset-auto md:block md:w-[376px] md:z-[85]" style="display: none;" onclick="if (event.target === this) window.ForecasterSettings?.closeDropdown()">
+    <div id="settings-drawer-panel" onclick="event.stopPropagation()" class="w-full max-w-full bg-white dark:bg-slate-900 border-t md:border border-slate-200 dark:border-slate-700 rounded-t-3xl md:rounded-2xl shadow-2xl max-h-[85vh] max-h-[85dvh] md:max-h-[80vh] flex flex-col overflow-hidden">
+      <!-- Mobile Drag Handle Pill -->
+      <div class="md:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+        <span class="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 block"></span>
+      </div>
+
+      <!-- Sticky Drawer / Popover Header -->
+      <div class="px-4 py-3 bg-white/95 dark:bg-slate-900/95 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-sm shrink-0">⚙️</span>
+          <div class="min-w-0">
+            <h4 id="settings-drawer-title-text" class="text-sm font-extrabold text-slate-900 dark:text-white leading-tight truncate">Settings</h4>
+            <p id="settings-drawer-subtitle" class="text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">Categorized workspace controls</p>
+          </div>
+        </div>
+        <button type="button" onclick="window.ForecasterSettings?.closeDropdown()" aria-label="Close settings" class="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold text-base flex items-center justify-center cursor-pointer shrink-0 transition">✕</button>
+      </div>
+
+      <!-- Scrollable Categorized Accordions -->
+      <div id="settings-accordion-body" class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-3 space-y-2 pb-safe md:pb-3 custom-scrollbar"></div>
     </div>
   </div>
 
@@ -4925,25 +4926,25 @@
   </div>
 
   <!-- UNIFIED ROLE-AWARE WORKSPACE SETTINGS MODAL -->
-  <div id="unified-settings-modal" class="hidden fixed inset-0 z-[142] overflow-y-auto bg-slate-950/80 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center" style="display: none;" onclick="if (event.target === this) window.ForecasterSettings?.closeModal()" role="dialog" aria-modal="true" aria-labelledby="unified-settings-modal-title">
-    <div class="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden my-auto" onclick="event.stopPropagation()">
-      <div class="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-        <div>
-          <h4 id="unified-settings-modal-title" class="text-base font-extrabold text-slate-900 dark:text-white">⚙️ Workspace Settings</h4>
-          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Configure role presets, privacy masking, sync &amp; backups, and legal compliance.</p>
+  <div id="unified-settings-modal" class="hidden fixed inset-0 z-[142] bg-slate-950/80 backdrop-blur-sm p-0 sm:p-6 flex items-end sm:items-center justify-center" style="display: none;" onclick="if (event.target === this) window.ForecasterSettings?.closeModal()" role="dialog" aria-modal="true" aria-labelledby="unified-settings-modal-title">
+    <div class="w-full max-w-3xl max-h-[92vh] max-h-[92dvh] sm:max-h-[88vh] flex flex-col bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden" onclick="event.stopPropagation()">
+      <div class="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+        <div class="min-w-0">
+          <h4 id="unified-settings-modal-title" class="text-base font-extrabold text-slate-900 dark:text-white truncate">⚙️ Workspace Settings</h4>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">Configure role presets, privacy masking, sync &amp; backups, and legal compliance.</p>
         </div>
-        <button type="button" onclick="window.ForecasterSettings?.closeModal()" class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer" aria-label="Close settings">&times;</button>
+        <button type="button" onclick="window.ForecasterSettings?.closeModal()" class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer shrink-0" aria-label="Close settings">&times;</button>
       </div>
 
-      <div class="px-6 pt-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap gap-1.5 bg-slate-50/70 dark:bg-slate-950/40 text-xs font-bold">
-        <button type="button" id="settings-tab-btn-presets" onclick="window.ForecasterSettings?.switchTab('presets')" class="px-3 py-2 rounded-t-xl border-b-2 border-blue-600 text-blue-700 dark:text-blue-400 bg-white dark:bg-slate-900 cursor-pointer">Workspace &amp; Presets</button>
-        <button type="button" id="settings-tab-btn-privacy" onclick="window.ForecasterSettings?.switchTab('privacy')" class="px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer">Privacy &amp; Display</button>
-        <button type="button" id="settings-tab-btn-sync" onclick="window.ForecasterSettings?.switchTab('sync')" class="px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer">Sync &amp; Backups</button>
-        <button type="button" id="settings-tab-btn-legal" onclick="window.ForecasterSettings?.switchTab('legal')" class="px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer">Legal &amp; Compliance</button>
-        <button type="button" id="settings-tab-btn-admin" onclick="window.ForecasterSettings?.switchTab('admin')" class="hidden px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer">Admin &amp; SQL</button>
+      <div class="px-3 sm:px-6 pt-2.5 sm:pt-3 border-b border-slate-200 dark:border-slate-800 flex flex-nowrap sm:flex-wrap items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar snap-x bg-slate-50/70 dark:bg-slate-950/40 text-xs font-bold shrink-0">
+        <button type="button" id="settings-tab-btn-presets" onclick="window.ForecasterSettings?.switchTab('presets')" class="px-3 py-2 rounded-t-xl border-b-2 border-blue-600 text-blue-700 dark:text-blue-400 bg-white dark:bg-slate-900 cursor-pointer whitespace-nowrap shrink-0 snap-start">Workspace &amp; Presets</button>
+        <button type="button" id="settings-tab-btn-privacy" onclick="window.ForecasterSettings?.switchTab('privacy')" class="px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer whitespace-nowrap shrink-0 snap-start">Privacy &amp; Display</button>
+        <button type="button" id="settings-tab-btn-sync" onclick="window.ForecasterSettings?.switchTab('sync')" class="px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer whitespace-nowrap shrink-0 snap-start">Sync &amp; Backups</button>
+        <button type="button" id="settings-tab-btn-legal" onclick="window.ForecasterSettings?.switchTab('legal')" class="px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer whitespace-nowrap shrink-0 snap-start">Legal &amp; Compliance</button>
+        <button type="button" id="settings-tab-btn-admin" onclick="window.ForecasterSettings?.switchTab('admin')" class="hidden px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer whitespace-nowrap shrink-0 snap-start">Admin &amp; SQL</button>
       </div>
 
-      <div class="p-6 max-h-[70vh] overflow-y-auto space-y-4 text-xs">
+      <div class="flex-1 min-h-0 p-4 sm:p-6 overflow-y-auto space-y-4 text-xs custom-scrollbar pb-safe sm:pb-6">
         <div id="settings-pane-presets" class="space-y-3">
           <p class="text-slate-600 dark:text-slate-300">Switch between tailored module configurations anytime without altering your saved records:</p>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -4967,19 +4968,19 @@
         </div>
 
         <div id="settings-pane-privacy" class="hidden space-y-3">
-          <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-4">
+          <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h5 class="font-extrabold text-sm text-slate-900 dark:text-white">Global Privacy Masking</h5>
               <p class="text-slate-500 dark:text-slate-400 mt-0.5">Masks financial totals, balances, rents, and emails on screen. Shortcut: <kbd class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-mono text-[10px]">Alt + H</kbd>.</p>
             </div>
-            <button type="button" id="unified-settings-privacy-btn" onclick="window.ForecasterPrivacy?.toggle()" class="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer">👁 Mask Sensitive Numbers</button>
+            <button type="button" id="unified-settings-privacy-btn" onclick="window.ForecasterPrivacy?.toggle()" class="w-full sm:w-auto px-3.5 py-2.5 sm:py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-bold whitespace-nowrap shrink-0 text-center cursor-pointer">👁 Mask Sensitive Numbers</button>
           </div>
-          <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-4">
+          <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h5 class="font-extrabold text-sm text-slate-900 dark:text-white">Workspace Appearance</h5>
               <p class="text-slate-500 dark:text-slate-400 mt-0.5">Switch between Light and Dark theme modes.</p>
             </div>
-            <button type="button" onclick="toggleDarkMode()" class="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-slate-800 dark:text-slate-200 cursor-pointer">Toggle Light / Dark</button>
+            <button type="button" onclick="toggleDarkMode()" class="w-full sm:w-auto px-3.5 py-2.5 sm:py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0 text-center cursor-pointer">Toggle Light / Dark</button>
           </div>
         </div>
 
