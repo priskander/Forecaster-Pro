@@ -1352,8 +1352,9 @@
         }
       }
 
+      this._isSyncing = Boolean(syncing);
       if (typeof window !== 'undefined' && typeof window.updateHeaderSyncStatusPill === 'function') {
-        window.updateHeaderSyncStatusPill();
+        window.updateHeaderSyncStatusPill(Boolean(syncing));
       }
 
       // 2. Database Sync Card UI in Reports & Backups

@@ -4555,11 +4555,13 @@
     window.ForecasterAuth.requestPasswordReset(email);
   };
 
-  window.updateHeaderSyncStatusPill = function() {
+  window.updateHeaderSyncStatusPill = function(syncingOverride) {
     if (typeof document === 'undefined') return;
     const pill = document.getElementById('header-sync-status-pill');
     const textEl = document.getElementById('header-sync-status-text');
-    if (!pill || !textEl) return;
+    const avatarBadge = document.getElementById('header-profile-avatar-sync-badge');
+    const profileLine = document.getElementById('header-profile-sync-status');
+    const dropdownBadge = document.getElementById('dropdown-cloud-sync-badge');
 
     const loggedIn = !!(
       typeof window !== 'undefined' &&
@@ -4567,19 +4569,142 @@
       typeof window.ForecasterAuth.isLoggedIn === 'function' &&
       window.ForecasterAuth.isLoggedIn()
     );
+    const role = (typeof window !== 'undefined' && window.ForecasterAuth && typeof window.ForecasterAuth.getRole === 'function')
+      ? window.ForecasterAuth.getRole()
+      : null;
+    const cloudSync = typeof window !== 'undefined' ? window.ForecasterCloudSync : null;
+    const isSyncingNow = typeof syncingOverride === 'boolean' ? syncingOverride : Boolean(cloudSync && cloudSync._isSyncing);
     const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false || Boolean(window.__forecasterSupabaseConnected);
-    const isSynced = loggedIn && isOnline;
+    const syncError = cloudSync && cloudSync._lastSyncError ? String(cloudSync._lastSyncError) : '';
+    let hasPending = false;
+    let lastSyncIso = '';
+    try {
+      hasPending = localStorage.getItem('forecaster_cloud_pending_changes') === 'true';
+      lastSyncIso = localStorage.getItem('forecaster_cloud_last_sync_time') || '';
+    } catch (_) {}
 
-    if (isSynced) {
-      textEl.textContent = 'Cloud Synced';
-      pill.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 transition-colors whitespace-nowrap';
-      pill.title = 'Signed in — workspace synced to cloud';
+    let state = {
+      label: 'Local Mode',
+      shortLabel: 'Local',
+      dropdownLabel: '💾 Local Mode',
+      title: 'Working locally on this browser — sign in to sync',
+      pillClass: 'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300 transition-colors whitespace-nowrap',
+      badgeTone: 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300',
+      lineTone: 'text-slate-500 dark:text-slate-400',
+      dotClass: 'bg-slate-400'
+    };
+
+    if (isSyncingNow) {
+      state = {
+        label: 'Syncing...',
+        shortLabel: 'Syncing',
+        dropdownLabel: '🔄 Syncing...',
+        title: 'Synchronizing workspace with cloud database...',
+        pillClass: 'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-blue-200/80 dark:border-blue-800/70 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 transition-colors whitespace-nowrap',
+        badgeTone: 'border-blue-200/80 dark:border-blue-800/70 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300',
+        lineTone: 'text-blue-600 dark:text-blue-400',
+        dotClass: 'bg-blue-500 animate-ping'
+      };
+    } else if (!loggedIn) {
+      // Keep default Local Mode state
+    } else if (!isOnline) {
+      state = {
+        label: 'Local (Offline)',
+        shortLabel: 'Offline',
+        dropdownLabel: '📴 Offline (Local)',
+        title: 'Offline — changes saved locally and will sync when back online',
+        pillClass: 'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-amber-200/80 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 transition-colors whitespace-nowrap',
+        badgeTone: 'border-amber-200/80 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300',
+        lineTone: 'text-amber-600 dark:text-amber-400',
+        dotClass: 'bg-amber-500'
+      };
+    } else if (syncError) {
+      state = {
+        label: 'Sync Issue',
+        shortLabel: 'Issue',
+        dropdownLabel: '⚠️ Sync Issue',
+        title: syncError,
+        pillClass: 'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-rose-200/80 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 transition-colors whitespace-nowrap',
+        badgeTone: 'border-rose-200/80 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300',
+        lineTone: 'text-rose-600 dark:text-rose-400',
+        dotClass: 'bg-rose-500'
+      };
+    } else if (role === 'viewer') {
+      state = {
+        label: 'Read-Only Sync',
+        shortLabel: 'Read-Only',
+        dropdownLabel: '👁️ Read-Only Sync',
+        title: 'Read-only Viewer account synced from cloud',
+        pillClass: 'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-purple-200/80 dark:border-purple-800/70 bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 transition-colors whitespace-nowrap',
+        badgeTone: 'border-purple-200/80 dark:border-purple-800/70 bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300',
+        lineTone: 'text-purple-600 dark:text-purple-400',
+        dotClass: 'bg-purple-500'
+      };
+    } else if (hasPending) {
+      state = {
+        label: 'Sync Pending',
+        shortLabel: 'Pending',
+        dropdownLabel: '⏳ Sync Pending',
+        title: 'Local changes queued for cloud sync',
+        pillClass: 'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-amber-200/80 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 transition-colors whitespace-nowrap',
+        badgeTone: 'border-amber-200/80 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300',
+        lineTone: 'text-amber-600 dark:text-amber-400',
+        dotClass: 'bg-amber-500 animate-pulse'
+      };
     } else {
-      textEl.textContent = 'Local Mode';
-      pill.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300 transition-colors whitespace-nowrap';
-      pill.title = loggedIn ? 'Working locally — changes will sync when online' : 'Working locally on this browser — sign in to sync';
+      const syncedTitle = lastSyncIso
+        ? `Cloud Synced (${new Date(lastSyncIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`
+        : 'Signed in — workspace synced to cloud';
+      state = {
+        label: 'Cloud Synced',
+        shortLabel: 'Synced',
+        dropdownLabel: '☁️ Cloud Synced',
+        title: syncedTitle,
+        pillClass: 'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 transition-colors whitespace-nowrap',
+        badgeTone: 'border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300',
+        lineTone: 'text-emerald-600 dark:text-emerald-400',
+        dotClass: 'bg-emerald-500'
+      };
+    }
+
+    if (pill && textEl) {
+      textEl.textContent = state.label;
+      pill.className = state.pillClass;
+      pill.title = state.title;
+    }
+
+    if (avatarBadge) {
+      avatarBadge.className = `mt-0.5 inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-full text-[8px] leading-none font-extrabold uppercase tracking-tight border whitespace-nowrap transition-colors ${state.badgeTone}`;
+      avatarBadge.title = state.title;
+      const shortEl = avatarBadge.querySelector('[data-sync-short]');
+      const dotEl = avatarBadge.querySelector('[data-sync-dot]');
+      if (shortEl) shortEl.textContent = state.shortLabel;
+      if (dotEl) dotEl.className = `w-1 h-1 rounded-full ${state.dotClass}`;
+    }
+
+    if (profileLine) {
+      profileLine.className = `text-[9px] font-semibold flex items-center gap-1 ${state.lineTone}`;
+      profileLine.title = state.title;
+      const txtEl = profileLine.querySelector('[data-sync-text]');
+      const dotEl = profileLine.querySelector('[data-sync-dot]');
+      if (txtEl) txtEl.textContent = state.label;
+      if (dotEl) dotEl.className = `w-1.5 h-1.5 rounded-full ${state.dotClass}`;
+    }
+
+    if (dropdownBadge) {
+      dropdownBadge.className = `inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border hover:opacity-90 transition cursor-pointer ${state.badgeTone}`;
+      dropdownBadge.title = `${state.title} — Click to manage Sync & Backups`;
+      const txtEl = dropdownBadge.querySelector('[data-sync-text]');
+      const dotEl = dropdownBadge.querySelector('[data-sync-dot]');
+      if (txtEl) txtEl.textContent = state.dropdownLabel;
+      if (dotEl) dotEl.className = `w-1.5 h-1.5 rounded-full ${state.dotClass}`;
     }
   };
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('online', () => window.updateHeaderSyncStatusPill?.());
+    window.addEventListener('offline', () => window.updateHeaderSyncStatusPill?.());
+  }
 
   if (typeof document !== 'undefined' && (!document.readyState || document.readyState === 'loading')) {
     window.addEventListener('DOMContentLoaded', () => {

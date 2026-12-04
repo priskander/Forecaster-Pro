@@ -441,16 +441,23 @@
       <!-- Logged-In Profile Avatar & Consolidated Unified Dropdown Menu (Accessible on Phone, Tablet, Laptop, Desktop) -->
       <div class="relative hidden" id="header-profile-menu-wrap">
         <button type="button" id="header-profile-btn" aria-expanded="false" aria-haspopup="menu" onclick="window.ForecasterAuth.toggleProfileDropdown(event)" class="flex items-center gap-2 p-1 pl-1.5 pr-2.5 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-blue-400 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700/80 transition shadow-xs focus:outline-none cursor-pointer" title="Account Profile, Settings & Navigation Menu">
-          <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-xs flex items-center justify-center shadow-xs" id="header-profile-avatar">
-            FP
+          <div class="flex flex-col items-center shrink-0">
+            <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-xs flex items-center justify-center shadow-xs" id="header-profile-avatar">
+              FP
+            </div>
+            <span id="header-profile-avatar-sync-badge" class="mt-0.5 inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-full text-[8px] leading-none font-extrabold uppercase tracking-tight border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 whitespace-nowrap transition-colors" title="Cloud Sync Status">
+              <span data-sync-dot class="w-1 h-1 rounded-full bg-emerald-500"></span>
+              <span data-sync-short>Synced</span>
+            </span>
           </div>
           <div class="hidden md:block text-left leading-tight">
             <div class="text-xs font-bold text-slate-900 dark:text-white truncate max-w-[120px]" id="header-profile-label">Account</div>
-            <div class="text-[9px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
-              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> Online
+            <div id="header-profile-sync-status" class="text-[9px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
+              <span data-sync-dot class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span data-sync-text>Cloud Synced</span>
             </div>
           </div>
-          <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"></path></svg>
+          <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"></path></svg>
         </button>
 
         <!-- Consolidated Unified Profile Dropdown Menu -->
@@ -473,6 +480,10 @@
                 <span class="saas-subscription-badge inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider border bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800" id="dropdown-user-tier">
                   Free Tier
                 </span>
+                <button type="button" id="dropdown-cloud-sync-badge" onclick="window.ForecasterSettings?.openModal('sync'); window.ForecasterAuth.closeProfileDropdown()" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:opacity-90 transition cursor-pointer" title="Open Sync &amp; Backups settings">
+                  <span data-sync-dot class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                  <span data-sync-text>☁️ Cloud Synced</span>
+                </button>
               </div>
             </div>
           </div>
