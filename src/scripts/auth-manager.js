@@ -4367,9 +4367,12 @@
         }
         if (window.ForecasterCloudSync && userObj.vaultId) {
           const currentVault = window.ForecasterCloudSync.getVaultId();
+          const hasPendingLocal = localStorage.getItem('forecaster_cloud_pending_changes') === 'true';
           window.ForecasterCloudSync.setVaultId(userObj.vaultId, false);
-          if (currentVault !== userObj.vaultId || userObj.authProvider === 'supabase') {
-            await window.ForecasterCloudSync.pullVault(userObj.vaultId, userObj.authProvider !== 'supabase');
+          if (hasPendingLocal && currentVault === userObj.vaultId) {
+            await window.ForecasterCloudSync.syncNow(false);
+          } else if (currentVault !== userObj.vaultId || (userObj.authProvider === 'supabase' && !hasPendingLocal)) {
+            await window.ForecasterCloudSync.pullVault(userObj.vaultId, userObj.authProvider !== 'supabase' && !hasPendingLocal);
           }
         }
         if (userObj.mustChangePassword) {

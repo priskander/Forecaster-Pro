@@ -404,7 +404,7 @@ alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles add constraint profiles_role_check
   check (lower(role) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager', 'member', 'viewer'));
 
--- 2. FINANCIAL LEDGER & PAYMENT ACCOUNTS
+-- 2. FINANCIAL LEDGER & PAYMENT ACCOUNTS (PCI-DSS Compatible Metadata Only)
 create table if not exists public.payment_accounts (
   id text primary key,
   organization_id uuid not null,
@@ -414,11 +414,18 @@ create table if not exists public.payment_accounts (
   nickname text,
   bank text,
   account_subtype text,
+  last4 text check (last4 is null or last4 ~ '^[0-9]{4}$'),
+  card_network text,
+  pci_mode text default 'masked_last4',
   initial_balance numeric not null default 0,
   data jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.payment_accounts add column if not exists last4 text;
+alter table public.payment_accounts add column if not exists card_network text;
+alter table public.payment_accounts add column if not exists pci_mode text default 'masked_last4';
 
 create table if not exists public.accounts (
   id text primary key,
@@ -429,11 +436,18 @@ create table if not exists public.accounts (
   nickname text,
   bank text,
   account_subtype text,
+  last4 text check (last4 is null or last4 ~ '^[0-9]{4}$'),
+  card_network text,
+  pci_mode text default 'masked_last4',
   initial_balance numeric not null default 0,
   data jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.accounts add column if not exists last4 text;
+alter table public.accounts add column if not exists card_network text;
+alter table public.accounts add column if not exists pci_mode text default 'masked_last4';
 
 create table if not exists public.transactions (
   id text primary key,

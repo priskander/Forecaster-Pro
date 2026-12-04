@@ -297,11 +297,45 @@
       window.budgetLimits = isDemo ? { income: 4500, expense: 2500 } : { income: 0, expense: 0 };
     }
 
+    // Self-contained PCI-DSS storage scrubber (strips SAD fields and masks accidental 13-19 digit PANs)
+    const sanitizeAccPci = (acc) => {
+      if (!acc || typeof acc !== 'object' || Array.isArray(acc)) return null;
+      if (typeof window.sanitizePaymentAccountPci === 'function') {
+        try { return window.sanitizePaymentAccountPci(acc, { redactInsteadOfReject: true }); } catch (_) {}
+      }
+      const blocked = new Set([
+        'cvv', 'cvc', 'cvv2', 'cid', 'cav2', 'securitycode', 'pin', 'pinblock',
+        'track1', 'track2', 'trackdata', 'magneticstripe', 'emvdata', 'chipdata',
+        'fullpan', 'cardnumber', 'pan', 'ibanfull', 'password', 'secret'
+      ]);
+      const redactPan = (v) => String(v || '').replace(/(?:\d[\s-]?){13,19}/g, (m) => {
+        const d = m.replace(/[\s-]/g, '');
+        return (d.length >= 13 && d.length <= 19) ? `•••• ${d.slice(-4)}` : m;
+      });
+      const out = {};
+      Object.keys(acc).forEach((k) => {
+        if (!blocked.has(k.toLowerCase().replace(/[^a-z0-9]/g, '')) && acc[k] !== undefined) {
+          out[k] = acc[k];
+        }
+      });
+      ['label', 'nickname', 'bank', 'provider', 'accountSubtype'].forEach((f) => {
+        if (typeof out[f] === 'string') out[f] = redactPan(out[f]);
+      });
+      if (out.last4 !== undefined && out.last4 !== null) {
+        const d = String(out.last4).replace(/\D/g, '');
+        if (/^\d{4}$/.test(d)) out.last4 = d;
+        else if (d.length > 4) out.last4 = d.slice(-4);
+        else delete out.last4;
+      }
+      return out;
+    };
+
     // Load Payment Accounts
     const savedAccounts = localStorage.getItem('pro_accounts');
     if (savedAccounts) {
       try {
-        window.accounts = JSON.parse(savedAccounts);
+        const parsedAcc = JSON.parse(savedAccounts);
+        window.accounts = Array.isArray(parsedAcc) ? parsedAcc.map(sanitizeAccPci).filter(Boolean) : [];
       } catch (e) {
         window.accounts = [];
       }
@@ -310,12 +344,15 @@
     }
     if (!Array.isArray(window.accounts) || window.accounts.length === 0) {
       if (isDemo) {
-        window.accounts = JSON.parse(JSON.stringify(DEFAULT_MASTER_ACCOUNTS));
+        window.accounts = JSON.parse(JSON.stringify(DEFAULT_MASTER_ACCOUNTS)).map(sanitizeAccPci).filter(Boolean);
+        try { localStorage.setItem('pro_accounts', JSON.stringify(window.accounts)); } catch (_) {}
       } else {
         // New/clean workspaces start 100% empty (0 accounts)
         window.accounts = [];
+        try {
+          if (savedAccounts === null) localStorage.setItem('pro_accounts', JSON.stringify([]));
+        } catch (_) {}
       }
-      localStorage.setItem('pro_accounts', JSON.stringify(window.accounts));
     }
 
     // Load Account Transfers
@@ -338,12 +375,59 @@
     }
   };
 
+  window.sanitizeAccountRecordPci = function(acc) {
+    if (!acc || typeof acc !== 'object' || Array.isArray(acc)) return null;
+    if (typeof window.sanitizePaymentAccountPci === 'function') {
+      try { return window.sanitizePaymentAccountPci(acc, { redactInsteadOfReject: true }); } catch (_) {}
+    }
+    const blocked = new Set([
+      'cvv', 'cvc', 'cvv2', 'cid', 'cav2', 'securitycode', 'pin', 'pinblock',
+      'track1', 'track2', 'trackdata', 'magneticstripe', 'emvdata', 'chipdata',
+      'fullpan', 'cardnumber', 'pan', 'ibanfull', 'password', 'secret'
+    ]);
+    const redactPan = (v) => String(v || '').replace(/(?:\d[\s-]?){13,19}/g, (m) => {
+      const d = m.replace(/[\s-]/g, '');
+      return (d.length >= 13 && d.length <= 19) ? `•••• ${d.slice(-4)}` : m;
+    });
+    const out = {};
+    Object.keys(acc).forEach((k) => {
+      if (!blocked.has(k.toLowerCase().replace(/[^a-z0-9]/g, '')) && acc[k] !== undefined) {
+        out[k] = acc[k];
+      }
+    });
+    ['label', 'nickname', 'bank', 'provider', 'accountSubtype'].forEach((f) => {
+      if (typeof out[f] === 'string') out[f] = redactPan(out[f]);
+    });
+    if (out.last4 !== undefined && out.last4 !== null) {
+      const d = String(out.last4).replace(/\D/g, '');
+      if (/^\d{4}$/.test(d)) out.last4 = d;
+      else if (d.length > 4) out.last4 = d.slice(-4);
+      else delete out.last4;
+    }
+    out.pciCompliant = true;
+    out.pciStandard = 'PCI-DSS-v4.0';
+    return out;
+  };
+
   window.saveAccountsDatabase = function() {
-    localStorage.setItem('pro_accounts', JSON.stringify(window.accounts || []));
-    localStorage.setItem('pro_account_transfers', JSON.stringify(window.accountTransfers || []));
+    const sanitized = (Array.isArray(window.accounts) ? window.accounts : [])
+      .map(window.sanitizeAccountRecordPci)
+      .filter(Boolean);
+    window.accounts = sanitized;
+    try {
+      localStorage.setItem('pro_accounts', JSON.stringify(sanitized));
+      localStorage.setItem('pro_account_transfers', JSON.stringify(window.accountTransfers || []));
+    } catch (storageErr) {
+      console.error('[saveAccountsDatabase Storage Error]', storageErr);
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Unable to save payment account locally: storage limit reached or unavailable.', 'error');
+      }
+      return false;
+    }
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
+    return true;
   };
 
   /* TOAST NOTIFICATION */
@@ -6638,15 +6722,19 @@
    * ============================================================================ */
   window.backupPaymentAccounts = function() {
     try {
-      const accounts = Array.isArray(window.accounts) && window.accounts.length > 0
+      const rawAccounts = Array.isArray(window.accounts) && window.accounts.length > 0
         ? window.accounts
         : JSON.parse(localStorage.getItem('pro_accounts') || '[]');
+      const accounts = (Array.isArray(rawAccounts) ? rawAccounts : [])
+        .map(a => (typeof window.sanitizeAccountRecordPci === 'function' ? window.sanitizeAccountRecordPci(a) : a))
+        .filter(Boolean);
       const transfers = Array.isArray(window.accountTransfers)
         ? window.accountTransfers
         : JSON.parse(localStorage.getItem('pro_account_transfers') || '[]');
 
       const backupData = {
-        version: 'ForecasterPro-Accounts-v1.0',
+        version: 'ForecasterPro-Accounts-v1.1-PCI',
+        pciStandard: 'PCI-DSS-v4.0',
         exportedAt: new Date().toISOString(),
         type: 'payment_accounts_backup',
         accounts: accounts,
@@ -6712,8 +6800,11 @@
         }
 
         if (newAccounts && newAccounts.length > 0) {
-          window.accounts = newAccounts;
-          localStorage.setItem('pro_accounts', JSON.stringify(newAccounts));
+          const scrubbedAccounts = newAccounts
+            .map(a => (typeof window.sanitizeAccountRecordPci === 'function' ? window.sanitizeAccountRecordPci(a) : a))
+            .filter(Boolean);
+          window.accounts = scrubbedAccounts;
+          localStorage.setItem('pro_accounts', JSON.stringify(scrubbedAccounts));
         }
 
         if (newTransfers) {
@@ -6736,7 +6827,7 @@
           window.ForecasterSupabase.syncWorkspaceToSupabase();
         }
 
-        const restoredCount = newAccounts ? newAccounts.length : 0;
+        const restoredCount = Array.isArray(window.accounts) ? window.accounts.length : 0;
         if (typeof window.triggerToast === 'function') {
           window.triggerToast(`Successfully uploaded payment accounts backup! (${restoredCount} accounts restored)`, 'success');
         }

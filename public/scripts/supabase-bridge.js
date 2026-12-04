@@ -60,7 +60,7 @@ alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles add constraint profiles_role_check
   check (lower(role) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager', 'member', 'viewer'));
 
--- 2. FINANCIAL LEDGER & PAYMENT ACCOUNTS
+-- 2. FINANCIAL LEDGER & PAYMENT ACCOUNTS (PCI-DSS Compatible Metadata Only)
 create table if not exists public.payment_accounts (
   id text primary key,
   organization_id uuid not null,
@@ -70,11 +70,18 @@ create table if not exists public.payment_accounts (
   nickname text,
   bank text,
   account_subtype text,
+  last4 text check (last4 is null or last4 ~ '^[0-9]{4}$'),
+  card_network text,
+  pci_mode text default 'masked_last4',
   initial_balance numeric not null default 0,
   data jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.payment_accounts add column if not exists last4 text;
+alter table public.payment_accounts add column if not exists card_network text;
+alter table public.payment_accounts add column if not exists pci_mode text default 'masked_last4';
 
 create table if not exists public.accounts (
   id text primary key,
@@ -85,11 +92,18 @@ create table if not exists public.accounts (
   nickname text,
   bank text,
   account_subtype text,
+  last4 text check (last4 is null or last4 ~ '^[0-9]{4}$'),
+  card_network text,
+  pci_mode text default 'masked_last4',
   initial_balance numeric not null default 0,
   data jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.accounts add column if not exists last4 text;
+alter table public.accounts add column if not exists card_network text;
+alter table public.accounts add column if not exists pci_mode text default 'masked_last4';
 
 create table if not exists public.transactions (
   id text primary key,
@@ -1326,6 +1340,64 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     };
   }
 
+  function sanitizeAccountPayloadForDb(acc) {
+    if (!acc || typeof acc !== 'object') return {};
+    if (typeof window !== 'undefined' && typeof window.sanitizeAccountRecordPci === 'function') {
+      try {
+        const res = window.sanitizeAccountRecordPci(acc);
+        if (res) return res;
+      } catch (_) {}
+    }
+    const blocked = new Set([
+      'cvv', 'cvc', 'cvv2', 'cid', 'cav2', 'securitycode', 'pin', 'pinblock',
+      'track1', 'track2', 'trackdata', 'magneticstripe', 'emvdata', 'chipdata',
+      'fullpan', 'cardnumber', 'pan', 'ibanfull', 'password', 'secret'
+    ]);
+    const redactPan = (v) => String(v || '').replace(/(?:\d[\s-]?){13,19}/g, (m) => {
+      const d = m.replace(/[\s-]/g, '');
+      return (d.length >= 13 && d.length <= 19) ? `•••• ${d.slice(-4)}` : m;
+    });
+    const out = {};
+    Object.keys(acc).forEach((k) => {
+      if (!blocked.has(k.toLowerCase().replace(/[^a-z0-9]/g, '')) && acc[k] !== undefined) {
+        out[k] = acc[k];
+      }
+    });
+    ['label', 'nickname', 'bank', 'provider', 'accountSubtype'].forEach((f) => {
+      if (typeof out[f] === 'string') out[f] = redactPan(out[f]);
+    });
+    if (out.last4 !== undefined && out.last4 !== null) {
+      const d = String(out.last4).replace(/\D/g, '');
+      if (/^\d{4}$/.test(d)) out.last4 = d;
+      else if (d.length > 4) out.last4 = d.slice(-4);
+      else delete out.last4;
+    }
+    out.pciCompliant = true;
+    out.pciStandard = 'PCI-DSS-v4.0';
+    return out;
+  }
+
+  function toPaymentAccountRow(a, orgId, uid) {
+    const safe = sanitizeAccountPayloadForDb(a);
+    const id = String(safe.id || generateUuidV4());
+    const nowIso = new Date().toISOString();
+    // Use only baseline columns at top level so existing Supabase schemas never fail with PGRST204;
+    // extended PCI fields (last4, network, mode, expiry, provider) are persisted cleanly inside `data`.
+    return {
+      id,
+      organization_id: orgId,
+      ...(uid ? { user_id: uid } : {}),
+      type: String(safe.type || 'general'),
+      label: String(safe.label || 'Account'),
+      nickname: safe.nickname || null,
+      bank: safe.bank || safe.provider || null,
+      account_subtype: safe.accountSubtype || null,
+      initial_balance: Number(safe.initialBalance || 0),
+      data: { ...safe, id },
+      updated_at: safe.updatedAt || nowIso
+    };
+  }
+
   function toTransactionRow(t, orgId, uid) {
     const id = String(t?.id || generateUuidV4());
     return {
@@ -1558,8 +1630,39 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
 
     /* -----------------------------------------------------------------------
      * DIRECT SUPABASE CRUD OPERATIONS
-     * (transactions, stock_items, vehicles, rental_contracts, restock_checklist)
+     * (payment_accounts, accounts, transactions, stock_items, vehicles, rental_contracts, restock_checklist)
      * ----------------------------------------------------------------------- */
+    upsertPaymentAccount: async function (acc) {
+      if (!acc || typeof acc !== 'object') return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const row = toPaymentAccountRow(acc, ctx.orgId, ctx.userId);
+      const [payRes, accRes] = await Promise.all([
+        ctx.sbClient.from('payment_accounts').upsert(row, { onConflict: 'id' }),
+        ctx.sbClient.from('accounts').upsert(row, { onConflict: 'id' })
+      ]);
+      if (payRes.error && accRes.error) {
+        console.warn('[ForecasterSupabase] upsertPaymentAccount warning:', payRes.error.message, accRes.error.message);
+        return { ok: false, error: payRes.error.message || accRes.error.message };
+      }
+      return { ok: true, id: row.id };
+    },
+
+    deletePaymentAccount: async function (id) {
+      if (!id) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const [payRes, accRes] = await Promise.all([
+        ctx.sbClient.from('payment_accounts').delete().eq('id', String(id)).eq('organization_id', ctx.orgId),
+        ctx.sbClient.from('accounts').delete().eq('id', String(id)).eq('organization_id', ctx.orgId)
+      ]);
+      if (payRes.error && accRes.error) {
+        console.warn('[ForecasterSupabase] deletePaymentAccount warning:', payRes.error.message, accRes.error.message);
+        return { ok: false, error: payRes.error.message || accRes.error.message };
+      }
+      return { ok: true, deletedId: String(id) };
+    },
+
     upsertTransaction: async function (txn) {
       if (!txn || typeof txn !== 'object') return { ok: false, skipped: true };
       const ctx = await getSupabaseContext();
@@ -1924,11 +2027,12 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       };
 
       const [
-        accounts, transactions, transfers, unifiedStock,
+        payAccounts, accounts, transactions, transfers, unifiedStock,
         legacyStock, legacyPharm, legacyParts, hiddenItems,
         vehicles, fuels, maint,
         rentalProperties, rentalContracts, rentalTenants, rentalReceipts, depositDeductions
       ] = await Promise.all([
+        readTable('payment_accounts'),
         readTable('accounts'),
         readTable('transactions'),
         readTable('transfers'),
@@ -1955,6 +2059,10 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         return Array.from(map.values());
       };
 
+      const finalAccounts = (payAccounts === null && accounts === null)
+        ? null
+        : mergeItems(payAccounts, accounts).map(sanitizeAccountPayloadForDb);
+
       const finalStockData = unifiedStock
         ? (unifiedStock.inv.length > 0 ? unifiedStock.inv : mergeItems(unifiedStock.inv, [...(legacyStock || []), ...(legacyParts || [])]))
         : mergeItems(legacyStock, legacyParts);
@@ -1968,7 +2076,7 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       return {
         ok: true,
         vault: {
-          ...(Array.isArray(accounts) ? { accounts } : {}),
+          ...(Array.isArray(finalAccounts) ? { accounts: finalAccounts } : {}),
           ...(Array.isArray(transactions) ? { transactions } : {}),
           ...(Array.isArray(transfers) ? { accountTransfers: transfers } : {}),
           ...(Array.isArray(finalStockData) ? { stockData: finalStockData } : {}),
@@ -2035,16 +2143,16 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       (dataSrc.pharmacyData || []).forEach((m) => pushUnifiedStock(m, 'pharmacy'));
       (dataSrc.spareParts || []).forEach((p) => pushUnifiedStock(p, 'spare_part'));
 
-      const tasks = [
-        safeUpsertTable('accounts', (dataSrc.accounts || []).map((a) => buildOrgRow(a, orgId, uid, () => ({
-          type: String(a.type || 'general'),
-          label: String(a.label || 'Account'),
-          nickname: a.nickname || null,
-          bank: a.bank || null,
-          account_subtype: a.accountSubtype || null,
-          initial_balance: Number(a.initialBalance || 0)
-        })))),
-        safeUpsertTable('transactions', (dataSrc.transactions || []).map((t) => toTransactionRow(t, orgId, uid))),
+      const accountRows = (dataSrc.accounts || []).map((a) => toPaymentAccountRow(a, orgId, uid));
+      const txnRows = (dataSrc.transactions || []).map((t) => toTransactionRow(t, orgId, uid));
+
+      const [payAccRes, legacyAccRes, txnRes] = await Promise.all([
+        safeUpsertTable('payment_accounts', accountRows),
+        safeUpsertTable('accounts', accountRows),
+        safeUpsertTable('transactions', txnRows)
+      ]);
+
+      const secondaryTasks = [
         safeUpsertTable('transfers', (dataSrc.transfers || []).map((tr) => buildOrgRow(tr, orgId, uid, () => ({
           date: tr.date || '',
           from_account_id: tr.fromId || tr.fromAccountId || null,
@@ -2125,7 +2233,19 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         })))
       ];
 
-      await Promise.allSettled(tasks);
+      await Promise.allSettled(secondaryTasks);
+
+      const criticalErrors = [];
+      if (accountRows.length > 0 && !payAccRes.ok && !legacyAccRes.ok) {
+        criticalErrors.push(payAccRes.error || legacyAccRes.error || 'Payment accounts sync failed');
+      }
+      if (txnRows.length > 0 && !txnRes.ok) {
+        criticalErrors.push(txnRes.error || 'Transactions sync failed');
+      }
+      if (criticalErrors.length > 0) {
+        console.warn('[ForecasterSupabase] syncWorkspaceToSupabase partial failure:', criticalErrors.join('; '));
+        return { ok: false, error: criticalErrors.join('; ') };
+      }
       return { ok: true };
     },
 

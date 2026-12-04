@@ -3719,9 +3719,10 @@ async function startServer() {
       return sanitizeNonDemoRecords(items, isDemoVault);
     };
 
-    const isMember = user.role === 'member';
-    const isManager = user.role === 'manager';
-    const isOwnerOrAdmin = user.isPrimary || user.role === 'owner' || user.role === 'main_admin' || !!user.isMainAdmin;
+    const roleNorm = String(user.role || '').trim().toLowerCase();
+    const isMember = roleNorm === 'member';
+    const isManager = roleNorm === 'manager';
+    const isOwnerOrAdmin = user.isPrimary || roleNorm === 'owner' || roleNorm === 'super_admin' || roleNorm === 'admin' || roleNorm === 'main_admin' || !!user.isMainAdmin;
 
     const stableEqual = stableRecordEqual;
 
@@ -3853,11 +3854,20 @@ async function startServer() {
     }
 
     if (Array.isArray(incoming.accounts) && !isMember) {
+      const cleanedIncomingAccounts: any[] = [];
+      for (let i = 0; i < incoming.accounts.length; i++) {
+        const rawAcc = incoming.accounts[i];
+        const pciCheck = sanitizeAndValidatePciAccount(rawAcc);
+        if (!pciCheck.valid) {
+          return res.status(400).json({ ok: false, error: pciCheck.reason || 'PCI-DSS validation failed for payment account.' });
+        }
+        cleanedIncomingAccounts.push(pciCheck.sanitized);
+      }
       if (isDemoVault) {
-        nextVault.accounts = incoming.accounts;
+        nextVault.accounts = cleanedIncomingAccounts;
       } else {
         const demoAccIds = new Set(['acc_cash_default', 'acc_bank_default', 'acc_wallet_default']);
-        const filtered = incoming.accounts.filter((a: any) => a && !demoAccIds.has(a.id));
+        const filtered = cleanedIncomingAccounts.filter((a: any) => a && !demoAccIds.has(a.id));
         nextVault.accounts = isManager ? mergeNonDestructive(nextVault.accounts || [], filtered) : filtered;
       }
     }
@@ -4243,6 +4253,75 @@ async function startServer() {
     'autoSync'
   ] as const;
 
+  const PROHIBITED_PCI_SAD_KEYS = new Set([
+    'cvv', 'cvc', 'cvv2', 'cid', 'cav2', 'securitycode', 'pin', 'pinblock',
+    'track1', 'track2', 'trackdata', 'magneticstripe', 'emvdata', 'chipdata',
+    'fullpan', 'cardnumber', 'pan', 'ibanfull', 'password', 'secret'
+  ]);
+
+  function isLuhnValidDigits(digits: string): boolean {
+    if (!/^\d{13,19}$/.test(digits)) return false;
+    let sum = 0;
+    let alt = false;
+    for (let i = digits.length - 1; i >= 0; i--) {
+      let n = digits.charCodeAt(i) - 48;
+      if (alt) {
+        n *= 2;
+        if (n > 9) n -= 9;
+      }
+      sum += n;
+      alt = !alt;
+    }
+    return sum % 10 === 0;
+  }
+
+  function hasProhibitedPanDigits(val: unknown): boolean {
+    if (typeof val !== 'string') return false;
+    const matches = val.match(/(?:\d[\s-]?){13,19}/g) || [];
+    for (const m of matches) {
+      const digits = m.replace(/[\s-]/g, '');
+      if (digits.length >= 13 && digits.length <= 19 && (isLuhnValidDigits(digits) || digits.length >= 15)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function sanitizeAndValidatePciAccount(item: any): { valid: boolean; reason?: string; sanitized?: any } {
+    if (!isPlainObject(item)) {
+      return { valid: false, reason: 'Account record must be a valid JSON object' };
+    }
+    const sanitized: Record<string, any> = {};
+    for (const k of Object.keys(item)) {
+      const normKey = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (PROHIBITED_PCI_SAD_KEYS.has(normKey)) {
+        const v = item[k];
+        if (v !== undefined && v !== null && String(v).trim() !== '') {
+          return { valid: false, reason: `PCI-DSS Violation: Prohibited authentication field "${k}" cannot be persisted.` };
+        }
+        continue;
+      }
+      sanitized[k] = item[k];
+    }
+
+    const checkFields = ['label', 'name', 'nickname', 'bank', 'provider', 'accountSubtype', 'last4'];
+    for (const f of checkFields) {
+      if (hasProhibitedPanDigits(sanitized[f])) {
+        return { valid: false, reason: `PCI-DSS Violation: Full card/account number detected in "${f}". Only masked last 4 digits are allowed.` };
+      }
+    }
+
+    if (sanitized.last4 !== undefined && sanitized.last4 !== null && String(sanitized.last4).trim() !== '') {
+      const l4 = String(sanitized.last4).trim();
+      if (!/^\d{4}$/.test(l4)) {
+        return { valid: false, reason: 'PCI-DSS Violation: Account last4 must be exactly 4 digits.' };
+      }
+      sanitized.last4 = l4;
+    }
+
+    return { valid: true, sanitized };
+  }
+
   function validateRecord(moduleType: string, item: any): { valid: boolean; reason?: string } {
     if (!isPlainObject(item)) {
       return { valid: false, reason: 'Record must be a valid JSON object' };
@@ -4260,7 +4339,7 @@ async function startServer() {
         if (!item.date || typeof item.date !== 'string' || !item.date.trim()) return { valid: false, reason: 'Missing or invalid date' };
         return { valid: true };
 
-      case 'accounts':
+      case 'accounts': {
         if (!item.id || typeof item.id !== 'string' || !item.id.trim()) return { valid: false, reason: 'Missing or invalid account ID' };
         if ((!item.label || typeof item.label !== 'string' || !item.label.trim()) && (!item.name || typeof item.name !== 'string' || !item.name.trim())) {
           return { valid: false, reason: 'Account requires a label or name' };
@@ -4272,7 +4351,12 @@ async function startServer() {
         if (item.balance !== undefined && item.balance !== null && (typeof item.balance === 'boolean' || !Number.isFinite(Number(item.balance)))) {
           return { valid: false, reason: 'Account balance must be a finite number' };
         }
+        const pciCheck = sanitizeAndValidatePciAccount(item);
+        if (!pciCheck.valid) {
+          return { valid: false, reason: pciCheck.reason || 'PCI-DSS validation failed for account' };
+        }
         return { valid: true };
+      }
 
       case 'transfers':
         if (!item.id || typeof item.id !== 'string' || !item.id.trim()) return { valid: false, reason: 'Missing or invalid transfer ID' };

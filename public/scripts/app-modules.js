@@ -662,15 +662,19 @@
       return { acc, income, expense, transfersIn, transfersOut, netBalance };
     });
 
-    tbody.innerHTML = data.map(d => `
+    const escSafe = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    tbody.innerHTML = data.map(d => {
+      const safeLast4 = (d.acc.last4 && /^\d{4}$/.test(String(d.acc.last4))) ? ` <span data-privacy-field="pii" class="text-[10px] font-mono text-slate-500 dark:text-slate-400">•••• ${d.acc.last4}</span>` : '';
+      return `
       <tr class="hover:bg-slate-50 dark:hover:bg-slate-800 transition">
-        <td class="py-2 px-2 font-semibold text-slate-900 dark:text-white">${window.accountIcon(d.acc.type)} ${d.acc.label}</td>
+        <td class="py-2 px-2 font-semibold text-slate-900 dark:text-white">${window.accountIcon(d.acc.type)} ${escSafe(d.acc.label)}${safeLast4}</td>
         <td data-privacy-field="money" class="py-2 px-2 text-right text-emerald-700 dark:text-emerald-400 font-bold">EGP ${d.income.toFixed(2)}</td>
         <td data-privacy-field="money" class="py-2 px-2 text-right text-rose-600 dark:text-rose-400 font-bold">EGP ${d.expense.toFixed(2)}</td>
         <td data-privacy-field="money" class="py-2 px-2 text-right text-indigo-700 dark:text-indigo-400 font-bold">+${d.transfersIn.toFixed(0)} / -${d.transfersOut.toFixed(0)}</td>
         <td data-privacy-field="money" class="py-2 px-2 text-right font-extrabold ${d.netBalance < 0 ? 'text-rose-600' : 'text-slate-900 dark:text-white'}">EGP ${d.netBalance.toFixed(2)}</td>
       </tr>
-    `).join('') || `<tr><td colspan="5" class="py-6 text-center text-slate-404 font-semibold">No accounts registered yet.</td></tr>`;
+    `;
+    }).join('') || `<tr><td colspan="5" class="py-6 text-center text-slate-404 font-semibold">No accounts registered yet.</td></tr>`;
     window.ForecasterPrivacy?.applyMasking?.(tbody);
 
     if (!canvas || typeof Chart === 'undefined') return;
@@ -789,6 +793,163 @@
     'Cash Hand-to-Hand'
   ];
 
+  /* -------------------------------------------------------------------------
+   * PCI-DSS v4.0 PAYMENT ACCOUNT VALIDATION & REDACTION ENGINE
+   * ------------------------------------------------------------------------- */
+  function escHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  const PROHIBITED_PCI_SAD_KEYS = new Set([
+    'cvv', 'cvc', 'cvv2', 'cid', 'cav2', 'securitycode', 'pin', 'pinblock',
+    'track1', 'track2', 'trackdata', 'magneticstripe', 'emvdata', 'chipdata',
+    'fullpan', 'cardnumber', 'pan', 'ibanfull', 'password', 'secret'
+  ]);
+
+  function isLuhnValid(digits) {
+    if (!/^\d{13,19}$/.test(digits)) return false;
+    let sum = 0;
+    let alt = false;
+    for (let i = digits.length - 1; i >= 0; i--) {
+      let n = digits.charCodeAt(i) - 48;
+      if (alt) {
+        n *= 2;
+        if (n > 9) n -= 9;
+      }
+      sum += n;
+      alt = !alt;
+    }
+    return sum % 10 === 0;
+  }
+
+  function containsRawPan(val) {
+    const str = String(val || '');
+    const candidateMatches = str.match(/(?:\d[\s-]?){13,19}/g) || [];
+    for (let i = 0; i < candidateMatches.length; i++) {
+      const digits = candidateMatches[i].replace(/[\s-]/g, '');
+      if (digits.length >= 13 && digits.length <= 19 && (isLuhnValid(digits) || digits.length >= 15)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function redactPanInText(val) {
+    return String(val || '').replace(/(?:\d[\s-]?){13,19}/g, (match) => {
+      const digits = match.replace(/[\s-]/g, '');
+      if (digits.length >= 13 && digits.length <= 19 && (isLuhnValid(digits) || digits.length >= 15)) {
+        return `•••• ${digits.slice(-4)}`;
+      }
+      return match;
+    });
+  }
+
+  function normalizeExpiryMmYy(raw) {
+    const clean = String(raw || '').trim();
+    if (!clean) return '';
+    const match = clean.match(/^(0[1-9]|1[0-2])\s*\/?\s*(\d{2}|\d{4})$/);
+    if (!match) return null;
+    const yy = match[2].length === 4 ? match[2].slice(-2) : match[2];
+    return `${match[1]}/${yy}`;
+  }
+
+  function sanitizePaymentAccountPci(acc, options = {}) {
+    if (!acc || typeof acc !== 'object' || Array.isArray(acc)) {
+      if (options.redactInsteadOfReject) return null;
+      throw new Error('Payment account must be a valid object.');
+    }
+    const strict = !options.redactInsteadOfReject;
+    const out = {};
+    Object.keys(acc).forEach((k) => {
+      const normKey = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (PROHIBITED_PCI_SAD_KEYS.has(normKey)) {
+        const val = acc[k];
+        if (strict && val !== undefined && val !== null && String(val).trim() !== '') {
+          throw new Error(`PCI-DSS Violation: Prohibited payment authentication field "${k}" cannot be stored.`);
+        }
+        return;
+      }
+      if (acc[k] !== undefined) out[k] = acc[k];
+    });
+
+    const textFields = ['label', 'nickname', 'bank', 'provider', 'accountSubtype'];
+    textFields.forEach((f) => {
+      if (typeof out[f] === 'string') {
+        if (strict && containsRawPan(out[f])) {
+          throw new Error(`PCI-DSS Violation: Full card/account number detected in "${f}". Only the last 4 digits are allowed.`);
+        }
+        out[f] = redactPanInText(out[f]).trim();
+      }
+    });
+
+    if (out.last4 !== undefined && out.last4 !== null && String(out.last4).trim() !== '') {
+      const rawLast4 = String(out.last4).trim();
+      const digitsOnly = rawLast4.replace(/\D/g, '');
+      if (strict && (digitsOnly.length !== 4 || containsRawPan(rawLast4))) {
+        throw new Error('PCI-DSS Violation: Last 4 field must contain exactly 4 digits only.');
+      }
+      if (/^\d{4}$/.test(digitsOnly)) {
+        out.last4 = digitsOnly;
+      } else if (digitsOnly.length > 4) {
+        out.last4 = digitsOnly.slice(-4);
+      } else {
+        delete out.last4;
+      }
+    } else {
+      delete out.last4;
+    }
+
+    if (out.expiry !== undefined && out.expiry !== null && String(out.expiry).trim() !== '') {
+      const normExp = normalizeExpiryMmYy(out.expiry);
+      if (normExp === null) {
+        if (strict) throw new Error('Invalid card expiry format. Use MM/YY (e.g., 08/29).');
+        delete out.expiry;
+      } else {
+        out.expiry = normExp;
+      }
+    } else {
+      delete out.expiry;
+    }
+
+    out.pciCompliant = true;
+    out.pciStandard = 'PCI-DSS-v4.0';
+    return out;
+  }
+
+  window.ForecasterPci = {
+    containsRawPan,
+    redactPanInText,
+    sanitizeAccount: sanitizePaymentAccountPci
+  };
+  window.sanitizePaymentAccountPci = sanitizePaymentAccountPci;
+
+  window.handlePciLast4Input = function(input) {
+    if (!input) return;
+    const raw = String(input.value || '');
+    const digits = raw.replace(/\D/g, '');
+    if (digits.length > 4) {
+      input.value = digits.slice(-4);
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('PCI-DSS Protection: Full card numbers are never stored. Kept last 4 digits only.', 'info');
+      }
+    } else if (raw !== digits) {
+      input.value = digits;
+    }
+  };
+
+  window.toggleWalletProviderOtherField = function() {
+    const sel = document.getElementById('account-wallet-provider');
+    const otherInput = document.getElementById('account-wallet-provider-other');
+    if (sel && otherInput) {
+      otherInput.classList.toggle('hidden', sel.value !== 'Other');
+    }
+  };
+
   let editingAccountId = null;
   let activeDirectoryGroup = 'all';
   let activeDirectoryQuery = '';
@@ -886,22 +1047,22 @@
         <div class="p-3.5 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700/80 rounded-2xl flex flex-col justify-between gap-2.5 hover:border-blue-300 dark:hover:border-slate-600 transition shadow-xs">
           <div>
             <div class="flex items-start justify-between gap-1.5 mb-1">
-              <h4 class="text-xs font-black text-slate-900 dark:text-white leading-tight">${b.name}</h4>
+              <h4 class="text-xs font-black text-slate-900 dark:text-white leading-tight">${escHtml(b.name)}</h4>
               <span class="px-1.5 py-0.5 rounded text-[9px] font-black shrink-0 ${isCBE ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 border border-blue-200 dark:border-blue-900' : 'bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300 border border-purple-200 dark:border-purple-900'}">
                 ${isCBE ? 'CBE' : 'FRA'}
               </span>
             </div>
             <span class="inline-block px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300 mb-1.5">
-              ${b.category}
+              ${escHtml(b.category)}
             </span>
             <div class="text-[10px] space-y-0.5 text-slate-500 dark:text-slate-400">
-              <p><strong class="text-slate-700 dark:text-slate-300">Ownership:</strong> ${b.ownership}</p>
-              <p><strong class="text-slate-700 dark:text-slate-300">Focus:</strong> ${b.focus}</p>
+              <p><strong class="text-slate-700 dark:text-slate-300">Ownership:</strong> ${escHtml(b.ownership)}</p>
+              <p><strong class="text-slate-700 dark:text-slate-300">Focus:</strong> ${escHtml(b.focus)}</p>
             </div>
           </div>
 
           <div class="pt-2 border-t border-slate-200/60 dark:border-slate-800 flex items-center justify-between">
-            <span class="text-[9px] text-slate-400 font-semibold truncate max-w-[140px]">${b.regulator}</span>
+            <span class="text-[9px] text-slate-400 font-semibold truncate max-w-[140px]">${escHtml(b.regulator)}</span>
             <button type="button" class="px-2.5 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-blue-50 dark:hover:bg-slate-700 hover:text-blue-600 text-slate-700 dark:text-slate-200 rounded-lg text-[10px] font-bold transition flex items-center gap-1 cursor-pointer shadow-xs" onclick="window.useBankInAccountForm('${b.name.replace(/'/g, "\\'")}', '${b.category.replace(/'/g, "\\'")}')">
               <span>➕</span> Use in Account
             </button>
@@ -914,29 +1075,51 @@
   window.toggleAccountTypeFields = function() {
     const typeSelect = document.getElementById('account-type');
     const cardFields = document.getElementById('account-card-fields');
+    const subtypeWrap = document.getElementById('account-bank-subtype-wrap');
+    const cardNetworkWrap = document.getElementById('account-card-network-wrap');
+    const walletFields = document.getElementById('account-wallet-fields');
+    const last4Wrap = document.getElementById('account-last4-wrap');
     const bankLabel = document.getElementById('account-bank-label');
     const typeHint = document.getElementById('account-type-hint');
     const nicknameInput = document.getElementById('account-nickname');
     if (!typeSelect) return;
 
     const val = typeSelect.value || 'general';
-    const isBankInstitution = val === 'bank_account';
-    if (cardFields) cardFields.classList.toggle('hidden', !isBankInstitution);
-    if (!isBankInstitution) {
+    const isBank = val === 'bank_account' || val === 'bank';
+    const isCard = val === 'card';
+    const isWallet = val === 'wallet';
+
+    if (cardFields) cardFields.classList.toggle('hidden', !(isBank || isCard));
+    if (subtypeWrap) subtypeWrap.classList.toggle('hidden', !isBank);
+    if (cardNetworkWrap) cardNetworkWrap.classList.toggle('hidden', !isCard);
+    if (walletFields) walletFields.classList.toggle('hidden', !isWallet);
+    if (last4Wrap) last4Wrap.classList.toggle('hidden', !(isBank || isCard || isWallet));
+
+    if (!(isBank || isCard)) {
       const otherInput = document.getElementById('account-card-bank-other');
       if (otherInput) otherInput.classList.add('hidden');
     } else {
       window.toggleCardBankOtherField();
     }
+    if (!isWallet) {
+      const wOther = document.getElementById('account-wallet-provider-other');
+      if (wOther) wOther.classList.add('hidden');
+    } else {
+      window.toggleWalletProviderOtherField();
+    }
 
     if (bankLabel) {
-      bankLabel.textContent = 'Bank / Institution Name';
+      bankLabel.textContent = isCard ? 'Issuing Bank / Institution' : 'Bank / Institution Name';
     }
     if (typeHint) {
       if (val === 'cash') {
         typeHint.textContent = 'Physical cash reserve.';
-      } else if (val === 'bank_account') {
-        typeHint.textContent = 'Select a bank or financial institution from the Egyptian Banking & Financial Sector Directory.';
+      } else if (isBank) {
+        typeHint.textContent = 'Select a licensed bank or institution. Never store full IBAN/PAN secrets.';
+      } else if (isCard) {
+        typeHint.textContent = 'PCI-DSS Masked Reference: only network, mode, expiry, and optional last 4 digits are saved.';
+      } else if (isWallet) {
+        typeHint.textContent = 'Mobile or InstaPay wallet reference (e.g., Vodafone Cash, InstaPay).';
       } else {
         typeHint.textContent = 'Unassigned or general balance.';
       }
@@ -944,6 +1127,10 @@
     if (nicknameInput) {
       if (val === 'cash') {
         nicknameInput.placeholder = 'e.g., Petty Cash Wallet';
+      } else if (isCard) {
+        nicknameInput.placeholder = 'e.g., CIB Travel Visa';
+      } else if (isWallet) {
+        nicknameInput.placeholder = 'e.g., Personal Vodafone Cash';
       } else if (val === 'general') {
         nicknameInput.placeholder = 'e.g., General Reserve';
       } else {
@@ -971,9 +1158,9 @@
 
       let html = '<option value="">Select Bank / Institution...</option>';
       for (const [groupName, banks] of Object.entries(groups)) {
-        html += `<optgroup label="${groupName}">`;
+        html += `<optgroup label="${escHtml(groupName)}">`;
         banks.forEach(b => {
-          html += `<option value="${b.name}">${b.name}</option>`;
+          html += `<option value="${escHtml(b.name)}">${escHtml(b.name)}</option>`;
         });
         html += `</optgroup>`;
       }
@@ -981,9 +1168,23 @@
       bankSelect.innerHTML = html;
     }
 
+    const walletSelect = document.getElementById('account-wallet-provider');
+    if (walletSelect && walletSelect.options.length === 0) {
+      const combined = [
+        ...WALLET_TELECOM_PROVIDERS.filter(p => p !== 'Other'),
+        ...WALLET_BANK_PROVIDERS.filter(p => p !== 'Other')
+      ];
+      let wHtml = '<option value="">Select Wallet Provider...</option>';
+      combined.forEach(p => {
+        wHtml += `<option value="${escHtml(p)}">${escHtml(p)}</option>`;
+      });
+      wHtml += '<option value="Other">Other Wallet Provider</option>';
+      walletSelect.innerHTML = wHtml;
+    }
+
     const transferMethodSelect = document.getElementById('form-transfer-method');
     if (transferMethodSelect && transferMethodSelect.options.length === 0) {
-      transferMethodSelect.innerHTML = TRANSFER_METHODS.map(m => `<option value="${m}">${m}</option>`).join('');
+      transferMethodSelect.innerHTML = TRANSFER_METHODS.map(m => `<option value="${escHtml(m)}">${escHtml(m)}</option>`).join('');
       transferMethodSelect.addEventListener('change', () => {
         const feeWrap = document.getElementById('form-transfer-instapay-fee-wrap');
         if (feeWrap) feeWrap.classList.toggle('hidden', !transferMethodSelect.value.includes('Instapay'));
@@ -999,12 +1200,30 @@
       }
       return;
     }
+
+    // Ensure window.accounts is synchronized with persisted localStorage before mutating
+    if (!Array.isArray(window.accounts) || window.accounts.length === 0) {
+      try {
+        const persisted = JSON.parse(localStorage.getItem('pro_accounts') || '[]');
+        if (Array.isArray(persisted) && persisted.length > 0) {
+          window.accounts = persisted;
+        }
+      } catch (_) {}
+    }
+    if (!Array.isArray(window.accounts)) window.accounts = [];
+
     const typeSelect = document.getElementById('account-type');
     const type = typeSelect?.value || 'general';
     const nickname = (document.getElementById('account-nickname')?.value || '').trim();
+    const rawLast4 = (document.getElementById('account-last4')?.value || '').trim();
 
     let bank = '';
     let accountSubtype = '';
+    let network = '';
+    let mode = '';
+    let expiry = '';
+    let provider = '';
+    let kind = '';
     let autoLabel = '';
 
     if (type === 'bank_account') {
@@ -1020,6 +1239,34 @@
       }
       accountSubtype = (document.getElementById('account-bank-subtype')?.value || 'Current').trim();
       autoLabel = `${bank} (${accountSubtype})`;
+    } else if (type === 'card') {
+      bank = (document.getElementById('account-card-bank')?.value || '').trim();
+      if (bank === 'Other') {
+        bank = (document.getElementById('account-card-bank-other')?.value || '').trim();
+      }
+      if (!bank) {
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast('Please select the Issuing Bank / Institution for this card.', 'error');
+        }
+        return;
+      }
+      network = (document.getElementById('account-card-network')?.value || 'Visa').trim();
+      mode = (document.getElementById('account-card-mode')?.value || 'Debit').trim();
+      expiry = (document.getElementById('account-card-expiry')?.value || '').trim();
+      autoLabel = `${bank} ${network} ${mode}${/^\d{4}$/.test(rawLast4) ? ` •••• ${rawLast4}` : ''}`;
+    } else if (type === 'wallet') {
+      provider = (document.getElementById('account-wallet-provider')?.value || '').trim();
+      if (provider === 'Other') {
+        provider = (document.getElementById('account-wallet-provider-other')?.value || '').trim();
+      }
+      if (!provider) {
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast('Please select a Wallet Provider.', 'error');
+        }
+        return;
+      }
+      kind = WALLET_TELECOM_PROVIDERS.includes(provider) ? 'Telecom' : 'Digital Bank / IPN';
+      autoLabel = provider;
     } else if (type === 'cash') {
       autoLabel = 'Cash Wallet';
     } else {
@@ -1027,44 +1274,92 @@
     }
 
     const label = nickname || autoLabel;
+    const nowIso = new Date().toISOString();
 
-    if (!Array.isArray(window.accounts)) window.accounts = [];
-
+    let candidateRecord;
+    const wasEditing = Boolean(editingAccountId);
     if (editingAccountId) {
       const idx = window.accounts.findIndex(a => a.id === editingAccountId);
-      if (idx !== -1) {
-        window.accounts[idx] = {
-          ...window.accounts[idx],
-          type,
-          label,
-          nickname,
-          bank,
-          accountSubtype,
-          updatedAt: new Date().toISOString()
-        };
-        if (typeof window.triggerToast === 'function') window.triggerToast('Payment account updated.', 'success');
+      if (idx === -1) {
+        editingAccountId = null;
+        return;
       }
-      editingAccountId = null;
-      const submitBtn = document.querySelector('#account-form button[type="submit"]');
-      if (submitBtn) submitBtn.textContent = 'Add Account';
-      const cancelBtn = document.getElementById('account-edit-cancel-btn');
-      if (cancelBtn) cancelBtn.classList.add('hidden');
-    } else {
-      const newAcc = {
-        id: 'acc_' + Date.now(),
+      candidateRecord = {
+        ...window.accounts[idx],
         type,
         label,
         nickname,
         bank,
         accountSubtype,
-        initialBalance: 0,
-        createdAt: new Date().toISOString()
+        network,
+        mode,
+        expiry,
+        provider,
+        kind,
+        last4: rawLast4,
+        updatedAt: nowIso
       };
-      window.accounts.push(newAcc);
-      if (typeof window.triggerToast === 'function') window.triggerToast(`Payment account "${label}" created.`, 'success');
+    } else {
+      candidateRecord = {
+        id: 'acc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        type,
+        label,
+        nickname,
+        bank,
+        accountSubtype,
+        network,
+        mode,
+        expiry,
+        provider,
+        kind,
+        last4: rawLast4,
+        initialBalance: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+    }
+
+    let safeAccount;
+    try {
+      safeAccount = sanitizePaymentAccountPci(candidateRecord, { redactInsteadOfReject: false });
+    } catch (pciErr) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(pciErr?.message || 'PCI-DSS validation failed.', 'error');
+      }
+      return;
+    }
+
+    if (wasEditing) {
+      const idx = window.accounts.findIndex(a => a.id === editingAccountId);
+      if (idx !== -1) window.accounts[idx] = safeAccount;
+      editingAccountId = null;
+      const submitBtn = document.querySelector('#account-form button[type="submit"]');
+      if (submitBtn) submitBtn.textContent = 'Add Account';
+      const cancelBtn = document.getElementById('account-edit-cancel-btn');
+      if (cancelBtn) cancelBtn.classList.add('hidden');
+      if (typeof window.triggerToast === 'function') window.triggerToast('Payment account updated.', 'success');
+    } else {
+      window.accounts.push(safeAccount);
+      if (typeof window.triggerToast === 'function') window.triggerToast(`Payment account "${safeAccount.label}" saved securely.`, 'success');
     }
 
     window.saveAccountsDatabase();
+
+    // Immediately persist to cloud providers without waiting on debounce so reload never loses it
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertPaymentAccount === 'function') {
+      window.ForecasterSupabase.upsertPaymentAccount(safeAccount).catch(() => {});
+    }
+    if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.syncNow === 'function') {
+      const isSupa = typeof window.ForecasterCloudSync.isSupabaseUser === 'function' && window.ForecasterCloudSync.isSupabaseUser();
+      if (!isSupa) {
+        if (window.ForecasterCloudSync._debounceTimer) {
+          clearTimeout(window.ForecasterCloudSync._debounceTimer);
+          window.ForecasterCloudSync._debounceTimer = null;
+        }
+        window.ForecasterCloudSync.syncNow(false);
+      }
+    }
+
     document.getElementById('account-form')?.reset();
     if (typeSelect) typeSelect.value = 'general';
     const subtypeSelect = document.getElementById('account-bank-subtype');
@@ -1102,18 +1397,21 @@
     const normalizedType =
       acc.type === 'cash'
         ? 'cash'
-        : (acc.type === 'bank_account' || acc.type === 'bank' || acc.type === 'card' || acc.type === 'nbfi' || acc.type === 'wallet'
-          ? 'bank_account'
-          : 'general');
+        : acc.type === 'card'
+          ? 'card'
+          : acc.type === 'wallet'
+            ? 'wallet'
+            : (acc.type === 'bank_account' || acc.type === 'bank' || acc.type === 'nbfi'
+              ? 'bank_account'
+              : 'general');
 
-    // Populate form fields
     const typeSelect = document.getElementById('account-type');
     if (typeSelect) {
       typeSelect.value = normalizedType;
       window.toggleAccountTypeFields();
     }
 
-    if (normalizedType === 'bank_account') {
+    if (normalizedType === 'bank_account' || normalizedType === 'card') {
       const bank = document.getElementById('account-card-bank');
       const bankOther = document.getElementById('account-card-bank-other');
       const instName = acc.bank || acc.provider || '';
@@ -1130,12 +1428,41 @@
           }
         }
       }
-      const subtypeSelect = document.getElementById('account-bank-subtype');
-      if (subtypeSelect) {
-        const validSubtypes = ['Current', 'Savings', 'Joint', 'E-Saver'];
-        subtypeSelect.value = validSubtypes.includes(acc.accountSubtype) ? acc.accountSubtype : 'Current';
+      if (normalizedType === 'bank_account') {
+        const subtypeSelect = document.getElementById('account-bank-subtype');
+        if (subtypeSelect) {
+          const validSubtypes = ['Current', 'Savings', 'Joint', 'E-Saver'];
+          subtypeSelect.value = validSubtypes.includes(acc.accountSubtype) ? acc.accountSubtype : 'Current';
+        }
+      } else {
+        const netEl = document.getElementById('account-card-network');
+        const modeEl = document.getElementById('account-card-mode');
+        const expEl = document.getElementById('account-card-expiry');
+        if (netEl && acc.network) netEl.value = acc.network;
+        if (modeEl && acc.mode) modeEl.value = acc.mode;
+        if (expEl) expEl.value = acc.expiry || '';
+      }
+    } else if (normalizedType === 'wallet') {
+      const wSel = document.getElementById('account-wallet-provider');
+      const wOther = document.getElementById('account-wallet-provider-other');
+      const provName = acc.provider || acc.bank || '';
+      if (wSel && provName) {
+        const optionExists = Array.from(wSel.options).some(o => o.value === provName);
+        if (optionExists) {
+          wSel.value = provName;
+          if (wOther) wOther.classList.add('hidden');
+        } else {
+          wSel.value = 'Other';
+          if (wOther) {
+            wOther.value = provName;
+            wOther.classList.remove('hidden');
+          }
+        }
       }
     }
+
+    const last4Input = document.getElementById('account-last4');
+    if (last4Input) last4Input.value = acc.last4 || '';
 
     const nick = document.getElementById('account-nickname');
     if (nick) nick.value = acc.nickname || '';
@@ -1230,7 +1557,9 @@
       console.warn('[Delete Account Offline Notice]', err?.message || err);
     });
 
-    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.syncWorkspaceToSupabase === 'function') {
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deletePaymentAccount === 'function') {
+      window.ForecasterSupabase.deletePaymentAccount(id).catch(() => {});
+    } else if (window.ForecasterSupabase && typeof window.ForecasterSupabase.syncWorkspaceToSupabase === 'function') {
       window.ForecasterSupabase.syncWorkspaceToSupabase();
     }
 
@@ -1320,7 +1649,7 @@
         <div class="md:col-span-2 border-2 border-dashed border-slate-200 dark:border-slate-700 p-8 rounded-2xl text-center space-y-2">
           <span class="text-3xl">💳</span>
           <h4 class="text-sm font-bold text-slate-800 dark:text-slate-200">No Payment Accounts Registered Yet</h4>
-          <p class="text-xs text-slate-404 max-w-sm mx-auto">Register a general balance, cash wallet, or bank / financial institution on the left to track multi-account balances.</p>
+          <p class="text-xs text-slate-404 max-w-sm mx-auto">Register a general balance, cash wallet, card reference, mobile wallet, or bank account on the left to track multi-account balances.</p>
         </div>
       `;
     } else {
@@ -1335,8 +1664,16 @@
         const isCBE = dirEntry && dirEntry.regulator.includes('Central Bank');
         const regulatorBadge = dirEntry ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-black shrink-0 ${isCBE ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 border border-blue-200 dark:border-blue-900' : 'bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300 border border-purple-200 dark:border-purple-900'}">${isCBE ? 'CBE' : 'FRA'}</span>` : '';
 
+        const hasValidLast4 = acc.last4 && /^\d{4}$/.test(String(acc.last4));
+        const pciBadge = (acc.type === 'card' || hasValidLast4 || acc.pciCompliant)
+          ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-black shrink-0 bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900" title="PCI-DSS v4.0 Compliant Masked Metadata">🔒 PCI</span>`
+          : '';
+        const maskedLast4Chip = hasValidLast4
+          ? `<span data-privacy-field="pii" class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono text-[10px] font-bold tracking-wider">•••• ${escHtml(acc.last4)}</span>`
+          : '';
+
         const subdetail = acc.type === 'card'
-          ? `${acc.bank || 'Bank'} • ${acc.network || 'Visa'} ${acc.mode || 'Card'}`
+          ? `${acc.bank || 'Bank'} • ${acc.network || 'Visa'} ${acc.mode || 'Card'}${acc.expiry ? ' • Exp ' + acc.expiry : ''}`
           : ((acc.type === 'bank_account' || acc.type === 'bank')
             ? `${acc.bank || 'Bank'}${acc.accountSubtype ? ' • ' + acc.accountSubtype : ''}${dirEntry ? ' • ' + dirEntry.category : ''}`
             : (acc.type === 'nbfi'
@@ -1346,21 +1683,23 @@
         return `
           <div class="bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700/80 p-5 rounded-2xl shadow-sm hover:shadow transition space-y-3 relative overflow-hidden">
             <div class="flex items-start justify-between gap-2">
-              <div class="flex items-center gap-2.5">
-                <span class="text-2xl">${window.accountIcon(acc.type)}</span>
-                <div>
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="text-2xl shrink-0">${window.accountIcon(acc.type)}</span>
+                <div class="min-w-0">
                   <div class="flex items-center gap-1.5 flex-wrap">
-                    <h3 class="font-bold text-sm text-slate-900 dark:text-white leading-tight">${acc.label}</h3>
+                    <h3 class="font-bold text-sm text-slate-900 dark:text-white leading-tight truncate">${escHtml(acc.label)}</h3>
+                    ${maskedLast4Chip}
                     ${regulatorBadge}
+                    ${pciBadge}
                   </div>
-                  <p class="text-[10px] font-semibold text-slate-404 uppercase tracking-wider">${subdetail}</p>
+                  <p class="text-[10px] font-semibold text-slate-404 uppercase tracking-wider truncate">${escHtml(subdetail)}</p>
                 </div>
               </div>
-              <div class="flex items-center gap-1">
-                <button type="button" onclick="window.editAccount('${acc.id}', event)" class="px-2 py-1 text-xs font-bold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 rounded-lg transition flex items-center gap-1 cursor-pointer" title="Edit Account">
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" onclick="window.editAccount('${escHtml(acc.id)}', event)" class="px-2 py-1 text-xs font-bold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 rounded-lg transition flex items-center gap-1 cursor-pointer" title="Edit Account">
                   <span>✏️</span> Edit
                 </button>
-                <button type="button" onclick="window.deleteAccount('${acc.id}', event)" class="px-2 py-1 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg transition flex items-center gap-1 cursor-pointer" title="Delete Account">
+                <button type="button" onclick="window.deleteAccount('${escHtml(acc.id)}', event)" class="px-2 py-1 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg transition flex items-center gap-1 cursor-pointer" title="Delete Account">
                   <span>🗑️</span> Delete
                 </button>
               </div>
@@ -1397,21 +1736,21 @@
               <span class="text-lg">🔁</span>
               <div>
                 <div class="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <span>${tr.fromLabel || tr.fromId}</span>
+                  <span>${escHtml(tr.fromLabel || tr.fromId)}</span>
                   <span class="text-slate-400">➜</span>
-                  <span class="text-blue-600 dark:text-blue-400 font-extrabold">${tr.toLabel || tr.toId}</span>
+                  <span class="text-blue-600 dark:text-blue-400 font-extrabold">${escHtml(tr.toLabel || tr.toId)}</span>
                 </div>
                 <div class="text-[10px] text-slate-404 font-semibold mt-0.5 flex items-center gap-2">
-                  <span>📅 ${tr.date || 'N/A'}</span>
-                  <span>• Method: ${tr.method || 'Transfer'}</span>
+                  <span>📅 ${escHtml(tr.date || 'N/A')}</span>
+                  <span>• Method: ${escHtml(tr.method || 'Transfer')}</span>
                   ${tr.fee > 0 ? `<span class="text-amber-600 font-bold">(Fee: EGP ${parseFloat(tr.fee).toFixed(2)})</span>` : ''}
-                  ${tr.notes ? `<span>• "${tr.notes}"</span>` : ''}
+                  ${tr.notes ? `<span>• "${escHtml(tr.notes)}"</span>` : ''}
                 </div>
               </div>
             </div>
             <div class="flex items-center gap-3">
               <span data-privacy-field="money" class="text-sm font-black text-indigo-600 dark:text-indigo-400">EGP ${parseFloat(tr.amount || 0).toFixed(2)}</span>
-              <button type="button" onclick="window.deleteAccountTransfer('${tr.id}')" class="text-slate-400 hover:text-rose-600 p-1" title="Delete Transfer">
+              <button type="button" onclick="window.deleteAccountTransfer('${escHtml(tr.id)}')" class="text-slate-400 hover:text-rose-600 p-1" title="Delete Transfer">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
               </button>
             </div>
@@ -1425,10 +1764,12 @@
   window.populateAccountSelects = function() {
     const selects = document.querySelectorAll('.payment-account-select');
     const accounts = Array.isArray(window.accounts) ? window.accounts : [];
-    const baseOptionsHTML = accounts.map(a => `<option value="${a.id}">${window.accountIcon(a.type)} ${a.label}</option>`).join('') || `<option value="">No Accounts Registered</option>`;
+    const baseOptionsHTML = accounts.map(a => {
+      const l4 = (a.last4 && /^\d{4}$/.test(String(a.last4))) ? ` (•••• ${a.last4})` : '';
+      return `<option value="${escHtml(a.id)}">${window.accountIcon(a.type)} ${escHtml(a.label)}${l4}</option>`;
+    }).join('') || `<option value="">No Accounts Registered</option>`;
 
     selects.forEach(sel => {
-      // Do not interrupt user while dropdown is active/focused
       if (document.activeElement === sel) return;
 
       const currentVal = sel.value;
@@ -1451,7 +1792,10 @@
     const filterSelectors = ['filter-account', 'filter-txn-account'];
     const accounts = Array.isArray(window.accounts) ? window.accounts : [];
     const newHtml = `<option value="">All Accounts</option>` +
-      accounts.map(a => `<option value="${a.id}">${window.accountIcon(a.type)} ${a.label}</option>`).join('');
+      accounts.map(a => {
+        const l4 = (a.last4 && /^\d{4}$/.test(String(a.last4))) ? ` (•••• ${a.last4})` : '';
+        return `<option value="${escHtml(a.id)}">${window.accountIcon(a.type)} ${escHtml(a.label)}${l4}</option>`;
+      }).join('');
 
     filterSelectors.forEach(id => {
       const filterSel = document.getElementById(id);

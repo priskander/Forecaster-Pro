@@ -604,7 +604,9 @@
             }
           }
           localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
-          try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
+          if (!this._preservedPendingLocal) {
+            try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
+          }
           this._lastSyncError = null;
           if (typeof window.ForecasterSupabase.disableOfflineMode === 'function') {
             window.ForecasterSupabase.disableOfflineMode();
@@ -863,7 +865,9 @@
       if (!remoteVault || typeof remoteVault !== 'object') return false;
 
       let changed = false;
+      this._preservedPendingLocal = false;
       const isDiff = (a, b) => JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
+      const hasPendingLocal = localStorage.getItem(DIRTY_KEY) === 'true';
 
       // 1. Transactions - Authoritative sync only if remote differs from current local
       if (Array.isArray(remoteVault.transactions)) {
@@ -874,10 +878,47 @@
         }
       }
 
-      // 2. Payment Accounts
+      // 2. Payment Accounts (Protect unsynced local additions from accidental erasure)
       if (Array.isArray(remoteVault.accounts)) {
-        if (isDiff(window.accounts, remoteVault.accounts)) {
-          window.accounts = remoteVault.accounts;
+        let curAccounts = Array.isArray(window.accounts) ? window.accounts : [];
+        if (curAccounts.length === 0) {
+          try {
+            const storedAcc = JSON.parse(localStorage.getItem('pro_accounts') || '[]');
+            if (Array.isArray(storedAcc) && storedAcc.length > 0) curAccounts = storedAcc;
+          } catch (_) {}
+        }
+
+        let targetAccounts = remoteVault.accounts;
+        if (hasPendingLocal && curAccounts.length > 0) {
+          const remoteMap = new Map();
+          remoteVault.accounts.forEach((ra) => {
+            if (ra && ra.id) remoteMap.set(String(ra.id), ra);
+          });
+          let mergedLocalChanges = false;
+          curAccounts.forEach((la) => {
+            if (!la || !la.id) return;
+            const id = String(la.id);
+            const ra = remoteMap.get(id);
+            if (!ra) {
+              remoteMap.set(id, la);
+              mergedLocalChanges = true;
+            } else {
+              const lTs = Date.parse(la.updatedAt || la.createdAt || '') || 0;
+              const rTs = Date.parse(ra.updatedAt || ra.createdAt || '') || 0;
+              if (lTs > rTs) {
+                remoteMap.set(id, la);
+                mergedLocalChanges = true;
+              }
+            }
+          });
+          if (mergedLocalChanges) {
+            targetAccounts = Array.from(remoteMap.values());
+            this._preservedPendingLocal = true;
+          }
+        }
+
+        if (isDiff(window.accounts, targetAccounts)) {
+          window.accounts = targetAccounts;
           localStorage.setItem('pro_accounts', JSON.stringify(window.accounts));
           changed = true;
         }
@@ -1067,8 +1108,10 @@
           this._isApplyingRemote = false;
         }
       }
-      try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
-      this._lastSyncError = null;
+      if (!this._preservedPendingLocal) {
+        try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
+        this._lastSyncError = null;
+      }
 
       return changed;
     },
@@ -1184,7 +1227,10 @@
       try {
         if (this.isSupabaseUser()) {
           if (typeof window.ForecasterSupabase.syncWorkspaceToSupabase === 'function') {
-            await window.ForecasterSupabase.syncWorkspaceToSupabase();
+            const sbRes = await window.ForecasterSupabase.syncWorkspaceToSupabase();
+            if (sbRes && sbRes.ok === false && !sbRes.skipped) {
+              throw new Error(sbRes.error || 'Supabase cloud sync failed.');
+            }
           }
           localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
           try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
@@ -1241,10 +1287,14 @@
           if (conflictBody && typeof conflictBody.currentRevision === 'number') {
             revisionsByVault[vaultId] = conflictBody.currentRevision;
           }
+          const hadPendingBeforePull = localStorage.getItem(DIRTY_KEY) === 'true';
           await this.pullVault(vaultId, false);
+          if (hadPendingBeforePull) {
+            try { localStorage.setItem(DIRTY_KEY, 'true'); } catch (_) {}
+          }
           this._lastSyncError = conflictBody?.error || 'Newer cloud revision pulled to prevent overwrite.';
           if (showFeedback && typeof window.triggerToast === 'function') {
-            window.triggerToast('Cloud had a newer revision; pulled latest data safely before syncing.', 'info');
+            window.triggerToast('Cloud had a newer revision; merged latest data safely before syncing.', 'info');
           }
           return false;
         }
@@ -1490,6 +1540,8 @@
         const hasPriorSync = Boolean(localStorage.getItem(LAST_SYNC_KEY));
         const localData = this.getLocalData();
         const isLocalEmpty =
+          (!localData.accounts || localData.accounts.length === 0) &&
+          (!localData.accountTransfers || localData.accountTransfers.length === 0) &&
           (!localData.transactions || localData.transactions.length === 0) &&
           (!localData.vehicles || localData.vehicles.length === 0) &&
           (!localData.fuels || localData.fuels.length === 0) &&

@@ -2104,7 +2104,13 @@
     <div class="view-section hidden space-y-6" id="view-accounts" style="display: none;">
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm h-fit space-y-4">
-          <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2"><span>💳</span> Register Payment Account</h2>
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2"><span>💳</span> Register Payment Account</h2>
+            <span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">🔒 PCI-DSS</span>
+          </div>
+          <div class="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/70 text-[11px] text-emerald-900 dark:text-emerald-200 leading-snug">
+            <strong class="font-bold">PCI-Compliant Storage:</strong> Never enter full card numbers (PAN), CVV/CVC, or PINs. Only institution names, optional last 4 digits, or tokenized refs are stored.
+          </div>
           <form class="space-y-4" id="account-form" onsubmit="handleAddAccountSubmit(event)">
             <div>
               <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Account Type</label>
@@ -2112,6 +2118,8 @@
                 <option value="general" selected>🗂️ General / Unallocated (Default)</option>
                 <option value="cash">💵 Cash Wallet (Cash)</option>
                 <option value="bank_account">🏦 Bank Account / Financial Institution</option>
+                <option value="card">💳 Payment Card (Masked Last-4 Reference)</option>
+                <option value="wallet">📱 Digital / Mobile Wallet (InstaPay / Telecom)</option>
               </select>
               <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1" id="account-type-hint">Unassigned or general balance.</p>
             </div>
@@ -2121,7 +2129,7 @@
                 <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-card-bank" onchange="toggleCardBankOtherField()"></select>
                 <input class="hidden mt-2 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-card-bank-other" placeholder="e.g., Enter institution name" type="text"/>
               </div>
-              <div>
+              <div id="account-bank-subtype-wrap">
                 <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Bank Account Type</label>
                 <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-bank-subtype">
                   <option value="Current">Current Account</option>
@@ -2130,10 +2138,46 @@
                   <option value="E-Saver">E-Saver</option>
                 </select>
               </div>
+              <div class="hidden grid grid-cols-1 sm:grid-cols-3 gap-3" id="account-card-network-wrap">
+                <div>
+                  <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Card Network</label>
+                  <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-card-network">
+                    <option value="Visa">Visa</option>
+                    <option value="Mastercard">Mastercard</option>
+                    <option value="Meeza">Meeza</option>
+                    <option value="American Express">American Express</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Card Mode</label>
+                  <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-card-mode">
+                    <option value="Debit">Debit</option>
+                    <option value="Credit">Credit</option>
+                    <option value="Prepaid">Prepaid</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Expiry (Optional)</label>
+                  <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold tabular-nums" id="account-card-expiry" maxlength="5" placeholder="MM/YY" type="text" autocomplete="off"/>
+                </div>
+              </div>
+            </div>
+            <div class="hidden space-y-4" id="account-wallet-fields">
+              <div>
+                <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Wallet Provider</label>
+                <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-wallet-provider" onchange="toggleWalletProviderOtherField()"></select>
+                <input class="hidden mt-2 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-wallet-provider-other" placeholder="e.g., Enter wallet provider name" type="text"/>
+              </div>
+            </div>
+            <div class="hidden" id="account-last4-wrap">
+              <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Last 4 Digits Only (Optional — Masked)</label>
+              <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold tabular-nums tracking-widest" id="account-last4" maxlength="4" inputmode="numeric" pattern="\d{4}" placeholder="•••• 4242" type="text" autocomplete="off" oninput="window.handlePciLast4Input?.(this)"/>
+              <p class="text-[10px] text-slate-500 dark:text-slate-400 mt-1">Only the final 4 digits are permitted under PCI-DSS; full numbers are blocked.</p>
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-505 dark:text-slate-404 mb-1">Account Nickname (Optional)</label>
-              <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-nickname" placeholder="e.g., Primary Checking" type="text"/>
+              <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-nickname" placeholder="e.g., Primary Checking" type="text" autocomplete="off"/>
             </div>
             <button class="w-full bg-blue-600 text-white font-bold p-3 rounded-xl hover:bg-blue-700 transition cursor-pointer" type="submit">Add Account</button>
             <button class="hidden w-full bg-slate-100 dark:bg-slate-700 text-slate-707 dark:text-slate-200 font-bold p-2.5 rounded-xl text-sm cursor-pointer" id="account-edit-cancel-btn" onclick="cancelAccountEdit()" type="button">Cancel Edit</button>
