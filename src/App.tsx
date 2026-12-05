@@ -27,17 +27,17 @@ import { SettingsAccordionMenu, type ThemeModePref } from './components/Settings
 import { TemplateCustomizer } from './components/TemplateCustomizer';
 import { UnifiedSettingsModal, type UnifiedSettingsTab } from './components/UnifiedSettingsModal';
 import {
-  evaluateAdminFlags,
   fetchAllProfiles,
   fetchUserProfile,
   normalizeAppRole,
+  resolveAuthorization,
   resolveSubscriptionTier,
   supabase,
   updateProfileRoleAndTier,
   type SupabaseProfileRow
 } from './lib/supabaseClient';
 import { AuditLoggerService } from './services/auditLogger';
-import { propertyApi } from './services/propertyApi';
+import { mapSupabaseUser, propertyApi } from './services/propertyApi';
 import type {
   LandlordProfile,
   LeaseContractRecord,
@@ -51,7 +51,7 @@ import type {
   UserSession
 } from './types/propertyReceipt';
 import { createDefaultContractTemplate } from './utils/contractTemplate';
-import { ALL_PRIVILEGES, hasPrivilege } from './utils/privileges';
+import { ALL_PRIVILEGES, hasPrivilege, isStrictSuperAdminSession } from './utils/privileges';
 import {
   hasCompletedOnboarding,
   ONBOARDING_DONE_KEY,
@@ -197,38 +197,29 @@ function AppShell() {
     try {
       const { data: sessData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
       const sbUser = sessData?.session?.user || null;
-      const profile = sbUser?.id ? await fetchUserProfile(sbUser.id) : null;
-      const adminFlags = evaluateAdminFlags(
-        profile || { role: baseUser.role || baseUser.supabaseRole },
-        sbUser || { user_metadata: baseUser.user_metadata }
-      );
-      const hasAdmin = adminFlags.isSuperAdmin || adminFlags.isAdmin;
-      const resolvedTier = resolveSubscriptionTier(
-        adminFlags.effectiveRole,
-        profile?.subscription_tier || baseUser.subscription_tier || baseUser.tier
-      );
-      const mergedPrivileges = hasAdmin
-        ? Array.from(new Set([...(baseUser.privileges || []), ...ALL_PRIVILEGES]))
-        : baseUser.privileges;
-      const mergedRoles = hasAdmin
-        ? Array.from(new Set([adminFlags.effectiveRole, resolvedTier, ...(baseUser.roles || [])]))
-        : baseUser.roles;
+      if (!sbUser || sbUser.id !== baseUser.id) {
+        setSupabaseProfiles([]);
+        // Local/demo sessions keep their own roles. A Supabase user without a matching session gets none.
+        if (baseUser.authProvider !== 'supabase') return baseUser;
+        return {
+          ...baseUser,
+          role: undefined,
+          supabaseRole: undefined,
+          platformRole: null,
+          organizationRole: null,
+          isPrimary: false,
+          isMainAdmin: false,
+          isSuperAdmin: false,
+          isAdmin: false,
+          roles: [],
+          privileges: []
+        };
+      }
 
-      const enrichedUser: UserSession = {
-        ...baseUser,
-        role: adminFlags.effectiveRole,
-        supabaseRole: profile?.role || adminFlags.effectiveRole,
-        subscription_tier: resolvedTier,
-        tier: resolvedTier,
-        isSuperAdmin: adminFlags.isSuperAdmin,
-        isAdmin: adminFlags.isAdmin,
-        isMainAdmin: hasAdmin || Boolean(baseUser.isMainAdmin),
-        isPrimary: hasAdmin || adminFlags.effectiveRole === 'owner' || Boolean(baseUser.isPrimary),
-        roles: mergedRoles,
-        privileges: mergedPrivileges
-      };
+      const [profile, authorization] = await Promise.all([fetchUserProfile(sbUser.id), resolveAuthorization(sbUser.id)]);
+      const enrichedUser = mapSupabaseUser(sbUser, profile, baseUser.name, authorization);
 
-      if (adminFlags.isSuperAdmin) {
+      if (enrichedUser.isSuperAdmin) {
         setLoadingDirectory(true);
         try {
           const profiles = await fetchAllProfiles();
@@ -256,6 +247,8 @@ function AppShell() {
         setWorkspace(res.workspace);
         setUser(prev => {
           if (!prev) return prev;
+          // Supabase privileges come from verified roles, not from the workspace API response.
+          if (prev.authProvider === 'supabase') return prev;
           const keepAdmin = Boolean(prev.isSuperAdmin || prev.isAdmin || prev.isMainAdmin);
           return {
             ...prev,
@@ -400,11 +393,7 @@ function AppShell() {
 
   const canCreateReceipt = hasPrivilege(user, 'receipt:create');
   const canCustomizeTemplate = hasPrivilege(user, 'template:customize');
-  const isStrictSuperAdmin = Boolean(
-    user &&
-      !user.isDemo &&
-      String(user.role || '').trim().toLowerCase() === 'super_admin'
-  );
+  const isStrictSuperAdmin = isStrictSuperAdminSession(user);
   const canAccessAdmin = isStrictSuperAdmin;
 
   // Keep active tab valid if user's own privileges change dynamically
@@ -501,7 +490,12 @@ function AppShell() {
   const handleCurrentUserUpdated = (updated: RbacDirectoryUser) => {
     setUser(prev => {
       if (!prev) return prev;
-      const next: UserSession = {
+      // A directory edit never changes a Supabase user's authority; only the tier labels are copied.
+      const next: UserSession = prev.authProvider === 'supabase' ? {
+        ...prev,
+        subscription_tier: updated.subscription_tier || prev.subscription_tier,
+        tier: updated.tier || updated.subscription_tier || prev.tier
+      } : {
         ...prev,
         role: updated.role || updated.baseRole || prev.role,
         supabaseRole: updated.supabaseRole || updated.role || updated.baseRole || prev.supabaseRole,
@@ -991,11 +985,12 @@ function AppShell() {
                           <div className="flex items-center gap-2 shrink-0">
                             <select
                               aria-label={`Role for ${prof.email || prof.id}`}
-                              value={normRole === 'main_admin' ? 'super_admin' : normRole}
+                              value={normRole === 'main_admin' ? 'super_admin' : normRole || ''}
                               disabled={updatingProfileId === prof.id}
                               onChange={e => handleDirectoryRoleChange(prof.id, e.target.value)}
                               className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white cursor-pointer"
                             >
+                              {!normRole && <option value="" disabled>unrecognized</option>}
                               <option value="super_admin">super_admin</option>
                               <option value="admin">admin</option>
                               <option value="owner">owner</option>

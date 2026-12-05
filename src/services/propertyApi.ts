@@ -1,12 +1,14 @@
 import type { User } from '@supabase/supabase-js';
 import {
   disableOfflineMode,
-  evaluateAdminFlags,
   fetchUserProfile,
+  NO_AUTHORIZATION,
+  resolveAuthorization,
   resolveSubscriptionTier,
   supabase,
   supabaseSignInWithPassword,
   supabaseSignUp,
+  type AuthorizationContext,
   type SupabaseProfileRow
 } from '../lib/supabaseClient';
 import type {
@@ -38,54 +40,52 @@ export function mapSupabaseUser(
   sbUser: User,
   profile?: Partial<SupabaseProfileRow> | null,
   fallbackName?: string,
-  fallbackOrgId?: string
+  authorization: AuthorizationContext = NO_AUTHORIZATION
 ): UserSession {
   const meta = (sbUser.user_metadata || {}) as Record<string, any>;
-  const { isSuperAdmin, isAdmin, effectiveRole } = evaluateAdminFlags(profile, sbUser);
-  const hasAdmin = isSuperAdmin || isAdmin;
-  const sbRole = String(effectiveRole || profile?.role || meta.role || 'owner').trim();
-  const normalizedRole = effectiveRole;
-  const resolvedTier = resolveSubscriptionTier(effectiveRole, profile?.subscription_tier || meta.subscription_tier);
-  const orgId = String(profile?.organization_id || meta.organization_id || fallbackOrgId || sbUser.id);
-  const isOwnerOrAdmin = hasAdmin || normalizedRole === 'owner';
+  const { platformRole, organizationRole, organizationId } = authorization;
+  const isSuperAdmin = platformRole === 'super_admin';
+  const isAdmin = platformRole !== null;
+  const resolvedTier = resolveSubscriptionTier(platformRole, profile?.subscription_tier || meta.subscription_tier);
 
-  const privileges: PrivilegeKey[] = isOwnerOrAdmin
-    ? ALL_OWNER_PRIVILEGES
-    : normalizedRole === 'manager'
-      ? ['receipt:create', 'receipt:dispatch', 'receipt:edit_data', 'template:customize', 'audit:view']
-      : normalizedRole === 'member'
-        ? ['receipt:create', 'receipt:dispatch']
-        : [];
+  const privileges: PrivilegeKey[] =
+    isAdmin || organizationRole === 'owner'
+      ? ALL_OWNER_PRIVILEGES
+      : organizationRole === 'manager'
+        ? ['receipt:create', 'receipt:dispatch', 'receipt:edit_data', 'template:customize', 'audit:view']
+        : organizationRole === 'contributor'
+          ? ['receipt:create', 'receipt:dispatch']
+          : [];
+
+  const platformLabels = isSuperAdmin ? ['super_admin', 'Main Admin'] : isAdmin ? ['admin', 'Admin'] : [];
 
   return {
     id: sbUser.id,
-    name: String(profile?.full_name || meta.full_name || fallbackName || sbUser.email?.split('@')[0] || 'Owner'),
+    name: String(profile?.full_name || meta.full_name || fallbackName || sbUser.email?.split('@')[0] || 'User'),
     email: profile?.email || sbUser.email || '',
-    role: normalizedRole,
-    supabaseRole: sbRole,
+    role: organizationRole || undefined,
+    supabaseRole: organizationRole || undefined,
+    platformRole,
+    organizationRole,
     subscription_tier: resolvedTier,
     tier: resolvedTier,
-    organizationId: orgId,
-    vaultId: `org_${orgId.toLowerCase()}`,
-    isPrimary: isOwnerOrAdmin,
-    isMainAdmin: hasAdmin,
+    organizationId,
+    vaultId: organizationId ? `org_${organizationId.toLowerCase()}` : undefined,
+    isPrimary: organizationRole === 'owner',
+    isMainAdmin: isAdmin,
     isSuperAdmin,
     isAdmin,
     user_metadata: meta,
     isDemo: false,
-    roles:
-      normalizedRole === 'super_admin'
-        ? ['super_admin', 'Main Admin', 'Owner']
-        : normalizedRole === 'admin'
-          ? ['admin', 'Admin', 'Owner']
-          : hasAdmin
-            ? ['main_admin', 'Main Admin', 'Owner']
-            : [sbRole],
-    responsibilities: hasAdmin
+    authProvider: 'supabase',
+    roles: organizationRole ? [...platformLabels, organizationRole] : platformLabels,
+    responsibilities: isAdmin
       ? ['Super Admin Enterprise Governance', 'Property & Receipt Governance']
-      : normalizedRole === 'viewer'
+      : organizationRole === 'viewer'
         ? ['Read-Only Portfolio Oversight']
-        : ['Property & Receipt Governance'],
+        : organizationRole
+          ? ['Property & Receipt Governance']
+          : [],
     privileges
   };
 }
@@ -128,14 +128,14 @@ export const propertyApi = {
     return {
       ok: true,
       token: data.session.access_token,
-      user: mapSupabaseUser(data.user, data.profile)
+      user: mapSupabaseUser(data.user, data.profile, undefined, await resolveAuthorization(data.user.id))
     };
   },
 
   async register(name: string, email: string, password: string) {
     const data = await supabaseSignUp(name, email, password, 'landlord');
     disableOfflineMode();
-    const user = mapSupabaseUser(data.user!, data.profile, name, data.organizationId);
+    const user = mapSupabaseUser(data.user!, data.profile, name, await resolveAuthorization(data.user!.id));
     if (!data.session) {
       return {
         ok: true,
@@ -168,7 +168,7 @@ export const propertyApi = {
         const profile = await fetchUserProfile(data.session.user.id);
         return {
           ok: true,
-          user: mapSupabaseUser(data.session.user, profile)
+          user: mapSupabaseUser(data.session.user, profile, undefined, await resolveAuthorization(data.session.user.id))
         };
       }
     } catch {}
@@ -202,7 +202,7 @@ export const propertyApi = {
       if (data?.session?.user) {
         disableOfflineMode();
         const profile = await fetchUserProfile(data.session.user.id);
-        const u = mapSupabaseUser(data.session.user, profile);
+        const u = mapSupabaseUser(data.session.user, profile, undefined, await resolveAuthorization(data.session.user.id));
         const now = new Date().toISOString();
         return {
           ok: true,

@@ -84,25 +84,48 @@ export interface SupabaseProfileRow {
   legal_accepted_at?: string | null;
 }
 
+export type PlatformRole = 'super_admin' | 'admin' | null;
+
+export type OrganizationRole = 'owner' | 'manager' | 'contributor' | 'viewer' | null;
+
+export interface AuthorizationContext {
+  platformRole: PlatformRole;
+  organizationRole: OrganizationRole;
+  organizationId: string | null;
+}
+
+export const NO_AUTHORIZATION: AuthorizationContext = Object.freeze({
+  platformRole: null,
+  organizationRole: null,
+  organizationId: null
+});
+
+export function normalizeOrganizationRole(role: unknown): OrganizationRole {
+  return role === 'owner' || role === 'manager' || role === 'contributor' || role === 'viewer' ? role : null;
+}
+
 export type NormalizedAppRole =
   | 'super_admin'
   | 'admin'
   | 'main_admin'
   | 'owner'
   | 'manager'
+  | 'contributor'
   | 'member'
   | 'viewer';
 
-export function normalizeAppRole(role: unknown): NormalizedAppRole {
+// Labels profiles.role strings for the directory UI only. Never use the result for authorization.
+export function normalizeAppRole(role: unknown): NormalizedAppRole | null {
   const normalized = String(role || '').trim().toLowerCase();
   if (normalized === 'super_admin') return 'super_admin';
   if (normalized === 'admin') return 'admin';
   if (normalized === 'main_admin' || normalized === 'main admin') return 'main_admin';
   if (normalized === 'owner') return 'owner';
   if (normalized === 'manager') return 'manager';
+  if (normalized === 'contributor') return 'contributor';
   if (normalized === 'member') return 'member';
   if (normalized === 'viewer') return 'viewer';
-  return 'owner';
+  return null;
 }
 
 export function isAdminRole(role: unknown): boolean {
@@ -114,30 +137,63 @@ export function isSuperAdminRole(role: unknown): boolean {
   return String(role || '').trim().toLowerCase() === 'super_admin';
 }
 
-export function evaluateAdminFlags(
-  profile?: Partial<SupabaseProfileRow> | null,
-  user?: { user_metadata?: Record<string, any> | null } | null
-): { isSuperAdmin: boolean; isAdmin: boolean; effectiveRole: NormalizedAppRole } {
-  const profileRole = String(profile?.role || '').trim().toLowerCase();
-  const metaRole = String(user?.user_metadata?.role || '').trim().toLowerCase();
-  const hasAdmin = isAdminRole(profileRole) || isAdminRole(metaRole);
+type RpcResult = { data?: unknown; error?: unknown } | null | undefined;
 
-  let effectiveRole: NormalizedAppRole;
-  if (profileRole === 'super_admin' || metaRole === 'super_admin') {
-    effectiveRole = 'super_admin';
-  } else if (profileRole === 'admin' || metaRole === 'admin') {
-    effectiveRole = 'admin';
-  } else if (profileRole === 'main_admin' || profileRole === 'main admin' || metaRole === 'main_admin' || metaRole === 'main admin') {
-    effectiveRole = 'main_admin';
-  } else {
-    effectiveRole = normalizeAppRole(profile?.role || user?.user_metadata?.role || 'owner');
+export function evaluateAdminFlags(
+  superAdminResult?: RpcResult,
+  appAdminResult?: RpcResult
+): { platformRole: PlatformRole; isSuperAdmin: boolean; isAdmin: boolean } {
+  const granted = (res: RpcResult) => Boolean(res && !res.error && res.data === true);
+  const platformRole: PlatformRole = granted(superAdminResult) ? 'super_admin' : granted(appAdminResult) ? 'admin' : null;
+  return {
+    platformRole,
+    isSuperAdmin: platformRole === 'super_admin',
+    isAdmin: platformRole !== null
+  };
+}
+
+// Resolves roles for the signed-in user from the database. Every failure resolves to null.
+export async function resolveAuthorization(userId: string): Promise<AuthorizationContext> {
+  if (!userId) return NO_AUTHORIZATION;
+  try {
+    // The RPCs answer for auth.uid(), so the session must belong to this user.
+    const { data } = await supabase.auth.getSession();
+    if (data?.session?.user?.id !== userId) return NO_AUTHORIZATION;
+  } catch {
+    return NO_AUTHORIZATION;
   }
 
-  return {
-    isSuperAdmin: effectiveRole === 'super_admin',
-    isAdmin: hasAdmin,
-    effectiveRole
+  const callRpc = async (name: string): Promise<RpcResult> => {
+    try {
+      return await supabase.rpc(name);
+    } catch (error) {
+      return { data: null, error };
+    }
   };
+  const [superAdminResult, appAdminResult] = await Promise.all([callRpc('is_super_admin'), callRpc('is_app_admin')]);
+  const { platformRole } = evaluateAdminFlags(superAdminResult, appAdminResult);
+
+  let organizationId: string | null = null;
+  let organizationRole: OrganizationRole = null;
+  try {
+    const { data: profile, error: profileError } = await supabase
+      .from('profiles')
+      .select('organization_id')
+      .eq('id', userId)
+      .maybeSingle();
+    if (!profileError && typeof profile?.organization_id === 'string' && profile.organization_id) {
+      organizationId = profile.organization_id;
+      const { data: membership, error: membershipError } = await supabase
+        .from('organization_members')
+        .select('role')
+        .eq('organization_id', organizationId)
+        .eq('user_id', userId)
+        .maybeSingle();
+      if (!membershipError) organizationRole = normalizeOrganizationRole(membership?.role);
+    }
+  } catch {}
+
+  return { platformRole, organizationRole, organizationId };
 }
 
 export function resolveSubscriptionTier(role: unknown, rawTier?: unknown): string {
@@ -289,6 +345,7 @@ export async function updateProfileRoleAndTier(
   };
   if (updates.role !== undefined) {
     const cleanRole = normalizeAppRole(updates.role);
+    if (!cleanRole) throw new Error('Unrecognized role.');
     patch.role = cleanRole;
   }
   if (updates.subscription_tier !== undefined) {

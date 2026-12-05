@@ -77,7 +77,7 @@
     }
   }
 
-  async function ensureSupabaseProfileRow(sbClient, sbUser, fallbackName = '', fallbackPropRole = 'tenant', fallbackOrgId = '', legalAcceptedAt = '') {
+  async function ensureSupabaseProfileRow(sbClient, sbUser, fallbackName = '', fallbackPropRole = 'tenant', legalAcceptedAt = '') {
     if (!sbClient || !sbUser || !sbUser.id || typeof sbClient.from !== 'function') return null;
     try {
       const { data: existing, error: fetchError } = await sbClient
@@ -103,8 +103,7 @@
         return existing;
       }
 
-      const orgId = meta.organization_id || fallbackOrgId || sbUser.id;
-      const initialRole = String(meta.role || 'Owner').trim() || 'Owner';
+      const initialRole = String(meta.role || '').trim();
       const initialLow = initialRole.toLowerCase();
       const initialTier = String(
         meta.subscription_tier ||
@@ -116,10 +115,9 @@
         email: sbUser.email || '',
         full_name: fallbackName || meta.full_name || sbUser.email?.split('@')[0] || 'User',
         property_role: fallbackPropRole || meta.property_role || 'tenant',
-        role: initialRole,
-        subscription_tier: initialTier,
-        organization_id: orgId
+        subscription_tier: initialTier
       };
+      if (initialRole) defaultRow.role = initialRole;
       if (resolvedLegalAcceptedAt) defaultRow.legal_accepted_at = resolvedLegalAcceptedAt;
       let { data: upserted, error: upsertErr } = await sbClient
         .from('profiles')
@@ -146,51 +144,108 @@
     return low === 'super_admin' || low === 'admin' || low === 'main_admin' || low === 'main admin';
   }
 
-  function mapSupabaseSessionUser(sbUser, profile, fallbackName = '', fallbackPropRole = 'tenant', fallbackOrgId = '') {
-    const meta = sbUser?.user_metadata || {};
-    const profileRoleLow = String(profile?.role || '').trim().toLowerCase();
-    const metaRoleLow = String(meta.role || '').trim().toLowerCase();
-    const isAdmin = isElevatedRoleValue(profileRoleLow) || isElevatedRoleValue(metaRoleLow);
+  // Verified Supabase roles live in memory only; they are never read back from localStorage.
+  let _supabaseAuthz = null;
 
-    let appRole = 'owner';
-    if (profileRoleLow === 'super_admin' || metaRoleLow === 'super_admin') appRole = 'super_admin';
-    else if (profileRoleLow === 'admin' || metaRoleLow === 'admin') appRole = 'admin';
-    else if (profileRoleLow === 'main_admin' || profileRoleLow === 'main admin' || metaRoleLow === 'main_admin' || metaRoleLow === 'main admin') appRole = 'main_admin';
-    else {
-      const fallbackRole = String(profile?.role || meta.role || 'owner').trim().toLowerCase();
-      if (fallbackRole === 'manager') appRole = 'manager';
-      else if (fallbackRole === 'member') appRole = 'member';
-      else if (fallbackRole === 'viewer') appRole = 'viewer';
-      else appRole = 'owner';
+  function emptyAuthorization(userId) {
+    return { userId: userId || null, platformRole: null, organizationRole: null, organizationId: null };
+  }
+
+  async function resolveSupabaseAuthorization(sbClient, userId) {
+    const result = emptyAuthorization(userId);
+    if (!sbClient || !userId) return result;
+    try {
+      // The RPCs answer for auth.uid(), so the session must belong to this user.
+      const { data } = await sbClient.auth.getSession();
+      if (data?.session?.user?.id !== userId) return result;
+    } catch (_) {
+      return result;
     }
-    const isSuperAdmin = appRole === 'super_admin';
-    const rawRole = String(appRole || profile?.role || meta.role || 'owner').trim();
-    const orgId = profile?.organization_id || meta.organization_id || fallbackOrgId || sbUser?.id || '';
-    const tier = (appRole === 'super_admin' || appRole === 'main_admin')
-      ? 'Enterprise Tier'
-      : (profile?.subscription_tier || meta.subscription_tier || 'Free Tier');
 
+    const rpcGranted = async (name) => {
+      try {
+        const res = await sbClient.rpc(name);
+        return Boolean(res && !res.error && res.data === true);
+      } catch (_) {
+        return false;
+      }
+    };
+    const [isSuper, isApp] = await Promise.all([rpcGranted('is_super_admin'), rpcGranted('is_app_admin')]);
+    result.platformRole = isSuper ? 'super_admin' : (isApp ? 'admin' : null);
+
+    try {
+      const { data: profile, error: profileError } = await sbClient
+        .from('profiles')
+        .select('organization_id')
+        .eq('id', userId)
+        .maybeSingle();
+      if (!profileError && typeof profile?.organization_id === 'string' && profile.organization_id) {
+        result.organizationId = profile.organization_id;
+        const { data: membership, error: membershipError } = await sbClient
+          .from('organization_members')
+          .select('role')
+          .eq('organization_id', profile.organization_id)
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (!membershipError && ['owner', 'manager', 'contributor', 'viewer'].includes(membership?.role)) {
+          result.organizationRole = membership.role;
+        }
+      }
+    } catch (_) {}
+
+    return result;
+  }
+
+  function applySupabaseAuthorization(userObj, authz) {
+    const { platformRole, organizationRole, organizationId } = authz;
+    const isSuperAdmin = platformRole === 'super_admin';
     return {
+      ...userObj,
+      role: organizationRole,
+      supabaseRole: organizationRole,
+      platformRole,
+      organizationRole,
+      organizationId,
+      vaultId: organizationId ? `org_${organizationId.toLowerCase()}` : '',
+      tier: isSuperAdmin ? 'Enterprise Tier' : userObj.tier,
+      subscription_tier: isSuperAdmin ? 'Enterprise Tier' : userObj.subscription_tier,
+      isPrimary: organizationRole === 'owner',
+      isMainAdmin: isSuperAdmin,
+      isSuperAdmin,
+      isAdmin: platformRole !== null,
+      authProvider: 'supabase'
+    };
+  }
+
+  async function authorizeSupabaseUser(sbClient, userObj) {
+    _supabaseAuthz = await resolveSupabaseAuthorization(sbClient, userObj?.id);
+    return applySupabaseAuthorization(userObj, _supabaseAuthz);
+  }
+
+  function isSupabaseDomainUser(user) {
+    return Boolean(user && !user.isDemo && (user.authProvider === 'supabase' || (_supabaseAuthz && _supabaseAuthz.userId === user.id)));
+  }
+
+  function getSupabaseAuthzFor(user) {
+    return _supabaseAuthz && _supabaseAuthz.userId === user.id ? _supabaseAuthz : emptyAuthorization(user.id);
+  }
+
+  function mapSupabaseSessionUser(sbUser, profile, fallbackName = '', fallbackPropRole = 'tenant', authz = emptyAuthorization(sbUser?.id)) {
+    const meta = sbUser?.user_metadata || {};
+    const tier = profile?.subscription_tier || meta.subscription_tier || 'Free Tier';
+
+    return applySupabaseAuthorization({
       id: sbUser.id,
       name: profile?.full_name || meta.full_name || fallbackName || sbUser.email?.split('@')[0] || 'User',
       email: profile?.email || sbUser.email || '',
-      role: appRole,
-      supabaseRole: rawRole || appRole,
       subscription_tier: tier,
       tier,
-      isPrimary: isSuperAdmin || isAdmin || appRole === 'owner',
-      isMainAdmin: isSuperAdmin,
-      isSuperAdmin,
-      isAdmin,
       user_metadata: meta,
       isDemo: false,
-      organizationId: orgId,
-      vaultId: `org_${String(orgId).toLowerCase()}`,
       propertyRole: profile?.property_role || meta.property_role || fallbackPropRole || 'tenant',
       avatarUrl: profile?.avatar_url || '',
-      legal_accepted_at: profile?.legal_accepted_at || meta.legal_accepted_at || null,
-      authProvider: 'supabase'
-    };
+      legal_accepted_at: profile?.legal_accepted_at || meta.legal_accepted_at || null
+    }, authz);
   }
 
   function syncSubscriptionState(userObj) {
@@ -381,6 +436,7 @@
       if (!this.isLoggedIn()) return false;
       const user = this.getUser();
       if (!user || user.isDemo) return false;
+      if (isSupabaseDomainUser(user)) return getSupabaseAuthzFor(user).platformRole === 'super_admin';
       return String(user.role || '').trim().toLowerCase() === 'super_admin';
     },
 
@@ -388,6 +444,7 @@
       if (!this.isLoggedIn()) return false;
       const user = this.getUser();
       if (!user || user.isDemo) return false;
+      if (isSupabaseDomainUser(user)) return getSupabaseAuthzFor(user).platformRole !== null;
       const r = String(user.role || '').trim().toLowerCase();
       return r === 'super_admin' || r === 'admin' || r === 'main_admin' || r === 'main admin';
     },
@@ -396,13 +453,13 @@
       if (!this.isLoggedIn()) return false;
       const user = this.getUser();
       if (!user || user.isDemo) return false;
+      if (isSupabaseDomainUser(user)) return getSupabaseAuthzFor(user).platformRole !== null;
+      // Local-vault accounts only from here on.
       return !!(
         user.isAdmin ||
         user.isSuperAdmin ||
         isElevatedRoleValue(user.role) ||
-        isElevatedRoleValue(user.supabaseRole) ||
-        isElevatedRoleValue(user.profile?.role) ||
-        isElevatedRoleValue(user.user_metadata?.role)
+        isElevatedRoleValue(user.profile?.role)
       );
     },
 
@@ -413,6 +470,7 @@
     isPrimaryUser: function() {
       const user = this.getUser();
       if (!user) return false;
+      if (isSupabaseDomainUser(user)) return getSupabaseAuthzFor(user).organizationRole === 'owner';
       const r = String(user.role || '').trim().toLowerCase();
       return user.isPrimary === true || r === 'owner' || this.isSuperAdmin() || this.isAdmin();
     },
@@ -420,26 +478,32 @@
     getRole: function() {
       const user = this.getUser();
       if (!user) return null;
+      if (isSupabaseDomainUser(user)) return getSupabaseAuthzFor(user).organizationRole;
       return String(user.role || (user.isPrimary ? 'owner' : 'member')).trim().toLowerCase();
     },
 
     canEdit: function() {
+      const user = this.getUser();
+      if (isSupabaseDomainUser(user)) return ['owner', 'manager', 'contributor'].includes(this.getRole());
       const role = this.getRole();
       return role !== 'viewer';
     },
 
     canApproveRestock: function() {
+      if (isSupabaseDomainUser(this.getUser())) return ['owner', 'manager'].includes(this.getRole());
       const role = this.getRole();
       return ['super_admin', 'admin', 'main_admin', 'owner', 'manager'].includes(String(role || '').toLowerCase());
     },
 
     canManageAccountsAndBudgets: function() {
+      if (isSupabaseDomainUser(this.getUser())) return ['owner', 'manager'].includes(this.getRole());
       const role = this.getRole();
       if (!role) return true;
       return ['super_admin', 'admin', 'main_admin', 'owner', 'manager'].includes(role);
     },
 
     canDeleteOrRestore: function() {
+      if (isSupabaseDomainUser(this.getUser())) return ['owner', 'manager'].includes(this.getRole());
       const role = this.getRole();
       if (!role) return true;
       return ['super_admin', 'admin', 'main_admin', 'owner', 'manager'].includes(role);
@@ -801,7 +865,7 @@
             throw new Error('Unable to sign in with Supabase.');
           }
           disableOfflineMode();
-          data = { ok: true, user: sbRes.user, token: sbRes.token };
+          data = { ok: true, user: await authorizeSupabaseUser(sbClient, sbRes.user), token: sbRes.token };
         } else if (sbClient && sbClient.auth && typeof sbClient.auth.signInWithPassword === 'function') {
           const { data: sbData, error: sbError } = await sbClient.auth.signInWithPassword({
             email: cleanEmail,
@@ -815,7 +879,8 @@
           }
           disableOfflineMode();
           const profile = await ensureSupabaseProfileRow(sbClient, sbData.user);
-          const mappedUser = mapSupabaseSessionUser(sbData.user, profile);
+          _supabaseAuthz = await resolveSupabaseAuthorization(sbClient, sbData.user.id);
+          const mappedUser = mapSupabaseSessionUser(sbData.user, profile, '', 'tenant', _supabaseAuthz);
           syncSubscriptionState(mappedUser);
           data = {
             ok: true,
@@ -900,7 +965,7 @@
           }
         } else {
           if (typeof window.triggerToast === 'function') {
-            window.triggerToast(`Welcome back, ${data.user.name}! (${data.user.role || 'Member'})`, 'success');
+            window.triggerToast(`Welcome back, ${data.user.name}! (${data.user.role || (data.user.authProvider === 'supabase' ? 'No workspace role' : 'Member')})`, 'success');
           }
         }
       } catch (err) {
@@ -947,7 +1012,7 @@
           if (!sbRes || !sbRes.ok || !sbRes.user) {
             throw new Error('Unable to register account with Supabase.');
           }
-          data = { ok: true, user: sbRes.user, token: sbRes.token };
+          data = { ok: true, user: await authorizeSupabaseUser(sbClient, sbRes.user), token: sbRes.token };
         } else if (sbClient && sbClient.auth && typeof sbClient.auth.signUp === 'function') {
           const orgId = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
             ? crypto.randomUUID()
@@ -978,8 +1043,9 @@
             }
             return;
           }
-          const profile = await ensureSupabaseProfileRow(sbClient, sbData.user, cleanName, propertyRole, orgId, acceptedAt);
-          const mappedUser = mapSupabaseSessionUser(sbData.user, profile, cleanName, propertyRole, orgId);
+          const profile = await ensureSupabaseProfileRow(sbClient, sbData.user, cleanName, propertyRole, acceptedAt);
+          _supabaseAuthz = await resolveSupabaseAuthorization(sbClient, sbData.user.id);
+          const mappedUser = mapSupabaseSessionUser(sbData.user, profile, cleanName, propertyRole, _supabaseAuthz);
           mappedUser.legal_accepted_at = mappedUser.legal_accepted_at || acceptedAt;
           syncSubscriptionState(mappedUser);
           data = {
@@ -1208,6 +1274,7 @@
         }).catch(() => {});
       } catch (e) {}
       this._cookieSessionActive = false;
+      _supabaseAuthz = null;
 
       if (typeof window !== 'undefined' && window.ForecasterSupabase && typeof window.ForecasterSupabase.signOut === 'function') {
         try { await window.ForecasterSupabase.signOut(); } catch (_) {}
@@ -3258,23 +3325,13 @@
           }
 
           if (updatedProfile && updatedProfile.id === activeUser.id) {
-            const updRoleLow = String(updatedProfile.role || '').toLowerCase();
-            const metaRoleLow = String(activeUser.user_metadata?.role || '').toLowerCase();
-            const nextSuperAdmin = updRoleLow === 'super_admin' || metaRoleLow === 'super_admin';
-            const nextAdmin = isElevatedRoleValue(updRoleLow) || isElevatedRoleValue(metaRoleLow);
-            const refreshedUser = {
+            // A profiles.role edit never changes authority; re-verify against the database.
+            const nextTier = updatedProfile.subscription_tier || 'Free Tier';
+            const refreshedUser = await authorizeSupabaseUser(sbClient, {
               ...activeUser,
-              role: updatedProfile.role,
-              supabaseRole: updatedProfile.role,
-              subscription_tier: updatedProfile.subscription_tier,
-              tier: (updatedProfile.role === 'super_admin' || updatedProfile.role === 'main_admin')
-                ? 'Enterprise Tier'
-                : (updatedProfile.subscription_tier || 'Free Tier'),
-              isPrimary: nextSuperAdmin || nextAdmin || updRoleLow === 'owner',
-              isMainAdmin: nextSuperAdmin || nextAdmin,
-              isSuperAdmin: nextSuperAdmin,
-              isAdmin: nextAdmin
-            };
+              subscription_tier: nextTier,
+              tier: nextTier
+            });
             localStorage.setItem(AUTH_USER_KEY, JSON.stringify(refreshedUser));
             syncSubscriptionState(refreshedUser);
             this.updateUI();
@@ -3954,7 +4011,13 @@
       const isLoggedIn = this.isLoggedIn();
       const isPrimary = this.isPrimaryUser();
       const role = this.getRole();
-      const roleCfg = (role && ROLE_CONFIG[role]) ? ROLE_CONFIG[role] : ROLE_CONFIG.member;
+      let roleCfg = (role && ROLE_CONFIG[role]) ? ROLE_CONFIG[role] : ROLE_CONFIG.member;
+      if (isSupabaseDomainUser(user)) {
+        const platformRole = getSupabaseAuthzFor(user).platformRole;
+        if (platformRole) roleCfg = ROLE_CONFIG[platformRole];
+        else if (role === 'contributor') roleCfg = { ...ROLE_CONFIG.member, label: 'Contributor' };
+        else if (!role) roleCfg = { ...ROLE_CONFIG.viewer, label: 'No Workspace Role' };
+      }
 
       const loginBtn = document.getElementById('header-login-btn');
       const profileMenuWrap = document.getElementById('header-profile-menu-wrap');
@@ -4087,7 +4150,8 @@
         }
 
         // Apply role constraints (e.g. read-only mode for Viewer)
-        this.applyRoleRestrictions(role);
+        // An unresolved Supabase workspace role gets the read-only locks.
+        this.applyRoleRestrictions(role || (isSupabaseDomainUser(user) ? 'viewer' : role));
       } else {
         if (loginBtn) loginBtn.classList.remove('hidden');
         if (profileMenuWrap) profileMenuWrap.classList.add('hidden');
@@ -4319,7 +4383,7 @@
           'button[onclick*="approveRestockChecklistItem"]',
           'button[onclick*="rejectRestockChecklist"]'
         ], 'Read-only access: Viewer role cannot modify workspace records.');
-      } else if (r === 'member') {
+      } else if (r === 'member' || r === 'contributor') {
         lockSelectors([
           '#account-form input, #account-form select, #account-form button[type="submit"]',
           '#budget-income-input, #budget-expense-input, #btn-auto-calc-allocations',
@@ -4386,7 +4450,7 @@
           const sbSession = await sbBridge.restoreSession();
           if (sbSession && sbSession.user) {
             disableOfflineMode();
-            await applyAuthenticatedSession(sbSession.user, sbSession.token || '');
+            await applyAuthenticatedSession(await authorizeSupabaseUser(sbClient, sbSession.user), sbSession.token || '');
             supabaseRestored = true;
           }
         } catch (_) {}
@@ -4397,7 +4461,8 @@
           if (sbSession && sbSession.user) {
             disableOfflineMode();
             const profile = await ensureSupabaseProfileRow(sbClient, sbSession.user);
-            const mappedUser = mapSupabaseSessionUser(sbSession.user, profile);
+            _supabaseAuthz = await resolveSupabaseAuthorization(sbClient, sbSession.user.id);
+            const mappedUser = mapSupabaseSessionUser(sbSession.user, profile, '', 'tenant', _supabaseAuthz);
             await applyAuthenticatedSession(mappedUser, sbSession.access_token || '');
             supabaseRestored = true;
           }

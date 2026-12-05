@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Building2, KeyRound, Lock, Mail, ShieldCheck, Sparkles, UserPlus } from 'lucide-react';
-import { supabaseSignInWithPassword, supabaseSignUp } from '../lib/supabaseClient';
+import { supabaseSignInWithPassword, supabaseSignUp, resolveAuthorization } from '../lib/supabaseClient';
 import { mapSupabaseUser, propertyApi } from '../services/propertyApi';
 import type { UserSession } from '../types/propertyReceipt';
 import { LegalModal, type LegalTab } from './LegalModal';
@@ -43,11 +43,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
     try {
       if (mode === 'login') {
         const data = await supabaseSignInWithPassword(email.trim(), password);
-        onAuthenticated(data.session.access_token, mapSupabaseUser(data.user, data.profile));
+        onAuthenticated(
+          data.session.access_token,
+          mapSupabaseUser(data.user, data.profile, undefined, await resolveAuthorization(data.user.id))
+        );
       } else {
         const legalAcceptedAt = new Date().toISOString();
         const data = await supabaseSignUp(name.trim(), email.trim(), password, 'landlord', legalAcceptedAt);
-        const mappedUser = mapSupabaseUser(data.user!, data.profile, name.trim(), data.organizationId);
+        const mappedUser = mapSupabaseUser(data.user!, data.profile, name.trim(), await resolveAuthorization(data.user!.id));
         if (!data.session) {
           setNotice('Account created! Please confirm your email from your inbox, then sign in.');
           return;

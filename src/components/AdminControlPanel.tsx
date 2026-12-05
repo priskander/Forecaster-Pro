@@ -8,7 +8,6 @@ import {
   X
 } from 'lucide-react';
 import {
-  evaluateAdminFlags,
   fetchAllProfiles,
   fetchTesterFeedback,
   isAdminRole,
@@ -31,7 +30,8 @@ import {
   ALL_PRIVILEGES,
   hasPrivilege,
   PRIVILEGE_METADATA,
-  ROLE_PRESETS
+  ROLE_PRESETS,
+  isStrictSuperAdminSession
 } from '../utils/privileges';
 
 const SUPABASE_ROLE_OPTIONS = [
@@ -45,7 +45,7 @@ const SUPABASE_ROLE_OPTIONS = [
 
 const SUBSCRIPTION_TIER_OPTIONS = ['Free Tier', 'Pro Tier', 'Enterprise Tier'];
 
-function privilegesForAppRole(rawRole: string): PrivilegeKey[] {
+function privilegesForAppRole(rawRole: string | null): PrivilegeKey[] {
   const r = normalizeAppRole(rawRole);
   if (r === 'super_admin' || r === 'admin' || r === 'main_admin' || r === 'owner') {
     return [...ALL_PRIVILEGES];
@@ -53,7 +53,7 @@ function privilegesForAppRole(rawRole: string): PrivilegeKey[] {
   if (r === 'manager') {
     return ['receipt:create', 'receipt:dispatch', 'receipt:edit_data', 'template:customize', 'audit:view'];
   }
-  if (r === 'member') {
+  if (r === 'member' || r === 'contributor') {
     return ['receipt:create', 'receipt:dispatch'];
   }
   return [];
@@ -74,11 +74,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
   onCurrentUserUpdated,
   onNotify
 }) => {
-  const isSuperAdmin = Boolean(
-    user &&
-      !user.isDemo &&
-      String(user.role || '').trim().toLowerCase() === 'super_admin'
-  );
+  const isSuperAdmin = isStrictSuperAdminSession(user);
   const canManageRoles = isSuperAdmin && hasPrivilege(user, 'admin:manage_roles');
   const canViewAudit = isSuperAdmin && hasPrivilege(user, 'audit:view');
 
@@ -122,18 +118,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
     setLoadingUsers(true);
     try {
       const { data: sessData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-      const adminFlags = evaluateAdminFlags(
-        { role: user.role || user.supabaseRole },
-        { user_metadata: user.user_metadata || sessData?.session?.user?.user_metadata }
-      );
-      const hasAdminAuthority = Boolean(
-        user.isSuperAdmin ||
-          user.isAdmin ||
-          user.isMainAdmin ||
-          adminFlags.isSuperAdmin ||
-          adminFlags.isAdmin ||
-          isAdminRole(user.role || user.supabaseRole)
-      );
+      const hasAdminAuthority = user.authProvider === 'supabase' && Boolean(user.platformRole);
       if (sessData?.session?.user && hasAdminAuthority) {
         const profiles = await fetchAllProfiles();
         const byId: Record<string, SupabaseProfileRow> = {};
@@ -146,13 +131,13 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
             id: p.id,
             name: p.full_name || p.email?.split('@')[0] || 'User',
             email: p.email || '',
-            baseRole: appRole,
-            role: appRole,
-            supabaseRole: p.role || appRole,
+            baseRole: appRole || '',
+            role: appRole || '',
+            supabaseRole: p.role || appRole || '',
             subscription_tier: resolvedTier,
             tier: resolvedTier,
             status: 'active',
-            roles: [appRole, resolvedTier],
+            roles: [appRole || '', resolvedTier].filter(Boolean),
             responsibilities: [
               `Property Role: ${p.property_role || 'tenant'}`,
               p.organization_id ? `Org: ${p.organization_id}` : ''
@@ -230,7 +215,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
     const sbProf = profMap[u.id];
     if (sbProf) {
       const normRole = normalizeAppRole(sbProf.role);
-      setEditSupaRole(normRole === 'main_admin' ? 'super_admin' : normRole);
+      setEditSupaRole(normRole === 'main_admin' ? 'super_admin' : normRole || '');
       setEditSupaTier(sbProf.subscription_tier || 'Free Tier');
     }
     setEditRolesText(u.roles.join(', '));
@@ -267,13 +252,13 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
           id: updatedProfile.id,
           name: updatedProfile.full_name || updatedProfile.email?.split('@')[0] || 'User',
           email: updatedProfile.email || '',
-          baseRole: normRole,
-          role: normRole,
-          supabaseRole: updatedProfile.role || normRole,
+          baseRole: normRole || '',
+          role: normRole || '',
+          supabaseRole: updatedProfile.role || normRole || '',
           subscription_tier: resolvedTier,
           tier: resolvedTier,
           status: 'active',
-          roles: [normRole, resolvedTier],
+          roles: [normRole || '', resolvedTier].filter(Boolean),
           responsibilities: [
             `Property Role: ${updatedProfile.property_role || 'tenant'}`,
             updatedProfile.organization_id ? `Org: ${updatedProfile.organization_id}` : ''
@@ -286,7 +271,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
         };
         setSupabaseProfilesById(prev => ({ ...prev, [updatedProfile.id]: updatedProfile }));
         setDirectoryUsers(prev => prev.map(u => (u.id === updatedProfile.id ? updatedDirectoryUser : u)));
-        setEditSupaRole(normRole === 'main_admin' ? 'super_admin' : normRole);
+        setEditSupaRole(normRole === 'main_admin' ? 'super_admin' : normRole || '');
         setEditSupaTier(resolvedTier);
         setEditRolesText(updatedDirectoryUser.roles.join(', '));
         setEditPrivileges(updatedDirectoryUser.privileges);
@@ -534,6 +519,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
                         }}
                         className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
                       >
+                        {!editSupaRole && <option value="" disabled>unrecognized</option>}
                         {SUPABASE_ROLE_OPTIONS.map(opt => (
                           <option key={opt.value} value={opt.value}>
                             {opt.label}
