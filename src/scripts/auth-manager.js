@@ -43,7 +43,6 @@
         window.ForecasterSupabase.disableOfflineMode();
       }
       if (window.ForecasterCloudSync) {
-        window.ForecasterCloudSync._lastSyncError = null;
         if (typeof window.ForecasterCloudSync.updateUI === 'function') {
           window.ForecasterCloudSync.updateUI(false);
         }
@@ -4085,7 +4084,32 @@
       if (sbBridge && sbBridge.isConfigured() && localStorage.getItem('forecaster_explicit_logout') !== 'true') {
         try {
           const sbSession = await sbBridge.restoreSession();
-          if (sbSession && sbSession.user) {
+          if (sbSession && sbSession.verificationFailed) {
+            // Unverified is not "no role": keep the cached identity and retry. Cloud writes still re-verify membership.
+            supabaseRestored = true;
+            this._cookieSessionActive = true;
+            if (window.ForecasterCloudSync) {
+              window.ForecasterCloudSync._lastSyncError = 'Could not verify access (saved locally). Retrying when the connection returns.';
+            }
+            let retrying = false;
+            let recovered = false;
+            const retry = async () => {
+              if (retrying || recovered || localStorage.getItem('forecaster_explicit_logout') === 'true') return;
+              retrying = true;
+              const next = await sbBridge.restoreSession().catch(() => null);
+              retrying = false;
+              if (!next || !next.user) return;
+              recovered = true;
+              window.removeEventListener('online', retry);
+              document.removeEventListener('visibilitychange', retry);
+              if (window.ForecasterCloudSync) window.ForecasterCloudSync._lastSyncError = null;
+              await applyAuthenticatedSession(next.user, next.token || '');
+              this.updateUI();
+            };
+            window.addEventListener('online', retry);
+            document.addEventListener('visibilitychange', retry);
+            [5000, 15000, 45000].forEach((delay) => setTimeout(retry, delay));
+          } else if (sbSession && sbSession.user) {
             disableOfflineMode();
             await applyAuthenticatedSession(sbSession.user, sbSession.token || '');
             supabaseRestored = true;
@@ -4162,7 +4186,8 @@
             localStorage.removeItem('forecaster_is_demo');
           }
         } catch (e) {}
-      } else if (!supabaseRestored && cachedUser && cachedUser.authProvider === 'supabase' && (sbBridge?.isConfigured() || sbClient)) {
+      } else if (!supabaseRestored && cachedUser && cachedUser.authProvider === 'supabase' && (sbBridge?.isConfigured() || sbClient)
+        && !(sbClient && (await sbClient.auth.getSession().catch((error) => ({ error })))?.error)) {
         this._cookieSessionActive = false;
         localStorage.removeItem(AUTH_USER_KEY);
         localStorage.removeItem(AUTH_TOKEN_KEY);
@@ -4483,7 +4508,7 @@
     const cloudSync = typeof window !== 'undefined' ? window.ForecasterCloudSync : null;
     const isSyncingNow = typeof syncingOverride === 'boolean' ? syncingOverride : Boolean(cloudSync && cloudSync._isSyncing);
     const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false || Boolean(window.__forecasterSupabaseConnected);
-    const syncError = cloudSync && cloudSync._lastSyncError ? String(cloudSync._lastSyncError) : '';
+    const syncError = String(cloudSync?.getSyncError?.() || '');
     let hasPending = false;
     let lastSyncIso = '';
     try {
@@ -4543,7 +4568,7 @@
       state = {
         label: isWorkspaceBlocked ? 'Cloud Sync Blocked' : 'Sync Issue',
         shortLabel: 'Blocked',
-        dropdownLabel: '⚠️ Cloud Sync Blocked (Local Saved)',
+        dropdownLabel: isWorkspaceBlocked ? '⚠️ Cloud Sync Blocked (Local Saved)' : '⚠️ Sync Issue (tap for reason)',
         title: blockedMsg,
         pillClass: 'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-rose-200/80 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 transition-colors whitespace-nowrap',
         badgeTone: 'border-rose-200/80 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300',
@@ -4561,7 +4586,7 @@
         lineTone: 'text-purple-600 dark:text-purple-400',
         dotClass: 'bg-purple-500'
       };
-    } else if (hasPending) {
+    } else if (hasPending || !lastSyncIso) {
       state = {
         label: 'Sync Pending',
         shortLabel: 'Pending',
@@ -4613,6 +4638,13 @@
     }
 
     if (dropdownBadge) {
+      if (!dropdownBadge.dataset.reasonBound) {
+        dropdownBadge.dataset.reasonBound = '1';
+        dropdownBadge.addEventListener('click', () => {
+          const reason = window.ForecasterCloudSync?.getSyncError?.();
+          if (reason && typeof window.triggerToast === 'function') window.triggerToast(reason, 'info');
+        });
+      }
       dropdownBadge.className = `inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border hover:opacity-90 transition cursor-pointer ${state.badgeTone}`;
       dropdownBadge.title = `${state.title} — Click to manage Sync & Backups`;
       const txtEl = dropdownBadge.querySelector('[data-sync-text]');

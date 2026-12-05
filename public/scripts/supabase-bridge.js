@@ -55,7 +55,6 @@
       if (banner) banner.classList.add('hidden');
     }
     if (window.ForecasterCloudSync) {
-      window.ForecasterCloudSync._lastSyncError = null;
       if (typeof window.ForecasterCloudSync.updateUI === 'function') {
         window.ForecasterCloudSync.updateUI(false);
       }
@@ -65,6 +64,7 @@
     }
   }
 
+  const UPLOAD_ERROR_KEY = 'forecaster_cloud_upload_error';
   let client = null;
   let authListenerBound = false;
   let authSubscription = null;
@@ -347,7 +347,9 @@
 
     const workspaceRole = activeMembership ? activeMembership.role : null;
     const hasWorkspaceMembership = Boolean(activeMembership && workspaceRole && profileOrganizationId);
+    const verificationFailed = Boolean(superRes?.error || appRes?.error || profileRes?.error || membershipsRes?.error);
     const verified = {
+      verificationFailed,
       platformRole,
       isSuperAdmin,
       isAppAdmin,
@@ -359,7 +361,7 @@
       memberships,
       profile
     };
-    _cachedVerifiedAccess = verified;
+    _cachedVerifiedAccess = verificationFailed ? null : verified;
     return verified;
   }
 
@@ -756,7 +758,7 @@
     if (!sbClient || !Array.isArray(rows) || rows.length === 0) return { ok: true, count: 0 };
     try {
       const { error } = await sbClient.from(tableName).upsert(rows, { onConflict: 'id' });
-      if (error) return { ok: false, error: error.message };
+      if (error) return { ok: false, error: `${tableName}: ${error.message}` };
       return { ok: true, count: rows.length };
     } catch (err) {
       return { ok: false, error: err?.message || 'Upsert failed' };
@@ -1036,7 +1038,14 @@
       if (!session || !session.user) return null;
       disableOfflineMode();
       const profile = await ensureProfileForUser(session.user);
-      const verified = await verifySupabaseAccessFromServer(session.user, profile);
+      let verified = await verifySupabaseAccessFromServer(session.user, profile);
+      if (verified.verificationFailed) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        verified = await verifySupabaseAccessFromServer(session.user);
+      }
+      if (verified.verificationFailed) {
+        return { session, user: null, verificationFailed: true };
+      }
       const mapped = mapProfileToUser(session.user, verified);
       syncSubscriptionFromUser(mapped);
       return { session, user: mapped, profile: verified.profile || profile, verified, token: session.access_token };
@@ -1162,20 +1171,17 @@
 
     /* -----------------------------------------------------------------------
      * DIRECT SUPABASE CRUD OPERATIONS
-     * (payment_accounts, accounts, transactions, stock_items, vehicles, rental_contracts, restock_checklist)
+     * (accounts, transactions, stock_items, vehicles, rental_contracts, restock_checklist)
      * ----------------------------------------------------------------------- */
     upsertPaymentAccount: async function (acc) {
       if (!acc || typeof acc !== 'object') return { ok: false, skipped: true };
       const ctx = await getSupabaseContext();
       if (!ctx) return { ok: false, skipped: true };
       const row = toPaymentAccountRow(acc, ctx.orgId, ctx.userId);
-      const [payRes, accRes] = await Promise.all([
-        ctx.sbClient.from('payment_accounts').upsert(row, { onConflict: 'id' }),
-        ctx.sbClient.from('accounts').upsert(row, { onConflict: 'id' })
-      ]);
-      if (payRes.error && accRes.error) {
-        console.warn('[ForecasterSupabase] upsertPaymentAccount warning:', payRes.error.message, accRes.error.message);
-        return { ok: false, error: payRes.error.message || accRes.error.message };
+      const { error } = await ctx.sbClient.from('accounts').upsert(row, { onConflict: 'id' });
+      if (error) {
+        console.warn('[ForecasterSupabase] upsertPaymentAccount warning:', error.message);
+        return { ok: false, error: `accounts: ${error.message}` };
       }
       return { ok: true, id: row.id };
     },
@@ -1184,13 +1190,10 @@
       if (!id) return { ok: false, skipped: true };
       const ctx = await getSupabaseContext();
       if (!ctx) return { ok: false, skipped: true };
-      const [payRes, accRes] = await Promise.all([
-        ctx.sbClient.from('payment_accounts').delete().eq('id', String(id)).eq('organization_id', ctx.orgId),
-        ctx.sbClient.from('accounts').delete().eq('id', String(id)).eq('organization_id', ctx.orgId)
-      ]);
-      if (payRes.error && accRes.error) {
-        console.warn('[ForecasterSupabase] deletePaymentAccount warning:', payRes.error.message, accRes.error.message);
-        return { ok: false, error: payRes.error.message || accRes.error.message };
+      const { error } = await ctx.sbClient.from('accounts').delete().eq('id', String(id)).eq('organization_id', ctx.orgId);
+      if (error) {
+        console.warn('[ForecasterSupabase] deletePaymentAccount warning:', error.message);
+        return { ok: false, error: `accounts: ${error.message}` };
       }
       return { ok: true, deletedId: String(id) };
     },
@@ -1514,9 +1517,12 @@
       const orgId = ctx.orgId;
       disableOfflineMode();
 
+      const readErrors = [];
+      const legacyOptional = new Set(['inventory_stock', 'pharmacy_meds', 'spare_parts']);
       const readTable = async (tbl) => {
         try {
           const { data, error } = await sbClient.from(tbl).select('id, data').eq('organization_id', orgId);
+          if (error && !legacyOptional.has(tbl)) readErrors.push(`${tbl}: ${error.message}`);
           if (error || !Array.isArray(data)) return null;
           return data.map((row) => (row && row.data && typeof row.data === 'object' ? { ...row.data, id: row.data.id || row.id } : row)).filter(Boolean);
         } catch (_) {
@@ -1527,6 +1533,7 @@
       const readUnifiedStockItems = async () => {
         try {
           const { data, error } = await sbClient.from('stock_items').select('*').eq('organization_id', orgId);
+          if (error) readErrors.push(`stock_items: ${error.message}`);
           if (error || !Array.isArray(data)) return null;
           const inv = [];
           const pharm = [];
@@ -1564,12 +1571,11 @@
       };
 
       const [
-        payAccounts, accounts, transactions, transfers, unifiedStock,
+        accounts, transactions, transfers, unifiedStock,
         legacyStock, legacyPharm, legacyParts, hiddenItems,
         vehicles, fuels, maint,
         rentalProperties, rentalContracts, rentalTenants, rentalReceipts, depositDeductions
       ] = await Promise.all([
-        readTable('payment_accounts'),
         readTable('accounts'),
         readTable('transactions'),
         readTable('transfers'),
@@ -1597,7 +1603,6 @@
       };
 
       const allQueriesFailed =
-        payAccounts === null &&
         accounts === null &&
         transactions === null &&
         transfers === null &&
@@ -1619,9 +1624,7 @@
         return { ok: false, error: 'Unable to read workspace tables from Supabase.' };
       }
 
-      const finalAccounts = (payAccounts === null && accounts === null)
-        ? null
-        : mergeItems(payAccounts, accounts).map(sanitizeAccountPayloadForDb);
+      const finalAccounts = accounts === null ? null : accounts.map(sanitizeAccountPayloadForDb);
 
       const finalStockData = unifiedStock
         ? (unifiedStock.inv.length > 0 ? unifiedStock.inv : mergeItems(unifiedStock.inv, [...(legacyStock || []), ...(legacyParts || [])]))
@@ -1635,6 +1638,7 @@
 
       return {
         ok: true,
+        readErrors,
         vault: {
           ...(Array.isArray(finalAccounts) ? { accounts: finalAccounts } : {}),
           ...(Array.isArray(transactions) ? { transactions } : {}),
@@ -1720,8 +1724,7 @@
       const accountRows = (dataSrc.accounts || []).map((a) => toPaymentAccountRow(a, orgId, uid));
       const txnRows = (dataSrc.transactions || []).map((t) => toTransactionRow(t, orgId, uid));
 
-      const [payAccRes, legacyAccRes, txnRes] = await Promise.all([
-        safeUpsertTable('payment_accounts', accountRows),
+      const primaryResults = await Promise.all([
         safeUpsertTable('accounts', accountRows),
         safeUpsertTable('transactions', txnRows)
       ]);
@@ -1807,18 +1810,21 @@
         })))
       ];
 
-      await Promise.allSettled(secondaryTasks);
+      const secondaryResults = await Promise.all(secondaryTasks);
 
-      const criticalErrors = [];
-      if (accountRows.length > 0 && !payAccRes.ok && !legacyAccRes.ok) {
-        criticalErrors.push(payAccRes.error || legacyAccRes.error || 'Payment accounts sync failed');
-      }
-      if (txnRows.length > 0 && !txnRes.ok) {
-        criticalErrors.push(txnRes.error || 'Transactions sync failed');
-      }
-      if (criticalErrors.length > 0) {
-        console.warn('[ForecasterSupabase] syncWorkspaceToSupabase partial failure:', criticalErrors.join('; '));
-        return { ok: false, error: criticalErrors.join('; ') };
+      const failures = [...primaryResults, ...secondaryResults].filter((r) => !r.ok).map((r) => r.error);
+      try {
+        if (failures.length > 0) {
+          localStorage.setItem(UPLOAD_ERROR_KEY, JSON.stringify({ orgId, message: failures.join('; ') }));
+          // Keep local changes marked as pending so a later pull cannot treat them as uploaded
+          localStorage.setItem('forecaster_cloud_pending_changes', 'true');
+        } else {
+          localStorage.removeItem(UPLOAD_ERROR_KEY);
+        }
+      } catch (_) {}
+      if (failures.length > 0) {
+        console.warn('[ForecasterSupabase] syncWorkspaceToSupabase partial failure:', failures.join('; '));
+        return { ok: false, error: failures.join('; ') };
       }
       return { ok: true };
     },

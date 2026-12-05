@@ -234,6 +234,20 @@
       return cleanId;
     },
 
+    getUploadError: function() {
+      try {
+        const saved = JSON.parse(localStorage.getItem('forecaster_cloud_upload_error') || 'null');
+        const user = JSON.parse(localStorage.getItem('forecaster_auth_user') || 'null');
+        return saved && user && saved.orgId === user.organizationId ? saved.message : null;
+      } catch (_) {
+        return null;
+      }
+    },
+
+    getSyncError: function() {
+      return this._lastSyncError || this.getUploadError();
+    },
+
     savePrePullLocalSnapshot: function(reason = 'cloud_snapshot_pull', targetVaultId = null) {
       this._lastSnapshotError = null;
       let stagingVerified = false;
@@ -618,11 +632,14 @@
             return false;
           }
           this.applyRemoteData(sbPull.vault);
-          if (!this._preservedPendingLocal) {
+          const readError = Array.isArray(sbPull.readErrors) && sbPull.readErrors.length
+            ? sbPull.readErrors.join('; ')
+            : null;
+          if (!this._preservedPendingLocal && !readError && !this.getUploadError()) {
             localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
             try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
           }
-          this._lastSyncError = null;
+          this._lastSyncError = readError;
           if (typeof window.ForecasterSupabase.disableOfflineMode === 'function') {
             window.ForecasterSupabase.disableOfflineMode();
           }
@@ -1226,6 +1243,7 @@
             }
             return false;
           }
+          const changeSeqAtStart = this._changeSeq || 0;
           if (typeof window.ForecasterSupabase.syncWorkspaceToSupabase === 'function') {
             const sbRes = await window.ForecasterSupabase.syncWorkspaceToSupabase();
             if (!sbRes || sbRes.ok !== true) {
@@ -1237,7 +1255,11 @@
             }
           }
           localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
-          try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
+          if ((this._changeSeq || 0) === changeSeqAtStart) {
+            try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
+          } else {
+            setTimeout(() => this.syncNow(false), 1500);
+          }
           this._lastSyncError = null;
           if (typeof window.ForecasterSupabase.disableOfflineMode === 'function') {
             window.ForecasterSupabase.disableOfflineMode();
@@ -1356,6 +1378,7 @@
     notifyDataChanged: function() {
       // Prevent loopback cascade when remote data was just applied
       if (this._isApplyingRemote) return;
+      this._changeSeq = (this._changeSeq || 0) + 1;
       try { localStorage.setItem(DIRTY_KEY, 'true'); } catch (_) {}
       this.updateUI(false);
       if (!this.isAutoSync()) return;
@@ -1390,7 +1413,7 @@
         authUserObj.authProvider === 'supabase' &&
         authUserObj.hasWorkspaceMembership === false
       );
-      const effectiveSyncError = this._lastSyncError || (
+      const effectiveSyncError = this.getSyncError() || (
         isWorkspaceBlocked
           ? 'Cloud Sync Blocked (Local Saved): Platform authority does not grant active workspace membership.'
           : null
@@ -1412,7 +1435,7 @@
         } else if (role === 'viewer') {
           headerBadge.innerHTML = `<span class="inline-block w-2 h-2 rounded-full bg-purple-500 mr-1.5"></span><span class="text-purple-700 dark:text-purple-300 font-semibold">Read-Only</span> <span class="text-slate-400 text-[10px]">(${formatTimeAgo(lastSync)})</span>`;
           headerBadge.removeAttribute('title');
-        } else if (hasPending) {
+        } else if (hasPending || !lastSync) {
           headerBadge.innerHTML = `<span class="inline-block w-2 h-2 rounded-full bg-amber-500 animate-pulse mr-1.5"></span><span class="text-amber-700 dark:text-amber-400 font-semibold">Sync Pending</span> <span class="text-slate-400 text-[10px]">(${formatTimeAgo(lastSync)})</span>`;
           headerBadge.removeAttribute('title');
         } else {
@@ -1437,11 +1460,11 @@
           statusBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-500"></span> Local Browser Only (Sign In to Cloud Sync)';
         } else if (effectiveSyncError) {
           statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800';
-          statusBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-rose-500"></span> Cloud Sync Blocked (Local Saved)';
+          statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span> ${/blocked|membership/i.test(String(effectiveSyncError)) ? 'Cloud Sync Blocked' : 'Sync Issue'} (Local Saved)`;
         } else if (role === 'viewer') {
           statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800';
           statusBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-purple-500"></span> Read-Only Cloud View (Local Saved)';
-        } else if (hasPending) {
+        } else if (hasPending || !lastSync) {
           statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800';
           statusBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span> Local Changes Pending Sync';
         } else {
