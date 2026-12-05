@@ -62,6 +62,30 @@
     }
   }
 
+  function isNetworkFetchErrorMessage(rawMsg) {
+    const low = String(rawMsg || '').trim().toLowerCase();
+    return (
+      (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+      low.includes('failed to fetch') ||
+      low.includes('load failed') ||
+      low.includes('networkerror') ||
+      low.includes('network request failed') ||
+      low.includes('authretryablefetcherror') ||
+      low.includes('err_connection') ||
+      low.includes('fetch failed') ||
+      low.includes('unable to reach the authentication service') ||
+      low.includes('local offline mode')
+    );
+  }
+
+  function formatFriendlyAuthError(err, fallback) {
+    const raw = String(err?.message || err || '').trim();
+    if (isNetworkFetchErrorMessage(raw)) {
+      return 'Unable to reach the authentication service right now. Check your internet connection or preview server and try again — your local browser workspace stays available offline.';
+    }
+    return raw || fallback || 'Request failed. Please try again.';
+  }
+
   const SAFE_PROFILE_COLS = 'id, email, full_name, organization_id, subscription_tier, property_role, avatar_url, legal_accepted_at';
 
   function normalizeWsRole(raw) {
@@ -315,8 +339,8 @@
       label: 'Super Admin',
       badgeClass: 'bg-purple-50 dark:bg-purple-950/70 text-purple-700 dark:text-purple-300 border-purple-300 dark:border-purple-800 shadow-xs font-black',
       icon: '🛡️',
-      tagline: 'Enterprise Master Administrator & System Governance',
-      description: 'Full Enterprise authority across the Master Admin Suite, user directory role & subscription tier governance, restock approvals, and multi-tenant databases.',
+      tagline: 'Platform Administrator & System Governance',
+      description: 'Platform authority across the Master Admin Suite, user directory role & subscription tier governance, and multi-tenant system controls.',
       permissions: [
         { label: 'Master Admin Suite & User Directory', allowed: true },
         { label: 'Assign Roles & Subscription Tiers', allowed: true },
@@ -612,14 +636,27 @@
     },
 
     showAuthError: function(msg) {
+      const friendlyMsg = formatFriendlyAuthError(msg);
       const errEl = document.getElementById('auth-error-banner');
       if (errEl) {
         errEl.classList.remove('bg-emerald-50', 'dark:bg-emerald-950/50', 'border-emerald-200', 'dark:border-emerald-800', 'text-emerald-700', 'dark:text-emerald-300');
         errEl.classList.add('bg-rose-50', 'dark:bg-rose-950/50', 'border-rose-200', 'dark:border-rose-800', 'text-rose-700', 'dark:text-rose-300');
-        errEl.textContent = msg;
+        errEl.textContent = friendlyMsg;
+        if (isNetworkFetchErrorMessage(friendlyMsg) && typeof document !== 'undefined') {
+          const actionWrap = makeEl('div', 'mt-2 flex flex-wrap items-center gap-2');
+          const offlineBtn = makeEl(
+            'button',
+            'px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-[11px] font-bold text-rose-700 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-900/40 cursor-pointer',
+            'Continue Offline (Local Saved)'
+          );
+          offlineBtn.type = 'button';
+          offlineBtn.onclick = () => this.closeAuthModal();
+          actionWrap.appendChild(offlineBtn);
+          errEl.appendChild(actionWrap);
+        }
         errEl.classList.remove('hidden');
       } else if (typeof window.triggerToast === 'function') {
-        window.triggerToast(msg, 'error');
+        window.triggerToast(friendlyMsg, 'error');
       }
     },
 
@@ -666,8 +703,8 @@
         if (loginForm) loginForm.classList.add('hidden');
         if (registerForm) registerForm.classList.remove('hidden');
         if (forgotForm) forgotForm.classList.add('hidden');
-        if (titleEl) titleEl.textContent = 'Create Primary Account';
-        if (subtitleEl) subtitleEl.textContent = 'Set up your primary ledger workspace and invite sub-users';
+        if (titleEl) titleEl.textContent = 'Create Workspace Account';
+        if (subtitleEl) subtitleEl.textContent = 'Create your private workspace and invite team members after sign-up';
         this.syncRegisterSubmitState();
       } else if (tab === 'forgot') {
         if (loginTabBtn) loginTabBtn.className = inactiveTabStyle;
@@ -745,7 +782,7 @@
           );
         }
       } catch (err) {
-        this.showAuthError(err.message);
+        this.showAuthError(formatFriendlyAuthError(err, 'Password reset request failed.'));
       }
     },
 
@@ -795,7 +832,7 @@
           window.triggerToast('Password reset successfully!', 'success');
         }
       } catch (err) {
-        this.showAuthError(err.message);
+        this.showAuthError(formatFriendlyAuthError(err, 'Password reset failed.'));
       }
     },
 
@@ -1023,7 +1060,7 @@
           }
         }
       } catch (err) {
-        this.showAuthError(err?.message || 'Sign in failed. Please check your credentials.');
+        this.showAuthError(formatFriendlyAuthError(err, 'Sign in failed. Please check your credentials.'));
       }
     },
 
@@ -1204,7 +1241,7 @@
           window.ForecasterPresets.maybePromptAfterSignup(data.user);
         }
       } catch (err) {
-        this.showAuthError(err?.message || 'Registration failed. Please try again.');
+        this.showAuthError(formatFriendlyAuthError(err, 'Registration failed. Please try again.'));
       }
     },
 
@@ -1312,7 +1349,7 @@
           window.triggerToast('Welcome to the Live Demo Account! Preloaded with demo fleet, stock, and ledger.', 'success');
         }
       } catch (err) {
-        this.showAuthError(err.message);
+        this.showAuthError(formatFriendlyAuthError(err, 'Failed to initialize demo account.'));
       }
     },
 
@@ -1994,7 +2031,18 @@
         listEl.replaceChildren(container);
       } catch (err) {
         if (countBadge) countBadge.textContent = '0';
-        listEl.replaceChildren(makeEl('div', 'p-3 text-xs text-rose-600 bg-rose-50 dark:bg-rose-950/40 rounded-xl font-semibold', err?.message || 'Failed to load verified workspace members'));
+        const isNonOwner = user.workspaceRole !== 'owner';
+        listEl.replaceChildren(
+          makeEl(
+            'div',
+            isNonOwner
+              ? 'p-4 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-700 rounded-xl font-medium'
+              : 'p-3 text-xs text-rose-600 bg-rose-50 dark:bg-rose-950/40 rounded-xl font-semibold',
+            isNonOwner
+              ? 'Workspace member directory details are visible to verified workspace owners only.'
+              : (err?.message || 'Failed to load verified workspace members')
+          )
+        );
       }
     },
 
@@ -3659,11 +3707,41 @@
           }
         }
         
-        // Show role badge in dropdown
+        // Show distinct Platform vs Workspace badges in profile dropdown
         const dropdownRole = document.getElementById('dropdown-user-role');
+        let dropdownWsRole = document.getElementById('dropdown-user-workspace-role');
         if (dropdownRole) {
-          dropdownRole.className = `inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold border ${roleCfg.badgeClass}`;
-          dropdownRole.textContent = `${roleCfg.icon} ${roleCfg.label}`;
+          if (user.authProvider === 'supabase') {
+            const pLabel = user.isSuperAdmin
+              ? 'Platform: Super Admin'
+              : (user.isAppAdmin ? 'Platform: App Admin' : 'Platform: Standard');
+            dropdownRole.className = `inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+              user.isSuperAdmin || user.isAppAdmin
+                ? 'bg-purple-50 dark:bg-purple-950/70 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+            }`;
+            dropdownRole.textContent = pLabel;
+
+            if (!dropdownWsRole && dropdownRole.parentElement) {
+              dropdownWsRole = makeEl('span', '');
+              dropdownWsRole.id = 'dropdown-user-workspace-role';
+              dropdownRole.parentElement.insertBefore(dropdownWsRole, dropdownRole.nextSibling);
+            }
+            if (dropdownWsRole) {
+              const verifiedWs = user.hasWorkspaceMembership && user.workspaceRole ? String(user.workspaceRole).toLowerCase() : null;
+              const wsCfg = verifiedWs ? (ROLE_CONFIG[verifiedWs] || ROLE_CONFIG.viewer) : null;
+              dropdownWsRole.className = `inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                wsCfg
+                  ? wsCfg.badgeClass
+                  : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+              }`;
+              dropdownWsRole.textContent = verifiedWs ? `Workspace: ${verifiedWs}` : 'No Workspace';
+            }
+          } else {
+            dropdownRole.className = `inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold border ${roleCfg.badgeClass}`;
+            dropdownRole.textContent = `${roleCfg.icon} ${roleCfg.label}`;
+            if (dropdownWsRole) dropdownWsRole.remove();
+          }
         }
         if (typeof window.ForecasterSubscription !== 'undefined') {
           if (typeof window.ForecasterSubscription.syncFromUser === 'function') {
@@ -3942,7 +4020,7 @@
           'button[onclick*="approveRestockChecklistItem"]',
           'button[onclick*="rejectRestockChecklist"]'
         ], 'Read-only access: Viewer role cannot modify workspace records.');
-      } else if (r === 'member') {
+      } else if (r === 'member' || r === 'contributor') {
         lockSelectors([
           '#account-form input, #account-form select, #account-form button[type="submit"]',
           '#budget-income-input, #budget-expense-input, #btn-auto-calc-allocations',
@@ -4243,6 +4321,7 @@
                 showFeedback(res?.error || 'Workspace switch denied.', true);
               } else {
                 showFeedback('Switched workspace and refreshed verified access.', false);
+                self.renderWorkspaceAccessControls();
                 self.loadSubUsers();
               }
             } finally {

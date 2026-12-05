@@ -219,7 +219,7 @@
             <div class="flex items-center justify-between bg-slate-50 dark:bg-slate-800 p-3 rounded-xl">
               <div>
                 <p class="text-xs font-bold text-slate-900 dark:text-white">${sp.name}</p>
-                <p class="text-[10px] text-slate-404 font-semibold uppercase mt-0.5">${sp.quantity} ${sp.unit || 'pcs'} • SKU: ${sp.sku || 'N/A'}</p>
+                <p class="text-[10px] text-slate-400 font-semibold uppercase mt-0.5">${sp.quantity} ${sp.unit || 'pcs'} • SKU: ${sp.sku || 'N/A'}</p>
               </div>
               <button onclick="unhideStockBatch('${sp.id}')" class="text-[10px] text-blue-600 font-bold hover:underline">Unhide</button>
             </div>
@@ -228,13 +228,13 @@
       }
 
       if (hiddenStock.length) {
-        html += `<p class="text-[10px] font-black uppercase text-slate-404 pt-2">📦 Hidden Inventory Batches</p>`;
+        html += `<p class="text-[10px] font-black uppercase text-slate-400 pt-2">📦 Hidden Inventory Batches</p>`;
         hiddenStock.forEach(s => {
           html += `
             <div class="flex items-center justify-between bg-slate-50 dark:bg-slate-800 p-3 rounded-xl">
               <div>
                 <p class="text-xs font-bold text-slate-900 dark:text-white">${s.name}</p>
-                <p class="text-[10px] text-slate-404 font-semibold uppercase mt-0.5">${s.quantity} ${s.unit} • Exp: ${s.expDate || 'N/A'}</p>
+                <p class="text-[10px] text-slate-400 font-semibold uppercase mt-0.5">${s.quantity} ${s.unit} • Exp: ${s.expDate || 'N/A'}</p>
               </div>
               <button onclick="unhideStockBatch('${s.id}')" class="text-[10px] text-blue-600 font-bold hover:underline">Unhide</button>
             </div>
@@ -243,13 +243,13 @@
       }
 
       if (hiddenPharmacy.length) {
-        html += `<p class="text-[10px] font-black uppercase text-slate-404 pt-2">💊 Hidden Medication Batches</p>`;
+        html += `<p class="text-[10px] font-black uppercase text-slate-400 pt-2">💊 Hidden Medication Batches</p>`;
         hiddenPharmacy.forEach(p => {
           html += `
             <div class="flex items-center justify-between bg-slate-50 dark:bg-slate-800 p-3 rounded-xl">
               <div>
                 <p class="text-xs font-bold text-slate-900 dark:text-white">${p.name}</p>
-                <p class="text-[10px] text-slate-404 font-semibold uppercase mt-0.5">${p.quantity} ${p.unit} • Exp: ${p.expDate || 'N/A'}</p>
+                <p class="text-[10px] text-slate-400 font-semibold uppercase mt-0.5">${p.quantity} ${p.unit} • Exp: ${p.expDate || 'N/A'}</p>
               </div>
               <button onclick="unhidePharmacyBatch('${p.id}')" class="text-[10px] text-blue-600 font-bold hover:underline">Unhide</button>
             </div>
@@ -258,7 +258,7 @@
       }
 
       if (!hiddenSpareParts.length && !hiddenStock.length && !hiddenPharmacy.length) {
-        html = `<div class="text-center py-8 text-slate-404 font-semibold text-xs">No hidden items — everything you've registered is currently visible.</div>`;
+        html = `<div class="text-center py-8 text-slate-400 font-semibold text-xs">No hidden items — everything you've registered is currently visible.</div>`;
       }
 
       list.innerHTML = html;
@@ -674,7 +674,7 @@
         <td data-privacy-field="money" class="py-2 px-2 text-right font-extrabold ${d.netBalance < 0 ? 'text-rose-600' : 'text-slate-900 dark:text-white'}">EGP ${d.netBalance.toFixed(2)}</td>
       </tr>
     `;
-    }).join('') || `<tr><td colspan="5" class="py-6 text-center text-slate-404 font-semibold">No accounts registered yet.</td></tr>`;
+    }).join('') || `<tr><td colspan="5" class="py-6 text-center text-slate-400 font-semibold">No accounts registered yet.</td></tr>`;
     window.ForecasterPrivacy?.applyMasking?.(tbody);
 
     if (!canvas || typeof Chart === 'undefined') return;
@@ -1649,7 +1649,7 @@
         <div class="md:col-span-2 border-2 border-dashed border-slate-200 dark:border-slate-700 p-8 rounded-2xl text-center space-y-2">
           <span class="text-3xl">💳</span>
           <h4 class="text-sm font-bold text-slate-800 dark:text-slate-200">No Payment Accounts Registered Yet</h4>
-          <p class="text-xs text-slate-404 max-w-sm mx-auto">Register a general balance, cash wallet, card reference, mobile wallet, or bank account on the left to track multi-account balances.</p>
+          <p class="text-xs text-slate-400 max-w-sm mx-auto">Register a general balance, cash wallet, card reference, mobile wallet, or bank account on the left to track multi-account balances.</p>
         </div>
       `;
     } else {
@@ -1692,7 +1692,7 @@
                     ${regulatorBadge}
                     ${pciBadge}
                   </div>
-                  <p class="text-[10px] font-semibold text-slate-404 uppercase tracking-wider truncate">${escHtml(subdetail)}</p>
+                  <p class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider truncate">${escHtml(subdetail)}</p>
                 </div>
               </div>
               <div class="flex items-center gap-1 shrink-0">
@@ -1707,7 +1707,7 @@
 
             <div class="pt-2 border-t border-slate-200/70 dark:border-slate-700/60 flex items-end justify-between">
               <div>
-                <span class="text-[10px] font-bold text-slate-404 uppercase">Current Balance</span>
+                <span class="text-[10px] font-bold text-slate-400 uppercase">Current Balance</span>
                 <p data-privacy-field="money" class="text-lg font-black ${netBalance < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}">EGP ${netBalance.toFixed(2)}</p>
               </div>
               <div class="text-right text-[10px] space-y-0.5">
@@ -1725,7 +1725,7 @@
       const transfers = Array.isArray(window.accountTransfers) ? window.accountTransfers : [];
       if (transfers.length === 0) {
         transfersContainer.innerHTML = `
-          <div class="text-center py-8 text-xs font-semibold text-slate-404 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl">
+          <div class="text-center py-8 text-xs font-semibold text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl">
             No inter-account transfers recorded yet. Use the "Transfer" tab in Log New Transaction to move funds between accounts.
           </div>
         `;
@@ -1740,7 +1740,7 @@
                   <span class="text-slate-400">➜</span>
                   <span class="text-blue-600 dark:text-blue-400 font-extrabold">${escHtml(tr.toLabel || tr.toId)}</span>
                 </div>
-                <div class="text-[10px] text-slate-404 font-semibold mt-0.5 flex items-center gap-2">
+                <div class="text-[10px] text-slate-400 font-semibold mt-0.5 flex items-center gap-2">
                   <span>📅 ${escHtml(tr.date || 'N/A')}</span>
                   <span>• Method: ${escHtml(tr.method || 'Transfer')}</span>
                   ${tr.fee > 0 ? `<span class="text-amber-600 font-bold">(Fee: EGP ${parseFloat(tr.fee).toFixed(2)})</span>` : ''}

@@ -618,8 +618,8 @@
             return false;
           }
           this.applyRemoteData(sbPull.vault);
-          localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
           if (!this._preservedPendingLocal) {
+            localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
             try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
           }
           this._lastSyncError = null;
@@ -884,10 +884,74 @@
       const isDiff = (a, b) => JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
       const hasPendingLocal = localStorage.getItem(DIRTY_KEY) === 'true';
 
-      // 1. Transactions - Authoritative sync only if remote differs from current local
+      if (hasPendingLocal) {
+        try { this.savePrePullLocalSnapshot('merge_with_pending_local', this.getVaultId()); } catch (_) {}
+      }
+
+      const mergePendingArray = (localArr, remoteArr) => {
+        const curList = Array.isArray(localArr) ? localArr : [];
+        const remList = Array.isArray(remoteArr) ? remoteArr : [];
+        if (!hasPendingLocal || curList.length === 0) return remList;
+        const remoteMap = new Map();
+        remList.forEach((item) => {
+          if (item && item.id) remoteMap.set(String(item.id), item);
+        });
+        let merged = false;
+        curList.forEach((localItem) => {
+          if (!localItem || typeof localItem !== 'object') return;
+          if (!localItem.id) {
+            merged = true;
+            return;
+          }
+          const id = String(localItem.id);
+          const remoteItem = remoteMap.get(id);
+          if (!remoteItem) {
+            remoteMap.set(id, localItem);
+            merged = true;
+          } else {
+            const lTs = Date.parse(localItem.updatedAt || localItem.createdAt || '') || 0;
+            const rTs = Date.parse(remoteItem.updatedAt || remoteItem.createdAt || '') || 0;
+            if (lTs >= rTs && isDiff(localItem, remoteItem)) {
+              remoteMap.set(id, localItem);
+              merged = true;
+            }
+          }
+        });
+        if (merged) {
+          this._preservedPendingLocal = true;
+          const result = Array.from(remoteMap.values());
+          curList.forEach((localItem) => {
+            if (localItem && typeof localItem === 'object' && !localItem.id) result.push(localItem);
+          });
+          return result;
+        }
+        return remList;
+      };
+
+      const mergePendingStorageList = (storageKey, remoteArr) => {
+        if (!Array.isArray(remoteArr)) return;
+        let curArr = [];
+        try { curArr = JSON.parse(localStorage.getItem(storageKey) || '[]'); } catch (e) {}
+        if (!Array.isArray(curArr)) curArr = [];
+        const target = mergePendingArray(curArr, remoteArr);
+        if (isDiff(curArr, target)) {
+          localStorage.setItem(storageKey, JSON.stringify(target));
+          changed = true;
+        }
+      };
+
+      // 1. Transactions - Preserve unsynced local additions/updates on dirty devices
       if (Array.isArray(remoteVault.transactions)) {
-        if (isDiff(window.transactions, remoteVault.transactions)) {
-          window.transactions = remoteVault.transactions;
+        let curTxns = Array.isArray(window.transactions) ? window.transactions : [];
+        if (curTxns.length === 0) {
+          try {
+            const storedTxns = JSON.parse(localStorage.getItem('pro_transactions') || '[]');
+            if (Array.isArray(storedTxns) && storedTxns.length > 0) curTxns = storedTxns;
+          } catch (_) {}
+        }
+        const targetTxns = mergePendingArray(curTxns, remoteVault.transactions);
+        if (isDiff(window.transactions, targetTxns)) {
+          window.transactions = targetTxns;
           localStorage.setItem('pro_transactions', JSON.stringify(window.transactions));
           changed = true;
         }
@@ -903,35 +967,7 @@
           } catch (_) {}
         }
 
-        let targetAccounts = remoteVault.accounts;
-        if (hasPendingLocal && curAccounts.length > 0) {
-          const remoteMap = new Map();
-          remoteVault.accounts.forEach((ra) => {
-            if (ra && ra.id) remoteMap.set(String(ra.id), ra);
-          });
-          let mergedLocalChanges = false;
-          curAccounts.forEach((la) => {
-            if (!la || !la.id) return;
-            const id = String(la.id);
-            const ra = remoteMap.get(id);
-            if (!ra) {
-              remoteMap.set(id, la);
-              mergedLocalChanges = true;
-            } else {
-              const lTs = Date.parse(la.updatedAt || la.createdAt || '') || 0;
-              const rTs = Date.parse(ra.updatedAt || ra.createdAt || '') || 0;
-              if (lTs > rTs) {
-                remoteMap.set(id, la);
-                mergedLocalChanges = true;
-              }
-            }
-          });
-          if (mergedLocalChanges) {
-            targetAccounts = Array.from(remoteMap.values());
-            this._preservedPendingLocal = true;
-          }
-        }
-
+        const targetAccounts = mergePendingArray(curAccounts, remoteVault.accounts);
         if (isDiff(window.accounts, targetAccounts)) {
           window.accounts = targetAccounts;
           localStorage.setItem('pro_accounts', JSON.stringify(window.accounts));
@@ -941,28 +977,36 @@
 
       // 3. Account Transfers
       if (Array.isArray(remoteVault.accountTransfers)) {
-        if (isDiff(window.accountTransfers, remoteVault.accountTransfers)) {
-          window.accountTransfers = remoteVault.accountTransfers;
+        let curTransfers = Array.isArray(window.accountTransfers) ? window.accountTransfers : [];
+        if (curTransfers.length === 0) {
+          try {
+            const storedTr = JSON.parse(localStorage.getItem('pro_account_transfers') || '[]');
+            if (Array.isArray(storedTr) && storedTr.length > 0) curTransfers = storedTr;
+          } catch (_) {}
+        }
+        const targetTransfers = mergePendingArray(curTransfers, remoteVault.accountTransfers);
+        if (isDiff(window.accountTransfers, targetTransfers)) {
+          window.accountTransfers = targetTransfers;
           localStorage.setItem('pro_account_transfers', JSON.stringify(window.accountTransfers));
           changed = true;
         }
       }
 
       // 4. Budgets & Allocations
-      if (remoteVault.budgetLimits && isDiff(window.budgetLimits, remoteVault.budgetLimits)) {
+      if (remoteVault.budgetLimits && !hasPendingLocal && isDiff(window.budgetLimits, remoteVault.budgetLimits)) {
         window.budgetLimits = remoteVault.budgetLimits;
         localStorage.setItem('pro_budget_limits', JSON.stringify(window.budgetLimits));
         changed = true;
       }
-      if (remoteVault.allocationsMode !== undefined && localStorage.getItem('pro_allocations_mode') !== remoteVault.allocationsMode) {
+      if (remoteVault.allocationsMode !== undefined && !hasPendingLocal && localStorage.getItem('pro_allocations_mode') !== remoteVault.allocationsMode) {
         localStorage.setItem('pro_allocations_mode', remoteVault.allocationsMode);
         changed = true;
       }
-      if (remoteVault.allocationsMonth !== undefined && localStorage.getItem('pro_allocations_month') !== remoteVault.allocationsMonth) {
+      if (remoteVault.allocationsMonth !== undefined && !hasPendingLocal && localStorage.getItem('pro_allocations_month') !== remoteVault.allocationsMonth) {
         localStorage.setItem('pro_allocations_month', remoteVault.allocationsMonth);
         changed = true;
       }
-      if (Array.isArray(remoteVault.customCategories)) {
+      if (Array.isArray(remoteVault.customCategories) && !hasPendingLocal) {
         let curCats = [];
         try { curCats = JSON.parse(localStorage.getItem('pro_custom_categories') || '[]'); } catch(e){}
         if (isDiff(curCats, remoteVault.customCategories)) {
@@ -970,7 +1014,7 @@
           changed = true;
         }
       }
-      if (Array.isArray(remoteVault.customSubcategories)) {
+      if (Array.isArray(remoteVault.customSubcategories) && !hasPendingLocal) {
         let curSub = [];
         try { curSub = JSON.parse(localStorage.getItem('pro_custom_subcategories') || '[]'); } catch(e){}
         if (isDiff(curSub, remoteVault.customSubcategories)) {
@@ -980,109 +1024,40 @@
       }
 
       // 5. Stock, Pharmacy, Spare Parts & Hidden Items
-      if (Array.isArray(remoteVault.stockData) && isDiff(window.stockData, remoteVault.stockData)) {
-        window.stockData = remoteVault.stockData;
-        localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
-        changed = true;
-      }
-      if (Array.isArray(remoteVault.pharmacyData) && isDiff(window.pharmacyData, remoteVault.pharmacyData)) {
-        window.pharmacyData = remoteVault.pharmacyData;
-        localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
-        changed = true;
-      }
-      if (Array.isArray(remoteVault.spareParts)) {
-        let curParts = [];
-        try { curParts = JSON.parse(localStorage.getItem('pro_spare_parts') || '[]'); } catch(e){}
-        if (isDiff(curParts, remoteVault.spareParts)) {
-          localStorage.setItem('pro_spare_parts', JSON.stringify(remoteVault.spareParts));
+      if (Array.isArray(remoteVault.stockData)) {
+        const curStock = Array.isArray(window.stockData) ? window.stockData : [];
+        const targetStock = mergePendingArray(curStock, remoteVault.stockData);
+        if (isDiff(window.stockData, targetStock)) {
+          window.stockData = targetStock;
+          localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
           changed = true;
         }
       }
-      if (Array.isArray(remoteVault.hiddenItems)) {
-        let curHidden = [];
-        try { curHidden = JSON.parse(localStorage.getItem('pro_hidden_items') || '[]'); } catch(e){}
-        if (isDiff(curHidden, remoteVault.hiddenItems)) {
-          localStorage.setItem('pro_hidden_items', JSON.stringify(remoteVault.hiddenItems));
+      if (Array.isArray(remoteVault.pharmacyData)) {
+        const curPharm = Array.isArray(window.pharmacyData) ? window.pharmacyData : [];
+        const targetPharm = mergePendingArray(curPharm, remoteVault.pharmacyData);
+        if (isDiff(window.pharmacyData, targetPharm)) {
+          window.pharmacyData = targetPharm;
+          localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
           changed = true;
         }
       }
+      mergePendingStorageList('pro_spare_parts', remoteVault.spareParts);
+      mergePendingStorageList('pro_hidden_items', remoteVault.hiddenItems);
 
       // 6. Vehicles & Fleet
-      if (Array.isArray(remoteVault.vehicles)) {
-        let curVeh = [];
-        try { curVeh = JSON.parse(localStorage.getItem('pro_vehicles') || '[]'); } catch(e){}
-        if (isDiff(curVeh, remoteVault.vehicles)) {
-          localStorage.setItem('pro_vehicles', JSON.stringify(remoteVault.vehicles));
-          changed = true;
-        }
-      }
-      if (Array.isArray(remoteVault.fuels)) {
-        let curFuels = [];
-        try { curFuels = JSON.parse(localStorage.getItem('pro_vehicle_fuel') || '[]'); } catch(e){}
-        if (isDiff(curFuels, remoteVault.fuels)) {
-          localStorage.setItem('pro_vehicle_fuel', JSON.stringify(remoteVault.fuels));
-          changed = true;
-        }
-      }
-      if (Array.isArray(remoteVault.maint)) {
-        let curMaint = [];
-        try { curMaint = JSON.parse(localStorage.getItem('pro_vehicle_maintenance') || '[]'); } catch(e){}
-        if (isDiff(curMaint, remoteVault.maint)) {
-          localStorage.setItem('pro_vehicle_maintenance', JSON.stringify(remoteVault.maint));
-          changed = true;
-        }
-      }
+      mergePendingStorageList('pro_vehicles', remoteVault.vehicles);
+      mergePendingStorageList('pro_vehicle_fuel', remoteVault.fuels);
+      mergePendingStorageList('pro_vehicle_maintenance', remoteVault.maint);
 
       // 7. Rentals, Contracts, Tenants, Receipts & Suite Config
-      if (Array.isArray(remoteVault.rentalProperties)) {
-        let curProps = [];
-        try { curProps = JSON.parse(localStorage.getItem('pro_rental_properties_v1') || '[]'); } catch(e){}
-        if (isDiff(curProps, remoteVault.rentalProperties)) {
-          localStorage.setItem('pro_rental_properties_v1', JSON.stringify(remoteVault.rentalProperties));
-          changed = true;
-        }
-      }
-      if (Array.isArray(remoteVault.rentalContracts)) {
-        let curContracts = [];
-        try { curContracts = JSON.parse(localStorage.getItem('pro_rental_contracts_v1') || '[]'); } catch(e){}
-        if (isDiff(curContracts, remoteVault.rentalContracts)) {
-          localStorage.setItem('pro_rental_contracts_v1', JSON.stringify(remoteVault.rentalContracts));
-          changed = true;
-        }
-      }
-      if (Array.isArray(remoteVault.rentalTenants)) {
-        let curTenants = [];
-        try { curTenants = JSON.parse(localStorage.getItem('pro_rental_tenants_v1') || '[]'); } catch(e){}
-        if (isDiff(curTenants, remoteVault.rentalTenants)) {
-          localStorage.setItem('pro_rental_tenants_v1', JSON.stringify(remoteVault.rentalTenants));
-          changed = true;
-        }
-      }
-      if (Array.isArray(remoteVault.rentalReceipts)) {
-        let curReceipts = [];
-        try { curReceipts = JSON.parse(localStorage.getItem('pro_rental_receipts_v1') || '[]'); } catch(e){}
-        if (isDiff(curReceipts, remoteVault.rentalReceipts)) {
-          localStorage.setItem('pro_rental_receipts_v1', JSON.stringify(remoteVault.rentalReceipts));
-          changed = true;
-        }
-      }
-      if (Array.isArray(remoteVault.rentalDepositDeductions)) {
-        let curDeductions = [];
-        try { curDeductions = JSON.parse(localStorage.getItem('pro_rental_deposit_deductions_v1') || '[]'); } catch(e){}
-        if (isDiff(curDeductions, remoteVault.rentalDepositDeductions)) {
-          localStorage.setItem('pro_rental_deposit_deductions_v1', JSON.stringify(remoteVault.rentalDepositDeductions));
-          changed = true;
-        }
-      }
-      if (Array.isArray(remoteVault.rentalNotifications)) {
-        let curNotifs = [];
-        try { curNotifs = JSON.parse(localStorage.getItem('pro_rental_notifications_v1') || '[]'); } catch(e){}
-        if (isDiff(curNotifs, remoteVault.rentalNotifications)) {
-          localStorage.setItem('pro_rental_notifications_v1', JSON.stringify(remoteVault.rentalNotifications));
-          changed = true;
-        }
-      }
-      if (remoteVault.rentalNotificationConfig) {
+      mergePendingStorageList('pro_rental_properties_v1', remoteVault.rentalProperties);
+      mergePendingStorageList('pro_rental_contracts_v1', remoteVault.rentalContracts);
+      mergePendingStorageList('pro_rental_tenants_v1', remoteVault.rentalTenants);
+      mergePendingStorageList('pro_rental_receipts_v1', remoteVault.rentalReceipts);
+      mergePendingStorageList('pro_rental_deposit_deductions_v1', remoteVault.rentalDepositDeductions);
+      mergePendingStorageList('pro_rental_notifications_v1', remoteVault.rentalNotifications);
+      if (remoteVault.rentalNotificationConfig && !hasPendingLocal) {
         let curConfig = {};
         try { curConfig = JSON.parse(localStorage.getItem('pro_rental_notification_config_v1') || '{}'); } catch(e){}
         if (isDiff(curConfig, remoteVault.rentalNotificationConfig)) {
@@ -1090,7 +1065,7 @@
           changed = true;
         }
       }
-      if (remoteVault.rentalSuiteConfig && typeof remoteVault.rentalSuiteConfig === 'object') {
+      if (remoteVault.rentalSuiteConfig && typeof remoteVault.rentalSuiteConfig === 'object' && !hasPendingLocal) {
         let curSuiteCfg = null;
         try { curSuiteCfg = JSON.parse(localStorage.getItem('pro_rental_suite_config_v1') || 'null'); } catch(e){}
         if (isDiff(curSuiteCfg, remoteVault.rentalSuiteConfig)) {
@@ -1098,7 +1073,7 @@
           changed = true;
         }
       }
-      if (remoteVault.profileUser && typeof remoteVault.profileUser === 'object') {
+      if (remoteVault.profileUser && typeof remoteVault.profileUser === 'object' && !hasPendingLocal) {
         let curProfile = null;
         try { curProfile = JSON.parse(localStorage.getItem('forecaster_profile_user') || 'null'); } catch(e){}
         if (isDiff(curProfile, remoteVault.profileUser)) {
@@ -1123,7 +1098,7 @@
           this._isApplyingRemote = false;
         }
       }
-      if (!this._preservedPendingLocal) {
+      if (!this._preservedPendingLocal && !hasPendingLocal) {
         try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
         this._lastSyncError = null;
       }
@@ -1276,7 +1251,7 @@
         // Step 1: Build RBAC-safe payload from local state to push/merge
         const fullLocal = this.getLocalData();
         let syncPayload = fullLocal;
-        if (role === 'member') {
+        if (role === 'member' || role === 'contributor') {
           // Member role can push operational records only; omit owner/manager-restricted config fields so valid changes aren't rejected with 403
           syncPayload = {
             transactions: fullLocal.transactions,
@@ -1463,6 +1438,12 @@
         } else if (effectiveSyncError) {
           statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800';
           statusBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-rose-500"></span> Cloud Sync Blocked (Local Saved)';
+        } else if (role === 'viewer') {
+          statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800';
+          statusBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-purple-500"></span> Read-Only Cloud View (Local Saved)';
+        } else if (hasPending) {
+          statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800';
+          statusBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span> Local Changes Pending Sync';
         } else {
           statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800';
           statusBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> Cloud Database Connected';

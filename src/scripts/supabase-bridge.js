@@ -23,6 +23,25 @@
       .replace(/'/g, '&#39;');
   }
 
+  function formatFriendlyAuthError(err, fallback) {
+    const raw = String(err?.message || err || '').trim();
+    const low = raw.toLowerCase();
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (
+      isOffline ||
+      low.includes('failed to fetch') ||
+      low.includes('load failed') ||
+      low.includes('networkerror') ||
+      low.includes('network request failed') ||
+      low.includes('authretryablefetcherror') ||
+      low.includes('err_connection') ||
+      low.includes('fetch failed')
+    ) {
+      return 'Unable to reach the authentication service right now. Check your internet connection or try again in a moment — your local browser workspace remains available offline.';
+    }
+    return raw || fallback || 'Authentication request failed.';
+  }
+
   function disableOfflineMode() {
     if (typeof window === 'undefined') return;
     window.isOfflineMode = false;
@@ -582,6 +601,13 @@
     } catch (_) {}
     if (typeof window !== 'undefined' && window.ForecasterCloudSync && mappedUser.vaultId) {
       window.ForecasterCloudSync.setVaultId(mappedUser.vaultId, false);
+      if (localStorage.getItem('forecaster_cloud_pending_changes') !== 'true' && typeof window.ForecasterCloudSync.pullVault === 'function') {
+        try {
+          await window.ForecasterCloudSync.pullVault(mappedUser.vaultId, false);
+        } catch (_) {}
+      } else if (typeof window.ForecasterCloudSync.updateUI === 'function') {
+        window.ForecasterCloudSync.updateUI(false);
+      }
     }
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
       window.dispatchEvent(new CustomEvent('forecaster:auth-changed', { detail: { user: mappedUser } }));
@@ -669,7 +695,14 @@
       p_role: role
     });
     if (rpcError) {
-      return { ok: false, error: rpcError.message || 'Member invitation failed.' };
+      const msg = String(rpcError.message || '');
+      if (/duplicate|already/i.test(msg)) {
+        return { ok: false, error: `Member "${cleanEmail}" already belongs to this workspace.` };
+      }
+      if (/not found|no user|does not exist|unconfirmed|not confirmed|confirm/i.test(msg)) {
+        return { ok: false, error: `No confirmed account found for "${cleanEmail}". Ask them to register and confirm their email first.` };
+      }
+      return { ok: false, error: formatFriendlyAuthError(rpcError, 'Member invitation failed.') };
     }
 
     const afterRoster = await fetchOrganizationMembersForOwner(orgId);
@@ -1014,19 +1047,24 @@
       if (!sbClient) throw new Error('Supabase SDK not loaded.');
       const orgId = generateUuidV4();
       const acceptedAt = legalAcceptedAt || new Date().toISOString();
-      const { data, error } = await sbClient.auth.signUp({
-        email: String(email || '').trim().toLowerCase(),
-        password: String(password || ''),
-        options: {
-          data: {
-            full_name: String(name || '').trim(),
-            property_role: propertyRole || 'tenant',
-            organization_id: orgId,
-            legal_accepted_at: acceptedAt
+      let data, error;
+      try {
+        ({ data, error } = await sbClient.auth.signUp({
+          email: String(email || '').trim().toLowerCase(),
+          password: String(password || ''),
+          options: {
+            data: {
+              full_name: String(name || '').trim(),
+              property_role: propertyRole || 'tenant',
+              organization_id: orgId,
+              legal_accepted_at: acceptedAt
+            }
           }
-        }
-      });
-      if (error) throw new Error(error.message);
+        }));
+      } catch (fetchErr) {
+        throw new Error(formatFriendlyAuthError(fetchErr, 'Registration request failed.'));
+      }
+      if (error) throw new Error(formatFriendlyAuthError(error, 'Registration failed.'));
       if (!data?.user) throw new Error('Registration did not return a user.');
 
       const profile = await ensureUserProfile(data.user, {
@@ -1065,11 +1103,16 @@
     signIn: async function (email, password) {
       const sbClient = getClient();
       if (!sbClient) throw new Error('Supabase SDK not loaded.');
-      const { data, error } = await sbClient.auth.signInWithPassword({
-        email: String(email || '').trim().toLowerCase(),
-        password: String(password || '')
-      });
-      if (error) throw new Error(error.message);
+      let data, error;
+      try {
+        ({ data, error } = await sbClient.auth.signInWithPassword({
+          email: String(email || '').trim().toLowerCase(),
+          password: String(password || '')
+        }));
+      } catch (fetchErr) {
+        throw new Error(formatFriendlyAuthError(fetchErr, 'Sign-in request failed.'));
+      }
+      if (error) throw new Error(formatFriendlyAuthError(error, 'Invalid email or password.'));
       if (!data?.user || !data?.session) throw new Error('Unable to establish Supabase session.');
 
       const profile = await ensureUserProfile(data.user);
@@ -1104,11 +1147,16 @@
       const sbClient = getClient();
       if (!sbClient) throw new Error('Supabase SDK not loaded.');
       const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
-      const { error } = await sbClient.auth.resetPasswordForEmail(
-        String(email || '').trim().toLowerCase(),
-        redirectTo ? { redirectTo } : undefined
-      );
-      if (error) throw new Error(error.message);
+      let error;
+      try {
+        ({ error } = await sbClient.auth.resetPasswordForEmail(
+          String(email || '').trim().toLowerCase(),
+          redirectTo ? { redirectTo } : undefined
+        ));
+      } catch (fetchErr) {
+        throw new Error(formatFriendlyAuthError(fetchErr, 'Password reset request failed.'));
+      }
+      if (error) throw new Error(formatFriendlyAuthError(error, 'Password reset request failed.'));
       return { ok: true };
     },
 

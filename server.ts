@@ -141,7 +141,7 @@ function validateProductionBuild(distDir: string): { valid: boolean; errors: str
 
 import crypto from 'crypto';
 
-export type UserRole = 'owner' | 'manager' | 'member' | 'viewer' | 'main_admin';
+export type UserRole = 'owner' | 'manager' | 'contributor' | 'member' | 'viewer' | 'main_admin';
 
 interface UserRecord {
   id: string;
@@ -1046,6 +1046,7 @@ function sendSubUserWelcomeEmail(subUser: UserRecord, tempPass: string, owner: U
     main_admin: 'Master app owner with full centralized cross-platform control across Website, Desktop, and Mobile.',
     owner: 'Full workspace administration and user management.',
     manager: 'Full operational and financial access to transactions, inventory, vehicles, rentals, and cloud sync.',
+    contributor: 'Operational access to log daily expenses, income, transfers, inventory usage, and fleet records.',
     member: 'Operational access to log daily expenses, income, transfers, inventory usage, and fleet records.',
     viewer: 'Read-only access to view charts, financial summaries, transaction logs, inventory, and vehicle reports.'
   };
@@ -2272,10 +2273,10 @@ function requireVaultAccess(
     }
   }
 
-  // 5. 'delete' permission on transactions: 'member' and 'viewer' cannot delete, only 'owner', 'manager', or 'main_admin'
+  // 5. 'delete' permission on transactions: 'member', 'contributor', and 'viewer' cannot delete, only 'owner', 'manager', or 'main_admin'
   if (requiredPermission === 'delete') {
-    if (user.role === 'member' || user.role === 'viewer') {
-      res.status(403).json({ ok: false, error: 'Access forbidden: Member accounts cannot delete transactions.' });
+    if (user.role === 'member' || user.role === 'contributor' || user.role === 'viewer') {
+      res.status(403).json({ ok: false, error: 'Access forbidden: Contributor/Member accounts cannot delete transactions.' });
       return null;
     }
   }
@@ -3887,7 +3888,7 @@ async function startServer() {
     };
 
     const roleNorm = String(user.role || '').trim().toLowerCase();
-    const isMember = roleNorm === 'member';
+    const isMember = roleNorm === 'member' || roleNorm === 'contributor';
     const isManager = roleNorm === 'manager';
     const isOwnerOrAdmin = user.isPrimary || roleNorm === 'owner' || roleNorm === 'super_admin' || roleNorm === 'admin' || roleNorm === 'main_admin' || !!user.isMainAdmin;
 
@@ -4251,7 +4252,7 @@ async function startServer() {
     const txnMap = new Map<string, any>();
     (vault.transactions || []).forEach(t => { if (t && t.id) txnMap.set(String(t.id), t); });
 
-    const isMember = user.role === 'member';
+    const isMember = user.role === 'member' || user.role === 'contributor';
     if (isMember) {
       for (const incomingTxn of sanitizedTxns) {
         const txnId = String(incomingTxn.id);

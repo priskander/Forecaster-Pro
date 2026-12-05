@@ -27,10 +27,10 @@
     },
     enterprise: {
       id: 'enterprise',
-      name: 'Fleet & Landlord Enterprise',
+      name: 'Fleet & Landlord',
       priceMonthly: 24.99,
       priceAnnual: 229.00,
-      badge: 'Enterprise VIP',
+      badge: 'Fleet & Landlord',
       badgeClass: 'bg-gradient-to-r from-purple-600 to-pink-600 text-white shadow-sm shadow-purple-500/20'
     }
   };
@@ -205,7 +205,7 @@
 
       if (entBtn) {
         const isEnt = currentTier === 'enterprise';
-        entBtn.textContent = isEnt ? 'Current Plan' : 'Select Enterprise Plan';
+        entBtn.textContent = isEnt ? 'Current Plan' : 'Select Fleet & Landlord';
         entBtn.disabled = isEnt;
         entBtn.className = isEnt
           ? 'w-full py-2.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-700 text-slate-400 dark:text-slate-500 cursor-default'

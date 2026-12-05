@@ -3496,7 +3496,7 @@
 
       if (allRoutes.size === 0) {
         trContainer.innerHTML = `
-          <div class="p-3 text-center text-xs text-slate-404 bg-slate-50 dark:bg-slate-900/40 rounded-xl font-medium">
+          <div class="p-3 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-900/40 rounded-xl font-medium">
             No account transfers registered or forecasted for this period.
           </div>
         `;
@@ -3515,7 +3515,7 @@
                 <div class="flex items-center gap-1.5 min-w-0">
                   <span class="w-2.5 h-2.5 rounded-full shrink-0 bg-indigo-500"></span>
                   <span class="font-bold text-slate-800 dark:text-slate-200 truncate">${route}</span>
-                  <span class="text-[10px] text-slate-404 shrink-0 font-medium">(${act.method || 'Transfer'})</span>
+                  <span class="text-[10px] text-slate-400 shrink-0 font-medium">(${act.method || 'Transfer'})</span>
                 </div>
                 <span class="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 font-mono shrink-0">
                   ${pct.toFixed(0)}%
@@ -3526,7 +3526,7 @@
                   <div class="h-full rounded-full budget-progress-bar" style="width: ${Math.min(pct, 100).toFixed(0)}%; background-color: #6366f1"></div>
                 </div>
               </div>
-              <div class="flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-404">
+              <div class="flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
                 <span>Reg: <strong data-privacy-field="money" class="font-bold text-indigo-600 dark:text-indigo-400">EGP ${act.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>${act.fee > 0 ? ` <span class="text-[9px] text-amber-600 font-semibold">(Fee: ${act.fee.toFixed(2)})</span>` : ''}</span>
                 <span>Forecast: <strong data-privacy-field="money" class="font-semibold text-slate-700 dark:text-slate-300">EGP ${forecasted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
               </div>
@@ -3605,7 +3605,7 @@
       const expEntries = Object.entries(expensesByCategory).sort((a, b) => b[1] - a[1]);
       if (expEntries.length === 0 || totalExpenses === 0) {
         expContainer.innerHTML = `
-          <div class="p-3 text-center text-xs text-slate-404 bg-slate-50 dark:bg-slate-900/40 rounded-xl">
+          <div class="p-3 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-900/40 rounded-xl">
             No expenses recorded for ${window.formatMonthLabel(activeMonth)}.
           </div>`;
       } else {
@@ -3622,7 +3622,7 @@
                   <span>${category}</span>
                 </span>
                 <div class="flex items-center gap-2">
-                  <span class="text-slate-500 dark:text-slate-404 font-mono text-[11px] font-bold">${pct.toFixed(1)}%</span>
+                  <span class="text-slate-500 dark:text-slate-400 font-mono text-[11px] font-bold">${pct.toFixed(1)}%</span>
                   <span data-privacy-field="money" class="font-bold text-slate-900 dark:text-white">EGP ${amt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
               </div>
@@ -3640,7 +3640,7 @@
       const incEntries = Object.entries(incomeByCategory).sort((a, b) => b[1] - a[1]);
       if (incEntries.length === 0 || totalIncome === 0) {
         incContainer.innerHTML = `
-          <div class="p-3 text-center text-xs text-slate-404 bg-slate-50 dark:bg-slate-900/40 rounded-xl">
+          <div class="p-3 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-900/40 rounded-xl">
             No income recorded for ${window.formatMonthLabel(activeMonth)}.
           </div>`;
       } else {
@@ -3657,7 +3657,7 @@
                   <span>${category}</span>
                 </span>
                 <div class="flex items-center gap-2">
-                  <span class="text-slate-500 dark:text-slate-404 font-mono text-[11px] font-bold">${pct.toFixed(1)}%</span>
+                  <span class="text-slate-500 dark:text-slate-400 font-mono text-[11px] font-bold">${pct.toFixed(1)}%</span>
                   <span data-privacy-field="money" class="font-bold text-slate-900 dark:text-white">EGP ${amt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
               </div>
@@ -3824,7 +3824,7 @@
     });
 
     if (records.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" class="text-center py-6 text-slate-404 font-semibold">No transactions match active analytical filters.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="text-center py-6 text-slate-400 font-semibold">No transactions match active analytical filters.</td></tr>`;
     }
 
     if (recentDashboardList) {
@@ -3875,13 +3875,13 @@
               <p data-privacy-field="money" class="text-xs font-black ${amountColor}">
                 ${prefix}EGP ${td.amount.toFixed(2)}
               </p>
-              <span class="text-[9px] text-slate-404 font-semibold">${td.date}</span>
+              <span class="text-[9px] text-slate-400 font-semibold">${td.date}</span>
             </div>
           </div>
         `;
       });
       if (topDash.length === 0) {
-        recentDashboardList.innerHTML = `<p class="text-center text-xs text-slate-404 py-6 font-semibold">Pristine database registry.</p>`;
+        recentDashboardList.innerHTML = `<p class="text-center text-xs text-slate-400 py-6 font-semibold">No transactions recorded yet. Log your first entry or explore in Demo mode — all changes save locally on this device.</p>`;
       }
       if (window._lastAddedTxnId) {
         setTimeout(() => { window._lastAddedTxnId = null; }, 4000);
@@ -3926,7 +3926,7 @@
               <h3 class="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
                 <span>📦</span> ${name}
               </h3>
-              <p class="text-[10px] text-slate-404 font-bold uppercase mt-0.5">${batches.length} Batch(es) registered</p>
+              <p class="text-[10px] text-slate-400 font-bold uppercase mt-0.5">${batches.length} Batch(es) registered</p>
             </div>
             <span class="text-xs font-bold border px-3 py-1 rounded-full ${colorBadge}">
               ${totalInStock.toFixed(1)} ${unit} Remaining
@@ -3939,7 +3939,7 @@
               <span data-privacy-field="money" class="font-extrabold text-slate-900 dark:text-slate-100">EGP ${Number(batches[0]?.price || 0).toFixed(2)} / base</span>
             </div>
             <div class="space-y-0.5 text-right">
-              <span class="text-[10px] text-slate-404 block uppercase font-bold">Buffer Limit</span>
+              <span class="text-[10px] text-slate-400 block uppercase font-bold">Buffer Limit</span>
               <span class="font-extrabold text-rose-600">${totalThreshold.toFixed(1)} ${unit}</span>
             </div>
           </div>
@@ -3957,7 +3957,7 @@
 
       if (window.expandedStockGroups[name]) {
         cardHTML += `<div class="border-t border-slate-100 dark:border-slate-700 pt-3 space-y-2 mt-2">
-          <p class="text-[10px] font-black uppercase text-slate-404">Batch Breakdown</p>`;
+          <p class="text-[10px] font-black uppercase text-slate-400">Batch Breakdown</p>`;
         batches.forEach(b => {
           cardHTML += `
             <div class="p-2.5 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-100 dark:border-slate-700 text-[11px] space-y-1 relative font-medium">
@@ -3965,7 +3965,7 @@
                 <span>Batch ID: ${b.id.split('_')[1] || b.id}</span>
                 <span>${b.quantity.toFixed(1)} ${unit}</span>
               </div>
-              <div class="flex justify-between text-[10px] text-slate-404">
+              <div class="flex justify-between text-[10px] text-slate-400">
                 <span>Exp: ${b.expDate || 'N/A'}</span>
                 <span>Cost: EGP ${(b.price * (b.packSize || 1)).toFixed(2)}</span>
               </div>
@@ -3992,7 +3992,7 @@
     });
 
     if (generalStock.length === 0) {
-      container.innerHTML = `<div class="col-span-2 text-center py-12 text-slate-404 font-semibold bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">No general assets currently logged. Use registration form.</div>`;
+      container.innerHTML = `<div class="col-span-2 text-center py-12 px-4 text-slate-500 dark:text-slate-400 font-semibold bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">No inventory items logged yet. Use the form on the left to add your first batch and track depletion alerts.</div>`;
     }
     window.ForecasterPrivacy?.applyMasking?.(container);
   };
@@ -4058,7 +4058,7 @@
     });
 
     if (filtered.length === 0) {
-      container.innerHTML = `<div class="col-span-2 text-center py-12 text-slate-404 font-semibold bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">No spare parts matching criteria. Use the form to log new parts.</div>`;
+      container.innerHTML = `<div class="col-span-2 text-center py-12 px-4 text-slate-500 dark:text-slate-400 font-semibold bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">No spare parts match your filter yet. Add a part on the left or switch category filters above.</div>`;
       return;
     }
 
@@ -4387,7 +4387,7 @@
               <div class="font-bold text-xs text-slate-900 dark:text-white flex items-center gap-1.5">
                 <span>💊</span>
                 <span>${window.escapeHtml(m.name)}</span>
-                ${m.reason ? `<span class="text-[10px] text-slate-404 font-normal">(${window.escapeHtml(m.reason)})</span>` : ''}
+                ${m.reason ? `<span class="text-[10px] text-slate-400 font-normal">(${window.escapeHtml(m.reason)})</span>` : ''}
               </div>
               <div class="text-[11px] text-slate-500 dark:text-slate-400 font-medium mt-0.5">
                 Dose: <strong class="text-blue-600 dark:text-blue-400 font-black">${m.doseQty} ${m.unit}</strong> • Current Stock: <strong class="${isDeficient ? 'text-rose-600 font-bold' : 'text-slate-700 dark:text-slate-300'}">${m.totalStock} ${m.unit}</strong>
@@ -4526,7 +4526,7 @@
           <div class="p-6 text-center border border-dashed border-slate-200 dark:border-slate-700 rounded-xl space-y-2">
             <span class="text-3xl">💊</span>
             <p class="text-xs font-bold text-slate-700 dark:text-slate-300">No Routine Doses Configured Yet</p>
-            <p class="text-[11px] text-slate-404 max-w-md mx-auto">When registering medications on the left, check schedules like "After Breakfast" or "After Dinner" to enable automated routine dose consumption.</p>
+            <p class="text-[11px] text-slate-400 max-w-md mx-auto">When registering medications on the left, check schedules like "After Breakfast" or "After Dinner" to enable automated routine dose consumption.</p>
           </div>
         `;
         return;
@@ -4542,7 +4542,7 @@
                     <h4 class="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
                       <span>💊</span> ${window.escapeHtml(m.name)}
                     </h4>
-                    ${m.reason ? `<p class="text-[10px] text-slate-404 mt-0.5">${window.escapeHtml(m.reason)}</p>` : ''}
+                    ${m.reason ? `<p class="text-[10px] text-slate-400 mt-0.5">${window.escapeHtml(m.reason)}</p>` : ''}
                   </div>
                   <span class="text-xs font-bold ${m.totalStock <= 5 ? 'text-rose-600' : 'text-emerald-600'}">
                     ${m.totalStock} ${m.unit} in stock
@@ -4570,7 +4570,7 @@
         <div class="p-6 text-center border border-dashed border-slate-200 dark:border-slate-700 rounded-xl space-y-2 bg-slate-50/50 dark:bg-slate-900/30">
           <span class="text-3xl">${currentSchedDef.icon}</span>
           <p class="text-xs font-bold text-slate-800 dark:text-slate-200">No Medications Assigned for ${currentSchedDef.label}</p>
-          <p class="text-[11px] text-slate-404 max-w-sm mx-auto">
+          <p class="text-[11px] text-slate-400 max-w-sm mx-auto">
             You can assign medicines to <strong>${currentSchedDef.label}</strong> by selecting the schedule checkbox when registering a medication or clicking <strong>Edit Batch</strong> in the register below.
           </p>
         </div>
@@ -4617,7 +4617,7 @@
                     <h5 class="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
                       <span>💊</span> ${window.escapeHtml(m.name)}
                     </h5>
-                    ${m.reason ? `<p class="text-[10px] text-slate-404 mt-0.5">${window.escapeHtml(m.reason)}</p>` : ''}
+                    ${m.reason ? `<p class="text-[10px] text-slate-400 mt-0.5">${window.escapeHtml(m.reason)}</p>` : ''}
                   </div>
                   <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${isLow ? 'bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300 border border-rose-200' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200'}">
                     ${m.totalStock.toFixed(0)} ${m.unit} in stock
@@ -4625,13 +4625,13 @@
                 </div>
 
                 <div class="mt-2 p-2 rounded-lg bg-slate-50 dark:bg-slate-900/60 text-xs flex items-center justify-between">
-                  <span class="text-slate-404 text-[11px]">Intake Dose:</span>
+                  <span class="text-slate-400 text-[11px]">Intake Dose:</span>
                   <span class="font-black text-blue-600 dark:text-blue-400">${m.doseQty} ${m.unit}</span>
                 </div>
 
                 ${otherSchedules.length > 0 ? `
                   <div class="flex items-center gap-1 mt-1.5 flex-wrap">
-                    <span class="text-[9px] text-slate-404 uppercase font-bold">Also assigned to:</span>
+                    <span class="text-[9px] text-slate-400 uppercase font-bold">Also assigned to:</span>
                     ${otherBadges}
                   </div>
                 ` : ''}
@@ -4683,7 +4683,7 @@
               <h3 class="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5">
                 <span>💊</span> ${name}
               </h3>
-              <span class="text-[9px] bg-slate-100 dark:bg-slate-700 text-slate-707 dark:text-slate-300 px-2 py-0.5 rounded font-bold uppercase tracking-wider block mt-1 w-fit">${sample.prescription} medication</span>
+              <span class="text-[9px] bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded font-bold uppercase tracking-wider block mt-1 w-fit">${sample.prescription} medication</span>
             </div>
             <span class="text-xs font-bold border px-3 py-1 rounded-full ${colorBadge}">
               ${totalInStock.toFixed(0)} ${unit} Remaining
@@ -4692,24 +4692,24 @@
           
           <div class="bg-slate-50 dark:bg-slate-900/50 p-3 rounded-xl text-xs space-y-1.5 font-medium">
             <div class="flex justify-between">
-              <span class="text-slate-404">Dosage Instructions</span>
+              <span class="text-slate-400">Dosage Instructions</span>
               <span class="font-extrabold text-slate-900 dark:text-slate-100">${sample.dosage}</span>
             </div>
-            <div class="flex justify-between text-slate-500 dark:text-slate-404">
+            <div class="flex justify-between text-slate-500 dark:text-slate-400">
               <span>Standard Dose</span>
               <span class="font-extrabold text-blue-600 dark:text-blue-400">${window.getMedicineDoseQty(sample)} ${unit}</span>
             </div>
             <div class="flex justify-between">
-              <span class="text-slate-404">Clinical Purpose</span>
+              <span class="text-slate-400">Clinical Purpose</span>
               <span class="font-extrabold text-slate-900 dark:text-slate-100">${sample.reason}</span>
             </div>
             <div class="flex items-center justify-between pt-1 border-t border-slate-200/60 dark:border-slate-800">
-              <span class="text-slate-404">Routine Schedules</span>
+              <span class="text-slate-400">Routine Schedules</span>
               <div class="flex flex-wrap gap-1 justify-end">
                 ${scheds.length > 0 ? scheds.map(sid => {
                   const def = window.MEDICINE_SCHEDULES.find(x => x.id === sid);
                   return def ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold border ${def.badgeBg}">${def.icon} ${def.label}</span>` : '';
-                }).join('') : '<span class="text-[10px] text-slate-404 italic font-normal">Unscheduled</span>'}
+                }).join('') : '<span class="text-[10px] text-slate-400 italic font-normal">Unscheduled</span>'}
               </div>
             </div>
           </div>
@@ -4727,7 +4727,7 @@
 
       if (window.expandedMedGroups[name]) {
         cardHTML += `<div class="border-t border-slate-100 dark:border-slate-700 pt-3 space-y-2 mt-2">
-          <p class="text-[10px] font-black uppercase text-slate-404">Batch Breakdown</p>`;
+          <p class="text-[10px] font-black uppercase text-slate-400">Batch Breakdown</p>`;
         batches.forEach(b => {
           cardHTML += `
             <div class="p-2.5 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-100 dark:border-slate-700 text-[11px] space-y-1 relative font-medium">
@@ -4735,7 +4735,7 @@
                 <span>Batch Code: ${b.id.split('_')[1]}</span>
                 <span>${b.quantity} ${unit}</span>
               </div>
-              <div class="flex justify-between text-[10px] text-slate-404 font-medium">
+              <div class="flex justify-between text-[10px] text-slate-400 font-medium">
                 <span>Exp Date: ${b.expDate || 'N/A'}</span>
                 <span>Price per unit: EGP ${(b.price).toFixed(2)}</span>
               </div>
@@ -4762,7 +4762,7 @@
     });
 
     if (window.pharmacyData.length === 0) {
-      container.innerHTML = `<div class="col-span-2 text-center py-12 text-slate-404 font-semibold bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">No clinical medications compiled. Please run registration.</div>`;
+      container.innerHTML = `<div class="col-span-2 text-center py-12 px-4 text-slate-500 dark:text-slate-400 font-semibold bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">No medications added yet. Register your first batch on the left to track expiry dates and routine doses.</div>`;
     }
   };
 
@@ -5157,7 +5157,7 @@
         </h4>
         <div class="text-xs space-y-1">
           <span class="text-slate-900 dark:text-white font-extrabold text-sm block">${expiredCount} Batches Expired</span>
-          <div class="text-[10px] text-slate-500 dark:text-slate-404 max-h-24 overflow-y-auto custom-scrollbar leading-relaxed">
+          <div class="text-[10px] text-slate-500 dark:text-slate-400 max-h-24 overflow-y-auto custom-scrollbar leading-relaxed">
             ${criticalExpiryList.length > 0 ? criticalExpiryList.map(item => `• <span class="text-rose-600 font-bold">${item}</span><br>`).join('') : 'All current medications have safe expiry margins.'}
           </div>
         </div>
@@ -5176,7 +5176,7 @@
             <span>Over the counter drugs (OTC)</span>
             <span class="text-indigo-600 dark:text-indigo-400 font-bold">${otcCount} Items</span>
           </div>
-          <p class="text-[9px] text-slate-404 mt-1">Cross-interaction checks compiled dynamically against prescription codes.</p>
+          <p class="text-[9px] text-slate-400 mt-1">Cross-interaction checks compiled dynamically against prescription codes.</p>
         </div>
       </div>
 
@@ -5186,7 +5186,7 @@
         </h4>
         <div class="text-xs space-y-1">
           <span class="text-slate-900 dark:text-white font-extrabold text-sm block">System Health Score: 100%</span>
-          <p class="text-[10px] text-slate-500 dark:text-slate-404 leading-relaxed">
+          <p class="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
             Maintains 7-day reserve supply based on consumption velocities. Refill pipelines automatically compute deficit budgets to prevent stock depletions.
           </p>
         </div>
@@ -5235,7 +5235,7 @@
               <span class="w-3.5 h-3.5 rounded-md flex-shrink-0" style="background-color: ${config.color}"></span>
               <div>
                 <h5 class="text-sm font-bold text-slate-900 dark:text-white">${source}</h5>
-                <span class="text-[10px] uppercase font-semibold text-slate-404">${config.isDynamic ? 'Recorded Extra Category' : `Projection Split: ${config.pct}%`}</span>
+                <span class="text-[10px] uppercase font-semibold text-slate-400">${config.isDynamic ? 'Recorded Extra Category' : `Projection Split: ${config.pct}%`}</span>
               </div>
             </div>
             <div>
@@ -5245,11 +5245,11 @@
 
           <div class="grid grid-cols-2 gap-2 text-xs border-t border-b border-dashed border-slate-200 dark:border-slate-700 py-2 my-1">
             <div>
-              <p class="text-slate-404 font-bold">Actual Received</p>
+              <p class="text-slate-400 font-bold">Actual Received</p>
               <p class="font-extrabold text-slate-800 dark:text-slate-200">EGP ${actual.toFixed(2)}</p>
             </div>
             <div class="text-right">
-              <p class="text-slate-404 font-bold">Calculated Target</p>
+              <p class="text-slate-400 font-bold">Calculated Target</p>
               <p class="font-extrabold text-slate-600 dark:text-slate-400">EGP ${calculatedBudget.toFixed(2)}</p>
             </div>
           </div>
@@ -5310,7 +5310,7 @@
               <span class="w-3.5 h-3.5 rounded-md flex-shrink-0" style="background-color: ${config.color}"></span>
               <div>
                 <h5 class="text-sm font-bold text-slate-900 dark:text-white">${category}</h5>
-                <span class="text-[10px] uppercase font-semibold text-slate-404">${config.isDynamic ? 'Recorded Extra Category' : `Dynamic Priority Weight: ${config.pct}%`}</span>
+                <span class="text-[10px] uppercase font-semibold text-slate-400">${config.isDynamic ? 'Recorded Extra Category' : `Dynamic Priority Weight: ${config.pct}%`}</span>
               </div>
             </div>
             <div>${statusBadge}</div>
@@ -5318,17 +5318,17 @@
 
           <div class="grid grid-cols-2 gap-2 text-xs border-t border-b border-dashed border-slate-200 dark:border-slate-700 py-2 my-1">
             <div>
-              <p class="text-slate-404 font-bold">Actual Outflow</p>
+              <p class="text-slate-400 font-bold">Actual Outflow</p>
               <p class="font-extrabold text-slate-800 dark:text-slate-200">EGP ${actualSpent.toFixed(2)}</p>
             </div>
             <div class="text-right">
-              <p class="text-slate-404 font-bold">Calculated Limit</p>
+              <p class="text-slate-400 font-bold">Calculated Limit</p>
               <p class="font-extrabold text-slate-600 dark:text-slate-400">EGP ${calculatedBudgetLimit.toFixed(2)}</p>
             </div>
           </div>
 
           <div class="space-y-1">
-            <div class="flex justify-between text-[10px] text-slate-505 font-bold">
+            <div class="flex justify-between text-[10px] text-slate-500 font-bold">
               <span>Ratio: ${percentSpent}% utilized</span>
               <span>EGP ${Math.max(0, calculatedBudgetLimit - actualSpent).toFixed(2)} remaining</span>
             </div>
@@ -5602,7 +5602,7 @@
     } else {
       contentHtml += `
         <div class="mt-2.5 space-y-1.5">
-          <p class="text-[11px] text-slate-500 dark:text-slate-404 font-medium">No expenses logged for this category yet. Linked subcategories configured:</p>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 font-medium">No expenses logged for this category yet. Linked subcategories configured:</p>
           <div class="flex flex-wrap gap-1">
             ${availableSubcats.map(sub => `
               <span class="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-semibold text-slate-600 dark:text-slate-300">

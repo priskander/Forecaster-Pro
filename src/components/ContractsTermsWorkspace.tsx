@@ -735,7 +735,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                 <FileSignature className="w-8 h-8 text-slate-400 mx-auto" />
                 <p className="font-semibold text-slate-800 dark:text-slate-200">No contracts generated yet</p>
                 <p className="text-slate-500">
-                  Register your Landlord &amp; Tenant National IDs and Units, then click &ldquo;New Auto-Filled Contract&rdquo;.
+                  Register your Landlord &amp; Tenant National IDs and Units, then click &ldquo;New Auto-Filled Contract&rdquo;. All entries save automatically and can be exported as JSON anytime.
                 </p>
                 {canCreate && (
                   <button

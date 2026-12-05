@@ -483,7 +483,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
               <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">No matching receipts</p>
               <p className="text-xs text-slate-500">
                 {canCreate
-                  ? 'Log a rental or utility transaction to generate an official bilingual receipt.'
+                  ? 'Log a rental or utility transaction to generate an official bilingual receipt. Saved entries are available for print, PDF, and JSON backup.'
                   : 'No receipts match the current filter.'}
               </p>
               {canCreate && (

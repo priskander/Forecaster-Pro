@@ -3666,6 +3666,18 @@ async function runSecurityTestSuite() {
             this.children.push(child);
             return child;
           }
+          append(...nodes: Array<MockElement | string>) {
+            this._innerHtmlWritten = '';
+            for (const node of nodes) {
+              if (typeof node === 'string') {
+                const t = new MockElement('#TEXT');
+                t.textContent = node;
+                this.children.push(t);
+              } else if (node) {
+                this.children.push(node);
+              }
+            }
+          }
           replaceChildren(...nodes: MockElement[]) {
             this._innerHtmlWritten = '';
             this._textContent = '';
@@ -3846,6 +3858,10 @@ async function runSecurityTestSuite() {
           name: `${xssPayloadName} User`,
           email: xssPayloadEmail,
           role: 'owner',
+          authProvider: 'supabase',
+          hasWorkspaceMembership: true,
+          organizationId: 'org_xss_1',
+          workspaceRole: 'owner',
           isPrimary: true,
           avatarUrl: 'data:image/svg+xml,<svg onload=alert(1)>'
         })
@@ -3855,10 +3871,7 @@ async function runSecurityTestSuite() {
       const subUsersCountEl = authDom.getOrCreateEl('sub-users-count-badge', 'span');
       const dispatchedEmailsListEl = authDom.getOrCreateEl('dispatched-emails-list', 'div');
       const adminOutboxListEl = authDom.getOrCreateEl('admin-outbox-list', 'div');
-      const previewCardEl = authDom.getOrCreateEl('sub-user-email-preview-card', 'div');
-      const subNameInputEl = authDom.getOrCreateEl('sub-user-name', 'input');
-      const subEmailInputEl = authDom.getOrCreateEl('sub-user-email', 'input');
-      const subSubmitBtnEl = authDom.getOrCreateEl('sub-user-submit-btn', 'button');
+      const wsAccessRootEl = authDom.getOrCreateEl('vanilla-subusers-workspace-root', 'div');
       const avatarPreviewEl = authDom.getOrCreateEl('edit-profile-avatar-preview', 'div');
       const headerAvatarEl = authDom.getOrCreateEl('header-profile-avatar', 'div');
       const dropdownAvatarEl = authDom.getOrCreateEl('dropdown-user-avatar', 'div');
@@ -3866,42 +3879,31 @@ async function runSecurityTestSuite() {
       const dropdownNameEl = authDom.getOrCreateEl('dropdown-user-name', 'div');
       const dropdownEmailEl = authDom.getOrCreateEl('dropdown-user-email', 'div');
 
+      authDom.sandbox.window.ForecasterSupabase = {
+        isConfigured: () => true,
+        fetchOrganizationMembersForOwner: async () => ({
+          members: [{
+            userId: 'sub_xss_1',
+            fullName: xssPayloadName,
+            email: xssPayloadEmail,
+            role: 'contributor'
+          }],
+          error: null
+        }),
+        fetchWorkspaceMemberships: async () => ({
+          memberships: [{
+            organizationId: 'org_xss_1',
+            organizationName: `<img src=x onerror=alert(9)> Workspace`,
+            role: 'owner'
+          }],
+          error: null
+        })
+      };
+
       const authScriptCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/auth-manager.js'), 'utf-8');
       vm.runInNewContext(authScriptCode, authDom.sandbox);
 
-      const maliciousSubId = `sub_id_'_"_<script>`;
-      const authActionsCalled: string[] = [];
-      const deletedSubUserUrls: string[] = [];
-      authDom.setFetch(async (url: string, opts?: any) => {
-        if (url === '/api/auth/sub-users' && (!opts?.method || opts.method === 'GET')) {
-          return {
-            ok: true,
-            status: 200,
-            json: async () => ({
-              ok: true,
-              subUsers: [{
-                id: maliciousSubId,
-                name: xssPayloadName,
-                email: xssPayloadEmail,
-                role: 'member',
-                mustChangePassword: true,
-                temporaryPassword: xssPayloadPass
-              }]
-            })
-          };
-        }
-        if (url === '/api/auth/sub-users' && opts?.method === 'POST') {
-          return {
-            ok: true,
-            status: 201,
-            json: async () => ({
-              ok: true,
-              subUser: { id: 'sub_created_1', name: xssPayloadName, email: xssPayloadEmail, role: `<script>alert(1)</script>` },
-              temporaryPassword: xssPayloadPass,
-              email: { sent: true }
-            })
-          };
-        }
+      authDom.setFetch(async (url: string) => {
         if (url === '/api/emails/outbox') {
           return {
             ok: true,
@@ -3918,34 +3920,17 @@ async function runSecurityTestSuite() {
             })
           };
         }
-        if (String(url).includes('/resend-email')) {
-          authActionsCalled.push('resend');
-          return { ok: true, status: 200, json: async () => ({ ok: true }) };
-        }
-        if (String(url).startsWith('/api/auth/sub-users/') && opts?.method === 'DELETE') {
-          authActionsCalled.push('delete');
-          deletedSubUserUrls.push(String(url));
-          return { ok: true, status: 200, json: async () => ({ ok: true }) };
-        }
         return { ok: false, status: 404, json: async () => ({ ok: false, error: '<script>err</script>' }) };
       });
 
       await authDom.sandbox.window.ForecasterAuth.loadSubUsers();
       const subMarkup = subUsersListEl.innerHTML;
       const subDescendants = subUsersListEl.collectAllDescendants();
-      const resendBtn = subDescendants.find(el => el.dataset.action === 'resend-subuser');
-      const deleteBtn = subDescendants.find(el => el.dataset.action === 'delete-subuser');
       const hasDangerousTag = subDescendants.some(el => ['SCRIPT', 'IMG', 'SVG', 'IFRAME'].includes(el.tagName));
       const hasInlineHandlerAttr =
         /<[a-z][^>]*\son[a-z]+\s*=/i.test(subMarkup) ||
         subDescendants.some(el => Object.keys(el.attributes).some(k => k.toLowerCase().startsWith('on')));
-      authDom.setConfirm(true);
-      authDom.resetConfirmCalls();
-      if (resendBtn) resendBtn.click();
-      if (deleteBtn) deleteBtn.click();
-      await new Promise(resolve => setTimeout(resolve, 15));
 
-      const expectedDeleteUrl = `/api/auth/sub-users/${encodeURIComponent(maliciousSubId)}`;
       assert(
         !subMarkup.includes('<script') &&
         !subMarkup.includes('<img') &&
@@ -3954,28 +3939,9 @@ async function runSecurityTestSuite() {
         !hasInlineHandlerAttr &&
         subUsersListEl.textContent.includes(xssPayloadName) &&
         subUsersListEl.textContent.includes(xssPayloadEmail) &&
-        subUsersListEl.textContent.includes(xssPayloadPass) &&
-        subUsersCountEl.textContent === '1' &&
-        !!resendBtn &&
-        !!deleteBtn &&
-        (resendBtn?.listeners['click']?.length || 0) === 1 &&
-        (deleteBtn?.listeners['click']?.length || 0) === 1 &&
-        authActionsCalled.includes('resend') &&
-        authActionsCalled.includes('delete') &&
-        authDom.getConfirmCalls() === 1 &&
-        deletedSubUserUrls.includes(expectedDeleteUrl),
-        'XSS 16.1a: loadSubUsers builds safe DOM nodes with textContent and working Resend + Remove event listeners (zero inline onclick or unescaped HTML)',
-        `hasDangerousTag=${hasDangerousTag} hasInlineHandlerAttr=${hasInlineHandlerAttr} actions=${authActionsCalled.join(',')} deleted=${deletedSubUserUrls.join(',')}`
-      );
-
-      await authDom.sandbox.window.ForecasterAuth.loadDispatchedEmails();
-      const dispatchedMarkup = dispatchedEmailsListEl.innerHTML;
-      assert(
-        !dispatchedMarkup.includes('<script') &&
-        !dispatchedMarkup.includes('<img') &&
-        dispatchedEmailsListEl.textContent.includes('<img src=x onerror=alert(1)>') &&
-        dispatchedEmailsListEl.textContent.includes(xssPayloadBody),
-        'XSS 16.1b: loadDispatchedEmails neutralizes HTML/JS in subject, recipient, and email body using textContent'
+        subUsersCountEl.textContent === '1',
+        'XSS 16.1a: loadSubUsers builds safe DOM nodes with textContent for verified organization_members (zero inline onclick or unescaped HTML)',
+        `hasDangerousTag=${hasDangerousTag} hasInlineHandlerAttr=${hasInlineHandlerAttr}`
       );
 
       authDom.sandbox.window.ForecasterAuth.renderAdminOutbox([{
@@ -3984,7 +3950,7 @@ async function runSecurityTestSuite() {
         to: xssPayloadEmail,
         kind: '<svg onload=alert(2)>',
         deliveryProvider: 'smtp<b>x</b>',
-        deliveryError: '<script>alert(3)</script>',
+        deliveryError: xssPayloadBody,
         sentAt: '2026-11-16T00:00:00.000Z'
       }]);
       const adminOutboxMarkup = adminOutboxListEl.innerHTML;
@@ -3992,20 +3958,20 @@ async function runSecurityTestSuite() {
         !adminOutboxMarkup.includes('<script') &&
         !adminOutboxMarkup.includes('<img') &&
         !adminOutboxMarkup.includes('<svg') &&
-        adminOutboxListEl.textContent.includes('<script>alert(3)</script>'),
+        adminOutboxListEl.textContent.includes('<img src=x onerror=alert(1)>') &&
+        adminOutboxListEl.textContent.includes(xssPayloadBody),
         'XSS 16.1c: renderAdminOutbox renders outbox rows purely via safe DOM nodes'
       );
 
-      subNameInputEl.value = xssPayloadName;
-      subEmailInputEl.value = xssPayloadEmail;
-      await authDom.sandbox.window.ForecasterAuth.handleCreateSubUserSubmit({ preventDefault() {} });
-      const previewMarkup = previewCardEl.innerHTML;
+      await authDom.sandbox.window.ForecasterAuth.renderWorkspaceAccessControls();
+      const wsMarkup = wsAccessRootEl.innerHTML;
       assert(
-        !previewMarkup.includes('<script') &&
-        !previewMarkup.includes('<svg') &&
-        previewCardEl.textContent.includes(xssPayloadEmail) &&
-        previewCardEl.textContent.includes(xssPayloadPass),
-        'XSS 16.1d: handleCreateSubUserSubmit preview card neutralizes HTML/JS via textContent'
+        !wsMarkup.includes('<script') &&
+        !wsMarkup.includes('<img') &&
+        !wsMarkup.includes('<svg') &&
+        wsAccessRootEl.textContent.includes('Workspace Access & RBAC') &&
+        wsAccessRootEl.textContent.includes('<img src=x onerror=alert(9)> Workspace'),
+        'XSS 16.1d: renderWorkspaceAccessControls neutralizes HTML/JS in workspace names and member labels via textContent'
       );
 
       // Profile & Avatar client XSS neutralization

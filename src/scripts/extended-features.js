@@ -535,7 +535,7 @@
       ['Renewals Due', renewal, 'text-amber-700', 'bg-amber-50'],
       ['Expired', expired, 'text-rose-700', 'bg-rose-50'],
       ['Payments Overdue', overdue, 'text-indigo-700', 'bg-indigo-50']
-    ].map(x => `<div class="${x[3]} border border-slate-100 rounded-xl p-3"><div class="text-[9px] uppercase tracking-wider font-black text-slate-404">${x[0]}</div><div class="text-xl font-black ${x[2]} mt-1">${x[1]}</div></div>`).join('');
+    ].map(x => `<div class="${x[3]} border border-slate-100 rounded-xl p-3"><div class="text-[9px] uppercase tracking-wider font-black text-slate-400">${x[0]}</div><div class="text-xl font-black ${x[2]} mt-1">${x[1]}</div></div>`).join('');
 
     const defaultRenewalWindow = getGlobalRentalRenewalWindow();
     const alerts = document.getElementById('rental-renewal-alerts');
@@ -562,12 +562,12 @@
       const paymentState = rentalPaymentState(c);
       const days = rentalDaysUntil(c.endDate);
       const paymentText = !c.nextPaymentDate ? 'Not set' : `${rentalFormatDate(c.nextPaymentDate)}${paymentState === 'overdue' ? ' • OVERDUE' : paymentState === 'upcoming' ? ` • ${rentalDaysUntil(c.nextPaymentDate)}d` : ''}`;
-      const paymentClass = paymentState === 'overdue' ? 'text-rose-600 font-black' : paymentState === 'upcoming' ? 'text-amber-700 font-bold' : 'text-slate-707';
+      const paymentClass = paymentState === 'overdue' ? 'text-rose-600 font-black' : paymentState === 'upcoming' ? 'text-amber-700 font-bold' : 'text-slate-700';
       const renewalText = days !== null && days >= 0 && days <= (parseInt(c.alertDays,10)||defaultRenewalWindow) ? `<div class="text-[9px] text-amber-700 font-bold mt-1">Renewal in ${days}d</div>` : days !== null && days < 0 ? `<div class="text-[9px] text-rose-600 font-bold mt-1">Expired ${Math.abs(days)}d ago</div>` : '';
       return `<tr>
-        <td class="py-3 px-2 align-top"><div class="font-black text-slate-800">${rentalEscape(c.tenantName)}</div><div data-privacy-field="phone" class="text-[10px] text-slate-404 mt-0.5">${rentalEscape(c.phone)}</div><div class="text-[10px] text-slate-505 font-semibold mt-1">🏠 ${rentalEscape(c.property)}</div></td>
-        <td class="py-3 px-2 align-top"><div class="font-semibold">${rentalFormatDate(c.startDate)}</div><div class="text-[10px] text-slate-404">to ${rentalFormatDate(c.endDate)}</div>${renewalText}</td>
-        <td class="py-3 px-2 align-top"><div data-privacy-field="money" class="font-black text-slate-900">${rentalFormatMoney(c.rentAmount)}</div><div class="text-[9px] text-slate-404">${rentalEscape(c.frequency)}</div></td>
+        <td class="py-3 px-2 align-top"><div class="font-black text-slate-800">${rentalEscape(c.tenantName)}</div><div data-privacy-field="phone" class="text-[10px] text-slate-400 mt-0.5">${rentalEscape(c.phone)}</div><div class="text-[10px] text-slate-500 font-semibold mt-1">🏠 ${rentalEscape(c.property)}</div></td>
+        <td class="py-3 px-2 align-top"><div class="font-semibold">${rentalFormatDate(c.startDate)}</div><div class="text-[10px] text-slate-400">to ${rentalFormatDate(c.endDate)}</div>${renewalText}</td>
+        <td class="py-3 px-2 align-top"><div data-privacy-field="money" class="font-black text-slate-900">${rentalFormatMoney(c.rentAmount)}</div><div class="text-[9px] text-slate-400">${rentalEscape(c.frequency)}</div></td>
         <td class="py-3 px-2 align-top">${rentalStatusBadge(effective)}${c.renewalDecision==='non-renew' ? '<div class="text-[9px] text-rose-600 font-bold mt-1">Non-renewal flagged</div>' : ''}</td>
         <td class="py-3 px-2 align-top ${paymentClass}">${rentalEscape(paymentText)}</td>
         <td class="py-3 px-2 align-top"><div class="flex flex-wrap gap-2 justify-center">
@@ -581,7 +581,7 @@
           <button onclick="deleteRentalContract('${c.id}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button>
         </div></td>
       </tr>`;
-    }).join('') : `<tr><td colspan="6" class="py-10 text-center text-xs font-semibold text-slate-404">No rental contracts match current filters.</td></tr>`;
+    }).join('') : `<tr><td colspan="6" class="py-10 text-center text-xs font-semibold text-slate-500 dark:text-slate-400">No rental contracts yet or none match current filters. Add a property or create a contract above to begin tracking renewals.</td></tr>`;
     window.ForecasterPrivacy?.applyMasking?.(table);
     renderRentalNotificationLog();
   }
@@ -602,8 +602,8 @@
 
   function renderRentalNotificationLog() {
     const box = document.getElementById('rental-notification-log'); if (!box) return;
-    if (!rentalNotificationLog.length) { box.innerHTML = '<div class="text-center py-8 text-xs font-semibold text-slate-404">No tenant messages logged yet.</div>'; return; }
-    box.innerHTML = rentalNotificationLog.slice(0, 50).map(m => `<div class="border border-slate-100 rounded-xl p-3 bg-slate-50"><div class="flex items-center justify-between gap-2"><span class="text-[10px] font-black uppercase ${m.status==='sent' ? 'text-emerald-700' : m.status==='failed' ? 'text-rose-600' : 'text-amber-700'}">${rentalEscape(m.status || 'queued')}</span><span class="text-[9px] text-slate-404">${new Date(m.createdAt).toLocaleString()}</span></div><div class="text-xs font-bold text-slate-800 mt-1">${rentalEscape(m.channel || '').toUpperCase()} • ${rentalEscape(m.subject || m.type || 'Notification')}</div><div class="text-[10px] text-slate-505 mt-1">${rentalEscape(m.recipient || '')}</div><div class="text-[10px] text-slate-404 mt-1">${rentalEscape(m.detail || '')}</div></div>`).join('');
+    if (!rentalNotificationLog.length) { box.innerHTML = '<div class="text-center py-8 text-xs font-semibold text-slate-400">No tenant messages logged yet.</div>'; return; }
+    box.innerHTML = rentalNotificationLog.slice(0, 50).map(m => `<div class="border border-slate-100 rounded-xl p-3 bg-slate-50"><div class="flex items-center justify-between gap-2"><span class="text-[10px] font-black uppercase ${m.status==='sent' ? 'text-emerald-700' : m.status==='failed' ? 'text-rose-600' : 'text-amber-700'}">${rentalEscape(m.status || 'queued')}</span><span class="text-[9px] text-slate-400">${new Date(m.createdAt).toLocaleString()}</span></div><div class="text-xs font-bold text-slate-800 mt-1">${rentalEscape(m.channel || '').toUpperCase()} • ${rentalEscape(m.subject || m.type || 'Notification')}</div><div class="text-[10px] text-slate-500 mt-1">${rentalEscape(m.recipient || '')}</div><div class="text-[10px] text-slate-400 mt-1">${rentalEscape(m.detail || '')}</div></div>`).join('');
   }
 
   function updateRentalAutomationStatus() {
@@ -1209,7 +1209,7 @@
   window.addVehiclePartRow=function(){
     const box=document.getElementById('vehicle-maint-parts');if(!box)return;
     const row=document.createElement('div');row.className='vehicle-part-row flex items-start gap-2';
-    row.innerHTML='<div class="flex-1 min-w-0"><div class="flex items-center justify-between mb-1"><label class="block text-[9px] font-bold text-slate-404">Part</label><span class="part-lifespan-badge text-[10px] text-blue-600 dark:text-blue-400 font-bold hidden"></span></div><select class="vehicle-part-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"></select></div><div class="w-20"><label class="block text-[9px] font-bold text-slate-404 mb-1">Qty</label><input type="number" min="0.01" step="0.01" value="1" class="vehicle-part-qty w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"></div><button type="button" class="h-[34px] self-end bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-xl font-black px-2.5" onclick="this.closest(\'.vehicle-part-row\').remove();updateVehiclePartsTotal();updateCalculatedNextMaintenanceOdo();">×</button>';
+    row.innerHTML='<div class="flex-1 min-w-0"><div class="flex items-center justify-between mb-1"><label class="block text-[9px] font-bold text-slate-400">Part</label><span class="part-lifespan-badge text-[10px] text-blue-600 dark:text-blue-400 font-bold hidden"></span></div><select class="vehicle-part-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"></select></div><div class="w-20"><label class="block text-[9px] font-bold text-slate-400 mb-1">Qty</label><input type="number" min="0.01" step="0.01" value="1" class="vehicle-part-qty w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"></div><button type="button" class="h-[34px] self-end bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-xl font-black px-2.5" onclick="this.closest(\'.vehicle-part-row\').remove();updateVehiclePartsTotal();updateCalculatedNextMaintenanceOdo();">×</button>';
     box.appendChild(row);
     const sel=row.querySelector('select');
     populatePartSelect(sel);
@@ -1753,13 +1753,13 @@
             }else if(remaining<=500){
               nextOdoBadge=`<div class="text-[10px] font-bold text-amber-600 dark:text-amber-400">Next: ${nextOdoVal.toLocaleString()} km • Due in ${remaining.toFixed(0)} km</div>`;
             }else{
-              nextOdoBadge=`<div class="text-[10px] font-semibold text-slate-404">Next: ${nextOdoVal.toLocaleString()} km (in ${remaining.toFixed(0)} km)</div>`;
+              nextOdoBadge=`<div class="text-[10px] font-semibold text-slate-400">Next: ${nextOdoVal.toLocaleString()} km (in ${remaining.toFixed(0)} km)</div>`;
             }
           }else{
-            nextOdoBadge=`<div class="text-[10px] text-slate-404 italic">Service interval not set</div>`;
+            nextOdoBadge=`<div class="text-[10px] text-slate-400 italic">Service interval not set</div>`;
           }
 
-          let expiryBadge = '<span class="text-[10px] text-slate-404 italic">No license expiry</span>';
+          let expiryBadge = '<span class="text-[10px] text-slate-400 italic">No license expiry</span>';
           if (v.licenseExpiryDate) {
             const expMs = new Date(v.licenseExpiryDate + 'T00:00:00').getTime();
             const daysLeft = Number.isFinite(expMs) ? Math.ceil((expMs - Date.now()) / 86400000) : null;
@@ -1782,19 +1782,19 @@
 
           return `<tr class="vehicle-register-row">
             <td class="py-3 px-2 align-top">
-              <div class="font-bold text-slate-900 dark:text-white">${esc(v.make)} ${esc(v.model)} <span class="text-[10px] font-bold text-slate-404">(${esc(v.year)})</span></div>
+              <div class="font-bold text-slate-900 dark:text-white">${esc(v.make)} ${esc(v.model)} <span class="text-[10px] font-bold text-slate-400">(${esc(v.year)})</span></div>
               ${v.ownerName ? `<div class="text-[10px] text-slate-600 dark:text-slate-300 font-semibold mt-0.5">👤 ${esc(v.ownerName)}</div>` : ''}
-              ${specParts ? `<div class="text-[9px] text-slate-404 mt-0.5">${specParts}</div>` : ''}
+              ${specParts ? `<div class="text-[9px] text-slate-400 mt-0.5">${specParts}</div>` : ''}
             </td>
             <td class="py-3 px-2 align-top">
               <div class="font-black text-slate-800 dark:text-slate-200">${esc(v.plate)}</div>
-              ${v.trafficUnit ? `<div class="text-[9px] text-slate-500 dark:text-slate-404 mt-0.5">${esc(v.trafficUnit)}</div>` : ''}
+              ${v.trafficUnit ? `<div class="text-[9px] text-slate-500 dark:text-slate-400 mt-0.5">${esc(v.trafficUnit)}</div>` : ''}
             </td>
             <td class="py-3 px-2 align-top text-[10px]">
               ${v.chassisNumber ? `<div>Chassis: <strong>${esc(v.chassisNumber)}</strong></div>` : ''}
               ${v.engineNumber ? `<div>Engine: <strong>${esc(v.engineNumber)}</strong></div>` : ''}
-              ${v.compulsoryInsuranceNumber ? `<div class="text-[9px] text-slate-404">Ins: ${esc(v.compulsoryInsuranceNumber)}</div>` : ''}
-              ${!v.chassisNumber && !v.engineNumber && !v.compulsoryInsuranceNumber ? '<span class="text-slate-404 italic">—</span>' : ''}
+              ${v.compulsoryInsuranceNumber ? `<div class="text-[9px] text-slate-400">Ins: ${esc(v.compulsoryInsuranceNumber)}</div>` : ''}
+              ${!v.chassisNumber && !v.engineNumber && !v.compulsoryInsuranceNumber ? '<span class="text-slate-400 italic">—</span>' : ''}
             </td>
             <td class="py-3 px-2 align-top">
               <div class="font-bold text-slate-900 dark:text-white">${Number(v.odometer||0).toFixed(1)} km</div>
@@ -1802,12 +1802,12 @@
             </td>
             <td class="py-3 px-2 align-top space-y-1">
               ${expiryBadge}
-              ${v.licenseIssueDate ? `<div class="text-[9px] text-slate-404">Issued: ${esc(v.licenseIssueDate)}</div>` : ''}
+              ${v.licenseIssueDate ? `<div class="text-[9px] text-slate-400">Issued: ${esc(v.licenseIssueDate)}</div>` : ''}
               ${v.technicalInspectionYear ? `<div class="text-[9px] text-blue-600 dark:text-blue-400 font-bold">Inspection: ${esc(v.technicalInspectionYear)}</div>` : ''}
             </td>
             <td class="py-3 px-2 align-top text-center whitespace-nowrap"><button onclick="editVehicle('${esc(v.id)}')" class="text-[10px] text-blue-600 font-bold hover:underline">Edit</button><span class="text-slate-300 mx-1">|</span><button onclick="deleteVehicle('${esc(v.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button></td>
           </tr>`;
-        }).join(''):'<tr><td colspan="6" class="py-8 text-center text-xs text-slate-404">No vehicles registered yet.</td></tr>';
+        }).join(''):'<tr><td colspan="6" class="py-8 text-center text-xs text-slate-500 dark:text-slate-400">No vehicles registered yet. Add a vehicle above to monitor mileage, fuel, and maintenance intervals.</td></tr>';
       }
 
       // 1. Maintenance History Table
@@ -1826,8 +1826,8 @@
             const ls = Number(p.lifespan || (pRecord && pRecord.lifespan) || 0);
             return `${esc(p.name)} × ${p.quantity}${ls > 0 ? ` <span class="text-blue-600 dark:text-blue-400 font-bold">(Lifespan: +${ls.toLocaleString()} km)</span>` : ''}`;
           }).join(', ')||'None';
-          return `<tr><td class="py-3 px-2">${esc(x.date)}</td><td class="py-3 px-2 font-bold">${v?esc(v.make+' '+v.model):'Unknown'}</td><td class="py-3 px-2"><div class="font-semibold">${esc(x.description)}</div><div class="text-[9px] text-slate-404 mt-1">Labor ${money(x.laborCost)} • ${plist}</div></td><td class="py-3 px-2 font-semibold">${Number(x.odometer||0).toFixed(1)} km</td><td data-privacy-field="money" class="py-3 px-2 text-right">${money(x.laborCost)}</td><td data-privacy-field="money" class="py-3 px-2 text-right">${money(x.partsCost)}</td><td data-privacy-field="money" class="py-3 px-2 text-right font-black text-rose-600">${money(x.totalCost)}</td><td class="py-3 px-2 text-center"><button onclick="deleteVehicleMaintenance('${esc(x.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button></td></tr>`;
-        }).join('')||'<tr><td colspan="8" class="py-8 text-center text-xs text-slate-404">No maintenance records found.</td></tr>';
+          return `<tr><td class="py-3 px-2">${esc(x.date)}</td><td class="py-3 px-2 font-bold">${v?esc(v.make+' '+v.model):'Unknown'}</td><td class="py-3 px-2"><div class="font-semibold">${esc(x.description)}</div><div class="text-[9px] text-slate-400 mt-1">Labor ${money(x.laborCost)} • ${plist}</div></td><td class="py-3 px-2 font-semibold">${Number(x.odometer||0).toFixed(1)} km</td><td data-privacy-field="money" class="py-3 px-2 text-right">${money(x.laborCost)}</td><td data-privacy-field="money" class="py-3 px-2 text-right">${money(x.partsCost)}</td><td data-privacy-field="money" class="py-3 px-2 text-right font-black text-rose-600">${money(x.totalCost)}</td><td class="py-3 px-2 text-center"><button onclick="deleteVehicleMaintenance('${esc(x.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button></td></tr>`;
+        }).join('')||'<tr><td colspan="8" class="py-8 text-center text-xs text-slate-400">No maintenance records found.</td></tr>';
       }
 
       // 2. Fueling History Table
@@ -1845,7 +1845,7 @@
           const acc = (window.accounts || []).find(a => a && a.id === x.accountId);
           const accLabel = acc ? acc.label : (x.accountId || 'General');
           return `<tr><td class="py-3 px-2 font-semibold text-slate-600 dark:text-slate-300">${esc(dtStr)}</td><td class="py-3 px-2 font-bold">${v?esc(v.make+' '+v.model):'Unknown'}</td><td class="py-3 px-2 font-semibold">${Number(x.odometer||0).toFixed(1)} km</td><td class="py-3 px-2 text-right font-bold text-blue-600">${Number(x.liters||0).toFixed(2)} L</td><td data-privacy-field="money" class="py-3 px-2 text-right font-black text-rose-600">${money(x.cost)}</td><td class="py-3 px-2 text-slate-500">${esc(accLabel)}</td><td class="py-3 px-2 text-slate-500 italic">${esc(x.notes||'—')}</td><td class="py-3 px-2 text-center whitespace-nowrap"><button onclick="editVehicleFuel('${esc(x.id)}')" class="text-[10px] text-blue-600 font-bold hover:underline">Edit</button><span class="text-slate-300 mx-1">|</span><button onclick="deleteVehicleFuel('${esc(x.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button></td></tr>`;
-        }).join('')||'<tr><td colspan="8" class="py-8 text-center text-xs text-slate-404">No fueling records found.</td></tr>';
+        }).join('')||'<tr><td colspan="8" class="py-8 text-center text-xs text-slate-400">No fueling records found.</td></tr>';
       }
 
       // 3. Combined Activity Timeline Table
@@ -1877,7 +1877,7 @@
             : `<button onclick="editVehicleFuel('${esc(x.id)}')" class="text-[10px] text-blue-600 font-bold hover:underline">Edit</button><span class="text-slate-300 mx-1">|</span><button onclick="deleteVehicleFuel('${esc(x.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button>`;
 
           return `<tr><td class="py-3 px-2">${esc(x._sortDate)}</td><td class="py-3 px-2">${typeBadge}</td><td class="py-3 px-2 font-bold">${v?esc(v.make+' '+v.model):'Unknown'}</td><td class="py-3 px-2 font-semibold">${Number(x.odometer||0).toFixed(1)} km</td><td class="py-3 px-2">${details}</td><td data-privacy-field="money" class="py-3 px-2 text-right font-black text-rose-600">${money(amt)}</td><td class="py-3 px-2 text-center whitespace-nowrap">${actionBtn}</td></tr>`;
-        }).join('')||'<tr><td colspan="7" class="py-8 text-center text-xs text-slate-404">No vehicle activity records found.</td></tr>';
+        }).join('')||'<tr><td colspan="7" class="py-8 text-center text-xs text-slate-400">No vehicle activity records found.</td></tr>';
       }
 
       // Counts
@@ -1907,7 +1907,7 @@
       if (healthContainer) {
         if (healthSummaryCount) healthSummaryCount.textContent = `${(vehicles||[]).length} vehicle${(vehicles||[]).length === 1 ? '' : 's'} tracked`;
         if (!(vehicles||[]).length) {
-          healthContainer.innerHTML = '<div class="col-span-full py-6 text-center text-xs text-slate-404">No vehicles registered yet. Register a vehicle to monitor maintenance health.</div>';
+          healthContainer.innerHTML = '<div class="col-span-full py-6 text-center text-xs text-slate-400">No vehicles registered yet. Register a vehicle to monitor maintenance health.</div>';
         } else {
           healthContainer.innerHTML = (vehicles||[]).map(v => {
             if (!v) return '';
@@ -1954,7 +1954,7 @@
                     <div class="font-extrabold text-xs text-slate-900 dark:text-white flex items-center gap-1.5">
                       <span>🚗</span> ${esc(v.make)} ${esc(v.model)}
                     </div>
-                    <div class="text-[10px] text-slate-404 font-semibold mt-0.5">${esc(v.plate)} • ${esc(v.year)}${v.licenseExpiryDate ? ` • Lic Exp: ${esc(v.licenseExpiryDate)}` : ''}</div>
+                    <div class="text-[10px] text-slate-400 font-semibold mt-0.5">${esc(v.plate)} • ${esc(v.year)}${v.licenseExpiryDate ? ` • Lic Exp: ${esc(v.licenseExpiryDate)}` : ''}</div>
                   </div>
                   ${statusBadge}
                 </div>
@@ -1968,7 +1968,7 @@
                     <div class="${barColor} h-full rounded-full transition-all duration-300" style="width: ${pct.toFixed(1)}%"></div>
                   </div>
                   <div class="flex items-center justify-between text-[10px]">
-                    <span class="text-slate-404 font-medium">${nextOdo > 0 ? `${pct.toFixed(0)}% of interval reached` : 'No interval target'}</span>
+                    <span class="text-slate-400 font-medium">${nextOdo > 0 ? `${pct.toFixed(0)}% of interval reached` : 'No interval target'}</span>
                     <div>${statusDesc}</div>
                   </div>
                 </div>
@@ -2074,7 +2074,7 @@
     const list = document.getElementById('rpm-property-list');
     if (!list) return;
     if (!rpmProperties.length) {
-      list.innerHTML = '<div class="text-center py-6 text-slate-404 font-semibold text-xs">No properties yet. Add your first one above.</div>';
+      list.innerHTML = '<div class="text-center py-6 text-slate-400 font-semibold text-xs">No properties yet. Add your first one above.</div>';
       return;
     }
     list.innerHTML = rpmProperties.map(p => `

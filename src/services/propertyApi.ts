@@ -139,14 +139,22 @@ async function requestJson<T>(
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(url, {
-    credentials: 'same-origin',
-    ...options,
-    headers
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      credentials: 'same-origin',
+      ...options,
+      headers
+    });
+  } catch (err) {
+    const { formatFriendlySupabaseError } = await import('../lib/supabaseClient');
+    throw new Error(formatFriendlySupabaseError(err, 'Unable to reach workspace server.'));
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data?.ok === false) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
+    const err = new Error(data?.error || `Request failed (${res.status})`) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   return data as T;
 }

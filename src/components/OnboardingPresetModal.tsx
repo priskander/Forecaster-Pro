@@ -40,7 +40,7 @@ export const OnboardingPresetModal: React.FC<OnboardingPresetModalProps> = ({
               Choose Your Workspace Focus
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Select a role-based preset to tailor your navigation and default view. No demo data is injected—your workspace stays clean.
+              Select a role-based preset to tailor your navigation and default view. Your workspace starts clean—changes save locally automatically with portable JSON backup anytime.
             </p>
           </div>
           <button

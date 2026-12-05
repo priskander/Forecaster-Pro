@@ -562,8 +562,12 @@
       } catch (_) {}
       const normRole = String(role || '').trim().toLowerCase();
       const isSuperAdmin = isSuperAdminSafe();
-      const isOwnerOrAdmin = isSuperAdmin || normRole === 'owner' || normRole === 'admin' || normRole === 'main_admin';
-      const isManagerOrAbove = !isLoggedIn || isOwnerOrAdmin || normRole === 'manager';
+      const isSupabaseAuth = Boolean(user && user.authProvider === 'supabase');
+      const hasVerifiedMembership = isSupabaseAuth ? Boolean(user && user.hasWorkspaceMembership) : true;
+      const isOwnerOrAdmin = isSupabaseAuth
+        ? Boolean(hasVerifiedMembership && normRole === 'owner')
+        : (isSuperAdmin || normRole === 'owner' || normRole === 'admin' || normRole === 'main_admin');
+      const isManagerOrAbove = !isLoggedIn || isOwnerOrAdmin || (hasVerifiedMembership && normRole === 'manager');
       return {
         isLoggedIn,
         role: normRole || null,
@@ -623,7 +627,7 @@
           accent: 'border-s-violet-500',
           badgeBg: 'bg-violet-50 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300',
           title: isAr ? 'الفريق والصلاحيات' : 'Team & Permissions',
-          subtitle: isAr ? 'دعوة الأعضاء وإدارة البريد الصادر' : 'Invite Sub-Users, Manage Outbox',
+          subtitle: isAr ? 'تبديل مساحة العمل ودعوة الأعضاء' : 'Switch Workspace & Invite Members',
           visible: caps.canManageTeam
         },
         {
@@ -650,7 +654,7 @@
           accent: 'border-s-purple-600',
           badgeBg: 'bg-purple-100 dark:bg-purple-950/70 text-purple-700 dark:text-purple-300',
           title: isAr ? 'أدوات المشرف الأعلى والمطور' : 'Super Admin & Developer Tools',
-          subtitle: isAr ? 'لوحة الإدارة، SQL، بيانات التجربة' : 'Admin Suite, SQL, Sandbox Tools',
+          subtitle: isAr ? 'لوحة الإدارة وأدوات التجربة' : 'Admin Suite & Sandbox Tools',
           visible: caps.isSuperAdmin,
           separated: true
         }

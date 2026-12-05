@@ -307,7 +307,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
             <Building2 className="w-8 h-8 text-slate-400 mx-auto" />
             <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">No properties registered yet</p>
             <p className="text-xs text-slate-500 max-w-sm mx-auto">
-              Add your first residential or commercial unit to begin issuing bilingual receipts.
+              Add your first residential or commercial unit to begin issuing bilingual receipts and lease contracts. All entries save automatically and can be backed up as JSON anytime.
             </p>
             {(canCreate || canEdit) && (
               <button

@@ -172,8 +172,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
           )}
 
           {error && (
-            <div className="mb-4 p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs font-medium text-red-700 dark:text-red-300">
-              {error}
+            <div className="mb-4 p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs font-medium text-red-700 dark:text-red-300 space-y-2">
+              <p>{error}</p>
+              {error.toLowerCase().includes('local') || error.toLowerCase().includes('connection') ? (
+                <a
+                  href="/"
+                  className="inline-flex items-center px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-red-300 dark:border-red-800 text-[11px] font-bold text-red-700 dark:text-red-200 hover:bg-red-100 dark:hover:bg-red-900/40"
+                >
+                  Open Offline Local Ledger &rarr;
+                </a>
+              ) : null}
             </div>
           )}
 

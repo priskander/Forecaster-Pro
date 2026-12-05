@@ -20,6 +20,25 @@ if (!SUPABASE_URL || !isPublicSupabaseKey(SUPABASE_ANON_KEY)) {
   throw new Error('Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY (anon or sb_publishable_ key only).');
 }
 
+export function formatFriendlySupabaseError(err: unknown, fallback = 'Request failed.'): string {
+  const raw = String((err as any)?.message || err || '').trim();
+  const low = raw.toLowerCase();
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (
+    isOffline ||
+    low.includes('failed to fetch') ||
+    low.includes('load failed') ||
+    low.includes('networkerror') ||
+    low.includes('network request failed') ||
+    low.includes('authretryablefetcherror') ||
+    low.includes('err_connection') ||
+    low.includes('fetch failed')
+  ) {
+    return 'Unable to reach the authentication service right now. Check your internet connection or try again — local offline ledger access remains available on Ledger Home.';
+  }
+  return raw || fallback;
+}
+
 export function disableOfflineMode(): void {
   if (typeof window === 'undefined') return;
   (window as any).isOfflineMode = false;
@@ -559,7 +578,10 @@ export async function inviteWorkspaceMemberByEmail(
     if (/duplicate|already/i.test(msg)) {
       throw new Error(`${cleanEmail} is already a member of this workspace.`);
     }
-    throw new Error(msg || 'Unable to invite member to workspace.');
+    if (/not found|no user|does not exist|unconfirmed|not confirmed|confirm/i.test(msg)) {
+      throw new Error(`No confirmed account found for "${cleanEmail}". Ask them to register and confirm their email first.`);
+    }
+    throw new Error(formatFriendlySupabaseError(rpcErr, 'Unable to invite member to workspace.'));
   }
   if (rpcData && typeof rpcData === 'object' && (rpcData as any).ok === false) {
     throw new Error((rpcData as any).error || 'Member invitation rejected.');
@@ -571,11 +593,16 @@ export async function inviteWorkspaceMemberByEmail(
 }
 
 export async function supabaseSignInWithPassword(email: string, password: string) {
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email: email.trim().toLowerCase(),
-    password
-  });
-  if (error) throw new Error(error.message);
+  let data: any, error: any;
+  try {
+    ({ data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim().toLowerCase(),
+      password
+    }));
+  } catch (err) {
+    throw new Error(formatFriendlySupabaseError(err, 'Unable to reach sign-in service.'));
+  }
+  if (error) throw new Error(formatFriendlySupabaseError(error, 'Invalid email or password.'));
   if (!data?.user || !data?.session) {
     throw new Error('Unable to establish Supabase session.');
   }
@@ -597,19 +624,24 @@ export async function supabaseSignUp(
       : `org-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const acceptedAt = legalAcceptedAt || new Date().toISOString();
 
-  const { data, error } = await supabase.auth.signUp({
-    email: email.trim().toLowerCase(),
-    password,
-    options: {
-      data: {
-        full_name: name.trim(),
-        property_role: propertyRole,
-        organization_id: orgId,
-        legal_accepted_at: acceptedAt
+  let data: any, error: any;
+  try {
+    ({ data, error } = await supabase.auth.signUp({
+      email: email.trim().toLowerCase(),
+      password,
+      options: {
+        data: {
+          full_name: name.trim(),
+          property_role: propertyRole,
+          organization_id: orgId,
+          legal_accepted_at: acceptedAt
+        }
       }
-    }
-  });
-  if (error) throw new Error(error.message);
+    }));
+  } catch (err) {
+    throw new Error(formatFriendlySupabaseError(err, 'Unable to reach registration service.'));
+  }
+  if (error) throw new Error(formatFriendlySupabaseError(error, 'Registration failed.'));
   if (!data?.user) {
     throw new Error('Registration did not return a user.');
   }

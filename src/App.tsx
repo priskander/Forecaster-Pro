@@ -290,14 +290,17 @@ function AppShell() {
             setOnboardingOpen(true);
           }
         }
-      } catch {
-        // Not signed in yet or session expired
-        try {
-          window.localStorage.removeItem('forecaster_auth_user');
-          window.localStorage.removeItem('forecaster_auth_token');
-          window.localStorage.removeItem('forecaster_is_demo');
-          window.localStorage.removeItem('forecaster_cloud_vault_id');
-        } catch {}
+      } catch (err: any) {
+        // Only clear cached auth tokens on explicit 401/403 rejection; preserve across transient network failures
+        const status = Number(err?.status || 0);
+        if (status === 401 || status === 403) {
+          try {
+            window.localStorage.removeItem('forecaster_auth_user');
+            window.localStorage.removeItem('forecaster_auth_token');
+            window.localStorage.removeItem('forecaster_is_demo');
+            window.localStorage.removeItem('forecaster_cloud_vault_id');
+          } catch {}
+        }
       } finally {
         if (!cancelled) setCheckingSession(false);
       }
@@ -813,7 +816,7 @@ function AppShell() {
               />
             </div>
 
-            {user.authProvider === 'supabase' && !user.hasWorkspaceMembership && (
+            {user.authProvider === 'supabase' && !user.hasWorkspaceMembership ? (
               <button
                 type="button"
                 onClick={() => setActiveTab('workspace')}
@@ -823,7 +826,23 @@ function AppShell() {
                 <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
                 <span>Cloud Sync Blocked (Local Saved)</span>
               </button>
-            )}
+            ) : user.isDemo ? (
+              <span
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                title="Demo workspace data is saved locally in your browser."
+              >
+                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                <span>Demo (Local Saved)</span>
+              </span>
+            ) : user.workspaceRole === 'viewer' ? (
+              <span
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                title="Viewer accounts have read-only cloud access; local workspace state remains intact."
+              >
+                <span className="w-2 h-2 rounded-full bg-purple-500 shrink-0" />
+                <span>Read-Only (Local Saved)</span>
+              </span>
+            ) : null}
 
             <span className="hidden md:inline-flex px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold whitespace-nowrap shrink-0">
               {user.subscription_tier || user.tier || resolveSubscriptionTier(user.role || user.supabaseRole)}
