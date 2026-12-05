@@ -12,824 +12,7 @@
   const LOCAL_CHECKLISTS_KEY = 'forecaster_restock_checklists_v1';
   const LOCAL_FEEDBACK_KEY = 'forecaster_tester_feedback_v1';
 
-  const FORECASTER_SUPABASE_SQL = `-- ============================================================================
--- FORECASTER PRO — MASTER ADMIN SUPABASE POSTGRESQL SCHEMA, RLS & TRIGGERS
--- Copy & run this entire script inside your Supabase Dashboard -> SQL Editor.
--- Idempotent: safe to re-run without destroying existing data.
--- ============================================================================
-
-create extension if not exists pgcrypto;
-
--- 0. SHARED UPDATED_AT TRIGGER HELPER
-create or replace function public.set_updated_at()
-returns trigger
-language plpgsql
-as $$
-begin
-  new.updated_at = now();
-  return new;
-end;
-$$;
-
--- 1. ORGANIZATIONS & PROFILES
-create table if not exists public.organizations (
-  id uuid primary key default gen_random_uuid(),
-  name text not null default 'Personal Workspace',
-  owner_id uuid references auth.users(id) on delete set null,
-  plan_tier text not null default 'Free Tier',
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists public.profiles (
-  id uuid primary key references auth.users(id) on delete cascade,
-  email text,
-  full_name text,
-  role text not null default 'owner' check (lower(role) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager', 'member', 'viewer')),
-  subscription_tier text not null default 'Free Tier',
-  organization_id uuid not null default gen_random_uuid(),
-  property_role text not null default 'tenant' check (property_role in ('landlord', 'tenant', 'both')),
-  avatar_url text,
-  legal_accepted_at timestamptz,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-alter table public.profiles add column if not exists legal_accepted_at timestamptz;
-alter table public.profiles drop constraint if exists profiles_role_check;
-alter table public.profiles add constraint profiles_role_check
-  check (lower(role) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager', 'member', 'viewer'));
-
--- 2. FINANCIAL LEDGER & PAYMENT ACCOUNTS (PCI-DSS Compatible Metadata Only)
-create table if not exists public.payment_accounts (
-  id text primary key,
-  organization_id uuid not null,
-  user_id uuid references auth.users(id) on delete set null,
-  type text not null default 'general',
-  label text not null,
-  nickname text,
-  bank text,
-  account_subtype text,
-  last4 text check (last4 is null or last4 ~ '^[0-9]{4}$'),
-  card_network text,
-  pci_mode text default 'masked_last4',
-  initial_balance numeric not null default 0,
-  data jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-alter table public.payment_accounts add column if not exists last4 text;
-alter table public.payment_accounts add column if not exists card_network text;
-alter table public.payment_accounts add column if not exists pci_mode text default 'masked_last4';
-
-create table if not exists public.accounts (
-  id text primary key,
-  organization_id uuid not null,
-  user_id uuid references auth.users(id) on delete set null,
-  type text not null default 'general',
-  label text not null,
-  nickname text,
-  bank text,
-  account_subtype text,
-  last4 text check (last4 is null or last4 ~ '^[0-9]{4}$'),
-  card_network text,
-  pci_mode text default 'masked_last4',
-  initial_balance numeric not null default 0,
-  data jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-alter table public.accounts add column if not exists last4 text;
-alter table public.accounts add column if not exists card_network text;
-alter table public.accounts add column if not exists pci_mode text default 'masked_last4';
-
-create table if not exists public.transactions (
-  id text primary key,
-  organization_id uuid not null,
-  user_id uuid references auth.users(id) on delete set null,
-  date text not null,
-  category text not null,
-  subcategory text,
-  description text,
-  type text not null,
-  amount numeric not null default 0,
-  account_id text,
-  data jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists public.transfers (
-  id text primary key,
-  organization_id uuid not null,
-  user_id uuid references auth.users(id) on delete set null,
-  date text,
-  from_account_id text,
-  to_account_id text,
-  amount numeric not null default 0,
-  fee numeric not null default 0,
-  method text,
-  notes text,
-  data jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists public.budgets (
-  id text primary key,
-  organization_id uuid not null,
-  user_id uuid references auth.users(id) on delete set null,
-  limits jsonb not null default '{}'::jsonb,
-  allocations_mode text,
-  allocations_month text,
-  custom_categories jsonb not null default '[]'::jsonb,
-  custom_subcategories jsonb not null default '[]'::jsonb,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
--- 3. UNIFIED INVENTORY ITEMS (HOUSEHOLD, PHARMACY, SPARE PARTS) + LEGACY COMPATIBILITY TABLES
-create table if not exists public.inventory_items (
-  id text primary key,
-  organization_id uuid not null,
-  user_id uuid references auth.users(id) on delete set null,
-  item_type text not null default 'inventory' check (item_type in ('inventory', 'pharmacy', 'spare_part')),
-  name text not null,
-  category text,
-  target_vehicle_or_unit text,
-  quantity numeric not null default 0,
-  unit text,
-  price numeric not null default 0,
-  threshold numeric not null default 0,
-  lifespan numeric,
-  exp_date text,
-  is_hidden boolean not null default false,
-  data jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists public.stock_items (
-  id text primary key,
-  organization_id uuid not null,
-  user_id uuid references auth.users(id) on delete set null,
-  item_type text not null default 'inventory' check (item_type in ('inventory', 'pharmacy', 'spare_part')),
-  name text not null,
-  category text,
-  target_vehicle_or_unit text,
-  quantity numeric not null default 0,
-  unit text,
-  price numeric not null default 0,
-  threshold numeric not null default 0,
-  lifespan numeric,
-  exp_date text,
-  is_hidden boolean not null default false,
-  data jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists public.inventory_stock (
-  id text primary key,
-  organization_id uuid not null,
-  user_id uuid references auth.users(id) on delete set null,
-  name text not null,
-  category text,
-  quantity numeric not null default 0,
-  unit text,
-  price numeric not null default 0,
-  threshold numeric not null default 0,
-  is_hidden boolean not null default false,
-  data jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists public.pharmacy_meds (
-  id text primary key,
-  organization_id uuid not null,
-  user_id uuid references auth.users(id) on delete set null,
-  name text not null,
-  category text,
-  quantity numeric not null default 0,
-  unit text,
-  price numeric not null default 0,
-  threshold numeric not null default 0,
-  exp_date text,
-  is_hidden boolean not null default false,
-  data jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists public.spare_parts (
-  id text primary key,
-  organization_id uuid not null,
-  user_id uuid references auth.users(id) on delete set null,
-  name text not null,
-  target_vehicle_or_unit text,
-  quantity numeric not null default 0,
-  unit text,
-  price numeric not null default 0,
-  threshold numeric not null default 0,
-  lifespan numeric,
-  is_hidden boolean not null default false,
-  data jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists public.hidden_items (
-  id text primary key,
-  organization_id uuid not null,
-  user_id uuid references auth.users(id) on delete set null,
-  item_type text,
-  name text,
-  data jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now()
-);
-
--- 4. FLEET MANAGEMENT
-create table if not exists public.vehicles (
-  id text primary key,
-  organization_id uuid not null,
-  user_id uuid references auth.users(id) on delete set null,
-  make text,
-  model text,
-  year integer,
-  plate text,
-  odometer numeric,
-  data jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-alter table public.vehicles add column if not exists created_at timestamptz not null default now();
-
-create table if not exists public.vehicle_fuel (
-  id text primary key,
-  organization_id uuid not null,
-  vehicle_id text,
-  date_time text,
-  odometer numeric,
-  liters numeric,
-  cost numeric,
-  data jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists public.vehicle_maintenance (
-  id text primary key,
-  organization_id uuid not null,
-  vehicle_id text,
-  date text,
-  odometer numeric,
-  total_cost numeric,
-  description text,
-  data jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now()
-);
-
--- 5. PROPERTY & RENTAL SUITE
-create table if not exists public.rental_properties (
-  id text primary key,
-  organization_id uuid not null,
-  code text,
-  name text,
-  unit_type text,
-  monthly_rent numeric,
-  status text,
-  data jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists public.rental_contracts (
-  id text primary key,
-  organization_id uuid not null,
-  user_id uuid references auth.users(id) on delete set null,
-  property_id text,
-  tenant_id text,
-  start_date text,
-  end_date text,
-  rent_amount numeric,
-  status text,
-  data jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-alter table public.rental_contracts add column if not exists user_id uuid references auth.users(id) on delete set null;
-alter table public.rental_contracts add column if not exists created_at timestamptz not null default now();
-
-create table if not exists public.rental_tenants (
-  id text primary key,
-  organization_id uuid not null,
-  full_name text,
-  national_id text,
-  phone text,
-  data jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists public.rental_receipts (
-  id text primary key,
-  organization_id uuid not null,
-  contract_id text,
-  property_id text,
-  receipt_number text,
-  amount numeric,
-  status text,
-  data jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists public.deposit_deductions (
-  id text primary key,
-  organization_id uuid not null,
-  contract_id text,
-  amount numeric,
-  reason text,
-  data jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now()
-);
-
--- 6. GOVERNANCE, FEEDBACK & INTERACTIVE WHATSAPP CHECKLISTS
-create table if not exists public.audit_logs (
-  id text primary key,
-  organization_id uuid,
-  actor_user_id uuid references auth.users(id) on delete set null,
-  actor_email text,
-  action text not null,
-  category text,
-  details text,
-  metadata jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now()
-);
-
-create table if not exists public.tester_feedback (
-  id uuid primary key default gen_random_uuid(),
-  organization_id uuid,
-  user_id uuid references auth.users(id) on delete set null,
-  user_email text,
-  feedback_type text not null default 'bug' check (feedback_type in ('bug', 'feature', 'ux', 'other')),
-  title text not null,
-  description text not null,
-  page_context text,
-  status text not null default 'open' check (status in ('open', 'in_review', 'resolved', 'closed')),
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-alter table public.tester_feedback add column if not exists updated_at timestamptz not null default now();
-
-create table if not exists public.whatsapp_checklists (
-  id uuid primary key default gen_random_uuid(),
-  organization_id uuid not null,
-  created_by uuid references auth.users(id) on delete set null,
-  share_token text unique not null,
-  items jsonb not null default '[]'::jsonb,
-  status text not null default 'open' check (status in ('open', 'pending_approval', 'approved', 'rejected', 'expired')),
-  shopper_note text,
-  expires_at timestamptz not null default (now() + interval '7 days'),
-  submitted_at timestamptz,
-  approved_at timestamptz,
-  approved_by uuid references auth.users(id) on delete set null,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
-create table if not exists public.restock_checklist (
-  id uuid primary key default gen_random_uuid(),
-  organization_id uuid not null,
-  created_by uuid references auth.users(id) on delete set null,
-  share_token text unique not null,
-  items jsonb not null default '[]'::jsonb,
-  status text not null default 'open' check (status in ('open', 'pending_approval', 'approved', 'rejected', 'expired')),
-  shopper_note text,
-  expires_at timestamptz not null default (now() + interval '7 days'),
-  submitted_at timestamptz,
-  approved_at timestamptz,
-  approved_by uuid references auth.users(id) on delete set null,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-
--- 7. PERFORMANCE & MULTI-TENANT INDEXES
-create index if not exists idx_orgs_owner on public.organizations(owner_id);
-create index if not exists idx_profiles_org on public.profiles(organization_id);
-create index if not exists idx_pay_acc_org on public.payment_accounts(organization_id);
-create index if not exists idx_pay_acc_user on public.payment_accounts(user_id);
-create index if not exists idx_acc_org on public.accounts(organization_id);
-create index if not exists idx_tx_org on public.transactions(organization_id);
-create index if not exists idx_tx_user_created on public.transactions(user_id, created_at desc);
-create index if not exists idx_inv_items_org_type on public.inventory_items(organization_id, item_type);
-create index if not exists idx_stock_items_org_type on public.stock_items(organization_id, item_type);
-create index if not exists idx_rental_contracts_org on public.rental_contracts(organization_id);
-create index if not exists idx_vehicles_org on public.vehicles(organization_id);
-create index if not exists idx_wa_checklist_token on public.whatsapp_checklists(share_token);
-create index if not exists idx_wa_checklist_org_status on public.whatsapp_checklists(organization_id, status);
-create index if not exists idx_checklist_token on public.restock_checklist(share_token);
-create index if not exists idx_checklist_org_status on public.restock_checklist(organization_id, status);
-create index if not exists idx_feedback_created on public.tester_feedback(created_at desc);
-
--- 8. SECURITY DEFINER HELPERS (NO HARDCODED PERSONAL EMAILS)
-create or replace function public.current_user_org_id()
-returns uuid
-language sql
-stable
-security definer
-set search_path = public
-as $$
-  select organization_id from public.profiles where id = auth.uid() limit 1;
-$$;
-
-create or replace function public.current_user_role()
-returns text
-language sql
-stable
-security definer
-set search_path = public
-as $$
-  select role from public.profiles where id = auth.uid() limit 1;
-$$;
-
-create or replace function public.is_super_admin()
-returns boolean
-language sql
-stable
-security definer
-set search_path = public
-as $$
-  select exists (
-    select 1 from public.profiles
-    where id = auth.uid() and lower(role) in ('super_admin', 'admin', 'main_admin')
-  );
-$$;
-
--- Auto-create organization & profile for newly registered Supabase users
-create or replace function public.handle_new_user()
-returns trigger
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  requested_org uuid;
-  resolved_org uuid;
-  requested_prop_role text;
-  requested_legal_ts timestamptz;
-  resolved_name text;
-begin
-  begin
-    requested_org := nullif(new.raw_user_meta_data->>'organization_id', '')::uuid;
-  exception when others then
-    requested_org := null;
-  end;
-  resolved_org := coalesce(requested_org, gen_random_uuid());
-
-  begin
-    requested_legal_ts := nullif(new.raw_user_meta_data->>'legal_accepted_at', '')::timestamptz;
-  exception when others then
-    requested_legal_ts := null;
-  end;
-
-  requested_prop_role := coalesce(new.raw_user_meta_data->>'property_role', 'tenant');
-  if requested_prop_role not in ('landlord', 'tenant', 'both') then
-    requested_prop_role := 'tenant';
-  end if;
-
-  resolved_name := coalesce(nullif(new.raw_user_meta_data->>'full_name', ''), split_part(coalesce(new.email, 'User'), '@', 1));
-
-  insert into public.organizations (id, name, owner_id, plan_tier)
-  values (resolved_org, resolved_name || ' Workspace', new.id, 'Free Tier')
-  on conflict (id) do nothing;
-
-  insert into public.profiles (id, email, full_name, role, subscription_tier, organization_id, property_role, legal_accepted_at)
-  values (
-    new.id,
-    new.email,
-    resolved_name,
-    'owner',
-    'Free Tier',
-    resolved_org,
-    requested_prop_role,
-    requested_legal_ts
-  )
-  on conflict (id) do update
-    set email = excluded.email,
-        full_name = coalesce(nullif(excluded.full_name, ''), public.profiles.full_name),
-        legal_accepted_at = coalesce(public.profiles.legal_accepted_at, excluded.legal_accepted_at),
-        updated_at = now();
-  return new;
-end;
-$$;
-
-drop trigger if exists on_auth_user_created on auth.users;
-create trigger on_auth_user_created
-  after insert on auth.users
-  for each row execute procedure public.handle_new_user();
-
--- Attach updated_at triggers idempotently across tables
-do $$
-declare
-  tbl text;
-  ts_tables text[] := array[
-    'organizations', 'profiles', 'payment_accounts', 'accounts', 'transactions', 'transfers', 'budgets',
-    'inventory_items', 'stock_items', 'inventory_stock', 'pharmacy_meds', 'spare_parts', 'hidden_items',
-    'vehicles', 'vehicle_fuel', 'vehicle_maintenance',
-    'rental_properties', 'rental_contracts', 'rental_tenants', 'rental_receipts', 'deposit_deductions',
-    'tester_feedback', 'whatsapp_checklists', 'restock_checklist'
-  ];
-begin
-  foreach tbl in array ts_tables loop
-    execute format('drop trigger if exists trg_%1$s_updated_at on public.%1$s;', tbl);
-    execute format(
-      'create trigger trg_%1$s_updated_at before update on public.%1$s for each row execute procedure public.set_updated_at();',
-      tbl
-    );
-  end loop;
-end $$;
-
--- 9. ENABLE ROW LEVEL SECURITY ON EVERY TABLE
-alter table public.organizations enable row level security;
-alter table public.profiles enable row level security;
-alter table public.payment_accounts enable row level security;
-alter table public.accounts enable row level security;
-alter table public.transactions enable row level security;
-alter table public.transfers enable row level security;
-alter table public.budgets enable row level security;
-alter table public.inventory_items enable row level security;
-alter table public.stock_items enable row level security;
-alter table public.inventory_stock enable row level security;
-alter table public.pharmacy_meds enable row level security;
-alter table public.spare_parts enable row level security;
-alter table public.hidden_items enable row level security;
-alter table public.vehicles enable row level security;
-alter table public.vehicle_fuel enable row level security;
-alter table public.vehicle_maintenance enable row level security;
-alter table public.rental_properties enable row level security;
-alter table public.rental_contracts enable row level security;
-alter table public.rental_tenants enable row level security;
-alter table public.rental_receipts enable row level security;
-alter table public.deposit_deductions enable row level security;
-alter table public.audit_logs enable row level security;
-alter table public.tester_feedback enable row level security;
-alter table public.whatsapp_checklists enable row level security;
-alter table public.restock_checklist enable row level security;
-
--- Organizations Policies
-drop policy if exists "organizations_select" on public.organizations;
-create policy "organizations_select" on public.organizations
-  for select using (
-    owner_id = auth.uid()
-    or id = public.current_user_org_id()
-    or public.is_super_admin()
-  );
-
-drop policy if exists "organizations_insert" on public.organizations;
-create policy "organizations_insert" on public.organizations
-  for insert with check (auth.uid() is not null);
-
-drop policy if exists "organizations_update" on public.organizations;
-create policy "organizations_update" on public.organizations
-  for update using (
-    owner_id = auth.uid()
-    or (id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner'))
-    or public.is_super_admin()
-  );
-
--- Profiles Policies
-drop policy if exists "profiles_select_org" on public.profiles;
-create policy "profiles_select_org" on public.profiles
-  for select using (
-    id = auth.uid()
-    or organization_id = public.current_user_org_id()
-    or public.is_super_admin()
-  );
-
-drop policy if exists "profiles_insert_self" on public.profiles;
-create policy "profiles_insert_self" on public.profiles
-  for insert with check (id = auth.uid() and lower(role) = 'owner');
-
-drop policy if exists "profiles_update_self_or_admin" on public.profiles;
-create policy "profiles_update_self_or_admin" on public.profiles
-  for update using (id = auth.uid() or public.is_super_admin())
-  with check (
-    public.is_super_admin()
-    or (id = auth.uid() and role = (select p.role from public.profiles p where p.id = auth.uid()))
-  );
-
--- Organization-Isolated Tenant Policies Helper Loop
-do $$
-declare
-  tbl text;
-  all_org_tables text[] := array[
-    'payment_accounts', 'accounts', 'transactions', 'transfers', 'budgets',
-    'inventory_items', 'stock_items', 'inventory_stock', 'pharmacy_meds', 'spare_parts', 'hidden_items',
-    'vehicles', 'vehicle_fuel', 'vehicle_maintenance',
-    'rental_properties', 'rental_contracts', 'rental_tenants', 'rental_receipts', 'deposit_deductions'
-  ];
-begin
-  foreach tbl in array all_org_tables loop
-    execute format('drop policy if exists "%1$s_org_select" on public.%1$s;', tbl);
-    execute format('drop policy if exists "%1$s_org_insert" on public.%1$s;', tbl);
-    execute format('drop policy if exists "%1$s_org_update" on public.%1$s;', tbl);
-    execute format('drop policy if exists "%1$s_org_delete" on public.%1$s;', tbl);
-
-    execute format(
-      'create policy "%1$s_org_select" on public.%1$s for select using (organization_id = public.current_user_org_id() or public.is_super_admin());',
-      tbl
-    );
-    execute format(
-      'create policy "%1$s_org_insert" on public.%1$s for insert with check ((organization_id = public.current_user_org_id() and lower(public.current_user_role()) in (''super_admin'',''admin'',''main_admin'',''owner'',''manager'',''member'')) or public.is_super_admin());',
-      tbl
-    );
-    execute format(
-      'create policy "%1$s_org_update" on public.%1$s for update using ((organization_id = public.current_user_org_id() and lower(public.current_user_role()) in (''super_admin'',''admin'',''main_admin'',''owner'',''manager'')) or public.is_super_admin()) with check ((organization_id = public.current_user_org_id() and lower(public.current_user_role()) in (''super_admin'',''admin'',''main_admin'',''owner'',''manager'')) or public.is_super_admin());',
-      tbl
-    );
-    execute format(
-      'create policy "%1$s_org_delete" on public.%1$s for delete using ((organization_id = public.current_user_org_id() and lower(public.current_user_role()) in (''super_admin'',''admin'',''main_admin'',''owner'',''manager'')) or public.is_super_admin());',
-      tbl
-    );
-  end loop;
-end $$;
-
--- Audit Logs Policies
-drop policy if exists "audit_logs_select" on public.audit_logs;
-create policy "audit_logs_select" on public.audit_logs
-  for select using (
-    (organization_id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager'))
-    or public.is_super_admin()
-  );
-
-drop policy if exists "audit_logs_insert" on public.audit_logs;
-create policy "audit_logs_insert" on public.audit_logs
-  for insert with check (
-    organization_id = public.current_user_org_id()
-    or public.is_super_admin()
-  );
-
--- Tester Feedback Policies
-drop policy if exists "tester_feedback_select" on public.tester_feedback;
-create policy "tester_feedback_select" on public.tester_feedback
-  for select using (user_id = auth.uid() or public.is_super_admin());
-
-drop policy if exists "tester_feedback_insert" on public.tester_feedback;
-create policy "tester_feedback_insert" on public.tester_feedback
-  for insert with check (auth.uid() is not null and (user_id is null or user_id = auth.uid()));
-
-drop policy if exists "tester_feedback_update" on public.tester_feedback;
-create policy "tester_feedback_update" on public.tester_feedback
-  for update using (public.is_super_admin());
-
--- WhatsApp Checklists & Restock Checklist Policies (Public Shoppers use SECURITY DEFINER RPCs)
-drop policy if exists "whatsapp_checklists_select" on public.whatsapp_checklists;
-create policy "whatsapp_checklists_select" on public.whatsapp_checklists
-  for select using (organization_id = public.current_user_org_id() or public.is_super_admin());
-
-drop policy if exists "whatsapp_checklists_insert" on public.whatsapp_checklists;
-create policy "whatsapp_checklists_insert" on public.whatsapp_checklists
-  for insert with check (
-    (organization_id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager', 'member'))
-    or public.is_super_admin()
-  );
-
-drop policy if exists "whatsapp_checklists_update" on public.whatsapp_checklists;
-create policy "whatsapp_checklists_update" on public.whatsapp_checklists
-  for update using (
-    (organization_id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager'))
-    or public.is_super_admin()
-  );
-
-drop policy if exists "whatsapp_checklists_delete" on public.whatsapp_checklists;
-create policy "whatsapp_checklists_delete" on public.whatsapp_checklists
-  for delete using (
-    (organization_id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager'))
-    or public.is_super_admin()
-  );
-
-drop policy if exists "restock_checklist_select" on public.restock_checklist;
-create policy "restock_checklist_select" on public.restock_checklist
-  for select using (
-    organization_id = public.current_user_org_id()
-    or public.is_super_admin()
-  );
-
-drop policy if exists "restock_checklist_insert" on public.restock_checklist;
-create policy "restock_checklist_insert" on public.restock_checklist
-  for insert with check (
-    (organization_id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager', 'member'))
-    or public.is_super_admin()
-  );
-
-drop policy if exists "restock_checklist_update" on public.restock_checklist;
-create policy "restock_checklist_update" on public.restock_checklist
-  for update using (
-    (organization_id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager'))
-    or public.is_super_admin()
-  );
-
-drop policy if exists "restock_checklist_delete" on public.restock_checklist;
-create policy "restock_checklist_delete" on public.restock_checklist
-  for delete using (
-    (organization_id = public.current_user_org_id() and lower(public.current_user_role()) in ('super_admin', 'admin', 'main_admin', 'owner', 'manager'))
-    or public.is_super_admin()
-  );
-
--- 10. PUBLIC MOBILE WHATSAPP RESTOCK CHECKLIST RPCs (NO LOGIN REQUIRED)
-create or replace function public.get_restock_checklist_by_token(p_token text)
-returns table (
-  id uuid,
-  share_token text,
-  items jsonb,
-  status text,
-  shopper_note text,
-  expires_at timestamptz,
-  submitted_at timestamptz,
-  created_at timestamptz
-)
-language plpgsql
-security definer
-set search_path = public
-as $$
-begin
-  return query
-  select
-    rc.id,
-    rc.share_token,
-    rc.items,
-    rc.status,
-    rc.shopper_note,
-    rc.expires_at,
-    rc.submitted_at,
-    rc.created_at
-  from public.restock_checklist rc
-  where rc.share_token = p_token
-    and rc.expires_at > now()
-  limit 1;
-end;
-$$;
-
-create or replace function public.submit_restock_checkoff(
-  p_token text,
-  p_items jsonb,
-  p_note text default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_row public.restock_checklist%rowtype;
-begin
-  if p_token is null or length(trim(p_token)) < 8 then
-    raise exception 'Invalid checklist token.';
-  end if;
-
-  if jsonb_typeof(p_items) <> 'array' then
-    raise exception 'Items payload must be a JSON array.';
-  end if;
-
-  select * into v_row
-  from public.restock_checklist
-  where share_token = trim(p_token)
-  limit 1;
-
-  if not found then
-    raise exception 'Restock checklist not found.';
-  end if;
-
-  if v_row.expires_at <= now() then
-    raise exception 'This restock checklist link has expired.';
-  end if;
-
-  if v_row.status = 'approved' then
-    raise exception 'This checklist has already been approved by the workspace owner.';
-  end if;
-
-  update public.restock_checklist
-  set
-    items = p_items,
-    shopper_note = coalesce(nullif(trim(p_note), ''), shopper_note),
-    status = 'pending_approval',
-    submitted_at = now(),
-    updated_at = now()
-  where id = v_row.id
-  returning * into v_row;
-
-  return jsonb_build_object(
-    'ok', true,
-    'id', v_row.id,
-    'status', v_row.status,
-    'submitted_at', v_row.submitted_at
-  );
-end;
-$$;
-
-grant execute on function public.get_restock_checklist_by_token(text) to anon, authenticated;
-grant execute on function public.submit_restock_checkoff(text, jsonb, text) to anon, authenticated;
-`;
+  // Legacy inline setup SQL removed.
 
   function esc(val) {
     return String(val ?? '')
@@ -910,68 +93,85 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
 
   client = createClientSafe();
 
-  function isAdminRole(sbRole) {
-    const low = String(sbRole || '').trim().toLowerCase();
-    return low === 'super_admin' || low === 'admin' || low === 'main_admin' || low === 'main admin';
+  const SAFE_PROFILE_COLUMNS = 'id, email, full_name, organization_id, subscription_tier, property_role, avatar_url, legal_accepted_at';
+
+  function normalizeWorkspaceRole(rawRole) {
+    const low = String(rawRole || '').trim().toLowerCase();
+    if (low === 'owner') return 'owner';
+    if (low === 'manager') return 'manager';
+    if (low === 'contributor' || low === 'member') return 'contributor';
+    if (low === 'viewer') return 'viewer';
+    return null;
   }
 
-  function isSuperAdminRole(sbRole) {
-    return String(sbRole || '').trim().toLowerCase() === 'super_admin';
-  }
-
-  function evaluateAdminFlags(profile, sbUser) {
-    const profileRole = String(profile?.role || '').trim().toLowerCase();
-    const metaRole = String(sbUser?.user_metadata?.role || '').trim().toLowerCase();
-    const elevated = isAdminRole(profileRole) || isAdminRole(metaRole);
-
-    let effectiveRole;
-    if (profileRole === 'super_admin' || metaRole === 'super_admin') {
-      effectiveRole = 'super_admin';
-    } else if (profileRole === 'admin' || metaRole === 'admin') {
-      effectiveRole = 'admin';
-    } else if (profileRole === 'main_admin' || profileRole === 'main admin' || metaRole === 'main_admin' || metaRole === 'main admin') {
-      effectiveRole = 'main_admin';
-    } else {
-      effectiveRole = normalizeRoleFromSupabase(profile?.role || sbUser?.user_metadata?.role || 'owner');
+  function isAdminRole(verifiedOrRole) {
+    if (verifiedOrRole && typeof verifiedOrRole === 'object') {
+      return Boolean(
+        verifiedOrRole.isSuperAdmin === true ||
+        verifiedOrRole.isAppAdmin === true ||
+        verifiedOrRole.platformRole === 'super_admin' ||
+        verifiedOrRole.platformRole === 'app_admin'
+      );
     }
+    const low = String(verifiedOrRole || '').trim().toLowerCase();
+    return low === 'super_admin' || low === 'app_admin' || low === 'admin' || low === 'main_admin';
+  }
 
-    const strictSuperAdmin = effectiveRole === 'super_admin';
+  function isSuperAdminRole(verifiedOrRole) {
+    if (verifiedOrRole && typeof verifiedOrRole === 'object') {
+      return Boolean(verifiedOrRole.isSuperAdmin === true || verifiedOrRole.platformRole === 'super_admin');
+    }
+    return String(verifiedOrRole || '').trim().toLowerCase() === 'super_admin';
+  }
+
+  // Fail-closed: platform admin flags come strictly from server RPC verification, never profiles.role or user_metadata
+  function evaluateAdminFlags(verifiedState) {
+    if (!verifiedState || typeof verifiedState !== 'object') {
+      return {
+        isSuperAdmin: false,
+        isAppAdmin: false,
+        isAdmin: false,
+        platformRole: null,
+        effectiveRole: 'viewer'
+      };
+    }
+    const isSuperAdmin = verifiedState.isSuperAdmin === true || verifiedState.platformRole === 'super_admin';
+    const isAppAdmin = verifiedState.isAppAdmin === true || verifiedState.platformRole === 'app_admin' || isSuperAdmin;
+    const platformRole = isSuperAdmin ? 'super_admin' : (isAppAdmin ? 'app_admin' : null);
+    const workspaceRole = normalizeWorkspaceRole(verifiedState.workspaceRole);
+    const hasWorkspaceMembership = Boolean(verifiedState.hasWorkspaceMembership && workspaceRole);
+    const effectiveRole = hasWorkspaceMembership
+      ? (workspaceRole === 'contributor' ? 'contributor' : workspaceRole)
+      : (isSuperAdmin ? 'super_admin' : (isAppAdmin ? 'admin' : 'viewer'));
     return {
-      isSuperAdmin: strictSuperAdmin,
-      isAdmin: elevated,
+      isSuperAdmin,
+      isAppAdmin,
+      isAdmin: isSuperAdmin || isAppAdmin,
+      platformRole,
       effectiveRole
     };
   }
 
-  function resolveTierFromProfile(sbRole, rawTier) {
-    const low = String(sbRole || '').trim().toLowerCase();
-    if (low === 'super_admin' || low === 'main_admin' || low === 'main admin') return 'Enterprise Tier';
+  function resolveTierFromProfile(verifiedOrRole, rawTier) {
+    if (isSuperAdminRole(verifiedOrRole)) return 'Enterprise Tier';
     const t = String(rawTier || '').trim();
     return t || 'Free Tier';
   }
 
   function normalizeRoleFromSupabase(sbRole) {
+    const ws = normalizeWorkspaceRole(sbRole);
+    if (ws) return ws;
     const low = String(sbRole || '').trim().toLowerCase();
     if (low === 'super_admin') return 'super_admin';
-    if (low === 'admin') return 'admin';
-    if (low === 'main_admin' || low === 'main admin') return 'main_admin';
-    if (low === 'owner') return 'owner';
-    if (low === 'manager') return 'manager';
-    if (low === 'member') return 'member';
-    if (low === 'viewer') return 'viewer';
-    return 'owner';
+    if (low === 'app_admin' || low === 'admin') return 'admin';
+    return 'viewer';
   }
 
   function toSupabaseRole(appRole) {
     const low = String(appRole || '').trim().toLowerCase();
-    if (low === 'super_admin') return 'super_admin';
-    if (low === 'admin') return 'admin';
-    if (low === 'main_admin' || low === 'main admin') return 'main_admin';
-    if (low === 'owner') return 'owner';
-    if (low === 'manager') return 'manager';
-    if (low === 'member') return 'member';
-    if (low === 'viewer') return 'viewer';
-    return 'owner';
+    if (low === 'owner' || low === 'manager' || low === 'contributor' || low === 'viewer') return low;
+    if (low === 'member') return 'contributor';
+    return 'viewer';
   }
 
   function generateUuidV4() {
@@ -1025,32 +225,175 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
   }
 
   let _cachedProfile = null;
+  let _cachedVerifiedAccess = null;
 
-  function mapProfileToUser(sbUser, profile) {
+  async function fetchWorkspaceMemberships(userId) {
+    const sbClient = getClient();
+    if (!sbClient || !userId) return { memberships: [], error: null };
+    try {
+      const { data: rows, error } = await sbClient
+        .from('organization_members')
+        .select('organization_id, role')
+        .eq('user_id', userId);
+      if (error) {
+        return { memberships: [], error: error.message || 'Unable to verify organization_members.' };
+      }
+      const normalized = [];
+      for (const r of (Array.isArray(rows) ? rows : [])) {
+        const orgId = r && r.organization_id ? String(r.organization_id).trim() : '';
+        const wsRole = normalizeWorkspaceRole(r && r.role);
+        if (orgId && wsRole) {
+          normalized.push({ organizationId: orgId, role: wsRole, organizationName: null });
+        }
+      }
+      if (normalized.length > 0) {
+        try {
+          const orgIds = Array.from(new Set(normalized.map((m) => m.organizationId)));
+          const { data: orgRows } = await sbClient
+            .from('organizations')
+            .select('id, name')
+            .in('id', orgIds);
+          if (Array.isArray(orgRows)) {
+            const nameMap = new Map(orgRows.map((o) => [String(o.id), o.name ? String(o.name) : null]));
+            normalized.forEach((m) => {
+              m.organizationName = nameMap.get(m.organizationId) || null;
+            });
+          }
+        } catch (_) {}
+      }
+      return { memberships: normalized, error: null };
+    } catch (err) {
+      return { memberships: [], error: err?.message || 'Unable to verify organization_members.' };
+    }
+  }
+
+  async function verifyWorkspaceMembership(userId, orgId) {
+    const sbClient = getClient();
+    if (!sbClient || !userId || !orgId) {
+      return { isMember: false, role: null, error: 'Missing user or organization ID.' };
+    }
+    try {
+      const { data, error } = await sbClient
+        .from('organization_members')
+        .select('organization_id, role')
+        .eq('user_id', userId)
+        .eq('organization_id', orgId)
+        .maybeSingle();
+      if (error) {
+        return { isMember: false, role: null, error: error.message || 'Membership query failed.' };
+      }
+      const role = data ? normalizeWorkspaceRole(data.role) : null;
+      return { isMember: Boolean(data && role), role, error: null };
+    } catch (err) {
+      return { isMember: false, role: null, error: err?.message || 'Membership check failed.' };
+    }
+  }
+
+  async function verifySupabaseAccessFromServer(sbUser, prefetchedProfile = null) {
+    const sbClient = getClient();
+    if (!sbClient || !sbUser || !sbUser.id) {
+      return {
+        platformRole: null,
+        isSuperAdmin: false,
+        isAppAdmin: false,
+        workspaceRole: null,
+        hasWorkspaceMembership: false,
+        organizationId: null,
+        profileOrganizationId: null,
+        workspaceName: null,
+        memberships: [],
+        profile: null
+      };
+    }
+
+    const [superRes, appRes, profileRes, membershipsRes] = await Promise.all([
+      Promise.resolve(sbClient.rpc('is_super_admin')).catch((err) => ({ data: false, error: err })),
+      Promise.resolve(sbClient.rpc('is_app_admin')).catch((err) => ({ data: false, error: err })),
+      prefetchedProfile ? Promise.resolve({ data: prefetchedProfile, error: null }) : fetchUserProfileWithStatus(sbUser.id),
+      fetchWorkspaceMemberships(sbUser.id)
+    ]);
+
+    const isSuperAdmin = Boolean(!superRes?.error && superRes?.data === true);
+    const isAppAdmin = Boolean(!appRes?.error && appRes?.data === true);
+    const platformRole = isSuperAdmin ? 'super_admin' : (isAppAdmin ? 'app_admin' : null);
+
+    const profile = profileRes?.data || null;
+    if (profile) _cachedProfile = profile;
+    const profileOrganizationId = profile?.organization_id ? String(profile.organization_id).trim() : null;
+    const memberships = Array.isArray(membershipsRes?.memberships) ? membershipsRes.memberships : [];
+
+    const activeMembership = profileOrganizationId
+      ? memberships.find((m) => m.organizationId === profileOrganizationId) || null
+      : null;
+
+    const workspaceRole = activeMembership ? activeMembership.role : null;
+    const hasWorkspaceMembership = Boolean(activeMembership && workspaceRole && profileOrganizationId);
+    const verified = {
+      platformRole,
+      isSuperAdmin,
+      isAppAdmin,
+      workspaceRole,
+      hasWorkspaceMembership,
+      organizationId: hasWorkspaceMembership ? profileOrganizationId : null,
+      profileOrganizationId,
+      workspaceName: activeMembership?.organizationName || null,
+      memberships,
+      profile
+    };
+    _cachedVerifiedAccess = verified;
+    return verified;
+  }
+
+  function mapProfileToUser(sbUser, verifiedOrProfile) {
     if (!sbUser) return null;
+    const isVerifiedObj = Boolean(
+      verifiedOrProfile &&
+      typeof verifiedOrProfile === 'object' &&
+      ('hasWorkspaceMembership' in verifiedOrProfile || 'platformRole' in verifiedOrProfile || 'isAppAdmin' in verifiedOrProfile)
+    );
+    const verified = isVerifiedObj
+      ? verifiedOrProfile
+      : {
+          platformRole: null,
+          isSuperAdmin: false,
+          isAppAdmin: false,
+          workspaceRole: null,
+          hasWorkspaceMembership: false,
+          organizationId: null,
+          profileOrganizationId: verifiedOrProfile?.organization_id || null,
+          workspaceName: null,
+          memberships: [],
+          profile: verifiedOrProfile || null
+        };
+    const profile = verified.profile || null;
     const meta = sbUser.user_metadata || {};
-    const { isSuperAdmin, isAdmin, effectiveRole } = evaluateAdminFlags(profile, sbUser);
-    const isMainAdmin = isSuperAdmin || isAdmin;
-    const role = effectiveRole;
-    const rawRole = String(effectiveRole || profile?.role || meta.role || 'owner').trim();
-    const resolvedTier = resolveTierFromProfile(rawRole, profile?.subscription_tier || meta.subscription_tier);
-    const orgId = profile?.organization_id || meta.organization_id || sbUser.id;
+    const { isSuperAdmin, isAppAdmin, isAdmin, platformRole, effectiveRole } = evaluateAdminFlags(verified);
+    const hasWorkspaceMembership = Boolean(verified.hasWorkspaceMembership && verified.workspaceRole && verified.organizationId);
+    const workspaceRole = hasWorkspaceMembership ? verified.workspaceRole : null;
+    const orgId = hasWorkspaceMembership ? verified.organizationId : null;
+    const resolvedTier = resolveTierFromProfile(verified, profile?.subscription_tier);
+
     return {
       id: sbUser.id,
       name: profile?.full_name || meta.full_name || sbUser.email?.split('@')[0] || 'User',
       email: profile?.email || sbUser.email || '',
-      role,
-      supabaseRole: rawRole,
+      role: effectiveRole,
+      platformRole,
+      workspaceRole,
+      workspaceName: hasWorkspaceMembership ? (verified.workspaceName || null) : null,
+      hasWorkspaceMembership,
+      memberships: Array.isArray(verified.memberships) ? verified.memberships : [],
+      supabaseRole: platformRole || workspaceRole || 'none',
       subscription_tier: resolvedTier,
       tier: resolvedTier,
-      isPrimary: role === 'owner' || isMainAdmin,
-      isMainAdmin,
+      isPrimary: Boolean(hasWorkspaceMembership && workspaceRole === 'owner'),
+      isMainAdmin: isAdmin,
       isSuperAdmin,
+      isAppAdmin,
       isAdmin,
-      user_metadata: meta,
       isDemo: false,
       organizationId: orgId,
-      vaultId: `org_${String(orgId).toLowerCase()}`,
+      vaultId: orgId ? `org_${String(orgId).toLowerCase()}` : '',
       propertyRole: profile?.property_role || meta.property_role || 'tenant',
       avatarUrl: profile?.avatar_url || '',
       legal_accepted_at: profile?.legal_accepted_at || meta.legal_accepted_at || null,
@@ -1070,7 +413,7 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     try {
       const { data, error } = await sbClient
         .from('profiles')
-        .select('*')
+        .select(SAFE_PROFILE_COLUMNS)
         .eq('id', userId)
         .maybeSingle();
       if (error) {
@@ -1125,7 +468,7 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
             .from('profiles')
             .update(updatePayload)
             .eq('id', sbUser.id)
-            .select('*')
+            .select(SAFE_PROFILE_COLUMNS)
             .maybeSingle();
           if (updateErr && needsLegalSync && String(updateErr.message || '').includes('legal_accepted_at')) {
             delete updatePayload.legal_accepted_at;
@@ -1133,7 +476,7 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
               .from('profiles')
               .update(updatePayload)
               .eq('id', sbUser.id)
-              .select('*')
+              .select(SAFE_PROFILE_COLUMNS)
               .maybeSingle();
             updated = retryRes.data;
           }
@@ -1145,32 +488,26 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         return existing;
       }
 
-      const orgId = meta.organization_id || generateUuidV4();
-      const initialRole = String(meta.role || 'Owner').trim() || 'Owner';
-      const initialTier = String(
-        meta.subscription_tier || (isSuperAdminRole(initialRole) ? 'Enterprise Tier' : 'Free Tier')
-      ).trim();
       const row = {
         id: sbUser.id,
         email: sbUser.email || '',
         full_name: resolvedName,
         property_role: resolvedPropRole,
-        role: initialRole,
-        subscription_tier: initialTier,
-        organization_id: orgId
+        subscription_tier: 'Free Tier'
       };
+      if (meta.organization_id) row.organization_id = meta.organization_id;
       if (resolvedLegalAcceptedAt) row.legal_accepted_at = resolvedLegalAcceptedAt;
       let { data: upserted, error: upsertErr } = await sbClient
         .from('profiles')
         .upsert(row, { onConflict: 'id', ignoreDuplicates: true })
-        .select('*')
+        .select(SAFE_PROFILE_COLUMNS)
         .maybeSingle();
       if (upsertErr && row.legal_accepted_at && String(upsertErr.message || '').includes('legal_accepted_at')) {
         delete row.legal_accepted_at;
         const retryRes = await sbClient
           .from('profiles')
           .upsert(row, { onConflict: 'id', ignoreDuplicates: true })
-          .select('*')
+          .select(SAFE_PROFILE_COLUMNS)
           .maybeSingle();
         upserted = retryRes.data;
         upsertErr = retryRes.error;
@@ -1189,13 +526,23 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
   async function fetchAllProfiles() {
     const sbClient = getClient();
     if (!sbClient) throw new Error('Supabase client not initialized.');
+    const verifiedAdmin = _cachedVerifiedAccess && isAdminRole(_cachedVerifiedAccess);
+    if (!verifiedAdmin) {
+      const [superRes, appRes] = await Promise.all([
+        Promise.resolve(sbClient.rpc('is_super_admin')).catch(() => ({ data: false })),
+        Promise.resolve(sbClient.rpc('is_app_admin')).catch(() => ({ data: false }))
+      ]);
+      if (superRes?.data !== true && appRes?.data !== true) {
+        throw new Error('Platform admin verification failed (RPC).');
+      }
+    }
     let { data, error } = await sbClient
       .from('profiles')
-      .select('*')
+      .select(SAFE_PROFILE_COLUMNS)
       .order('email', { ascending: true })
       .limit(500);
     if (error) {
-      const fallback = await sbClient.from('profiles').select('*').limit(500);
+      const fallback = await sbClient.from('profiles').select(SAFE_PROFILE_COLUMNS).limit(500);
       if (!fallback.error) {
         return Array.isArray(fallback.data) ? fallback.data : [];
       }
@@ -1204,37 +551,151 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     return Array.isArray(data) ? data : [];
   }
 
-  async function updateProfileRoleAndTier(userId, updates = {}) {
+  async function switchActiveWorkspace(targetOrgId) {
     const sbClient = getClient();
-    if (!sbClient) throw new Error('Supabase client not initialized.');
-    if (!userId) throw new Error('Target user ID is required.');
-    const patch = { updated_at: new Date().toISOString() };
-    if (updates.role !== undefined) {
-      patch.role = normalizeRoleFromSupabase(updates.role);
+    if (!sbClient) return { ok: false, error: 'Supabase client unavailable.' };
+    const orgId = String(targetOrgId || '').trim();
+    if (!orgId) return { ok: false, error: 'Target workspace organization ID is required.' };
+    const { data: sessData } = await sbClient.auth.getSession();
+    const sbUser = sessData?.session?.user;
+    if (!sbUser?.id) return { ok: false, error: 'Active Supabase session required.' };
+
+    const preCheck = await verifyWorkspaceMembership(sbUser.id, orgId);
+    if (!preCheck.isMember) {
+      return { ok: false, error: preCheck.error || 'Access denied: You are not a verified member of that workspace.' };
     }
-    const rawTier = updates.subscription_tier !== undefined ? updates.subscription_tier : updates.tier;
-    if (rawTier !== undefined) {
-      patch.subscription_tier = String(rawTier || '').trim() || 'Free Tier';
+
+    const { error: rpcError } = await sbClient.rpc('set_active_workspace', { p_org: orgId });
+    if (rpcError) {
+      return { ok: false, error: rpcError.message || 'Workspace switch failed on server.' };
     }
-    const { data, error } = await sbClient
-      .from('profiles')
-      .update(patch)
-      .eq('id', String(userId))
-      .select('*')
-      .maybeSingle();
-    if (error) {
-      throw new Error(error.message || 'Failed to update user role/subscription tier in Supabase.');
+
+    _cachedProfile = null;
+    const verified = await verifySupabaseAccessFromServer(sbUser);
+    if (!verified.hasWorkspaceMembership || verified.organizationId !== orgId) {
+      return { ok: false, error: 'Workspace switch verification failed: active organization membership did not match.' };
     }
-    if (!data) {
-      throw new Error('Profile record not found or blocked by Row Level Security.');
+    const mappedUser = mapProfileToUser(sbUser, verified);
+    syncSubscriptionFromUser(mappedUser);
+    try {
+      localStorage.setItem('forecaster_auth_user', JSON.stringify(mappedUser));
+    } catch (_) {}
+    if (typeof window !== 'undefined' && window.ForecasterCloudSync && mappedUser.vaultId) {
+      window.ForecasterCloudSync.setVaultId(mappedUser.vaultId, false);
     }
-    if (_cachedProfile && _cachedProfile.id === data.id) {
-      _cachedProfile = data;
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('forecaster:auth-changed', { detail: { user: mappedUser } }));
     }
-    return data;
+    if (typeof window !== 'undefined' && window.ForecasterAuth && typeof window.ForecasterAuth.updateUI === 'function') {
+      window.ForecasterAuth.updateUI();
+    }
+    return { ok: true, user: mappedUser, verified };
+  }
+
+  async function fetchOrganizationMembersForOwner(orgId) {
+    const sbClient = getClient();
+    if (!sbClient || !orgId) return { members: [], error: 'Organization ID required.' };
+    try {
+      const { data: rows, error } = await sbClient
+        .from('organization_members')
+        .select('user_id, organization_id, role')
+        .eq('organization_id', orgId);
+      if (error) return { members: [], error: error.message || 'Unable to load workspace members.' };
+      const list = Array.isArray(rows) ? rows : [];
+      const userIds = Array.from(new Set(list.map((r) => r.user_id).filter(Boolean)));
+      const profileMap = new Map();
+      if (userIds.length > 0) {
+        try {
+          const { data: profs } = await sbClient
+            .from('profiles')
+            .select('id, email, full_name')
+            .in('id', userIds);
+          if (Array.isArray(profs)) {
+            profs.forEach((p) => profileMap.set(String(p.id), p));
+          }
+        } catch (_) {}
+      }
+      const members = list.map((r) => {
+        const prof = profileMap.get(String(r.user_id));
+        return {
+          userId: String(r.user_id),
+          organizationId: String(r.organization_id),
+          role: normalizeWorkspaceRole(r.role) || 'viewer',
+          email: prof?.email || null,
+          fullName: prof?.full_name || null
+        };
+      });
+      return { members, error: null };
+    } catch (err) {
+      return { members: [], error: err?.message || 'Unable to load workspace members.' };
+    }
+  }
+
+  async function inviteWorkspaceMemberByEmail(orgId, targetEmail, role) {
+    const sbClient = getClient();
+    if (!sbClient) return { ok: false, error: 'Supabase client unavailable.' };
+    const cleanEmail = String(targetEmail || '').trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return { ok: false, error: 'Please enter a valid member email address.' };
+    }
+    if (!['manager', 'contributor', 'viewer'].includes(role)) {
+      return { ok: false, error: 'Invalid role. Only manager, contributor, or viewer can be assigned.' };
+    }
+    const { data: sessData } = await sbClient.auth.getSession();
+    const callerId = sessData?.session?.user?.id;
+    if (!callerId || !orgId) {
+      return { ok: false, error: 'Active session and workspace required.' };
+    }
+
+    const ownerCheck = await verifyWorkspaceMembership(callerId, orgId);
+    if (!ownerCheck.isMember || ownerCheck.role !== 'owner') {
+      return { ok: false, error: 'Access denied: Only verified workspace owners may invite members.' };
+    }
+
+    const beforeRoster = await fetchOrganizationMembersForOwner(orgId);
+    if (beforeRoster.error) {
+      return { ok: false, error: beforeRoster.error };
+    }
+    const existingPre = beforeRoster.members.filter(
+      (m) => m.email && m.email.toLowerCase() === cleanEmail
+    );
+    if (existingPre.length > 0) {
+      return { ok: false, error: `Member "${cleanEmail}" already belongs to this workspace (role: ${existingPre[0].role}).` };
+    }
+
+    const { error: rpcError } = await sbClient.rpc('add_member_by_email', {
+      p_org: orgId,
+      p_email: cleanEmail,
+      p_role: role
+    });
+    if (rpcError) {
+      return { ok: false, error: rpcError.message || 'Member invitation failed.' };
+    }
+
+    const afterRoster = await fetchOrganizationMembersForOwner(orgId);
+    if (afterRoster.error) {
+      return { ok: false, error: 'Invitation RPC succeeded, but membership verification query failed.' };
+    }
+    const matchedAfter = afterRoster.members.filter(
+      (m) => m.email && m.email.toLowerCase() === cleanEmail
+    );
+    if (matchedAfter.length > 1) {
+      return { ok: false, error: `Duplicate membership detected for "${cleanEmail}". Please contact workspace support.` };
+    }
+    return {
+      ok: true,
+      members: afterRoster.members,
+      message: `Added ${cleanEmail} as ${role}.`
+    };
   }
 
   function canApproveRestock() {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.getUser === 'function') {
+      const u = window.ForecasterAuth.getUser();
+      if (u && u.authProvider === 'supabase') {
+        return Boolean(u.hasWorkspaceMembership && (u.workspaceRole === 'owner' || u.workspaceRole === 'manager'));
+      }
+    }
     if (window.ForecasterAuth && typeof window.ForecasterAuth.getRole === 'function') {
       const r = String(window.ForecasterAuth.getRole() || '').toLowerCase();
       return ['owner', 'manager', 'main_admin', 'super_admin', 'admin'].includes(r);
@@ -1243,12 +704,16 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
   }
 
   function getActiveOrganizationId() {
-    if (_cachedProfile && _cachedProfile.organization_id) return _cachedProfile.organization_id;
+    if (_cachedVerifiedAccess && _cachedVerifiedAccess.hasWorkspaceMembership && _cachedVerifiedAccess.organizationId) {
+      return _cachedVerifiedAccess.organizationId;
+    }
     try {
       const u = JSON.parse(localStorage.getItem('forecaster_auth_user') || 'null');
+      if (u && u.authProvider === 'supabase') {
+        return (u.hasWorkspaceMembership && u.organizationId) ? u.organizationId : null;
+      }
       if (u && u.organizationId) return u.organizationId;
       if (u && u.vaultId && u.vaultId.startsWith('org_')) return u.vaultId.slice(4);
-      if (u && u.id) return u.id;
     } catch (_) {}
     return null;
   }
@@ -1459,8 +924,11 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       if (!profile) {
         profile = await ensureUserProfile(user);
       }
-      const orgId = profile?.organization_id || getActiveOrganizationId() || user.id;
-      return { sbClient, session: data.session, userId: user.id, orgId, profile };
+      const orgId = profile?.organization_id ? String(profile.organization_id).trim() : null;
+      if (!orgId) return null;
+      const membership = await verifyWorkspaceMembership(user.id, orgId);
+      if (!membership.isMember || !membership.role) return null;
+      return { sbClient, session: data.session, userId: user.id, orgId, workspaceRole: membership.role, profile };
     } catch (_) {
       return null;
     }
@@ -1470,8 +938,8 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     URL: SUPABASE_URL,
     ANON_KEY: SUPABASE_ANON_KEY,
     client,
-    FORECASTER_SUPABASE_SQL,
     normalizeRoleFromSupabase,
+    normalizeWorkspaceRole,
     toSupabaseRole,
     _pendingApprovals: [],
     _lastChecklistShareUrl: '',
@@ -1511,15 +979,20 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     fetchUserProfile: fetchUserProfile,
     ensureUserProfile: ensureUserProfile,
     fetchAllProfiles: fetchAllProfiles,
-    updateProfileRoleAndTier: updateProfileRoleAndTier,
+    fetchWorkspaceMemberships: fetchWorkspaceMemberships,
+    verifyWorkspaceMembership: verifyWorkspaceMembership,
+    verifySupabaseAccessFromServer: verifySupabaseAccessFromServer,
+    switchActiveWorkspace: switchActiveWorkspace,
+    fetchOrganizationMembersForOwner: fetchOrganizationMembersForOwner,
+    inviteWorkspaceMemberByEmail: inviteWorkspaceMemberByEmail,
     isAdminRole: isAdminRole,
     isSuperAdminRole: isSuperAdminRole,
     evaluateAdminFlags: evaluateAdminFlags,
-    isSuperAdmin: function (profile, sbUser) {
-      return evaluateAdminFlags(profile, sbUser).isSuperAdmin;
+    isSuperAdmin: function (verifiedState) {
+      return evaluateAdminFlags(verifiedState).isSuperAdmin;
     },
-    isAdmin: function (profile, sbUser) {
-      return evaluateAdminFlags(profile, sbUser).isAdmin;
+    isAdmin: function (verifiedState) {
+      return evaluateAdminFlags(verifiedState).isAdmin;
     },
     mapProfileToUser: mapProfileToUser,
 
@@ -1530,9 +1003,10 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
       if (!session || !session.user) return null;
       disableOfflineMode();
       const profile = await ensureProfileForUser(session.user);
-      const mapped = mapProfileToUser(session.user, profile);
+      const verified = await verifySupabaseAccessFromServer(session.user, profile);
+      const mapped = mapProfileToUser(session.user, verified);
       syncSubscriptionFromUser(mapped);
-      return { session, user: mapped, profile, token: session.access_token };
+      return { session, user: mapped, profile: verified.profile || profile, verified, token: session.access_token };
     },
 
     signUp: async function (name, email, password, propertyRole = 'tenant', legalAcceptedAt = '') {
@@ -1561,15 +1035,21 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         legalAcceptedAt: acceptedAt
       });
       disableOfflineMode();
-      const mappedUser = mapProfileToUser(data.user, profile || {
-        full_name: name,
-        email: data.user.email,
-        role: 'Owner',
-        subscription_tier: 'Free Tier',
-        organization_id: orgId,
-        property_role: propertyRole,
-        legal_accepted_at: acceptedAt
-      });
+      const verified = data.session
+        ? await verifySupabaseAccessFromServer(data.user, profile)
+        : {
+            platformRole: null,
+            isSuperAdmin: false,
+            isAppAdmin: false,
+            workspaceRole: null,
+            hasWorkspaceMembership: false,
+            organizationId: null,
+            profileOrganizationId: profile?.organization_id || orgId,
+            workspaceName: null,
+            memberships: [],
+            profile
+          };
+      const mappedUser = mapProfileToUser(data.user, verified);
       syncSubscriptionFromUser(mappedUser);
       return {
         ok: true,
@@ -1577,7 +1057,8 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         session: data.session || null,
         token: data.session?.access_token || '',
         user: mappedUser,
-        profile
+        profile: verified.profile || profile,
+        verified
       };
     },
 
@@ -1593,20 +1074,23 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
 
       const profile = await ensureUserProfile(data.user);
       disableOfflineMode();
-      const mappedUser = mapProfileToUser(data.user, profile);
+      const verified = await verifySupabaseAccessFromServer(data.user, profile);
+      const mappedUser = mapProfileToUser(data.user, verified);
       syncSubscriptionFromUser(mappedUser);
       return {
         ok: true,
         session: data.session,
         token: data.session.access_token,
         user: mappedUser,
-        profile
+        profile: verified.profile || profile,
+        verified
       };
     },
 
     signOut: async function () {
       const sbClient = getClient();
       _cachedProfile = null;
+      _cachedVerifiedAccess = null;
       if (typeof window !== 'undefined') {
         window.__forecasterSupabaseConnected = false;
       }
@@ -1969,13 +1453,18 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
 
     pullWorkspaceFromSupabase: async function () {
       const sbClient = getClient();
-      if (!sbClient) return { ok: false, skipped: true };
-      const session = await this.getSession();
-      if (!session || !session.user) return { ok: false, skipped: true };
+      if (!sbClient) return { ok: false, skipped: true, error: 'Supabase client unavailable.' };
+      const ctx = await getSupabaseContext();
+      if (!ctx || !ctx.orgId) {
+        return {
+          ok: false,
+          skipped: true,
+          reason: 'no_workspace_membership',
+          error: 'Cloud Sync Blocked (Local Saved): Active account has no verified organization_members membership.'
+        };
+      }
+      const orgId = ctx.orgId;
       disableOfflineMode();
-      const profile = await ensureProfileForUser(session.user);
-      const orgId = profile?.organization_id || getActiveOrganizationId();
-      if (!orgId) return { ok: false, skipped: true };
 
       const readTable = async (tbl) => {
         try {
@@ -2059,19 +1548,42 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
         return Array.from(map.values());
       };
 
+      const allQueriesFailed =
+        payAccounts === null &&
+        accounts === null &&
+        transactions === null &&
+        transfers === null &&
+        unifiedStock === null &&
+        legacyStock === null &&
+        legacyPharm === null &&
+        legacyParts === null &&
+        hiddenItems === null &&
+        vehicles === null &&
+        fuels === null &&
+        maint === null &&
+        rentalProperties === null &&
+        rentalContracts === null &&
+        rentalTenants === null &&
+        rentalReceipts === null &&
+        depositDeductions === null;
+
+      if (allQueriesFailed) {
+        return { ok: false, error: 'Unable to read workspace tables from Supabase.' };
+      }
+
       const finalAccounts = (payAccounts === null && accounts === null)
         ? null
         : mergeItems(payAccounts, accounts).map(sanitizeAccountPayloadForDb);
 
       const finalStockData = unifiedStock
         ? (unifiedStock.inv.length > 0 ? unifiedStock.inv : mergeItems(unifiedStock.inv, [...(legacyStock || []), ...(legacyParts || [])]))
-        : mergeItems(legacyStock, legacyParts);
+        : (legacyStock === null && legacyParts === null ? null : mergeItems(legacyStock, legacyParts));
       const finalPharmacyData = unifiedStock
         ? (unifiedStock.pharm.length > 0 ? unifiedStock.pharm : (legacyPharm || []))
-        : (legacyPharm || []);
+        : legacyPharm;
       const finalSpareParts = unifiedStock
         ? (unifiedStock.parts.length > 0 ? unifiedStock.parts : (legacyParts || []))
-        : (legacyParts || []);
+        : legacyParts;
 
       return {
         ok: true,
@@ -2097,13 +1609,27 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
 
     syncWorkspaceToSupabase: async function (overrideData = null) {
       const sbClient = getClient();
-      if (!sbClient) return { ok: false, skipped: true };
-      const session = await this.getSession();
-      if (!session || !session.user) return { ok: false, skipped: true };
+      if (!sbClient) return { ok: false, skipped: true, error: 'Supabase client unavailable.' };
+      const ctx = await getSupabaseContext();
+      if (!ctx || !ctx.orgId) {
+        return {
+          ok: false,
+          skipped: true,
+          reason: 'no_workspace_membership',
+          error: 'Cloud Sync Blocked (Local Saved): Platform authority does not grant active workspace membership.'
+        };
+      }
+      if (ctx.workspaceRole === 'viewer') {
+        return {
+          ok: false,
+          skipped: true,
+          reason: 'viewer_read_only',
+          error: 'Cloud Sync Blocked (Local Saved): Viewer role has read-only access.'
+        };
+      }
+      const session = ctx.session;
+      const orgId = ctx.orgId;
       disableOfflineMode();
-      const profile = await ensureProfileForUser(session.user);
-      const orgId = profile?.organization_id || getActiveOrganizationId();
-      if (!orgId) return { ok: false, skipped: true };
 
       const getArr = (k, mem) => {
         if (Array.isArray(mem)) return mem;
@@ -2251,12 +1777,27 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
 
     restoreBackupToSupabase: async function (backupData, mode = 'merge', selectedModules = ['all']) {
       const sbClient = getClient();
-      if (!sbClient || !backupData || typeof backupData !== 'object') return { ok: false, skipped: true };
-      const session = await this.getSession();
-      if (!session || !session.user) return { ok: false, skipped: true };
-      const profile = await ensureProfileForUser(session.user);
-      const orgId = profile?.organization_id || getActiveOrganizationId();
-      if (!orgId) return { ok: false, skipped: true };
+      if (!sbClient || !backupData || typeof backupData !== 'object') {
+        return { ok: false, skipped: true, error: 'Invalid backup payload or Supabase client unavailable.' };
+      }
+      const ctx = await getSupabaseContext();
+      if (!ctx || !ctx.orgId) {
+        return {
+          ok: false,
+          skipped: true,
+          reason: 'no_workspace_membership',
+          error: 'Cloud Sync Blocked (Local Saved): Active workspace membership required before cloud restore.'
+        };
+      }
+      if (ctx.workspaceRole === 'viewer') {
+        return {
+          ok: false,
+          skipped: true,
+          reason: 'viewer_read_only',
+          error: 'Cloud Sync Blocked (Local Saved): Viewer role cannot modify cloud workspace data.'
+        };
+      }
+      const orgId = ctx.orgId;
 
       const mods = backupData.modules || {};
       const sel = new Set((Array.isArray(selectedModules) ? selectedModules : ['all']).map((s) => String(s).toLowerCase()));
@@ -2965,119 +2506,8 @@ grant execute on function public.submit_restock_checkoff(text, jsonb, text) to a
     },
 
     /* -----------------------------------------------------------------------
-     * COPYABLE SQL SETUP SCRIPT MODAL & TESTER FEEDBACK MODAL
+     * TESTER FEEDBACK MODAL
      * ----------------------------------------------------------------------- */
-    openSqlSetupModal: function () {
-      const isSuperAdmin = !!(typeof window !== 'undefined' && window.ForecasterAuth && typeof window.ForecasterAuth.isSuperAdmin === 'function' && window.ForecasterAuth.isSuperAdmin());
-      if (!isSuperAdmin) {
-        if (typeof window.triggerToast === 'function') window.triggerToast('Restricted: Super Admin privileges required.', 'error');
-        return;
-      }
-      const modal = document.getElementById('supabase-sql-setup-modal');
-      const pre = document.getElementById('supabase-sql-script-text');
-      if (pre) pre.value = FORECASTER_SUPABASE_SQL;
-      if (modal) {
-        modal.classList.remove('hidden');
-        modal.style.display = 'flex';
-      }
-    },
-
-    closeSqlSetupModal: function () {
-      const modal = document.getElementById('supabase-sql-setup-modal');
-      if (modal) {
-        modal.classList.add('hidden');
-        modal.style.display = 'none';
-      }
-    },
-
-    copySqlSetupScript: async function () {
-      const isSuperAdmin = !!(typeof window !== 'undefined' && window.ForecasterAuth && typeof window.ForecasterAuth.isSuperAdmin === 'function' && window.ForecasterAuth.isSuperAdmin());
-      if (!isSuperAdmin) {
-        if (typeof window.triggerToast === 'function') window.triggerToast('Restricted: Super Admin privileges required.', 'error');
-        return;
-      }
-      const text = document.getElementById('supabase-sql-script-text')?.value || FORECASTER_SUPABASE_SQL;
-      try {
-        await navigator.clipboard.writeText(text);
-        if (typeof window.triggerToast === 'function') window.triggerToast('Supabase SQL setup script copied to clipboard.', 'success');
-      } catch (_) {
-        const el = document.getElementById('supabase-sql-script-text');
-        if (el) { el.select(); document.execCommand('copy'); }
-      }
-    },
-
-    verifySchemaHealth: async function () {
-      const isSuperAdmin = !!(typeof window !== 'undefined' && window.ForecasterAuth && typeof window.ForecasterAuth.isSuperAdmin === 'function' && window.ForecasterAuth.isSuperAdmin());
-      if (!isSuperAdmin) {
-        if (typeof window.triggerToast === 'function') window.triggerToast('Restricted: Super Admin privileges required.', 'error');
-        return null;
-      }
-      const outEl = document.getElementById('supabase-schema-health-output');
-      const sbClient = getClient();
-      if (!sbClient) {
-        if (outEl) {
-          outEl.classList.remove('hidden');
-          outEl.innerHTML = '<div class="text-rose-600 font-bold">Supabase client is not initialized yet.</div>';
-        }
-        return null;
-      }
-      if (outEl) {
-        outEl.classList.remove('hidden');
-        outEl.innerHTML = '<div class="text-slate-500 font-semibold">Checking PostgreSQL schema status across 9 core tables...</div>';
-      }
-      const tables = [
-        'organizations',
-        'profiles',
-        'payment_accounts',
-        'transactions',
-        'inventory_items',
-        'rental_contracts',
-        'vehicles',
-        'whatsapp_checklists',
-        'tester_feedback'
-      ];
-      const checks = await Promise.all(
-        tables.map(async (tbl) => {
-          try {
-            const { error } = await sbClient.from(tbl).select('id').limit(1);
-            if (!error) return { table: tbl, status: 'ready', detail: 'Active & RLS ready' };
-            const msg = String(error.message || '');
-            const code = String(error.code || '');
-            if (code === '42501' || msg.toLowerCase().includes('permission denied')) {
-              return { table: tbl, status: 'restricted', detail: 'Exists (RLS active)' };
-            }
-            if (code === '42P01' || code === 'PGRST205' || msg.toLowerCase().includes('schema cache') || msg.toLowerCase().includes('does not exist')) {
-              return { table: tbl, status: 'missing', detail: 'Missing — run SQL script' };
-            }
-            return { table: tbl, status: 'missing', detail: msg || 'Unavailable' };
-          } catch (err) {
-            return { table: tbl, status: 'missing', detail: err?.message || 'Check failed' };
-          }
-        })
-      );
-      const readyCount = checks.filter((c) => c.status !== 'missing').length;
-      if (outEl) {
-        const badgeClass = (st) => st === 'ready'
-          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-          : (st === 'restricted' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300');
-        outEl.innerHTML = `
-          <div class="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-200 dark:border-slate-800">
-            <span class="font-bold text-slate-800 dark:text-slate-100">Schema Health: ${readyCount}/${checks.length} tables provisioned</span>
-            <span class="text-[10px] text-slate-400">${esc(new Date().toLocaleTimeString())}</span>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-            ${checks.map((c) => `
-              <div class="px-2 py-1 rounded-lg flex items-center justify-between gap-1.5 ${badgeClass(c.status)}">
-                <span class="font-bold truncate">${esc(c.table)}</span>
-                <span class="text-[10px] shrink-0">${c.status === 'missing' ? 'Missing' : 'OK'}</span>
-              </div>
-            `).join('')}
-          </div>
-        `;
-      }
-      return { readyCount, totalCount: checks.length, checks };
-    },
-
     openFeedbackModal: function () {
       const modal = document.getElementById('tester-feedback-modal');
       if (modal) {

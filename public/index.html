@@ -3603,6 +3603,7 @@
         
         <!-- PANE 1: CREATE SUB-USER FORM -->
         <div id="sub-users-tab-pane-create" class="space-y-4">
+          <div id="vanilla-subusers-workspace-root" class="empty:hidden"></div>
           <!-- Error Banner -->
           <div id="sub-user-error-banner" class="hidden p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold"></div>
 
@@ -3817,14 +3818,11 @@
                 </span>
               </div>
               <p class="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Central command for Website, Desktop (PWA/Electron) &amp; Mobile (iOS/Android) deployments, Supabase SQL setup, feature flags, and multi-tenant organizations.
+                Central command for Website, Desktop (PWA/Electron) &amp; Mobile (iOS/Android) deployments, feature flags, and multi-tenant organizations.
               </p>
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            <button type="button" onclick="window.ForecasterSupabase?.openSqlSetupModal()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1.5">
-              <span>🗄️</span> SQL Setup Script
-            </button>
             <button type="button" aria-label="Close modal" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 hover:text-slate-800 dark:text-slate-300 dark:hover:text-white text-xl leading-none flex items-center justify-center cursor-pointer transition" onclick="window.ForecasterAuth.closeMainAdminPanel()">&times;</button>
           </div>
         </div>
@@ -4849,28 +4847,6 @@
     </div>
   </div>
 
-  <!-- SUPABASE COPYABLE SQL SETUP SCRIPT MODAL -->
-  <div id="supabase-sql-setup-modal" class="hidden fixed inset-0 z-[145] overflow-y-auto bg-slate-950/85 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center" style="display: none;" onclick="if (event.target === this) window.ForecasterSupabase?.closeSqlSetupModal()" role="dialog" aria-modal="true">
-    <div class="w-full max-w-4xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 p-5 sm:p-6 space-y-4 my-auto" onclick="event.stopPropagation()">
-      <div class="flex items-start justify-between gap-3">
-        <div>
-          <h4 class="text-base font-extrabold text-slate-900 dark:text-white">🗄️ Supabase PostgreSQL Schema, RLS &amp; Checklist RPC Setup</h4>
-          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Run this complete idempotent script in Supabase Dashboard &rarr; SQL Editor to provision organizations, profiles, payment_accounts, transactions, inventory_items, rental_contracts, vehicles, whatsapp_checklists, tester_feedback, RLS policies, and triggers.</p>
-        </div>
-        <button type="button" onclick="window.ForecasterSupabase?.closeSqlSetupModal()" class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer">&times;</button>
-      </div>
-      <div id="supabase-schema-health-output" class="hidden p-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] font-mono max-h-40 overflow-y-auto"></div>
-      <textarea id="supabase-sql-script-text" readonly rows="18" class="w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-950 text-emerald-300 font-mono text-[11px] p-3.5 custom-scrollbar"></textarea>
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <button type="button" onclick="window.ForecasterSupabase?.verifySchemaHealth()" class="px-3.5 py-2 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 text-blue-700 dark:text-blue-300 text-xs font-extrabold cursor-pointer">🔍 Verify Schema Status</button>
-        <div class="flex items-center gap-2">
-          <button type="button" onclick="window.ForecasterSupabase?.closeSqlSetupModal()" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">Close</button>
-          <button type="button" onclick="window.ForecasterSupabase?.copySqlSetupScript()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer">📋 Copy Full SQL Script</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- ROLE-BASED ONBOARDING PRESET MODAL -->
   <div id="onboarding-preset-modal" class="hidden fixed inset-0 z-[142] overflow-y-auto bg-slate-950/80 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="onboarding-preset-modal-title">
     <div class="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 p-5 sm:p-6 space-y-5 my-auto" onclick="event.stopPropagation()">
@@ -4943,14 +4919,15 @@
         <button type="button" id="settings-tab-btn-privacy" onclick="window.ForecasterSettings?.switchTab('privacy')" class="px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer whitespace-nowrap shrink-0 snap-start">Privacy &amp; Display</button>
         <button type="button" id="settings-tab-btn-sync" onclick="window.ForecasterSettings?.switchTab('sync')" class="px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer whitespace-nowrap shrink-0 snap-start">Sync &amp; Backups</button>
         <button type="button" id="settings-tab-btn-legal" onclick="window.ForecasterSettings?.switchTab('legal')" class="px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer whitespace-nowrap shrink-0 snap-start">Legal &amp; Compliance</button>
-        <button type="button" id="settings-tab-btn-admin" onclick="window.ForecasterSettings?.switchTab('admin')" class="hidden px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer whitespace-nowrap shrink-0 snap-start">Admin &amp; SQL</button>
+        <button type="button" id="settings-tab-btn-admin" onclick="window.ForecasterSettings?.switchTab('admin')" class="hidden px-3 py-2 rounded-t-xl border-b-2 border-transparent text-slate-500 cursor-pointer whitespace-nowrap shrink-0 snap-start">Admin Suite</button>
       </div>
 
       <div class="flex-1 min-h-0 p-4 sm:p-6 overflow-y-auto space-y-4 text-xs custom-scrollbar pb-safe sm:pb-6">
         <div id="settings-pane-general" class="space-y-3">
           <div id="settings-accordion-body" class="space-y-2.5"></div>
         </div>
-        <div id="settings-pane-presets" class="hidden space-y-3">
+        <div id="settings-pane-presets" class="hidden space-y-4">
+          <div id="vanilla-workspace-access-root" class="empty:hidden"></div>
           <p class="text-slate-600 dark:text-slate-300">Switch between tailored module configurations anytime without altering your saved records:</p>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button type="button" data-preset-card="personal" onclick="window.ForecasterPresets?.applyPreset('personal', { navigate: true }); window.ForecasterSettings?.closeModal()" class="text-left p-4 rounded-2xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition space-y-1.5 cursor-pointer">
@@ -5015,11 +4992,10 @@
         <div id="settings-pane-admin" class="hidden space-y-3">
           <div class="p-4 rounded-2xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50/70 dark:bg-indigo-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h5 class="font-extrabold text-sm text-slate-900 dark:text-white">Master Admin Control Panel &amp; SQL Setup</h5>
-              <p class="text-slate-600 dark:text-slate-300 mt-0.5">Access user directory, tester feedback queue, and the idempotent PostgreSQL + RLS setup script.</p>
+              <h5 class="font-extrabold text-sm text-slate-900 dark:text-white">Master Admin Control Panel</h5>
+              <p class="text-slate-600 dark:text-slate-300 mt-0.5">Access user directory, platform governance, and tester feedback queue.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
-              <button type="button" onclick="window.ForecasterSettings?.closeModal(); window.ForecasterSupabase?.openSqlSetupModal()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer">🗄️ SQL Setup Script</button>
               <button type="button" onclick="window.ForecasterSettings?.closeModal(); window.ForecasterAuth?.openMainAdminPanel()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer">🛡️ Open Admin Suite</button>
             </div>
           </div>

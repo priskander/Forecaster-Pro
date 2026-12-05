@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Building2, KeyRound, Lock, Mail, ShieldCheck, Sparkles, UserPlus } from 'lucide-react';
-import { supabaseSignInWithPassword, supabaseSignUp } from '../lib/supabaseClient';
-import { mapSupabaseUser, propertyApi } from '../services/propertyApi';
+import { propertyApi } from '../services/propertyApi';
 import type { UserSession } from '../types/propertyReceipt';
 import { LegalModal, type LegalTab } from './LegalModal';
 
@@ -42,17 +41,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
     setSubmitting(true);
     try {
       if (mode === 'login') {
-        const data = await supabaseSignInWithPassword(email.trim(), password);
-        onAuthenticated(data.session.access_token, mapSupabaseUser(data.user, data.profile));
+        const res = await propertyApi.login(email.trim(), password);
+        onAuthenticated(res.token, res.user);
       } else {
         const legalAcceptedAt = new Date().toISOString();
-        const data = await supabaseSignUp(name.trim(), email.trim(), password, 'landlord', legalAcceptedAt);
-        const mappedUser = mapSupabaseUser(data.user!, data.profile, name.trim(), data.organizationId);
-        if (!data.session) {
-          setNotice('Account created! Please confirm your email from your inbox, then sign in.');
+        const res = await propertyApi.register(name.trim(), email.trim(), password, legalAcceptedAt);
+        if (res.requiresEmailConfirmation || !res.token) {
+          setNotice(res.message || 'Account created! Please confirm your email from your inbox, then sign in.');
           return;
         }
-        onAuthenticated(data.session.access_token, mappedUser);
+        onAuthenticated(res.token, res.user);
       }
     } catch (err: any) {
       setError(err?.message || 'Authentication failed. Check your credentials and try again.');

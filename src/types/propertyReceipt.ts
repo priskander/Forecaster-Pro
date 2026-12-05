@@ -26,10 +26,16 @@ export interface UserSession {
   email: string;
   role?: string;
   supabaseRole?: string;
+  platformRole?: 'super_admin' | 'app_admin' | null;
+  workspaceRole?: 'owner' | 'manager' | 'contributor' | 'member' | 'viewer' | null;
+  workspaceName?: string | null;
+  hasWorkspaceMembership?: boolean;
+  isAppAdmin?: boolean;
+  authProvider?: 'supabase' | 'local';
   subscription_tier?: string;
   tier?: string;
   vaultId?: string;
-  organizationId?: string;
+  organizationId?: string | null;
   isPrimary?: boolean;
   isMainAdmin?: boolean;
   isSuperAdmin?: boolean;

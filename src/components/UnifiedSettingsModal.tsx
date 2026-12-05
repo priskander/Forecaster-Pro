@@ -80,7 +80,7 @@ export const UnifiedSettingsModal: React.FC<UnifiedSettingsModalProps> = ({
     { id: 'privacy', label: 'Privacy & Display', icon: <EyeOff className="w-3.5 h-3.5" />, visible: true },
     { id: 'property', label: 'Property & Billing', icon: <SlidersHorizontal className="w-3.5 h-3.5" />, visible: canCustomizeTemplate },
     { id: 'legal', label: 'Legal & Compliance', icon: <Scale className="w-3.5 h-3.5" />, visible: true },
-    { id: 'admin', label: 'Admin & SQL', icon: <ShieldCheck className="w-3.5 h-3.5" />, visible: isStrictSuperAdmin }
+    { id: 'admin', label: 'Admin Suite', icon: <ShieldCheck className="w-3.5 h-3.5" />, visible: isStrictSuperAdmin }
   ];
 
   return (
@@ -331,10 +331,10 @@ export const UnifiedSettingsModal: React.FC<UnifiedSettingsModalProps> = ({
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 font-bold text-sm text-slate-900 dark:text-white">
                     <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                    <span>Master Admin Control Panel &amp; SQL Setup</span>
+                    <span>Master Admin Control Panel</span>
                   </div>
                   <p className="text-slate-600 dark:text-slate-300">
-                    Manage directory roles, review tester feedback, audit logs, and copy/verify the idempotent PostgreSQL RLS script.
+                    Inspect platform accounts, review tester feedback, and audit governance logs.
                   </p>
                 </div>
                 <button

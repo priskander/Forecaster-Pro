@@ -1,8 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Check,
-  Copy,
-  Database,
   History,
   MessageSquare,
   RefreshCw,
@@ -11,18 +8,10 @@ import {
   X
 } from 'lucide-react';
 import {
-  evaluateAdminFlags,
   fetchAllProfiles,
   fetchTesterFeedback,
-  isAdminRole,
-  isSuperAdminRole,
-  normalizeAppRole,
   resolveSubscriptionTier,
   supabase,
-  SUPABASE_SETUP_SQL,
-  updateProfileRoleAndTier,
-  verifySupabaseSchemaHealth,
-  type SchemaTableCheckResult,
   type SupabaseProfileRow
 } from '../lib/supabaseClient';
 import type { AuditLoggerService } from '../services/auditLogger';
@@ -40,31 +29,6 @@ import {
   ROLE_PRESETS
 } from '../utils/privileges';
 
-const SUPABASE_ROLE_OPTIONS = [
-  { value: 'super_admin', label: 'super_admin (Full Enterprise + Master Admin)' },
-  { value: 'admin', label: 'admin (Master Admin + User Directory)' },
-  { value: 'owner', label: 'owner (Workspace Owner + Approvals)' },
-  { value: 'manager', label: 'manager (Manager + Approvals)' },
-  { value: 'member', label: 'member (Standard Entry Only)' },
-  { value: 'viewer', label: 'viewer (Read-Only)' }
-];
-
-const SUBSCRIPTION_TIER_OPTIONS = ['Free Tier', 'Pro Tier', 'Enterprise Tier'];
-
-function privilegesForAppRole(rawRole: string): PrivilegeKey[] {
-  const r = normalizeAppRole(rawRole);
-  if (r === 'super_admin' || r === 'admin' || r === 'main_admin' || r === 'owner') {
-    return [...ALL_PRIVILEGES];
-  }
-  if (r === 'manager') {
-    return ['receipt:create', 'receipt:dispatch', 'receipt:edit_data', 'template:customize', 'audit:view'];
-  }
-  if (r === 'member') {
-    return ['receipt:create', 'receipt:dispatch'];
-  }
-  return [];
-}
-
 interface AdminControlPanelProps {
   token: string;
   user: UserSession;
@@ -80,43 +44,33 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
   onCurrentUserUpdated,
   onNotify
 }) => {
-  const isSuperAdmin = Boolean(
+  const isPlatformAdmin = Boolean(
     user &&
       !user.isDemo &&
-      String(user.role || '').trim().toLowerCase() === 'super_admin'
+      (user.isSuperAdmin ||
+        user.isAppAdmin ||
+        user.platformRole === 'super_admin' ||
+        user.platformRole === 'app_admin')
   );
-  const canManageRoles = isSuperAdmin && hasPrivilege(user, 'admin:manage_roles');
-  const canViewAudit = isSuperAdmin && hasPrivilege(user, 'audit:view');
+  const canManageRoles = isPlatformAdmin && hasPrivilege(user, 'admin:manage_roles');
+  const canViewAudit = isPlatformAdmin && hasPrivilege(user, 'audit:view');
 
   const [tab, setTab] = useState<'roles' | 'audit' | 'feedback'>(canManageRoles ? 'roles' : 'audit');
 
-  // Supabase SQL & Tester Feedback state
-  const [showSqlModal, setShowSqlModal] = useState(false);
-  const [copiedSql, setCopiedSql] = useState(false);
-  const [checkingSchema, setCheckingSchema] = useState(false);
-  const [schemaResults, setSchemaResults] = useState<{
-    checkedAt: string;
-    readyCount: number;
-    totalCount: number;
-    results: SchemaTableCheckResult[];
-  } | null>(null);
+  // Tester Feedback & Directory state
   const [feedbackRows, setFeedbackRows] = useState<any[]>([]);
   const [loadingFeedback, setLoadingFeedback] = useState(false);
 
-  // RBAC & Supabase Directory state
   const [directoryUsers, setDirectoryUsers] = useState<RbacDirectoryUser[]>([]);
-  const [supabaseProfilesById, setSupabaseProfilesById] = useState<Record<string, SupabaseProfileRow>>({});
   const [isSupabaseDirectory, setIsSupabaseDirectory] = useState(false);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState<string>('');
-  const [editSupaRole, setEditSupaRole] = useState('owner');
-  const [editSupaTier, setEditSupaTier] = useState('Free Tier');
   const [editRolesText, setEditRolesText] = useState('');
   const [editRespText, setEditRespText] = useState('');
   const [editPrivileges, setEditPrivileges] = useState<PrivilegeKey[]>([]);
   const [savingRbac, setSavingRbac] = useState(false);
 
-  // Add Member Modal
+  // Add Member Modal (local RBAC directory only)
   const [showAddUser, setShowAddUser] = useState(false);
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
@@ -133,58 +87,52 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
   const [offlinePendingCount, setOfflinePendingCount] = useState<number>(() => auditLogger.getOfflineQueue().length);
 
   const loadDirectoryUsers = async () => {
-    if (!isSuperAdmin || !canManageRoles) return;
+    if (!isPlatformAdmin || !canManageRoles) return;
     setLoadingUsers(true);
     try {
       const { data: sessData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-      const adminFlags = evaluateAdminFlags(
-        { role: user.role || user.supabaseRole },
-        { user_metadata: user.user_metadata || sessData?.session?.user?.user_metadata }
-      );
-      const hasAdminAuthority = Boolean(
-        user.isSuperAdmin ||
-          user.isAdmin ||
-          user.isMainAdmin ||
-          adminFlags.isSuperAdmin ||
-          adminFlags.isAdmin ||
-          isAdminRole(user.role || user.supabaseRole)
-      );
-      if (sessData?.session?.user && hasAdminAuthority) {
-        const profiles = await fetchAllProfiles();
-        const byId: Record<string, SupabaseProfileRow> = {};
+      if (sessData?.session?.user) {
+        const [superRes, appRes] = await Promise.all([
+          supabase.rpc('is_super_admin'),
+          supabase.rpc('is_app_admin')
+        ]);
+        const rpcPlatformAdmin =
+          (!superRes.error && superRes.data === true) || (!appRes.error && appRes.data === true);
+        if (!rpcPlatformAdmin) {
+          setIsSupabaseDirectory(true);
+          setDirectoryUsers([]);
+          onNotify('error', 'Platform admin RPC verification failed for user directory.');
+          return;
+        }
+        const profiles: SupabaseProfileRow[] = await fetchAllProfiles();
         const mapped: RbacDirectoryUser[] = profiles.map(p => {
-          byId[p.id] = p;
-          const appRole = normalizeAppRole(p.role);
-          const resolvedTier = resolveSubscriptionTier(appRole, p.subscription_tier);
-          const elevated = isSuperAdminRole(appRole) || isAdminRole(appRole);
+          const resolvedTier = resolveSubscriptionTier('viewer', p.subscription_tier);
           return {
             id: p.id,
             name: p.full_name || p.email?.split('@')[0] || 'User',
             email: p.email || '',
-            baseRole: appRole,
-            role: appRole,
-            supabaseRole: p.role || appRole,
+            baseRole: 'viewer',
+            role: 'viewer',
             subscription_tier: resolvedTier,
             tier: resolvedTier,
             status: 'active',
-            roles: [appRole, resolvedTier],
+            roles: [resolvedTier, `property:${p.property_role || 'tenant'}`],
             responsibilities: [
               `Property Role: ${p.property_role || 'tenant'}`,
-              p.organization_id ? `Org: ${p.organization_id}` : ''
-            ].filter(Boolean),
-            privileges: privilegesForAppRole(appRole),
-            isPrimary: appRole === 'owner' || elevated,
-            isMainAdmin: elevated,
-            isSuperAdmin: elevated,
-            isAdmin: elevated
+              p.organization_id ? `Active Profile Org: ${p.organization_id}` : 'No Active Profile Org'
+            ],
+            privileges: [],
+            isPrimary: false,
+            isMainAdmin: false,
+            isSuperAdmin: false,
+            isAdmin: false
           };
         });
         setIsSupabaseDirectory(true);
-        setSupabaseProfilesById(byId);
         setDirectoryUsers(mapped);
         if (mapped.length > 0) {
           const target = mapped.find(u => u.id === selectedUserId) || mapped[0];
-          selectUserForEdit(target, byId);
+          selectUserForEdit(target);
         }
         return;
       }
@@ -196,14 +144,14 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
         selectUserForEdit(res.users[0]);
       }
     } catch (err: any) {
-      onNotify('error', err?.message || 'Unable to load workspace user directory.');
+      onNotify('error', err?.message || 'Unable to load platform user directory.');
     } finally {
       setLoadingUsers(false);
     }
   };
 
   const loadAuditHistory = async () => {
-    if (!isSuperAdmin || !canViewAudit) return;
+    if (!isPlatformAdmin || !canViewAudit) return;
     setLoadingAudit(true);
     try {
       const events = await auditLogger.fetchHistory({
@@ -221,7 +169,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
   };
 
   const loadFeedback = async () => {
-    if (!isSuperAdmin) return;
+    if (!isPlatformAdmin) return;
     setLoadingFeedback(true);
     try {
       const rows = await fetchTesterFeedback();
@@ -233,49 +181,14 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
     }
   };
 
-  const handleCopySql = async () => {
-    try {
-      await navigator.clipboard.writeText(SUPABASE_SETUP_SQL);
-      setCopiedSql(true);
-      onNotify('success', 'Supabase SQL Setup Script copied to clipboard.');
-      setTimeout(() => setCopiedSql(false), 2500);
-    } catch {
-      onNotify('error', 'Clipboard copy failed — select and copy manually.');
-    }
-  };
-
-  const handleVerifySchema = async () => {
-    setCheckingSchema(true);
-    try {
-      const report = await verifySupabaseSchemaHealth();
-      setSchemaResults(report);
-      if (report.readyCount === report.totalCount) {
-        onNotify('success', `All ${report.totalCount} core Supabase tables verified.`);
-      } else {
-        onNotify('error', `${report.readyCount}/${report.totalCount} core tables ready — run the SQL script in Supabase SQL Editor.`);
-      }
-    } catch (err: any) {
-      onNotify('error', err?.message || 'Unable to verify schema status.');
-    } finally {
-      setCheckingSchema(false);
-    }
-  };
-
   useEffect(() => {
     if (canManageRoles) loadDirectoryUsers();
     if (canViewAudit) loadAuditHistory();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canManageRoles, canViewAudit]);
 
-  const selectUserForEdit = (u: RbacDirectoryUser, profilesMapOverride?: Record<string, SupabaseProfileRow>) => {
+  const selectUserForEdit = (u: RbacDirectoryUser) => {
     setSelectedUserId(u.id);
-    const profMap = profilesMapOverride || supabaseProfilesById;
-    const sbProf = profMap[u.id];
-    if (sbProf) {
-      const normRole = normalizeAppRole(sbProf.role);
-      setEditSupaRole(normRole === 'main_admin' ? 'super_admin' : normRole);
-      setEditSupaTier(sbProf.subscription_tier || 'Free Tier');
-    }
     setEditRolesText(u.roles.join(', '));
     setEditRespText(u.responsibilities.join('\n'));
     setEditPrivileges([...u.privileges]);
@@ -296,50 +209,9 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
   };
 
   const handleSaveUserRbac = async () => {
-    if (!isSuperAdmin || !selectedUserId) return;
+    if (!isPlatformAdmin || !selectedUserId || isSupabaseDirectory) return;
     setSavingRbac(true);
     try {
-      if (isSupabaseDirectory) {
-        const updatedProfile = await updateProfileRoleAndTier(selectedUserId, {
-          role: editSupaRole,
-          subscription_tier: editSupaTier
-        });
-        const normRole = normalizeAppRole(updatedProfile.role);
-        const resolvedTier = resolveSubscriptionTier(normRole, updatedProfile.subscription_tier);
-        const updatedDirectoryUser: RbacDirectoryUser = {
-          id: updatedProfile.id,
-          name: updatedProfile.full_name || updatedProfile.email?.split('@')[0] || 'User',
-          email: updatedProfile.email || '',
-          baseRole: normRole,
-          role: normRole,
-          supabaseRole: updatedProfile.role || normRole,
-          subscription_tier: resolvedTier,
-          tier: resolvedTier,
-          status: 'active',
-          roles: [normRole, resolvedTier],
-          responsibilities: [
-            `Property Role: ${updatedProfile.property_role || 'tenant'}`,
-            updatedProfile.organization_id ? `Org: ${updatedProfile.organization_id}` : ''
-          ].filter(Boolean),
-          privileges: privilegesForAppRole(normRole),
-          isPrimary: normRole === 'owner' || isSuperAdminRole(normRole) || isAdminRole(normRole),
-          isMainAdmin: isSuperAdminRole(normRole) || isAdminRole(normRole),
-          isSuperAdmin: isSuperAdminRole(normRole) || isAdminRole(normRole),
-          isAdmin: isSuperAdminRole(normRole) || isAdminRole(normRole)
-        };
-        setSupabaseProfilesById(prev => ({ ...prev, [updatedProfile.id]: updatedProfile }));
-        setDirectoryUsers(prev => prev.map(u => (u.id === updatedProfile.id ? updatedDirectoryUser : u)));
-        setEditSupaRole(normRole === 'main_admin' ? 'super_admin' : normRole);
-        setEditSupaTier(resolvedTier);
-        setEditRolesText(updatedDirectoryUser.roles.join(', '));
-        setEditPrivileges(updatedDirectoryUser.privileges);
-        if (updatedProfile.id === user.id) {
-          onCurrentUserUpdated(updatedDirectoryUser);
-        }
-        onNotify('success', `Updated Supabase profile role (${normRole}) and tier (${resolvedTier}) for ${updatedDirectoryUser.name}.`);
-        return;
-      }
-
       const roles = editRolesText
         .split(',')
         .map(s => s.trim())
@@ -372,7 +244,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isSuperAdmin) return;
+    if (!isPlatformAdmin || isSupabaseDirectory) return;
     setCreatingUser(true);
     try {
       const preset = ROLE_PRESETS.find(p => p.id === newPresetId) || ROLE_PRESETS[2];
@@ -412,7 +284,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
 
   const selectedTargetUser = directoryUsers.find(u => u.id === selectedUserId) || null;
 
-  if (!isSuperAdmin) {
+  if (!isPlatformAdmin) {
     return null;
   }
 
@@ -481,17 +353,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
               Sync {offlinePendingCount} Queued Event(s)
             </button>
           )}
-          {canManageRoles && (
-            <button
-              type="button"
-              onClick={() => setShowSqlModal(true)}
-              className="px-3.5 py-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-semibold flex items-center gap-1.5 cursor-pointer"
-            >
-              <Database className="w-3.5 h-3.5" />
-              <span>SQL Setup Script</span>
-            </button>
-          )}
-          {tab === 'roles' && canManageRoles && (
+          {tab === 'roles' && canManageRoles && !isSupabaseDirectory && (
             <button
               type="button"
               onClick={() => setShowAddUser(true)}
@@ -504,13 +366,13 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
         </div>
       </div>
 
-      {/* Tab 1: Roles & Privileges Assignment */}
+      {/* Tab 1: Platform Accounts Inspection / Local RBAC */}
       {tab === 'roles' && canManageRoles && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                Workspace Accounts ({directoryUsers.length})
+                Platform Accounts ({directoryUsers.length})
               </h4>
               <button
                 type="button"
@@ -540,9 +402,11 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
                         {u.roles.join(' • ')}
                       </p>
                     </div>
-                    <span className="text-[11px] font-mono tabular-nums text-slate-500">
-                      {u.privileges.length}/{ALL_PRIVILEGES.length} privs
-                    </span>
+                    {!isSupabaseDirectory && (
+                      <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                        {u.privileges.length}/{ALL_PRIVILEGES.length} privs
+                      </span>
+                    )}
                   </div>
                 </button>
               ))}
@@ -561,58 +425,32 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
                       {selectedTargetUser.id} • {selectedTargetUser.email}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={savingRbac}
-                    onClick={handleSaveUserRbac}
-                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
-                  >
-                    {savingRbac ? 'Saving...' : 'Save Privileges'}
-                  </button>
+                  {!isSupabaseDirectory && (
+                    <button
+                      type="button"
+                      disabled={savingRbac}
+                      onClick={handleSaveUserRbac}
+                      className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
+                    >
+                      {savingRbac ? 'Saving...' : 'Save Privileges'}
+                    </button>
+                  )}
                 </div>
 
                 {isSupabaseDirectory ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/20">
-                    <div>
-                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        Supabase Profile Role
-                      </label>
-                      <select
-                        value={editSupaRole}
-                        onChange={e => {
-                          const nextRole = e.target.value;
-                          setEditSupaRole(nextRole);
-                          setEditPrivileges(privilegesForAppRole(nextRole));
-                          setEditRolesText(`${nextRole}, ${editSupaTier}`);
-                        }}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
-                      >
-                        {SUPABASE_ROLE_OPTIONS.map(opt => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        Subscription Tier
-                      </label>
-                      <select
-                        value={editSupaTier}
-                        onChange={e => {
-                          const nextTier = e.target.value;
-                          setEditSupaTier(nextTier);
-                          setEditRolesText(`${editSupaRole}, ${nextTier}`);
-                        }}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
-                      >
-                        {SUBSCRIPTION_TIER_OPTIONS.map(tierOpt => (
-                          <option key={tierOpt} value={tierOpt}>
-                            {tierOpt}
-                          </option>
-                        ))}
-                      </select>
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 space-y-2">
+                    <p className="font-bold text-slate-900 dark:text-white">
+                      Read-Only Supabase Profile Inspection
+                    </p>
+                    <p className="text-slate-600 dark:text-slate-400">
+                      Workspace roles and member invitations are strictly scoped to <span className="font-mono">organization_members</span> via{' '}
+                      <span className="font-mono">add_member_by_email</span> for verified workspace Owners. Direct{' '}
+                      <span className="font-mono">profiles.role</span> mutations are disabled.
+                    </p>
+                    <div className="pt-2 space-y-1 font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                      {selectedTargetUser.responsibilities.map((line, i) => (
+                        <p key={i}>{line}</p>
+                      ))}
                     </div>
                   </div>
                 ) : (
@@ -658,41 +496,41 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
                         />
                       </div>
                     </div>
+
+                    {/* Granular 6-Privilege Matrix */}
+                    <div className="space-y-2">
+                      <p className="font-semibold text-slate-600 dark:text-slate-400">Granular Privilege Matrix</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {ALL_PRIVILEGES.map(priv => {
+                          const meta = PRIVILEGE_METADATA[priv];
+                          const active = editPrivileges.includes(priv);
+                          return (
+                            <label
+                              key={priv}
+                              className={`p-3 rounded-xl border cursor-pointer flex items-start gap-2.5 transition-colors ${
+                                active
+                                  ? 'border-blue-300 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/30'
+                                  : 'border-slate-200 dark:border-slate-800'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={active}
+                                onChange={() => togglePrivilege(priv)}
+                                className="mt-0.5 w-4 h-4 accent-blue-600"
+                              />
+                              <div>
+                                <p className="font-semibold text-slate-900 dark:text-white">{meta.label}</p>
+                                <p className="font-mono text-[10px] text-blue-600 dark:text-blue-400">{priv}</p>
+                                <p className="text-[11px] text-slate-500 mt-1">{meta.description}</p>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </>
                 )}
-
-                {/* Granular 6-Privilege Matrix */}
-                <div className="space-y-2">
-                  <p className="font-semibold text-slate-600 dark:text-slate-400">Granular Privilege Matrix</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {ALL_PRIVILEGES.map(priv => {
-                      const meta = PRIVILEGE_METADATA[priv];
-                      const active = editPrivileges.includes(priv);
-                      return (
-                        <label
-                          key={priv}
-                          className={`p-3 rounded-xl border cursor-pointer flex items-start gap-2.5 transition-colors ${
-                            active
-                              ? 'border-blue-300 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/30'
-                              : 'border-slate-200 dark:border-slate-800'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={active}
-                            onChange={() => togglePrivilege(priv)}
-                            className="mt-0.5 w-4 h-4 accent-blue-600"
-                          />
-                          <div>
-                            <p className="font-semibold text-slate-900 dark:text-white">{meta.label}</p>
-                            <p className="font-mono text-[10px] text-blue-600 dark:text-blue-400">{priv}</p>
-                            <p className="text-[11px] text-slate-500 mt-1">{meta.description}</p>
-                          </div>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
               </>
             ) : (
               <p className="text-slate-500">Select an account from the list to inspect or update privileges.</p>
@@ -841,7 +679,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
           </div>
           {feedbackRows.length === 0 ? (
             <div className="p-10 text-center text-xs text-slate-500">
-              No tester feedback submitted yet, or Supabase SQL setup has not been applied.
+              No tester feedback submitted yet.
             </div>
           ) : (
             <div className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -866,93 +704,6 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
               ))}
             </div>
           )}
-        </div>
-      )}
-
-      {/* Supabase SQL Setup Script Modal */}
-      {showSqlModal && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4"
-          onClick={() => setShowSqlModal(false)}
-        >
-          <div
-            className="w-full max-w-4xl max-h-[88vh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 text-xs"
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-              <div>
-                <h4 className="text-base font-bold text-slate-900 dark:text-white">
-                  Supabase PostgreSQL Schema, RLS &amp; RPC Setup Script
-                </h4>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Run once in Supabase Dashboard &rarr; SQL Editor to provision organizations, profiles, payment_accounts, transactions, inventory_items, rental_contracts, vehicles, whatsapp_checklists, tester_feedback, RLS policies, and triggers.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleVerifySchema}
-                  disabled={checkingSchema}
-                  className="px-3.5 py-2 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 text-blue-700 dark:text-blue-300 font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  <Database className={`w-3.5 h-3.5 ${checkingSchema ? 'animate-pulse' : ''}`} />
-                  <span>{checkingSchema ? 'Checking...' : 'Verify Schema Status'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCopySql}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  {copiedSql ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedSql ? 'Copied' : 'Copy SQL'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowSqlModal(false)}
-                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {schemaResults && (
-              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 space-y-2">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-bold text-slate-800 dark:text-slate-100">
-                    Schema Health: {schemaResults.readyCount}/{schemaResults.totalCount} core tables ready
-                  </span>
-                  <span className="font-mono text-slate-400">
-                    {new Date(schemaResults.checkedAt).toLocaleTimeString()}
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 font-mono text-[11px]">
-                  {schemaResults.results.map(item => (
-                    <div
-                      key={item.table}
-                      title={item.detail}
-                      className={`px-2.5 py-1 rounded-lg flex items-center justify-between gap-2 ${
-                        item.status === 'ready'
-                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                          : item.status === 'restricted'
-                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                            : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
-                      }`}
-                    >
-                      <span className="font-bold truncate">{item.table}</span>
-                      <span className="text-[10px] shrink-0">
-                        {item.status === 'missing' ? 'Missing' : 'OK'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <pre className="flex-1 overflow-auto p-4 rounded-xl bg-slate-950 text-emerald-300 font-mono text-[11px] leading-relaxed select-all">
-              {SUPABASE_SETUP_SQL}
-            </pre>
-          </div>
         </div>
       )}
 

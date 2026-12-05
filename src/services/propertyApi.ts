@@ -2,12 +2,10 @@ import type { User } from '@supabase/supabase-js';
 import {
   disableOfflineMode,
   evaluateAdminFlags,
-  fetchUserProfile,
   resolveSubscriptionTier,
   supabase,
   supabaseSignInWithPassword,
-  supabaseSignUp,
-  type SupabaseProfileRow
+  supabaseSignUp
 } from '../lib/supabaseClient';
 import type {
   AuditEventPayload,
@@ -36,57 +34,95 @@ const ALL_OWNER_PRIVILEGES: PrivilegeKey[] = [
 
 export function mapSupabaseUser(
   sbUser: User,
-  profile?: Partial<SupabaseProfileRow> | null,
-  fallbackName?: string,
-  fallbackOrgId?: string
+  verified?: {
+    fullName?: string;
+    email?: string;
+    platformRole?: 'super_admin' | 'app_admin' | null;
+    isSuperAdmin?: boolean;
+    isAppAdmin?: boolean;
+    organizationId?: string | null;
+    workspaceName?: string | null;
+    workspaceRole?: 'owner' | 'manager' | 'contributor' | 'member' | 'viewer' | null;
+    hasWorkspaceMembership?: boolean;
+    subscriptionTier?: string;
+    propertyRole?: 'landlord' | 'tenant' | 'both';
+  } | null,
+  fallbackName?: string
 ): UserSession {
-  const meta = (sbUser.user_metadata || {}) as Record<string, any>;
-  const { isSuperAdmin, isAdmin, effectiveRole } = evaluateAdminFlags(profile, sbUser);
-  const hasAdmin = isSuperAdmin || isAdmin;
-  const sbRole = String(effectiveRole || profile?.role || meta.role || 'owner').trim();
-  const normalizedRole = effectiveRole;
-  const resolvedTier = resolveSubscriptionTier(effectiveRole, profile?.subscription_tier || meta.subscription_tier);
-  const orgId = String(profile?.organization_id || meta.organization_id || fallbackOrgId || sbUser.id);
-  const isOwnerOrAdmin = hasAdmin || normalizedRole === 'owner';
+  const { isSuperAdmin, isAppAdmin, isAdmin, effectiveRole } = evaluateAdminFlags(verified, sbUser);
+  const wsRole = verified?.hasWorkspaceMembership ? verified.workspaceRole || null : null;
+  const orgId = verified?.hasWorkspaceMembership && verified.organizationId ? verified.organizationId : null;
+  const resolvedTier = resolveSubscriptionTier(
+    verified?.platformRole || wsRole || 'viewer',
+    verified?.subscriptionTier
+  );
 
-  const privileges: PrivilegeKey[] = isOwnerOrAdmin
-    ? ALL_OWNER_PRIVILEGES
-    : normalizedRole === 'manager'
-      ? ['receipt:create', 'receipt:dispatch', 'receipt:edit_data', 'template:customize', 'audit:view']
-      : normalizedRole === 'member'
-        ? ['receipt:create', 'receipt:dispatch']
-        : [];
+  // Strict separation: workspace receipt/template privileges derive ONLY from verified organization_members role.
+  // Platform roles grant ONLY platform admin/audit governance unless user also holds workspace membership.
+  const privSet = new Set<PrivilegeKey>();
+  if (wsRole === 'owner') {
+    ALL_OWNER_PRIVILEGES.forEach(p => privSet.add(p));
+  } else if (wsRole === 'manager') {
+    ['receipt:create', 'receipt:dispatch', 'receipt:edit_data', 'template:customize', 'audit:view'].forEach(p =>
+      privSet.add(p as PrivilegeKey)
+    );
+  } else if (wsRole === 'contributor' || wsRole === 'member') {
+    privSet.add('receipt:create');
+    privSet.add('receipt:dispatch');
+  }
+  if (isSuperAdmin || isAppAdmin) {
+    privSet.add('admin:manage_roles');
+    privSet.add('audit:view');
+  }
+
+  const displayRoles: string[] = [];
+  if (isSuperAdmin) displayRoles.push('Super Admin');
+  else if (isAppAdmin) displayRoles.push('App Admin');
+  if (wsRole) {
+    displayRoles.push(
+      wsRole === 'owner'
+        ? 'Workspace Owner'
+        : wsRole === 'manager'
+          ? 'Workspace Manager'
+          : wsRole === 'contributor' || wsRole === 'member'
+            ? 'Workspace Contributor'
+            : 'Workspace Viewer'
+    );
+  } else if (!isSuperAdmin && !isAppAdmin) {
+    displayRoles.push('No Workspace Membership');
+  }
 
   return {
     id: sbUser.id,
-    name: String(profile?.full_name || meta.full_name || fallbackName || sbUser.email?.split('@')[0] || 'Owner'),
-    email: profile?.email || sbUser.email || '',
-    role: normalizedRole,
-    supabaseRole: sbRole,
+    name: String(
+      verified?.fullName || (sbUser.user_metadata as any)?.full_name || fallbackName || sbUser.email?.split('@')[0] || 'User'
+    ),
+    email: verified?.email || sbUser.email || '',
+    role: effectiveRole,
+    supabaseRole: wsRole || (isSuperAdmin ? 'super_admin' : isAppAdmin ? 'app_admin' : 'viewer'),
+    platformRole: verified?.platformRole || (isSuperAdmin ? 'super_admin' : isAppAdmin ? 'app_admin' : null),
+    workspaceRole: wsRole,
+    workspaceName: verified?.workspaceName || null,
+    hasWorkspaceMembership: Boolean(verified?.hasWorkspaceMembership && orgId && wsRole),
+    isAppAdmin,
+    authProvider: 'supabase',
     subscription_tier: resolvedTier,
     tier: resolvedTier,
     organizationId: orgId,
-    vaultId: `org_${orgId.toLowerCase()}`,
-    isPrimary: isOwnerOrAdmin,
-    isMainAdmin: hasAdmin,
+    vaultId: orgId ? `org_${orgId.toLowerCase()}` : undefined,
+    isPrimary: wsRole === 'owner',
+    isMainAdmin: isSuperAdmin,
     isSuperAdmin,
     isAdmin,
-    user_metadata: meta,
     isDemo: false,
-    roles:
-      normalizedRole === 'super_admin'
-        ? ['super_admin', 'Main Admin', 'Owner']
-        : normalizedRole === 'admin'
-          ? ['admin', 'Admin', 'Owner']
-          : hasAdmin
-            ? ['main_admin', 'Main Admin', 'Owner']
-            : [sbRole],
-    responsibilities: hasAdmin
-      ? ['Super Admin Enterprise Governance', 'Property & Receipt Governance']
-      : normalizedRole === 'viewer'
-        ? ['Read-Only Portfolio Oversight']
-        : ['Property & Receipt Governance'],
-    privileges
+    roles: displayRoles,
+    responsibilities: [
+      ...(isSuperAdmin || isAppAdmin ? ['Platform Governance (Separated from Workspace Data)'] : []),
+      ...(wsRole
+        ? [wsRole === 'viewer' ? 'Read-Only Portfolio Oversight' : 'Verified Workspace Member Governance']
+        : ['No Active Organization Membership'])
+    ],
+    privileges: Array.from(privSet)
   };
 }
 
@@ -125,31 +161,58 @@ export const propertyApi = {
   async login(email: string, password: string) {
     const data = await supabaseSignInWithPassword(email, password);
     disableOfflineMode();
+    const accessToken = data.session.access_token;
+    try {
+      const me = await requestJson<{ ok: boolean; user: UserSession }>(
+        '/api/auth/me',
+        { method: 'GET' },
+        accessToken
+      );
+      if (me?.ok && me.user) {
+        return { ok: true, token: accessToken, user: me.user };
+      }
+    } catch {
+      // Fallback to verified client RPCs if backend route unavailable
+    }
+    const { verifySupabaseAccessFromServer } = await import('../lib/supabaseClient');
+    const verified = await verifySupabaseAccessFromServer(data.user);
     return {
       ok: true,
-      token: data.session.access_token,
-      user: mapSupabaseUser(data.user, data.profile)
+      token: accessToken,
+      user: mapSupabaseUser(data.user, verified)
     };
   },
 
-  async register(name: string, email: string, password: string) {
-    const data = await supabaseSignUp(name, email, password, 'landlord');
+  async register(name: string, email: string, password: string, legalAcceptedAt?: string) {
+    const data = await supabaseSignUp(name, email, password, 'landlord', legalAcceptedAt);
     disableOfflineMode();
-    const user = mapSupabaseUser(data.user!, data.profile, name, data.organizationId);
     if (!data.session) {
       return {
         ok: true,
         requiresEmailConfirmation: true,
         token: '',
-        user,
+        user: mapSupabaseUser(data.user!, null, name),
         message: 'Account created! Please confirm your email from your inbox, then sign in.'
       };
     }
+    const accessToken = data.session.access_token;
+    try {
+      const me = await requestJson<{ ok: boolean; user: UserSession }>(
+        '/api/auth/me',
+        { method: 'GET' },
+        accessToken
+      );
+      if (me?.ok && me.user) {
+        return { ok: true, requiresEmailConfirmation: false, token: accessToken, user: me.user };
+      }
+    } catch {}
+    const { verifySupabaseAccessFromServer } = await import('../lib/supabaseClient');
+    const verified = await verifySupabaseAccessFromServer(data.user!);
     return {
       ok: true,
       requiresEmailConfirmation: false,
-      token: data.session.access_token,
-      user
+      token: accessToken,
+      user: mapSupabaseUser(data.user!, verified, name)
     };
   },
 
@@ -163,13 +226,25 @@ export const propertyApi = {
   async fetchCurrentUser(token: string) {
     try {
       const { data } = await supabase.auth.getSession();
-      if (data?.session?.user) {
+      if (data?.session?.access_token && data.session.user) {
         disableOfflineMode();
-        const profile = await fetchUserProfile(data.session.user.id);
-        return {
-          ok: true,
-          user: mapSupabaseUser(data.session.user, profile)
-        };
+        try {
+          const me = await requestJson<{ ok: boolean; user: UserSession }>(
+            '/api/auth/me',
+            { method: 'GET' },
+            data.session.access_token
+          );
+          if (me?.ok && me.user) {
+            return me;
+          }
+        } catch {
+          const { verifySupabaseAccessFromServer } = await import('../lib/supabaseClient');
+          const verified = await verifySupabaseAccessFromServer(data.session.user);
+          return {
+            ok: true,
+            user: mapSupabaseUser(data.session.user, verified)
+          };
+        }
       }
     } catch {}
     return requestJson<{ ok: boolean; user: UserSession }>(
@@ -201,8 +276,9 @@ export const propertyApi = {
       const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
       if (data?.session?.user) {
         disableOfflineMode();
-        const profile = await fetchUserProfile(data.session.user.id);
-        const u = mapSupabaseUser(data.session.user, profile);
+        const { verifySupabaseAccessFromServer } = await import('../lib/supabaseClient');
+        const verified = await verifySupabaseAccessFromServer(data.session.user);
+        const u = mapSupabaseUser(data.session.user, verified);
         const now = new Date().toISOString();
         return {
           ok: true,

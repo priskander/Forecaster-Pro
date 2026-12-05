@@ -5,11 +5,31 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import nodemailer from 'nodemailer';
+import { createClient } from '@supabase/supabase-js';
 import {
   registerPropertySuiteRoutes,
   resolveUserRbac,
   type PropertyPrivilege
 } from './server/property-suite.ts';
+
+const SUPABASE_URL =
+  process.env.VITE_SUPABASE_URL ||
+  process.env.SUPABASE_URL ||
+  'https://uswuncpkqbxohvevrhyn.supabase.co';
+const SUPABASE_ANON_KEY =
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  'sb_publishable_qbq3QgRsGK1kIf3VdxTQ6Q_0eVMzlSn';
+
+function normalizeVerifiedWorkspaceRole(raw: unknown): 'owner' | 'manager' | 'contributor' | 'member' | 'viewer' | null {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'owner') return 'owner';
+  if (val === 'manager') return 'manager';
+  if (val === 'contributor') return 'contributor';
+  if (val === 'member') return 'member';
+  if (val === 'viewer') return 'viewer';
+  return null;
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -3062,47 +3082,194 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  // Get current user session
-  app.get('/api/auth/me', (req, res) => {
+  // Get current user session (local opaque token OR verified Supabase Bearer JWT)
+  app.get('/api/auth/me', async (req, res) => {
     try {
       const token = extractRequestToken(req);
-
-      const user = resolveTokenUser(token);
-      if (!user) {
+      if (!token) {
         return res.status(401).json({ ok: false, error: 'Not authenticated' });
       }
 
-      if (!user.vaultId) {
-        if (user.parentId) {
-          const parent = (db.users || {})[user.parentId];
-          user.vaultId = parent?.vaultId || 'shared-main-vault';
-        } else if (user.isMainAdmin || user.role === 'main_admin') {
-          user.vaultId = 'shared-main-vault';
-        } else {
-          user.vaultId = 'vault_' + user.id;
+      const user = resolveTokenUser(token);
+      if (user) {
+        if (!user.vaultId) {
+          if (user.parentId) {
+            const parent = (db.users || {})[user.parentId];
+            user.vaultId = parent?.vaultId || 'shared-main-vault';
+          } else if (user.isMainAdmin || user.role === 'main_admin') {
+            user.vaultId = 'shared-main-vault';
+          } else {
+            user.vaultId = 'vault_' + user.id;
+          }
+        }
+
+        const isMaster = !user.isDemo && (!!user.isMainAdmin || user.role === 'main_admin');
+        return res.json({
+          ok: true,
+          user: {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            tier: user.tier,
+            role: user.isDemo && (user.role === 'owner' || user.role === 'main_admin') ? 'manager' : (user.role || (user.isPrimary ? 'owner' : 'member')),
+            propertyRole: user.propertyRole || 'tenant',
+            avatarUrl: user.avatarUrl || '',
+            isPrimary: user.isDemo ? false : !!user.isPrimary,
+            isMainAdmin: isMaster,
+            isDemo: !!user.isDemo,
+            parentId: user.parentId,
+            vaultId: user.vaultId,
+            mustChangePassword: !!user.mustChangePassword,
+            ...resolveUserRbac(user),
+            createdAt: user.createdAt,
+            lastLogin: user.lastLogin
+          }
+        });
+      }
+
+      // Verify Supabase Bearer JWT and query RPCs + organization_members fail-closed
+      const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: { headers: { Authorization: `Bearer ${token}` } }
+      });
+      const { data: authData, error: authError } = await sb.auth.getUser(token);
+      const sbUser = authData?.user;
+      if (authError || !sbUser) {
+        return res.status(401).json({ ok: false, error: 'Not authenticated' });
+      }
+
+      const [superRes, appRes, profileRes] = await Promise.all([
+        sb.rpc('is_super_admin'),
+        sb.rpc('is_app_admin'),
+        sb
+          .from('profiles')
+          .select('id, email, full_name, organization_id, subscription_tier, property_role, avatar_url')
+          .eq('id', sbUser.id)
+          .maybeSingle()
+      ]);
+
+      const isSuperAdmin = !superRes.error && superRes.data === true;
+      const isAppAdmin = !appRes.error && appRes.data === true;
+      const platformRole: 'super_admin' | 'app_admin' | null = isSuperAdmin
+        ? 'super_admin'
+        : isAppAdmin
+          ? 'app_admin'
+          : null;
+
+      const profile = (!profileRes.error ? profileRes.data : null) as Record<string, any> | null;
+      const activeOrgId = profile?.organization_id ? String(profile.organization_id).trim() : null;
+
+      let workspaceRole: 'owner' | 'manager' | 'contributor' | 'member' | 'viewer' | null = null;
+      let hasWorkspaceMembership = false;
+      let workspaceName: string | null = null;
+
+      if (activeOrgId) {
+        const { data: memberRow, error: memberErr } = await sb
+          .from('organization_members')
+          .select('organization_id, role')
+          .eq('user_id', sbUser.id)
+          .eq('organization_id', activeOrgId)
+          .maybeSingle();
+
+        const normalizedMemberRole = normalizeVerifiedWorkspaceRole(memberRow?.role);
+        if (!memberErr && memberRow && normalizedMemberRole) {
+          workspaceRole = normalizedMemberRole;
+          hasWorkspaceMembership = true;
+          const { data: orgRow } = await sb
+            .from('organizations')
+            .select('name')
+            .eq('id', activeOrgId)
+            .maybeSingle();
+          workspaceName = orgRow?.name ? String(orgRow.name) : null;
         }
       }
 
-      const isMaster = !user.isDemo && (!!user.isMainAdmin || user.role === 'main_admin');
-      res.json({
+      const organizationId = hasWorkspaceMembership ? activeOrgId : null;
+      const vaultId = organizationId ? `org_${organizationId.toLowerCase()}` : undefined;
+      const resolvedTier = isSuperAdmin
+        ? 'Enterprise Tier'
+        : String(profile?.subscription_tier || 'Free Tier').trim() || 'Free Tier';
+
+      const privSet = new Set<PropertyPrivilege>();
+      if (workspaceRole === 'owner') {
+        privSet.add('receipt:create');
+        privSet.add('receipt:dispatch');
+        privSet.add('receipt:edit_data');
+        privSet.add('template:customize');
+        privSet.add('admin:manage_roles');
+        privSet.add('audit:view');
+      } else if (workspaceRole === 'manager') {
+        privSet.add('receipt:create');
+        privSet.add('receipt:dispatch');
+        privSet.add('receipt:edit_data');
+        privSet.add('template:customize');
+        privSet.add('audit:view');
+      } else if (workspaceRole === 'contributor' || workspaceRole === 'member') {
+        privSet.add('receipt:create');
+        privSet.add('receipt:dispatch');
+      }
+      if (isSuperAdmin || isAppAdmin) {
+        privSet.add('admin:manage_roles');
+        privSet.add('audit:view');
+      }
+
+      const roles: string[] = [];
+      if (isSuperAdmin) roles.push('Super Admin');
+      else if (isAppAdmin) roles.push('App Admin');
+      if (workspaceRole) {
+        roles.push(
+          workspaceRole === 'owner'
+            ? 'Workspace Owner'
+            : workspaceRole === 'manager'
+              ? 'Workspace Manager'
+              : workspaceRole === 'contributor' || workspaceRole === 'member'
+                ? 'Workspace Contributor'
+                : 'Workspace Viewer'
+        );
+      } else if (!isSuperAdmin && !isAppAdmin) {
+        roles.push('No Workspace Membership');
+      }
+
+      const effectiveRole = workspaceRole || platformRole || 'viewer';
+
+      return res.json({
         ok: true,
         user: {
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          tier: user.tier,
-          role: user.isDemo && (user.role === 'owner' || user.role === 'main_admin') ? 'manager' : (user.role || (user.isPrimary ? 'owner' : 'member')),
-          propertyRole: user.propertyRole || 'tenant',
-          avatarUrl: user.avatarUrl || '',
-          isPrimary: user.isDemo ? false : !!user.isPrimary,
-          isMainAdmin: isMaster,
-          isDemo: !!user.isDemo,
-          parentId: user.parentId,
-          vaultId: user.vaultId,
-          mustChangePassword: !!user.mustChangePassword,
-          ...resolveUserRbac(user),
-          createdAt: user.createdAt,
-          lastLogin: user.lastLogin
+          id: sbUser.id,
+          name: String(
+            profile?.full_name ||
+              (sbUser.user_metadata as any)?.full_name ||
+              sbUser.email?.split('@')[0] ||
+              'User'
+          ),
+          email: String(profile?.email || sbUser.email || ''),
+          tier: resolvedTier,
+          subscription_tier: resolvedTier,
+          role: effectiveRole,
+          supabaseRole: workspaceRole || platformRole || 'viewer',
+          platformRole,
+          workspaceRole,
+          workspaceName,
+          hasWorkspaceMembership,
+          organizationId,
+          authProvider: 'supabase',
+          propertyRole: profile?.property_role || 'tenant',
+          avatarUrl: profile?.avatar_url || '',
+          isPrimary: workspaceRole === 'owner',
+          isMainAdmin: isSuperAdmin,
+          isSuperAdmin,
+          isAppAdmin,
+          isAdmin: isSuperAdmin || isAppAdmin,
+          isDemo: false,
+          vaultId,
+          roles,
+          responsibilities: [
+            ...(isSuperAdmin || isAppAdmin ? ['Platform Governance (Separated from Workspace Data)'] : []),
+            ...(workspaceRole
+              ? [workspaceRole === 'viewer' ? 'Read-Only Portfolio Oversight' : 'Verified Workspace Member Governance']
+              : ['No Active Organization Membership'])
+          ],
+          privileges: Array.from(privSet)
         }
       });
     } catch (err: any) {

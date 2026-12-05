@@ -54,6 +54,9 @@
       const authUserStr = localStorage.getItem('forecaster_auth_user');
       if (authUserStr) {
         const u = JSON.parse(authUserStr);
+        if (u && u.authProvider === 'supabase') {
+          return (u.hasWorkspaceMembership && u.vaultId) ? u.vaultId.trim().toLowerCase() : 'local-only-no-workspace';
+        }
         if (u && u.vaultId) {
           return u.vaultId.trim().toLowerCase();
         }
@@ -597,12 +600,24 @@
       this._lastPullError = null;
       try {
         if (this.isSupabaseUser()) {
-          if (typeof window.ForecasterSupabase.pullWorkspaceFromSupabase === 'function') {
-            const sbPull = await window.ForecasterSupabase.pullWorkspaceFromSupabase();
-            if (sbPull && sbPull.ok && sbPull.vault) {
-              this.applyRemoteData(sbPull.vault);
-            }
+          if (typeof window.ForecasterSupabase.pullWorkspaceFromSupabase !== 'function') {
+            this._lastPullError = 'Supabase pull handler unavailable.';
+            this._lastSyncError = this._lastPullError;
+            this.updateUI(false);
+            return false;
           }
+          const sbPull = await window.ForecasterSupabase.pullWorkspaceFromSupabase();
+          if (!sbPull || sbPull.ok !== true || !sbPull.vault || typeof sbPull.vault !== 'object') {
+            this._lastPullError =
+              (sbPull && sbPull.error) ||
+              (sbPull && sbPull.skipped
+                ? 'Cloud workspace pull skipped (no active workspace membership or session).'
+                : 'Cloud workspace pull failed.');
+            this._lastSyncError = this._lastPullError;
+            this.updateUI(false);
+            return false;
+          }
+          this.applyRemoteData(sbPull.vault);
           localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
           if (!this._preservedPendingLocal) {
             try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
@@ -1226,10 +1241,24 @@
 
       try {
         if (this.isSupabaseUser()) {
+          const authUser = (window.ForecasterAuth && typeof window.ForecasterAuth.getUser === 'function')
+            ? window.ForecasterAuth.getUser()
+            : null;
+          if (authUser && authUser.hasWorkspaceMembership === false) {
+            this._lastSyncError = 'Cloud Sync Blocked (Local Saved): Platform authority does not grant active workspace membership.';
+            if (showFeedback && typeof window.triggerToast === 'function') {
+              window.triggerToast(this._lastSyncError, 'info');
+            }
+            return false;
+          }
           if (typeof window.ForecasterSupabase.syncWorkspaceToSupabase === 'function') {
             const sbRes = await window.ForecasterSupabase.syncWorkspaceToSupabase();
-            if (sbRes && sbRes.ok === false && !sbRes.skipped) {
-              throw new Error(sbRes.error || 'Supabase cloud sync failed.');
+            if (!sbRes || sbRes.ok !== true) {
+              this._lastSyncError = (sbRes && sbRes.error) || 'Cloud Sync Blocked (Local Saved): Active workspace membership required.';
+              if (showFeedback && typeof window.triggerToast === 'function') {
+                window.triggerToast(this._lastSyncError, 'info');
+              }
+              return false;
             }
           }
           localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
@@ -1377,6 +1406,20 @@
         ? window.ForecasterAuth.getRole()
         : null;
       const hasPending = localStorage.getItem(DIRTY_KEY) === 'true';
+      const authUserObj = (window.ForecasterAuth && typeof window.ForecasterAuth.getUser === 'function')
+        ? window.ForecasterAuth.getUser()
+        : null;
+      const isWorkspaceBlocked = Boolean(
+        hasSession &&
+        authUserObj &&
+        authUserObj.authProvider === 'supabase' &&
+        authUserObj.hasWorkspaceMembership === false
+      );
+      const effectiveSyncError = this._lastSyncError || (
+        isWorkspaceBlocked
+          ? 'Cloud Sync Blocked (Local Saved): Platform authority does not grant active workspace membership.'
+          : null
+      );
 
       // 1. Header Cloud Status Pill
       const headerBadge = document.getElementById('header-cloud-sync-pill');
@@ -1387,9 +1430,10 @@
         } else if (!hasSession) {
           headerBadge.innerHTML = `<span class="inline-block w-2 h-2 rounded-full bg-amber-500 mr-1.5"></span><span class="text-amber-700 dark:text-amber-400 font-semibold">Local Only</span> <span class="text-slate-400 text-[10px]">(Sign in to sync)</span>`;
           headerBadge.title = 'Changes are stored only in this browser until you sign in.';
-        } else if (this._lastSyncError) {
-          headerBadge.innerHTML = `<span class="inline-block w-2 h-2 rounded-full bg-rose-500 mr-1.5"></span><span class="text-rose-600 dark:text-rose-400 font-semibold">Sync Issue</span> <span class="text-slate-400 text-[10px]">(Local saved)</span>`;
-          headerBadge.title = String(this._lastSyncError);
+        } else if (effectiveSyncError) {
+          const isBlocked = /blocked|membership/i.test(String(effectiveSyncError));
+          headerBadge.innerHTML = `<span class="inline-block w-2 h-2 rounded-full bg-rose-500 mr-1.5"></span><span class="text-rose-600 dark:text-rose-400 font-semibold">${isBlocked ? 'Cloud Sync Blocked' : 'Sync Issue'}</span> <span class="text-slate-400 text-[10px]">(Local saved)</span>`;
+          headerBadge.title = String(effectiveSyncError);
         } else if (role === 'viewer') {
           headerBadge.innerHTML = `<span class="inline-block w-2 h-2 rounded-full bg-purple-500 mr-1.5"></span><span class="text-purple-700 dark:text-purple-300 font-semibold">Read-Only</span> <span class="text-slate-400 text-[10px]">(${formatTimeAgo(lastSync)})</span>`;
           headerBadge.removeAttribute('title');
@@ -1416,7 +1460,7 @@
         } else if (!hasSession) {
           statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800';
           statusBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-500"></span> Local Browser Only (Sign In to Cloud Sync)';
-        } else if (this._lastSyncError) {
+        } else if (effectiveSyncError) {
           statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800';
           statusBadge.innerHTML = '<span class="w-2 h-2 rounded-full bg-rose-500"></span> Cloud Sync Blocked (Local Saved)';
         } else {

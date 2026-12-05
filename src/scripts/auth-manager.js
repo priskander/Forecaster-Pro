@@ -62,12 +62,23 @@
     }
   }
 
+  const SAFE_PROFILE_COLS = 'id, email, full_name, organization_id, subscription_tier, property_role, avatar_url, legal_accepted_at';
+
+  function normalizeWsRole(raw) {
+    const low = String(raw || '').trim().toLowerCase();
+    if (low === 'owner') return 'owner';
+    if (low === 'manager') return 'manager';
+    if (low === 'contributor' || low === 'member') return 'contributor';
+    if (low === 'viewer') return 'viewer';
+    return null;
+  }
+
   async function fetchSupabaseProfileRow(sbClient, userId) {
     if (!sbClient || !userId || typeof sbClient.from !== 'function') return null;
     try {
       const { data, error } = await sbClient
         .from('profiles')
-        .select('*')
+        .select(SAFE_PROFILE_COLS)
         .eq('id', userId)
         .maybeSingle();
       if (error) return null;
@@ -82,7 +93,7 @@
     try {
       const { data: existing, error: fetchError } = await sbClient
         .from('profiles')
-        .select('*')
+        .select(SAFE_PROFILE_COLS)
         .eq('id', sbUser.id)
         .maybeSingle();
       if (fetchError) return null;
@@ -95,7 +106,7 @@
               .from('profiles')
               .update({ legal_accepted_at: resolvedLegalAcceptedAt, updated_at: new Date().toISOString() })
               .eq('id', sbUser.id)
-              .select('*')
+              .select(SAFE_PROFILE_COLS)
               .maybeSingle();
             if (updated) return updated;
           } catch (_) {}
@@ -103,35 +114,27 @@
         return existing;
       }
 
-      const orgId = meta.organization_id || fallbackOrgId || sbUser.id;
-      const initialRole = String(meta.role || 'Owner').trim() || 'Owner';
-      const initialLow = initialRole.toLowerCase();
-      const initialTier = String(
-        meta.subscription_tier ||
-        ((initialLow === 'super_admin' || initialLow === 'main_admin' || initialLow === 'main admin') ? 'Enterprise Tier' : 'Free Tier')
-      ).trim();
-
       const defaultRow = {
         id: sbUser.id,
         email: sbUser.email || '',
         full_name: fallbackName || meta.full_name || sbUser.email?.split('@')[0] || 'User',
         property_role: fallbackPropRole || meta.property_role || 'tenant',
-        role: initialRole,
-        subscription_tier: initialTier,
-        organization_id: orgId
+        subscription_tier: 'Free Tier'
       };
+      const candidateOrg = meta.organization_id || fallbackOrgId || '';
+      if (candidateOrg) defaultRow.organization_id = candidateOrg;
       if (resolvedLegalAcceptedAt) defaultRow.legal_accepted_at = resolvedLegalAcceptedAt;
       let { data: upserted, error: upsertErr } = await sbClient
         .from('profiles')
         .upsert(defaultRow, { onConflict: 'id', ignoreDuplicates: true })
-        .select('*')
+        .select(SAFE_PROFILE_COLS)
         .maybeSingle();
       if (upsertErr && defaultRow.legal_accepted_at && String(upsertErr.message || '').includes('legal_accepted_at')) {
         delete defaultRow.legal_accepted_at;
         const retryRes = await sbClient
           .from('profiles')
           .upsert(defaultRow, { onConflict: 'id', ignoreDuplicates: true })
-          .select('*')
+          .select(SAFE_PROFILE_COLS)
           .maybeSingle();
         upserted = retryRes.data;
       }
@@ -141,51 +144,110 @@
     }
   }
 
-  function isElevatedRoleValue(val) {
-    const low = String(val || '').trim().toLowerCase();
-    return low === 'super_admin' || low === 'admin' || low === 'main_admin' || low === 'main admin';
+  async function verifyFallbackSupabaseAccess(sbClient, sbUser, prefetchedProfile = null) {
+    if (typeof window !== 'undefined' && window.ForecasterSupabase && typeof window.ForecasterSupabase.verifySupabaseAccessFromServer === 'function') {
+      return window.ForecasterSupabase.verifySupabaseAccessFromServer(sbUser, prefetchedProfile);
+    }
+    if (!sbClient || !sbUser?.id) {
+      return {
+        platformRole: null,
+        isSuperAdmin: false,
+        isAppAdmin: false,
+        workspaceRole: null,
+        hasWorkspaceMembership: false,
+        organizationId: null,
+        workspaceName: null,
+        memberships: [],
+        profile: prefetchedProfile
+      };
+    }
+    const [superRes, appRes, prof, membRes] = await Promise.all([
+      Promise.resolve(sbClient.rpc('is_super_admin')).catch(() => ({ data: false, error: true })),
+      Promise.resolve(sbClient.rpc('is_app_admin')).catch(() => ({ data: false, error: true })),
+      prefetchedProfile ? Promise.resolve(prefetchedProfile) : fetchSupabaseProfileRow(sbClient, sbUser.id),
+      Promise.resolve(sbClient.from('organization_members').select('organization_id, role').eq('user_id', sbUser.id)).catch(() => ({ data: [], error: true }))
+    ]);
+    const isSuperAdmin = Boolean(!superRes?.error && superRes?.data === true);
+    const isAppAdmin = Boolean(!appRes?.error && appRes?.data === true);
+    const platformRole = isSuperAdmin ? 'super_admin' : (isAppAdmin ? 'app_admin' : null);
+    const profileOrgId = prof?.organization_id ? String(prof.organization_id).trim() : null;
+    const memberships = (!membRes?.error && Array.isArray(membRes?.data))
+      ? membRes.data
+          .map((m) => ({ organizationId: String(m.organization_id || '').trim(), role: normalizeWsRole(m.role), organizationName: null }))
+          .filter((m) => m.organizationId && m.role)
+      : [];
+    const active = profileOrgId ? memberships.find((m) => m.organizationId === profileOrgId) || null : null;
+    const hasWorkspaceMembership = Boolean(active && active.role && profileOrgId);
+    return {
+      platformRole,
+      isSuperAdmin,
+      isAppAdmin,
+      workspaceRole: active ? active.role : null,
+      hasWorkspaceMembership,
+      organizationId: hasWorkspaceMembership ? profileOrgId : null,
+      workspaceName: active?.organizationName || null,
+      memberships,
+      profile: prof
+    };
   }
 
-  function mapSupabaseSessionUser(sbUser, profile, fallbackName = '', fallbackPropRole = 'tenant', fallbackOrgId = '') {
-    const meta = sbUser?.user_metadata || {};
-    const profileRoleLow = String(profile?.role || '').trim().toLowerCase();
-    const metaRoleLow = String(meta.role || '').trim().toLowerCase();
-    const isAdmin = isElevatedRoleValue(profileRoleLow) || isElevatedRoleValue(metaRoleLow);
+  function isElevatedRoleValue(val) {
+    const low = String(val || '').trim().toLowerCase();
+    return low === 'super_admin' || low === 'app_admin' || low === 'admin' || low === 'main_admin';
+  }
 
-    let appRole = 'owner';
-    if (profileRoleLow === 'super_admin' || metaRoleLow === 'super_admin') appRole = 'super_admin';
-    else if (profileRoleLow === 'admin' || metaRoleLow === 'admin') appRole = 'admin';
-    else if (profileRoleLow === 'main_admin' || profileRoleLow === 'main admin' || metaRoleLow === 'main_admin' || metaRoleLow === 'main admin') appRole = 'main_admin';
-    else {
-      const fallbackRole = String(profile?.role || meta.role || 'owner').trim().toLowerCase();
-      if (fallbackRole === 'manager') appRole = 'manager';
-      else if (fallbackRole === 'member') appRole = 'member';
-      else if (fallbackRole === 'viewer') appRole = 'viewer';
-      else appRole = 'owner';
-    }
-    const isSuperAdmin = appRole === 'super_admin';
-    const rawRole = String(appRole || profile?.role || meta.role || 'owner').trim();
-    const orgId = profile?.organization_id || meta.organization_id || fallbackOrgId || sbUser?.id || '';
-    const tier = (appRole === 'super_admin' || appRole === 'main_admin')
-      ? 'Enterprise Tier'
-      : (profile?.subscription_tier || meta.subscription_tier || 'Free Tier');
+  function mapSupabaseSessionUser(sbUser, verifiedOrProfile, fallbackName = '', fallbackPropRole = 'tenant') {
+    const isVerified = Boolean(
+      verifiedOrProfile &&
+      typeof verifiedOrProfile === 'object' &&
+      ('hasWorkspaceMembership' in verifiedOrProfile || 'platformRole' in verifiedOrProfile || 'isAppAdmin' in verifiedOrProfile)
+    );
+    const verified = isVerified
+      ? verifiedOrProfile
+      : {
+          platformRole: null,
+          isSuperAdmin: false,
+          isAppAdmin: false,
+          workspaceRole: null,
+          hasWorkspaceMembership: false,
+          organizationId: null,
+          workspaceName: null,
+          memberships: [],
+          profile: verifiedOrProfile || null
+        };
+    const profile = verified.profile || null;
+    const meta = sbUser?.user_metadata || {};
+    const isSuperAdmin = Boolean(verified.isSuperAdmin === true || verified.platformRole === 'super_admin');
+    const isAppAdmin = Boolean(verified.isAppAdmin === true || verified.platformRole === 'app_admin' || isSuperAdmin);
+    const platformRole = isSuperAdmin ? 'super_admin' : (isAppAdmin ? 'app_admin' : null);
+    const isAdmin = isSuperAdmin || isAppAdmin;
+    const hasWorkspaceMembership = Boolean(verified.hasWorkspaceMembership && verified.workspaceRole && verified.organizationId);
+    const workspaceRole = hasWorkspaceMembership ? verified.workspaceRole : null;
+    const orgId = hasWorkspaceMembership ? verified.organizationId : null;
+    const appRole = workspaceRole || (isSuperAdmin ? 'super_admin' : (isAppAdmin ? 'app_admin' : 'viewer'));
+    const tier = isSuperAdmin ? 'Enterprise Tier' : (profile?.subscription_tier || 'Free Tier');
 
     return {
       id: sbUser.id,
       name: profile?.full_name || meta.full_name || fallbackName || sbUser.email?.split('@')[0] || 'User',
       email: profile?.email || sbUser.email || '',
       role: appRole,
-      supabaseRole: rawRole || appRole,
+      platformRole,
+      workspaceRole,
+      workspaceName: hasWorkspaceMembership ? (verified.workspaceName || null) : null,
+      hasWorkspaceMembership,
+      memberships: Array.isArray(verified.memberships) ? verified.memberships : [],
+      supabaseRole: platformRole || workspaceRole || 'none',
       subscription_tier: tier,
       tier,
-      isPrimary: isSuperAdmin || isAdmin || appRole === 'owner',
-      isMainAdmin: isSuperAdmin,
+      isPrimary: Boolean(hasWorkspaceMembership && workspaceRole === 'owner'),
+      isMainAdmin: isAdmin,
       isSuperAdmin,
+      isAppAdmin,
       isAdmin,
-      user_metadata: meta,
       isDemo: false,
       organizationId: orgId,
-      vaultId: `org_${String(orgId).toLowerCase()}`,
+      vaultId: orgId ? `org_${String(orgId).toLowerCase()}` : '',
       propertyRole: profile?.property_role || meta.property_role || fallbackPropRole || 'tenant',
       avatarUrl: profile?.avatar_url || '',
       legal_accepted_at: profile?.legal_accepted_at || meta.legal_accepted_at || null,
@@ -264,17 +326,27 @@
       ]
     },
     admin: {
-      label: 'Admin',
+      label: 'App Admin',
       badgeClass: 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-800 shadow-xs font-black',
       icon: '🛡️',
-      tagline: 'Platform Admin Suite & User Directory Governance',
-      description: 'Full access to Master Admin Suite and User Directory to manage user roles and subscription tiers across profiles, plus workspace approval governance.',
+      tagline: 'Platform Admin Suite & Platform Governance',
+      description: 'Platform-level access verified via is_app_admin(). Workspace access requires separate membership in organization_members.',
       permissions: [
-        { label: 'Master Admin Suite & User Directory', allowed: true },
-        { label: 'Assign Roles & Subscription Tiers', allowed: true },
-        { label: 'Approve Restock Checklists & Expenses', allowed: true },
-        { label: 'Transactions, Inventory & Fleet Full Control', allowed: true },
-        { label: 'System Audit Logs & Tester Feedback', allowed: true }
+        { label: 'Master Admin Suite & Directory Read', allowed: true },
+        { label: 'Platform Feature & Governance Controls', allowed: true },
+        { label: 'Workspace Access', allowed: false, note: 'Requires organization_members' }
+      ]
+    },
+    app_admin: {
+      label: 'App Admin',
+      badgeClass: 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-800 shadow-xs font-black',
+      icon: '🛡️',
+      tagline: 'Platform Admin Suite & Platform Governance',
+      description: 'Platform-level access verified via is_app_admin(). Workspace access requires separate membership in organization_members.',
+      permissions: [
+        { label: 'Master Admin Suite & Directory Read', allowed: true },
+        { label: 'Platform Feature & Governance Controls', allowed: true },
+        { label: 'Workspace Access', allowed: false, note: 'Requires organization_members' }
       ]
     },
     main_admin: {
@@ -325,8 +397,24 @@
         { label: 'Database Purge & Sandbox Reset', allowed: false, note: 'Restricted' }
       ]
     },
+    contributor: {
+      label: 'Contributor',
+      badgeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
+      icon: '👤',
+      tagline: 'Standard day-to-day operational data entry',
+      description: 'Can record daily income, expenses, transfers, vehicle fuel & maintenance, and inventory updates.',
+      permissions: [
+        { label: 'Invite Workspace Members', allowed: false, note: 'Workspace Owner only' },
+        { label: 'Cloud Vault Database Sync', allowed: true },
+        { label: 'Transactions (Expense, Income, Transfer)', allowed: true },
+        { label: 'Payment Accounts Usage', allowed: true },
+        { label: 'Inventory & Stock Management', allowed: true },
+        { label: 'Vehicle Fleet Management', allowed: true },
+        { label: 'Database Purge & Sandbox Reset', allowed: false, note: 'Restricted' }
+      ]
+    },
     member: {
-      label: 'Member',
+      label: 'Contributor',
       badgeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
       icon: '👤',
       tagline: 'Standard day-to-day operational data entry',
@@ -381,6 +469,9 @@
       if (!this.isLoggedIn()) return false;
       const user = this.getUser();
       if (!user || user.isDemo) return false;
+      if (user.authProvider === 'supabase') {
+        return Boolean(user.isSuperAdmin === true || user.platformRole === 'super_admin');
+      }
       return String(user.role || '').trim().toLowerCase() === 'super_admin';
     },
 
@@ -388,22 +479,20 @@
       if (!this.isLoggedIn()) return false;
       const user = this.getUser();
       if (!user || user.isDemo) return false;
+      if (user.authProvider === 'supabase') {
+        return Boolean(
+          user.isSuperAdmin === true ||
+          user.isAppAdmin === true ||
+          user.platformRole === 'super_admin' ||
+          user.platformRole === 'app_admin'
+        );
+      }
       const r = String(user.role || '').trim().toLowerCase();
       return r === 'super_admin' || r === 'admin' || r === 'main_admin' || r === 'main admin';
     },
 
     isAdmin: function() {
-      if (!this.isLoggedIn()) return false;
-      const user = this.getUser();
-      if (!user || user.isDemo) return false;
-      return !!(
-        user.isAdmin ||
-        user.isSuperAdmin ||
-        isElevatedRoleValue(user.role) ||
-        isElevatedRoleValue(user.supabaseRole) ||
-        isElevatedRoleValue(user.profile?.role) ||
-        isElevatedRoleValue(user.user_metadata?.role)
-      );
+      return this.hasAdminPanelAccess();
     },
 
     isMainAdmin: function() {
@@ -413,6 +502,9 @@
     isPrimaryUser: function() {
       const user = this.getUser();
       if (!user) return false;
+      if (user.authProvider === 'supabase') {
+        return Boolean(user.hasWorkspaceMembership && user.workspaceRole === 'owner');
+      }
       const r = String(user.role || '').trim().toLowerCase();
       return user.isPrimary === true || r === 'owner' || this.isSuperAdmin() || this.isAdmin();
     },
@@ -420,26 +512,50 @@
     getRole: function() {
       const user = this.getUser();
       if (!user) return null;
+      if (user.authProvider === 'supabase') {
+        if (user.hasWorkspaceMembership && user.workspaceRole) {
+          return String(user.workspaceRole).trim().toLowerCase();
+        }
+        if (user.isSuperAdmin) return 'super_admin';
+        if (user.isAppAdmin) return 'app_admin';
+        return 'viewer';
+      }
       return String(user.role || (user.isPrimary ? 'owner' : 'member')).trim().toLowerCase();
     },
 
     canEdit: function() {
+      const user = this.getUser();
+      if (user && user.authProvider === 'supabase') {
+        return Boolean(user.hasWorkspaceMembership && user.workspaceRole && user.workspaceRole !== 'viewer');
+      }
       const role = this.getRole();
       return role !== 'viewer';
     },
 
     canApproveRestock: function() {
+      const user = this.getUser();
+      if (user && user.authProvider === 'supabase') {
+        return Boolean(user.hasWorkspaceMembership && (user.workspaceRole === 'owner' || user.workspaceRole === 'manager'));
+      }
       const role = this.getRole();
       return ['super_admin', 'admin', 'main_admin', 'owner', 'manager'].includes(String(role || '').toLowerCase());
     },
 
     canManageAccountsAndBudgets: function() {
+      const user = this.getUser();
+      if (user && user.authProvider === 'supabase') {
+        return Boolean(user.hasWorkspaceMembership && (user.workspaceRole === 'owner' || user.workspaceRole === 'manager'));
+      }
       const role = this.getRole();
       if (!role) return true;
       return ['super_admin', 'admin', 'main_admin', 'owner', 'manager'].includes(role);
     },
 
     canDeleteOrRestore: function() {
+      const user = this.getUser();
+      if (user && user.authProvider === 'supabase') {
+        return Boolean(user.hasWorkspaceMembership && (user.workspaceRole === 'owner' || user.workspaceRole === 'manager'));
+      }
       const role = this.getRole();
       if (!role) return true;
       return ['super_admin', 'admin', 'main_admin', 'owner', 'manager'].includes(role);
@@ -815,7 +931,8 @@
           }
           disableOfflineMode();
           const profile = await ensureSupabaseProfileRow(sbClient, sbData.user);
-          const mappedUser = mapSupabaseSessionUser(sbData.user, profile);
+          const verified = await verifyFallbackSupabaseAccess(sbClient, sbData.user, profile);
+          const mappedUser = mapSupabaseSessionUser(sbData.user, verified);
           syncSubscriptionState(mappedUser);
           data = {
             ok: true,
@@ -881,9 +998,11 @@
         }
 
         if (data.user && data.user.authProvider === 'supabase') {
-          if (window.ForecasterCloudSync && data.user.vaultId) {
+          if (window.ForecasterCloudSync && data.user.hasWorkspaceMembership && data.user.vaultId) {
             window.ForecasterCloudSync.setVaultId(data.user.vaultId, false);
             await window.ForecasterCloudSync.pullVault(data.user.vaultId, false);
+          } else if (window.ForecasterCloudSync) {
+            window.ForecasterCloudSync.updateUI(false);
           }
           if (sbBridge && typeof sbBridge.fetchPendingRestockApprovals === 'function') {
             sbBridge.fetchPendingRestockApprovals();
@@ -979,7 +1098,8 @@
             return;
           }
           const profile = await ensureSupabaseProfileRow(sbClient, sbData.user, cleanName, propertyRole, orgId, acceptedAt);
-          const mappedUser = mapSupabaseSessionUser(sbData.user, profile, cleanName, propertyRole, orgId);
+          const verified = await verifyFallbackSupabaseAccess(sbClient, sbData.user, profile);
+          const mappedUser = mapSupabaseSessionUser(sbData.user, verified, cleanName, propertyRole);
           mappedUser.legal_accepted_at = mappedUser.legal_accepted_at || acceptedAt;
           syncSubscriptionState(mappedUser);
           data = {
@@ -1769,6 +1889,7 @@
       
       this.switchSubUsersTab(initialTab);
       this.selectSubUserRole(this.currentSubUserRole || 'member');
+      this.renderWorkspaceAccessControls();
       this.loadSubUsers();
     },
 
@@ -2224,9 +2345,6 @@
       const modal = document.getElementById('main-admin-panel-modal');
       if (!modal) return;
 
-      const sqlSetupBtn = modal.querySelector('[onclick*="openSqlSetupModal"]');
-      if (sqlSetupBtn) sqlSetupBtn.classList.toggle('hidden', !this.isSuperAdmin());
-
       modal.classList.remove('hidden');
       modal.style.display = 'flex';
       document.body.classList.add('overflow-hidden');
@@ -2304,43 +2422,28 @@
           const [profRows, txnRes, auditRes] = await Promise.all([
             sbBridge && typeof sbBridge.fetchAllProfiles === 'function'
               ? sbBridge.fetchAllProfiles()
-              : sbClient.from('profiles').select('*').limit(500).then(r => { if (r.error) throw new Error(r.error.message); return r.data || []; }),
+              : sbClient.from('profiles').select(SAFE_PROFILE_COLS).limit(500).then(r => { if (r.error) throw new Error(r.error.message); return r.data || []; }),
             Promise.resolve(sbClient.from('transactions').select('id', { count: 'exact', head: true })).catch(() => ({ count: 0 })),
             Promise.resolve(sbClient.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100)).catch(() => ({ data: [] }))
           ]);
 
           const profileRows = Array.isArray(profRows) ? profRows : [];
           const orgSet = new Set(profileRows.map(p => p.organization_id).filter(Boolean));
-          const mappedUsers = profileRows.map(p => {
-            const rLow = String(p.role || 'owner').trim().toLowerCase();
-            const normalizedRole =
-              rLow === 'super_admin'
-                ? 'super_admin'
-                : rLow === 'admin'
-                  ? 'admin'
-                  : (rLow === 'main_admin' || rLow === 'main admin')
-                    ? 'main_admin'
-                    : (['owner', 'manager', 'member', 'viewer'].includes(rLow) ? rLow : 'owner');
-            const isMaster = normalizedRole === 'super_admin' || normalizedRole === 'admin' || normalizedRole === 'main_admin';
-            const tier = (normalizedRole === 'super_admin' || normalizedRole === 'main_admin')
-              ? 'Enterprise Tier'
-              : (p.subscription_tier || 'Free Tier');
-            return {
-              id: p.id,
-              name: p.full_name || p.email?.split('@')[0] || 'User',
-              email: p.email || '',
-              role: normalizedRole,
-              tier,
-              subscription_tier: tier,
-              isMainAdmin: isMaster,
-              isSupabaseProfile: true,
-              status: 'active',
-              vaultId: p.organization_id ? `org_${String(p.organization_id).toLowerCase()}` : '',
-              transactionCount: 0,
-              accountCount: 0,
-              activeSessionsCount: 0
-            };
-          });
+          const mappedUsers = profileRows.map(p => ({
+            id: p.id,
+            name: p.full_name || p.email?.split('@')[0] || 'User',
+            email: p.email || '',
+            role: 'member',
+            tier: p.subscription_tier || 'Free Tier',
+            subscription_tier: p.subscription_tier || 'Free Tier',
+            isMainAdmin: false,
+            isSupabaseProfile: true,
+            status: 'active',
+            vaultId: p.organization_id ? `org_${String(p.organization_id).toLowerCase()}` : 'No Active Workspace',
+            transactionCount: 0,
+            accountCount: 0,
+            activeSessionsCount: 0
+          }));
 
           const auditRows = Array.isArray(auditRes?.data) ? auditRes.data.map(a => ({
             id: a.id,
@@ -3057,10 +3160,8 @@
 
         const actions = makeEl('div', 'flex items-center gap-1.5 flex-wrap shrink-0 self-end sm:self-center');
         if (u.isSupabaseProfile) {
-          const editBtn = makeEl('button', 'px-2.5 py-1 text-[11px] font-bold rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition cursor-pointer', 'Edit Role & Tier');
-          editBtn.type = 'button';
-          editBtn.addEventListener('click', () => this.openEditUserModal(u.id));
-          actions.appendChild(editBtn);
+          const roTag = makeEl('span', 'px-2.5 py-1 text-[10px] font-bold rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700', 'Read-Only (org_members)');
+          actions.appendChild(roTag);
         } else if (!isMaster) {
           if (u.isLocked) {
             const unlockBtn = makeEl('button', 'px-2.5 py-1 text-[11px] font-bold rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-800 dark:text-amber-300 transition cursor-pointer', '🔓 Unlock');
@@ -3231,66 +3332,7 @@
         const payload = typeof updates === 'object' && updates !== null ? updates : {};
 
         if (activeUser && activeUser.authProvider === 'supabase' && (targetUser?.isSupabaseProfile || !token)) {
-          const sbBridge = (typeof window !== 'undefined' && window.ForecasterSupabase) ? window.ForecasterSupabase : null;
-          const sbClient = getSupabaseAuthClient();
-          const roleToSave = payload.role || targetUser?.role || 'member';
-          const tierToSave = payload.tier || payload.subscription_tier || targetUser?.tier || 'Free Tier';
-          let updatedProfile = null;
-
-          if (sbBridge && typeof sbBridge.updateProfileRoleAndTier === 'function') {
-            updatedProfile = await sbBridge.updateProfileRoleAndTier(userId, {
-              role: roleToSave,
-              subscription_tier: tierToSave
-            });
-          } else if (sbClient) {
-            const { data: profData, error: profErr } = await sbClient
-              .from('profiles')
-              .update({
-                role: String(roleToSave).toLowerCase(),
-                subscription_tier: tierToSave,
-                updated_at: new Date().toISOString()
-              })
-              .eq('id', userId)
-              .select('*')
-              .maybeSingle();
-            if (profErr) throw new Error(profErr.message);
-            if (!profData) throw new Error('Profile update blocked by Row Level Security.');
-            updatedProfile = profData;
-          } else {
-            throw new Error('Supabase client unavailable.');
-          }
-
-          if (updatedProfile && updatedProfile.id === activeUser.id) {
-            const updRoleLow = String(updatedProfile.role || '').toLowerCase();
-            const metaRoleLow = String(activeUser.user_metadata?.role || '').toLowerCase();
-            const nextSuperAdmin = updRoleLow === 'super_admin' || metaRoleLow === 'super_admin';
-            const nextAdmin = isElevatedRoleValue(updRoleLow) || isElevatedRoleValue(metaRoleLow);
-            const refreshedUser = {
-              ...activeUser,
-              role: updatedProfile.role,
-              supabaseRole: updatedProfile.role,
-              subscription_tier: updatedProfile.subscription_tier,
-              tier: (updatedProfile.role === 'super_admin' || updatedProfile.role === 'main_admin')
-                ? 'Enterprise Tier'
-                : (updatedProfile.subscription_tier || 'Free Tier'),
-              isPrimary: nextSuperAdmin || nextAdmin || updRoleLow === 'owner',
-              isMainAdmin: nextSuperAdmin || nextAdmin,
-              isSuperAdmin: nextSuperAdmin,
-              isAdmin: nextAdmin
-            };
-            localStorage.setItem(AUTH_USER_KEY, JSON.stringify(refreshedUser));
-            syncSubscriptionState(refreshedUser);
-            this.updateUI();
-            if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
-              window.dispatchEvent(new CustomEvent('forecaster:auth-changed', { detail: { user: refreshedUser } }));
-            }
-          }
-
-          if (typeof window.triggerToast === 'function') {
-            window.triggerToast(`Updated Supabase profile to ${updatedProfile?.role || roleToSave} (${updatedProfile?.subscription_tier || tierToSave}).`, 'success');
-          }
-          await this.loadAdminDashboard();
-          return true;
+          throw new Error('Workspace roles are governed strictly by organization_members via add_member_by_email. Direct profiles.role edits are disabled.');
         }
 
         const res = await fetch(`/api/admin/users/${encodeURIComponent(userId)}/update`, {
@@ -4078,8 +4120,8 @@
         }
         this.syncDemoLoginButtonVisibility();
 
-        // Sync Mobile Drawer Team button (profile dropdown remains consolidated cleanly to 7 core items)
-        this.syncSubUserMenuButton(isPrimary || isSuperAdmin);
+        // Sync Mobile Drawer Team button (strictly workspace owner, separate from platform super_admin)
+        this.syncSubUserMenuButton(isPrimary);
 
         // Conditionally render Admin Panel inside profile dropdown & mobile drawer exclusively for Admin / Super Admin
         this.syncMainAdminMenuButton(hasAdminAccess);
@@ -4133,6 +4175,7 @@
         window.ForecasterPrivacy.applyMasking();
       }
       this.syncProfileMenuActiveState();
+      this.renderWorkspaceAccessControls();
     },
 
     syncSubUserMenuButton: function(isPrimary) {
@@ -4400,7 +4443,8 @@
           if (sbSession && sbSession.user) {
             disableOfflineMode();
             const profile = await ensureSupabaseProfileRow(sbClient, sbSession.user);
-            const mappedUser = mapSupabaseSessionUser(sbSession.user, profile);
+            const verified = await verifyFallbackSupabaseAccess(sbClient, sbSession.user, profile);
+            const mappedUser = mapSupabaseSessionUser(sbSession.user, verified);
             await applyAuthenticatedSession(mappedUser, sbSession.access_token || '');
             supabaseRestored = true;
           }
@@ -4486,6 +4530,204 @@
           }
         }, 35000);
       }
+    },
+
+    renderWorkspaceAccessControls: async function() {
+      if (typeof document === 'undefined') return;
+      const targets = [
+        document.getElementById('vanilla-workspace-access-root'),
+        document.getElementById('vanilla-subusers-workspace-root')
+      ].filter(Boolean);
+      if (targets.length === 0) return;
+
+      const user = this.getUser();
+      const sbBridge = (typeof window !== 'undefined' && window.ForecasterSupabase) ? window.ForecasterSupabase : null;
+      if (!user || user.authProvider !== 'supabase' || !sbBridge || !sbBridge.isConfigured()) {
+        targets.forEach((el) => el.replaceChildren());
+        return;
+      }
+
+      const seq = (this._wsRenderSeq = (this._wsRenderSeq || 0) + 1);
+      let memberships = [];
+      let membershipErr = null;
+      try {
+        const res = await sbBridge.fetchWorkspaceMemberships(user.id);
+        memberships = Array.isArray(res?.memberships) ? res.memberships : [];
+        membershipErr = res?.error || null;
+      } catch (err) {
+        membershipErr = err?.message || 'Unable to verify workspace memberships.';
+      }
+      if (seq !== this._wsRenderSeq) return;
+
+      const verifiedOrgId = user.hasWorkspaceMembership ? String(user.organizationId || user.vaultId || '').trim() : '';
+      const verifiedRole = user.hasWorkspaceMembership && user.workspaceRole ? String(user.workspaceRole).toLowerCase() : null;
+      const isVerifiedOwner = Boolean(verifiedOrgId && verifiedRole === 'owner');
+      const platformLabel = user.isSuperAdmin
+        ? 'Super Admin'
+        : (user.isAppAdmin ? 'App Admin' : 'Standard');
+
+      let ownerMembers = [];
+      let ownerMembersErr = null;
+      if (isVerifiedOwner && typeof sbBridge.fetchOrganizationMembersForOwner === 'function') {
+        try {
+          const mRes = await sbBridge.fetchOrganizationMembersForOwner(verifiedOrgId);
+          ownerMembers = Array.isArray(mRes?.members) ? mRes.members : [];
+          ownerMembersErr = mRes?.error || null;
+        } catch (err) {
+          ownerMembersErr = err?.message || 'Unable to load workspace members.';
+        }
+      }
+      if (seq !== this._wsRenderSeq) return;
+
+      const self = this;
+      targets.forEach((container) => {
+        const card = makeEl('div', 'p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-3 text-xs');
+
+        const headerRow = makeEl('div', 'flex flex-wrap items-center justify-between gap-2');
+        const titleWrap = makeEl('div', '');
+        const title = makeEl('h5', 'font-extrabold text-sm text-slate-900 dark:text-white', 'Workspace Access & RBAC');
+        const sub = makeEl('p', 'text-[11px] text-slate-500 dark:text-slate-400', 'Platform Role stays separate from verified organization_members authority.');
+        titleWrap.append(title, sub);
+
+        const badgesWrap = makeEl('div', 'flex flex-wrap items-center gap-1.5');
+        const pBadge = makeEl(
+          'span',
+          'px-2 py-0.5 rounded-full text-[10px] font-bold border ' + (user.isSuperAdmin || user.isAppAdmin
+            ? 'bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800'
+            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'),
+          `Platform: ${platformLabel}`
+        );
+        const wBadge = makeEl(
+          'span',
+          'px-2 py-0.5 rounded-full text-[10px] font-bold border ' + (verifiedRole
+            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+            : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'),
+          verifiedRole ? `Workspace: ${verifiedRole}` : 'No Workspace Membership'
+        );
+        badgesWrap.append(pBadge, wBadge);
+        headerRow.append(titleWrap, badgesWrap);
+        card.appendChild(headerRow);
+
+        if (!user.hasWorkspaceMembership) {
+          const blockedBox = makeEl(
+            'div',
+            'p-3 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-[11px] font-semibold',
+            'Cloud Sync Blocked (Local Saved): You are not a member of an active workspace in organization_members. Local changes remain safely stored on this device.'
+          );
+          card.appendChild(blockedBox);
+        }
+
+        const feedbackBox = makeEl('div', 'hidden p-2.5 rounded-xl text-[11px] font-semibold');
+        const showFeedback = (msg, isErr) => {
+          feedbackBox.textContent = String(msg || '');
+          feedbackBox.className = 'p-2.5 rounded-xl text-[11px] font-semibold ' + (isErr
+            ? 'bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+            : 'bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300');
+        };
+
+        if (membershipErr) {
+          const mErrEl = makeEl('div', 'p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[11px]', membershipErr);
+          card.appendChild(mErrEl);
+        } else if (memberships.length > 0) {
+          const switchWrap = makeEl('div', 'flex flex-col sm:flex-row sm:items-center gap-2');
+          const selectEl = makeEl('select', 'flex-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white');
+          memberships.forEach((m) => {
+            const opt = makeEl('option', '', `${m.organizationName || m.organizationId} (${m.role})`);
+            opt.value = m.organizationId;
+            if (m.organizationId === verifiedOrgId) opt.selected = true;
+            selectEl.appendChild(opt);
+          });
+          const switchBtn = makeEl('button', 'px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs whitespace-nowrap cursor-pointer', 'Switch Workspace');
+          switchBtn.type = 'button';
+          switchBtn.onclick = async () => {
+            const targetOrg = selectEl.value;
+            if (!targetOrg) return;
+            switchBtn.disabled = true;
+            switchBtn.textContent = 'Switching...';
+            try {
+              const res = await sbBridge.switchActiveWorkspace(targetOrg);
+              if (!res || !res.ok) {
+                try {
+                  const u = self.getUser();
+                  if (u && u.authProvider === 'supabase') {
+                    u.hasWorkspaceMembership = false;
+                    u.workspaceRole = null;
+                    u.organizationId = null;
+                    u.vaultId = null;
+                    localStorage.setItem(AUTH_USER_KEY, JSON.stringify(u));
+                  }
+                } catch (_) {}
+                self.updateUI();
+                showFeedback(res?.error || 'Workspace switch denied.', true);
+              } else {
+                showFeedback('Switched workspace and refreshed verified access.', false);
+              }
+            } finally {
+              switchBtn.disabled = false;
+              switchBtn.textContent = 'Switch Workspace';
+            }
+          };
+          switchWrap.append(selectEl, switchBtn);
+          card.appendChild(switchWrap);
+        }
+
+        if (isVerifiedOwner) {
+          const inviteSection = makeEl('div', 'pt-3 border-t border-slate-200 dark:border-slate-700 space-y-2.5');
+          const inviteTitle = makeEl('h6', 'font-extrabold text-xs text-slate-900 dark:text-white', 'Owner Member Invitation (add_member_by_email)');
+          const inviteForm = makeEl('form', 'grid grid-cols-1 sm:grid-cols-12 gap-2 items-center');
+          const emailInput = makeEl('input', 'sm:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white');
+          emailInput.type = 'email';
+          emailInput.required = true;
+          emailInput.placeholder = 'member@company.com';
+
+          const roleSelect = makeEl('select', 'sm:col-span-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white');
+          ['manager', 'contributor', 'viewer'].forEach((r) => {
+            const opt = makeEl('option', '', r.charAt(0).toUpperCase() + r.slice(1));
+            opt.value = r;
+            roleSelect.appendChild(opt);
+          });
+
+          const inviteBtn = makeEl('button', 'sm:col-span-3 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer', 'Invite Member');
+          inviteBtn.type = 'submit';
+          inviteForm.append(emailInput, roleSelect, inviteBtn);
+
+          inviteForm.onsubmit = async (ev) => {
+            ev.preventDefault();
+            inviteBtn.disabled = true;
+            inviteBtn.textContent = 'Inviting...';
+            try {
+              const res = await sbBridge.inviteWorkspaceMemberByEmail(verifiedOrgId, emailInput.value, roleSelect.value);
+              if (!res || !res.ok) {
+                showFeedback(res?.error || 'Member invitation failed.', true);
+              } else {
+                emailInput.value = '';
+                showFeedback(res.message || 'Member invited successfully.', false);
+                self.renderWorkspaceAccessControls();
+              }
+            } finally {
+              inviteBtn.disabled = false;
+              inviteBtn.textContent = 'Invite Member';
+            }
+          };
+
+          inviteSection.append(inviteTitle, inviteForm);
+          if (ownerMembersErr) {
+            inviteSection.appendChild(makeEl('p', 'text-[11px] text-amber-600 dark:text-amber-400', ownerMembersErr));
+          } else if (ownerMembers.length > 0) {
+            const rosterWrap = makeEl('div', 'flex flex-wrap gap-1.5 pt-1');
+            ownerMembers.forEach((m) => {
+              rosterWrap.appendChild(
+                makeEl('span', 'px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] font-semibold text-slate-700 dark:text-slate-300', `${m.email || m.fullName || m.userId} · ${m.role}`)
+              );
+            });
+            inviteSection.appendChild(rosterWrap);
+          }
+          card.appendChild(inviteSection);
+        }
+
+        card.appendChild(feedbackBox);
+        container.replaceChildren(card);
+      });
     }
   };
 
@@ -4597,6 +4839,16 @@
       dotClass: 'bg-slate-400'
     };
 
+    const activeAuthUser = (typeof window !== 'undefined' && window.ForecasterAuth && typeof window.ForecasterAuth.getUser === 'function')
+      ? window.ForecasterAuth.getUser()
+      : null;
+    const isWorkspaceBlocked = Boolean(
+      loggedIn &&
+      activeAuthUser &&
+      activeAuthUser.authProvider === 'supabase' &&
+      activeAuthUser.hasWorkspaceMembership === false
+    );
+
     if (isSyncingNow) {
       state = {
         label: 'Syncing...',
@@ -4621,12 +4873,15 @@
         lineTone: 'text-amber-600 dark:text-amber-400',
         dotClass: 'bg-amber-500'
       };
-    } else if (syncError) {
+    } else if (isWorkspaceBlocked || syncError) {
+      const blockedMsg = isWorkspaceBlocked
+        ? 'Cloud Sync Blocked (Local Saved): Platform authority has no active organization_members membership.'
+        : syncError;
       state = {
-        label: 'Sync Issue',
-        shortLabel: 'Issue',
-        dropdownLabel: '⚠️ Sync Issue',
-        title: syncError,
+        label: isWorkspaceBlocked ? 'Cloud Sync Blocked' : 'Sync Issue',
+        shortLabel: 'Blocked',
+        dropdownLabel: '⚠️ Cloud Sync Blocked (Local Saved)',
+        title: blockedMsg,
         pillClass: 'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-rose-200/80 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 transition-colors whitespace-nowrap',
         badgeTone: 'border-rose-200/80 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300',
         lineTone: 'text-rose-600 dark:text-rose-400',

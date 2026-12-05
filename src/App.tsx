@@ -13,6 +13,7 @@ import {
   Settings,
   Settings2,
   ShieldCheck,
+  Users,
   X
 } from 'lucide-react';
 import { AdminControlPanel } from './components/AdminControlPanel';
@@ -26,18 +27,14 @@ import { ReceiptWorkspace } from './components/ReceiptWorkspace';
 import { SettingsAccordionMenu, type ThemeModePref } from './components/SettingsAccordionMenu';
 import { TemplateCustomizer } from './components/TemplateCustomizer';
 import { UnifiedSettingsModal, type UnifiedSettingsTab } from './components/UnifiedSettingsModal';
+import { WorkspaceAccessControls } from './components/WorkspaceAccessControls';
 import {
-  evaluateAdminFlags,
-  fetchAllProfiles,
-  fetchUserProfile,
-  normalizeAppRole,
   resolveSubscriptionTier,
   supabase,
-  updateProfileRoleAndTier,
-  type SupabaseProfileRow
+  verifySupabaseAccessFromServer
 } from './lib/supabaseClient';
 import { AuditLoggerService } from './services/auditLogger';
-import { propertyApi } from './services/propertyApi';
+import { mapSupabaseUser, propertyApi } from './services/propertyApi';
 import type {
   LandlordProfile,
   LeaseContractRecord,
@@ -51,7 +48,7 @@ import type {
   UserSession
 } from './types/propertyReceipt';
 import { createDefaultContractTemplate } from './utils/contractTemplate';
-import { ALL_PRIVILEGES, hasPrivilege } from './utils/privileges';
+import { hasPrivilege } from './utils/privileges';
 import {
   hasCompletedOnboarding,
   ONBOARDING_DONE_KEY,
@@ -61,7 +58,7 @@ import {
   type WorkspacePresetId
 } from './utils/workspacePresets';
 
-type ActiveTab = 'overview' | 'receipts' | 'contracts' | 'template' | 'admin';
+type ActiveTab = 'overview' | 'receipts' | 'contracts' | 'template' | 'workspace' | 'admin';
 
 function AppShell() {
   const { isPrivacyMasked, togglePrivacyMask } = usePrivacy();
@@ -99,9 +96,6 @@ function AppShell() {
   });
 
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-  const [supabaseProfiles, setSupabaseProfiles] = useState<SupabaseProfileRow[]>([]);
-  const [loadingDirectory, setLoadingDirectory] = useState(false);
-  const [updatingProfileId, setUpdatingProfileId] = useState<string | null>(null);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab>('terms');
   const [workspacePreset, setWorkspacePreset] = useState<WorkspacePresetId>(() => readWorkspacePreset());
@@ -196,53 +190,32 @@ function AppShell() {
   const syncSupabaseAdminAndDirectory = useCallback(async (baseUser: UserSession): Promise<UserSession> => {
     try {
       const { data: sessData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-      const sbUser = sessData?.session?.user || null;
-      const profile = sbUser?.id ? await fetchUserProfile(sbUser.id) : null;
-      const adminFlags = evaluateAdminFlags(
-        profile || { role: baseUser.role || baseUser.supabaseRole },
-        sbUser || { user_metadata: baseUser.user_metadata }
-      );
-      const hasAdmin = adminFlags.isSuperAdmin || adminFlags.isAdmin;
-      const resolvedTier = resolveSubscriptionTier(
-        adminFlags.effectiveRole,
-        profile?.subscription_tier || baseUser.subscription_tier || baseUser.tier
-      );
-      const mergedPrivileges = hasAdmin
-        ? Array.from(new Set([...(baseUser.privileges || []), ...ALL_PRIVILEGES]))
-        : baseUser.privileges;
-      const mergedRoles = hasAdmin
-        ? Array.from(new Set([adminFlags.effectiveRole, resolvedTier, ...(baseUser.roles || [])]))
-        : baseUser.roles;
-
-      const enrichedUser: UserSession = {
-        ...baseUser,
-        role: adminFlags.effectiveRole,
-        supabaseRole: profile?.role || adminFlags.effectiveRole,
-        subscription_tier: resolvedTier,
-        tier: resolvedTier,
-        isSuperAdmin: adminFlags.isSuperAdmin,
-        isAdmin: adminFlags.isAdmin,
-        isMainAdmin: hasAdmin || Boolean(baseUser.isMainAdmin),
-        isPrimary: hasAdmin || adminFlags.effectiveRole === 'owner' || Boolean(baseUser.isPrimary),
-        roles: mergedRoles,
-        privileges: mergedPrivileges
-      };
-
-      if (adminFlags.isSuperAdmin) {
-        setLoadingDirectory(true);
-        try {
-          const profiles = await fetchAllProfiles();
-          setSupabaseProfiles(profiles);
-        } catch {
-          // Directory fetch may be blocked when session is non-Supabase or offline
-        } finally {
-          setLoadingDirectory(false);
-        }
-      } else {
-        setSupabaseProfiles([]);
+      const sbSession = sessData?.session;
+      if (!sbSession?.user || !sbSession?.access_token) {
+        return baseUser;
       }
 
-      return enrichedUser;
+      // Prefer backend /api/auth/me JWT + RPC verification; fallback to verified Supabase client RPCs
+      try {
+        const res = await fetch('/api/auth/me', {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${sbSession.access_token}`
+          }
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.ok && data?.user) {
+          return data.user as UserSession;
+        }
+      } catch {
+        // Fallback to direct Supabase RPC verification below
+      }
+
+      const { data: userRes } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
+      const sbUser = userRes?.user || sbSession.user;
+      const verified = await verifySupabaseAccessFromServer(sbUser);
+      return mapSupabaseUser(sbUser, verified);
     } catch {
       return baseUser;
     }
@@ -256,16 +229,14 @@ function AppShell() {
         setWorkspace(res.workspace);
         setUser(prev => {
           if (!prev) return prev;
-          const keepAdmin = Boolean(prev.isSuperAdmin || prev.isAdmin || prev.isMainAdmin);
+          if (prev.authProvider === 'supabase') {
+            return prev;
+          }
           return {
             ...prev,
-            roles: keepAdmin
-              ? Array.from(new Set([...(prev.roles || []), ...(res.rbac.roles || [])]))
-              : res.rbac.roles,
+            roles: res.rbac.roles,
             responsibilities: res.rbac.responsibilities,
-            privileges: keepAdmin
-              ? Array.from(new Set([...(res.rbac.privileges || []), ...ALL_PRIVILEGES]))
-              : res.rbac.privileges
+            privileges: res.rbac.privileges
           };
         });
         // Attempt background sync of any queued offline audit events
@@ -310,6 +281,8 @@ function AppShell() {
             window.localStorage.removeItem('forecaster_explicit_logout');
             if (enrichedUser.vaultId) {
               window.localStorage.setItem('forecaster_cloud_vault_id', enrichedUser.vaultId);
+            } else {
+              window.localStorage.removeItem('forecaster_cloud_vault_id');
             }
           } catch {}
           loadWorkspace(activeTok);
@@ -323,6 +296,7 @@ function AppShell() {
           window.localStorage.removeItem('forecaster_auth_user');
           window.localStorage.removeItem('forecaster_auth_token');
           window.localStorage.removeItem('forecaster_is_demo');
+          window.localStorage.removeItem('forecaster_cloud_vault_id');
         } catch {}
       } finally {
         if (!cancelled) setCheckingSession(false);
@@ -349,6 +323,8 @@ function AppShell() {
       }
       if (enrichedUser.vaultId) {
         window.localStorage.setItem('forecaster_cloud_vault_id', enrichedUser.vaultId);
+      } else {
+        window.localStorage.removeItem('forecaster_cloud_vault_id');
       }
     } catch {}
     loadWorkspace(resolvedTok);
@@ -366,46 +342,56 @@ function AppShell() {
       window.localStorage.removeItem('forecaster_auth_user');
       window.localStorage.removeItem('forecaster_auth_token');
       window.localStorage.removeItem('forecaster_is_demo');
+      window.localStorage.removeItem('forecaster_cloud_vault_id');
     } catch {}
     tokenRef.current = '';
     setToken('');
     setUser(null);
-    setSupabaseProfiles([]);
     setWorkspace(null);
     setActiveTab('overview');
   };
 
-  const handleDirectoryRoleChange = async (profileId: string, nextRole: string) => {
-    if (!isStrictSuperAdmin) return;
-    setUpdatingProfileId(profileId);
+  const handleSessionVerified = useCallback((nextUser: UserSession) => {
+    setUser(nextUser);
     try {
-      const target = supabaseProfiles.find(p => p.id === profileId);
-      const nextTier = resolveSubscriptionTier(nextRole, target?.subscription_tier);
-      const updated = await updateProfileRoleAndTier(profileId, {
-        role: nextRole,
-        subscription_tier: nextTier
-      });
-      setSupabaseProfiles(prev => prev.map(p => (p.id === profileId ? updated : p)));
-      if (user && profileId === user.id) {
-        const refreshed = await syncSupabaseAdminAndDirectory(user);
-        setUser(refreshed);
+      window.localStorage.setItem('forecaster_auth_user', JSON.stringify(nextUser));
+      if (nextUser.vaultId) {
+        window.localStorage.setItem('forecaster_cloud_vault_id', nextUser.vaultId);
+      } else {
+        window.localStorage.removeItem('forecaster_cloud_vault_id');
       }
-      notify('success', `Updated role to ${normalizeAppRole(updated.role)} (${resolveSubscriptionTier(updated.role, updated.subscription_tier)}).`);
-    } catch (err: any) {
-      notify('error', err?.message || 'Unable to update user role.');
-    } finally {
-      setUpdatingProfileId(null);
-    }
-  };
+    } catch {}
+  }, []);
+
+  const handleClearStaleWorkspace = useCallback(() => {
+    try {
+      window.localStorage.removeItem('forecaster_cloud_vault_id');
+    } catch {}
+    setUser(prev => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        organizationId: null,
+        workspaceName: null,
+        workspaceRole: null,
+        hasWorkspaceMembership: false,
+        isPrimary: false,
+        vaultId: undefined
+      };
+    });
+  }, []);
 
   const canCreateReceipt = hasPrivilege(user, 'receipt:create');
   const canCustomizeTemplate = hasPrivilege(user, 'template:customize');
-  const isStrictSuperAdmin = Boolean(
+  const isStrictPlatformAdmin = Boolean(
     user &&
       !user.isDemo &&
-      String(user.role || '').trim().toLowerCase() === 'super_admin'
+      (user.isSuperAdmin ||
+        user.isAppAdmin ||
+        user.platformRole === 'super_admin' ||
+        user.platformRole === 'app_admin')
   );
-  const canAccessAdmin = isStrictSuperAdmin;
+  const canAccessAdmin = isStrictPlatformAdmin;
 
   // Keep active tab valid if user's own privileges change dynamically
   useEffect(() => {
@@ -441,6 +427,12 @@ function AppShell() {
       label: 'Template Customizer',
       icon: <Settings2 className="w-4 h-4" />,
       visible: canCustomizeTemplate
+    },
+    {
+      id: 'workspace',
+      label: 'Workspace & Members',
+      icon: <Users className="w-4 h-4" />,
+      visible: !user.isDemo
     },
     {
       id: 'admin',
@@ -821,6 +813,18 @@ function AppShell() {
               />
             </div>
 
+            {user.authProvider === 'supabase' && !user.hasWorkspaceMembership && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('workspace')}
+                className="px-2.5 py-1 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                title="Platform role does not include active organization_members membership. Changes are saved locally only."
+              >
+                <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+                <span>Cloud Sync Blocked (Local Saved)</span>
+              </button>
+            )}
+
             <span className="hidden md:inline-flex px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold whitespace-nowrap shrink-0">
               {user.subscription_tier || user.tier || resolveSubscriptionTier(user.role || user.supabaseRole)}
             </span>
@@ -938,86 +942,21 @@ function AppShell() {
               onTemplateSaved={handleTemplateSaved}
               onNotify={notify}
             />
+          ) : activeTab === 'workspace' && !user.isDemo ? (
+            <WorkspaceAccessControls
+              user={user}
+              onSessionVerified={handleSessionVerified}
+              onClearStaleWorkspace={handleClearStaleWorkspace}
+              onNotify={notify}
+            />
           ) : activeTab === 'admin' && canAccessAdmin ? (
-            <div className="space-y-6">
-              {supabaseProfiles.length > 0 && (
-                <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
-                  <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                        User Directory ({supabaseProfiles.length})
-                      </h3>
-                      <p className="text-[11px] text-slate-500">
-                        Manage Supabase profile roles and subscription tiers across accounts.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={loadingDirectory}
-                      onClick={() => {
-                        setLoadingDirectory(true);
-                        fetchAllProfiles()
-                          .then(setSupabaseProfiles)
-                          .catch((err: any) => notify('error', err?.message || 'Unable to refresh User Directory.'))
-                          .finally(() => setLoadingDirectory(false));
-                      }}
-                      className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer"
-                    >
-                      {loadingDirectory ? 'Refreshing...' : 'Refresh Directory'}
-                    </button>
-                  </div>
-                  <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[360px] overflow-y-auto">
-                    {supabaseProfiles.map(prof => {
-                      const normRole = normalizeAppRole(prof.role);
-                      const tierLabel = resolveSubscriptionTier(normRole, prof.subscription_tier);
-                      return (
-                        <div
-                          key={prof.id}
-                          className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-bold text-slate-900 dark:text-white truncate">
-                                {prof.full_name || prof.email?.split('@')[0] || 'User'}
-                              </span>
-                              <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
-                                {tierLabel}
-                              </span>
-                            </div>
-                            <p className="text-[11px] font-mono text-slate-500 truncate mt-0.5">
-                              {prof.email || prof.id}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <select
-                              aria-label={`Role for ${prof.email || prof.id}`}
-                              value={normRole === 'main_admin' ? 'super_admin' : normRole}
-                              disabled={updatingProfileId === prof.id}
-                              onChange={e => handleDirectoryRoleChange(prof.id, e.target.value)}
-                              className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white cursor-pointer"
-                            >
-                              <option value="super_admin">super_admin</option>
-                              <option value="admin">admin</option>
-                              <option value="owner">owner</option>
-                              <option value="manager">manager</option>
-                              <option value="member">member</option>
-                              <option value="viewer">viewer</option>
-                            </select>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-              <AdminControlPanel
-                token={token}
-                user={user}
-                auditLogger={auditLogger}
-                onCurrentUserUpdated={handleCurrentUserUpdated}
-                onNotify={notify}
-              />
-            </div>
+            <AdminControlPanel
+              token={token}
+              user={user}
+              auditLogger={auditLogger}
+              onCurrentUserUpdated={handleCurrentUserUpdated}
+              onNotify={notify}
+            />
           ) : null}
 
           <footer className="mt-10 pt-5 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
@@ -1060,7 +999,7 @@ function AppShell() {
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode(d => !d)}
         canCustomizeTemplate={canCustomizeTemplate}
-        isStrictSuperAdmin={isStrictSuperAdmin}
+        isStrictSuperAdmin={isStrictPlatformAdmin}
         onOpenTemplateCustomizer={() => setActiveTab('template')}
         onOpenLegal={openLegalModal}
         onOpenAdminPanel={() => setActiveTab('admin')}

@@ -1364,16 +1364,6 @@
           );
           panel.appendChild(
             this.buildActionRow(
-              '🗄️',
-              isAr ? 'سكربت إعداد قاعدة بيانات Supabase' : 'Supabase SQL Setup Script',
-              isAr ? 'الجداول، الفهارس، وسياسات RLS' : 'Tables, RLS policies & triggers',
-              null,
-              () => { window.ForecasterSupabase?.openSqlSetupModal?.(); },
-              { highlight: true }
-            )
-          );
-          panel.appendChild(
-            this.buildActionRow(
               '✨',
               isAr ? 'تحميل بيانات تجريبية عامة' : 'Load Generic Sample Data',
               isAr ? 'حقن بيانات اختبار شاملة' : 'Populate generic sample dataset',
@@ -1560,6 +1550,10 @@
       const safeTab = (tab === 'admin' && !canAccessAdminTab) ? 'general' : (tab || 'general');
       if (safeTab === 'general') {
         this.renderAccordion();
+      } else if (safeTab === 'presets') {
+        if (window.ForecasterAuth && typeof window.ForecasterAuth.renderWorkspaceAccessControls === 'function') {
+          window.ForecasterAuth.renderWorkspaceAccessControls();
+        }
       } else if (safeTab === 'sync') {
         this.mountSharedSyncPanel('settings');
         if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.updateUI === 'function') {
@@ -1594,10 +1588,6 @@
       const modalAdminPane = document.getElementById('settings-pane-admin');
       if (modalAdminTabBtn) modalAdminTabBtn.classList.toggle('hidden', !hasAdminAccess);
       if (!hasAdminAccess && modalAdminPane) modalAdminPane.classList.add('hidden');
-      if (modalAdminPane) {
-        const sqlBtn = modalAdminPane.querySelector('[onclick*="openSqlSetupModal"]');
-        if (sqlBtn) sqlBtn.classList.toggle('hidden', !isSuperAdmin);
-      }
       this.renderAccordion();
     }
   };
