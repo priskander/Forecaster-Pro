@@ -16,6 +16,7 @@ import {
   X
 } from 'lucide-react';
 import { AdminControlPanel } from './components/AdminControlPanel';
+import { WorkspaceAccessControls } from './components/WorkspaceAccessControls';
 import { AuthScreen } from './components/AuthScreen';
 import { ContractsTermsWorkspace } from './components/ContractsTermsWorkspace';
 import { LegalModal, type LegalTab } from './components/LegalModal';
@@ -33,6 +34,7 @@ import {
   resolveAuthorization,
   resolveSubscriptionTier,
   supabase,
+  type AuthorizationContext,
   type SupabaseProfileRow
 } from './lib/supabaseClient';
 import { AuditLoggerService } from './services/auditLogger';
@@ -269,6 +271,35 @@ function AppShell() {
     },
     [auditLogger, notify]
   );
+
+  const handleWorkspaceChanged = useCallback(async (profile: SupabaseProfileRow, authorization: AuthorizationContext) => {
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    const sbUser = sessionData?.session?.user || null;
+    if (sessionError || !sbUser || sbUser.id !== profile.id ||
+        authorization.organizationId !== profile.organization_id ||
+        !authorization.organizationRole) {
+      setWorkspace(null);
+      throw new Error('Workspace switch rejected: refreshed profile and verified membership did not agree.');
+    }
+    const refreshedUser = mapSupabaseUser(sbUser, profile, user?.name, authorization);
+    setUser(refreshedUser);
+    setWorkspace(null);
+    setActiveTab('overview');
+    await loadWorkspace(tokenRef.current || '__cookie__');
+  }, [loadWorkspace, notify, user?.name]);
+
+  const handleWorkspaceBlocked = useCallback(() => {
+    setWorkspace(null);
+    setUser(prev => prev?.authProvider === 'supabase' ? {
+      ...prev,
+      role: undefined,
+      supabaseRole: undefined,
+      organizationRole: null,
+      organizationId: null,
+      vaultId: undefined,
+      isPrimary: false
+    } : prev);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -958,6 +989,15 @@ function AppShell() {
                             </p>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
+            {user?.authProvider === 'supabase' && (
+              <WorkspaceAccessControls
+                user={user}
+                onWorkspaceChanged={handleWorkspaceChanged}
+                onWorkspaceBlocked={handleWorkspaceBlocked}
+                onNotify={notify}
+              />
+            )}
+
                             <select
                               aria-label={`Legacy profile role (read-only) for ${prof.email || prof.id}`}
                               value={normRole === 'main_admin' ? 'super_admin' : normRole || ''}
