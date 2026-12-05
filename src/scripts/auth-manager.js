@@ -2224,9 +2224,6 @@
       const modal = document.getElementById('main-admin-panel-modal');
       if (!modal) return;
 
-      const sqlSetupBtn = modal.querySelector('[onclick*="openSqlSetupModal"]');
-      if (sqlSetupBtn) sqlSetupBtn.classList.toggle('hidden', !this.isSuperAdmin());
-
       modal.classList.remove('hidden');
       modal.style.display = 'flex';
       document.body.classList.add('overflow-hidden');

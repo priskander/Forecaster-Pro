@@ -421,7 +421,7 @@ export const SettingsAccordionMenu: React.FC<SettingsAccordionMenuProps> = ({
                         {isAr ? 'أدوات المشرف الأعلى' : 'Super Admin & Developer Tools'}
                       </div>
                       <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                        {isAr ? 'لوحة الإدارة وقاعدة البيانات' : 'Master Admin Panel & SQL Setup'}
+                        {isAr ? 'لوحة الإدارة' : 'Master Admin Panel'}
                       </div>
                     </div>
                   </div>
@@ -439,16 +439,6 @@ export const SettingsAccordionMenu: React.FC<SettingsAccordionMenuProps> = ({
                       className="w-full min-h-[48px] p-3 rounded-xl hover:bg-purple-50 dark:hover:bg-purple-950/40 text-start text-xs font-bold text-purple-700 dark:text-purple-300 cursor-pointer"
                     >
                       {isAr ? '🛡️ لوحة الإدارة الرئيسية' : '🛡️ Master Admin Suite'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenUnifiedSettings('admin');
-                      }}
-                      className="w-full min-h-[48px] p-3 rounded-xl hover:bg-purple-50 dark:hover:bg-purple-950/40 text-start text-xs font-bold text-purple-700 dark:text-purple-300 cursor-pointer"
-                    >
-                      {isAr ? '🗄️ إعداد قاعدة بيانات Supabase SQL' : '🗄️ Supabase SQL Setup Script'}
                     </button>
                   </div>
                 )}

@@ -331,10 +331,10 @@ export const UnifiedSettingsModal: React.FC<UnifiedSettingsModalProps> = ({
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 font-bold text-sm text-slate-900 dark:text-white">
                     <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                    <span>Master Admin Control Panel &amp; SQL Setup</span>
+                    <span>Master Admin Control Panel</span>
                   </div>
                   <p className="text-slate-600 dark:text-slate-300">
-                    Manage directory roles, review tester feedback, audit logs, and copy/verify the idempotent PostgreSQL RLS script.
+                    Manage directory roles, review tester feedback and audit logs.
                   </p>
                 </div>
                 <button
