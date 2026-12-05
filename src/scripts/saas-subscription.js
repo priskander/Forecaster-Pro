@@ -35,11 +35,8 @@
     }
   };
 
-  function normalizeTierId(rawTier, role) {
-    const r = String(role || '').trim().toLowerCase();
-    if (r === 'super_admin' || r === 'main_admin' || r === 'main admin') {
-      return 'enterprise';
-    }
+  // Maps a billing tier label to a plan id. Roles never affect the result.
+  function normalizeTierId(rawTier) {
     const t = String(rawTier || '').trim().toLowerCase();
     if (t.includes('enterprise') || t.includes('vip')) return 'enterprise';
     if (t.includes('pro')) return 'pro';
@@ -66,13 +63,10 @@
     getTier: function() {
       const activeUser = getStoredAuthUserSafe();
       if (activeUser && !activeUser.isDemo) {
-        const rawRole = String(activeUser.supabaseRole || activeUser.role || '').trim().toLowerCase();
-        const metaRole = String(activeUser.user_metadata?.role || '').trim().toLowerCase();
-        if (rawRole === 'super_admin' || rawRole === 'main_admin' || rawRole === 'main admin' || metaRole === 'super_admin' || metaRole === 'main_admin') {
-          return 'enterprise';
-        }
-        const fromUser = normalizeTierId(activeUser.subscription_tier || activeUser.tier, rawRole);
+        const fromUser = normalizeTierId(activeUser.subscription_tier || activeUser.tier);
         if (fromUser) return fromUser;
+        // A Supabase account never takes a paid tier from the browser's saved value.
+        if (activeUser.authProvider === 'supabase') return 'free';
       }
       const saved = localStorage.getItem(SUBSCRIPTION_STORAGE_KEY) || 'free';
       return TIERS[saved] ? saved : 'free';
@@ -83,11 +77,7 @@
         this.updateBadge();
         return this.getTier();
       }
-      const rawRole = String(user.supabaseRole || user.role || '').trim().toLowerCase();
-      const metaRole = String(user.user_metadata?.role || '').trim().toLowerCase();
-      const resolved = (rawRole === 'super_admin' || rawRole === 'main_admin' || rawRole === 'main admin' || metaRole === 'super_admin' || metaRole === 'main_admin')
-        ? 'enterprise'
-        : (normalizeTierId(user.subscription_tier || user.tier, rawRole) || 'free');
+      const resolved = normalizeTierId(user.subscription_tier || user.tier) || 'free';
       try {
         localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, resolved);
       } catch (_) {}

@@ -124,9 +124,8 @@
     };
   }
 
-  function resolveTierFromProfile(sbRole, rawTier) {
-    const low = String(sbRole || '').trim().toLowerCase();
-    if (low === 'super_admin' || low === 'main_admin' || low === 'main admin') return 'Enterprise Tier';
+  // Billing tier only: never derived from a role or from user-editable metadata.
+  function resolveTierFromProfile(rawTier) {
     const t = String(rawTier || '').trim();
     return t || 'Free Tier';
   }
@@ -214,7 +213,7 @@
     const isMainAdmin = isSuperAdmin || isAdmin;
     const role = effectiveRole;
     const rawRole = String(effectiveRole || profile?.role || meta.role || 'owner').trim();
-    const resolvedTier = resolveTierFromProfile(rawRole, profile?.subscription_tier || meta.subscription_tier);
+    const resolvedTier = resolveTierFromProfile(profile?.subscription_tier);
     const orgId = profile?.organization_id || meta.organization_id || sbUser.id;
     return {
       id: sbUser.id,
@@ -326,19 +325,12 @@
         return existing;
       }
 
-      const orgId = meta.organization_id || generateUuidV4();
-      const initialRole = String(meta.role || 'Owner').trim() || 'Owner';
-      const initialTier = String(
-        meta.subscription_tier || (isSuperAdminRole(initialRole) ? 'Enterprise Tier' : 'Free Tier')
-      ).trim();
+      // Profile attributes only. Role, tier and organization come from database defaults and server rules.
       const row = {
         id: sbUser.id,
         email: sbUser.email || '',
         full_name: resolvedName,
-        property_role: resolvedPropRole,
-        role: initialRole,
-        subscription_tier: initialTier,
-        organization_id: orgId
+        property_role: resolvedPropRole
       };
       if (resolvedLegalAcceptedAt) row.legal_accepted_at = resolvedLegalAcceptedAt;
       let { data: upserted, error: upsertErr } = await sbClient
@@ -717,7 +709,6 @@
     signUp: async function (name, email, password, propertyRole = 'tenant', legalAcceptedAt = '') {
       const sbClient = getClient();
       if (!sbClient) throw new Error('Supabase SDK not loaded.');
-      const orgId = generateUuidV4();
       const acceptedAt = legalAcceptedAt || new Date().toISOString();
       const { data, error } = await sbClient.auth.signUp({
         email: String(email || '').trim().toLowerCase(),
@@ -726,7 +717,6 @@
           data: {
             full_name: String(name || '').trim(),
             property_role: propertyRole || 'tenant',
-            organization_id: orgId,
             legal_accepted_at: acceptedAt
           }
         }
@@ -743,9 +733,6 @@
       const mappedUser = mapProfileToUser(data.user, profile || {
         full_name: name,
         email: data.user.email,
-        role: 'Owner',
-        subscription_tier: 'Free Tier',
-        organization_id: orgId,
         property_role: propertyRole,
         legal_accepted_at: acceptedAt
       });
