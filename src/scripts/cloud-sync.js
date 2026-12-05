@@ -597,12 +597,14 @@
       this._lastPullError = null;
       try {
         if (this.isSupabaseUser()) {
-          if (typeof window.ForecasterSupabase.pullWorkspaceFromSupabase === 'function') {
-            const sbPull = await window.ForecasterSupabase.pullWorkspaceFromSupabase();
-            if (sbPull && sbPull.ok && sbPull.vault) {
-              this.applyRemoteData(sbPull.vault);
-            }
+          if (typeof window.ForecasterSupabase.pullWorkspaceFromSupabase !== 'function') {
+            throw new Error('Supabase cloud pull is unavailable. Local data remains unchanged.');
           }
+          const sbPull = await window.ForecasterSupabase.pullWorkspaceFromSupabase();
+          if (!sbPull || sbPull.ok !== true || !sbPull.vault) {
+            throw new Error(sbPull?.error || 'Supabase cloud pull failed. Local data remains unchanged.');
+          }
+          this.applyRemoteData(sbPull.vault);
           localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
           if (!this._preservedPendingLocal) {
             try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
@@ -782,8 +784,11 @@
           return this.applyRemoteData(remote);
         }
       } catch (err) {
-        if (!this._lastPullError) this._lastPullError = err?.message || 'Network error';
+        const message = err?.message || 'Network error';
+        if (!this._lastPullError) this._lastPullError = message;
+        this._lastSyncError = message;
         console.warn('[Forecaster CloudSync] pullVault notice:', err);
+        this.updateUI(false);
         return false;
       }
     },

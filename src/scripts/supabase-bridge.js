@@ -378,6 +378,60 @@
     }
   }
 
+  // Cloud sync is organization-scoped. Platform authority is checked only to
+  // explain a non-member super-admin denial; it never substitutes for membership.
+  async function resolveCloudSyncWorkspace(userId) {
+    const sbClient = getClient();
+    if (!sbClient || !userId) {
+      return { orgId: null, error: 'A verified Supabase session is required for cloud sync. Local data remains unchanged.' };
+    }
+    try {
+      const { data: profile, error: profileError } = await sbClient
+        .from('profiles')
+        .select('organization_id')
+        .eq('id', userId)
+        .maybeSingle();
+      if (profileError) {
+        return { orgId: null, error: 'The active workspace profile could not be verified. Cloud sync was blocked; local data remains unchanged.' };
+      }
+      const orgId = typeof profile?.organization_id === 'string' ? profile.organization_id.trim() : '';
+      if (!orgId) {
+        return { orgId: null, error: 'No active organization is assigned to this account. Cloud sync was blocked; local data remains unchanged.' };
+      }
+
+      const { data: membership, error: membershipError } = await sbClient
+        .from('organization_members')
+        .select('role')
+        .eq('organization_id', orgId)
+        .eq('user_id', userId)
+        .maybeSingle();
+      if (!membershipError && ['owner', 'manager', 'contributor', 'viewer'].includes(membership?.role)) {
+        return { orgId, error: null };
+      }
+
+      let isPlatformSuperAdmin = false;
+      try {
+        const rpcResult = await sbClient.rpc('is_super_admin');
+        isPlatformSuperAdmin = Boolean(rpcResult && !rpcResult.error && rpcResult.data === true);
+      } catch (_) {}
+
+      if (isPlatformSuperAdmin) {
+        return {
+          orgId: null,
+          error: 'Platform super admin authenticated, but no valid organization_members membership exists for the active workspace. Platform authority does not grant organization data access. Cloud sync was blocked; local data remains unchanged.'
+        };
+      }
+      return {
+        orgId: null,
+        error: membershipError
+          ? 'Organization membership could not be verified. Cloud sync was blocked; local data remains unchanged.'
+          : 'This account has no valid organization_members membership in the active workspace. Cloud sync was blocked; local data remains unchanged.'
+      };
+    } catch (_) {
+      return { orgId: null, error: 'The active workspace and its membership could not be verified. Cloud sync was blocked; local data remains unchanged.' };
+    }
+  }
+
   async function safeUpsertTable(tableName, rows) {
     const sbClient = getClient();
     if (!sbClient || !Array.isArray(rows) || rows.length === 0) return { ok: true, count: 0 };
@@ -1083,9 +1137,10 @@
       if (!session || !session.user) return { ok: false, skipped: true };
       disableOfflineMode();
       await ensureProfileForUser(session.user);
-      const orgId = await resolveVerifiedOrganization(session.user.id);
-      // Throwing makes CloudSync keep its unsynced-changes flag instead of reporting success.
-      if (!orgId) throw new Error('Active workspace could not be verified. Cloud sync did not run; local data is unchanged.');
+      const workspaceAccess = await resolveCloudSyncWorkspace(session.user.id);
+      const orgId = workspaceAccess.orgId;
+      // Return an explicit failure; CloudSync must not treat a denied pull as success.
+      if (!orgId) return { ok: false, error: workspaceAccess.error };
 
       const readTable = async (tbl) => {
         try {
@@ -1212,9 +1267,11 @@
       if (!session || !session.user) return { ok: false, skipped: true };
       disableOfflineMode();
       await ensureProfileForUser(session.user);
-      const orgId = await resolveVerifiedOrganization(session.user.id);
-      // Not marked skipped, so CloudSync reports the failure and keeps unsynced changes.
-      if (!orgId) return { ok: false, error: 'Active workspace could not be verified. Cloud sync did not run; local data is unchanged.' };
+      const workspaceAccess = await resolveCloudSyncWorkspace(session.user.id);
+      const orgId = workspaceAccess.orgId;
+      // A platform super-admin is not implicitly an organization member.
+      // Return a hard failure so CloudSync preserves pending local changes.
+      if (!orgId) return { ok: false, error: workspaceAccess.error };
 
       const getArr = (k, mem) => {
         if (Array.isArray(mem)) return mem;
