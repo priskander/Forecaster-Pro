@@ -389,14 +389,13 @@
     const sbClient = getClient();
     if (!sbClient) throw new Error('Supabase client not initialized.');
     if (!userId) throw new Error('Target user ID is required.');
-    const patch = { updated_at: new Date().toISOString() };
-    if (updates.role !== undefined) {
-      patch.role = normalizeRoleFromSupabase(updates.role);
-    }
+    if (updates.role !== undefined) throw new Error('Changing profiles.role from the app is not allowed.');
     const rawTier = updates.subscription_tier !== undefined ? updates.subscription_tier : updates.tier;
-    if (rawTier !== undefined) {
-      patch.subscription_tier = String(rawTier || '').trim() || 'Free Tier';
-    }
+    if (rawTier === undefined) throw new Error('Subscription tier is required.');
+    const patch = {
+      subscription_tier: String(rawTier || '').trim() || 'Free Tier',
+      updated_at: new Date().toISOString()
+    };
     const { data, error } = await sbClient
       .from('profiles')
       .update(patch)
@@ -404,7 +403,7 @@
       .select('*')
       .maybeSingle();
     if (error) {
-      throw new Error(error.message || 'Failed to update user role/subscription tier in Supabase.');
+      throw new Error(error.message || 'Failed to update subscription tier in Supabase.');
     }
     if (!data) {
       throw new Error('Profile record not found or blocked by Row Level Security.');

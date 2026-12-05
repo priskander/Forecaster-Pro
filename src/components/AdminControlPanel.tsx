@@ -39,6 +39,7 @@ const SUPABASE_ROLE_OPTIONS = [
   { value: 'admin', label: 'admin (Master Admin + User Directory)' },
   { value: 'owner', label: 'owner (Workspace Owner + Approvals)' },
   { value: 'manager', label: 'manager (Manager + Approvals)' },
+  { value: 'contributor', label: 'contributor' },
   { value: 'member', label: 'member (Standard Entry Only)' },
   { value: 'viewer', label: 'viewer (Read-Only)' }
 ];
@@ -125,7 +126,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
         const mapped: RbacDirectoryUser[] = profiles.map(p => {
           byId[p.id] = p;
           const appRole = normalizeAppRole(p.role);
-          const resolvedTier = resolveSubscriptionTier(appRole, p.subscription_tier);
+          const resolvedTier = resolveSubscriptionTier(p.subscription_tier);
           const elevated = isSuperAdminRole(appRole) || isAdminRole(appRole);
           return {
             id: p.id,
@@ -243,11 +244,10 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
     try {
       if (isSupabaseDirectory) {
         const updatedProfile = await updateProfileRoleAndTier(selectedUserId, {
-          role: editSupaRole,
           subscription_tier: editSupaTier
         });
         const normRole = normalizeAppRole(updatedProfile.role);
-        const resolvedTier = resolveSubscriptionTier(normRole, updatedProfile.subscription_tier);
+        const resolvedTier = resolveSubscriptionTier(updatedProfile.subscription_tier);
         const updatedDirectoryUser: RbacDirectoryUser = {
           id: updatedProfile.id,
           name: updatedProfile.full_name || updatedProfile.email?.split('@')[0] || 'User',
@@ -278,7 +278,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
         if (updatedProfile.id === user.id) {
           onCurrentUserUpdated(updatedDirectoryUser);
         }
-        onNotify('success', `Updated Supabase profile role (${normRole}) and tier (${resolvedTier}) for ${updatedDirectoryUser.name}.`);
+        onNotify('success', `Updated subscription tier (${resolvedTier}) for ${updatedDirectoryUser.name}.`);
         return;
       }
 
@@ -507,16 +507,11 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/20">
                     <div>
                       <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        Supabase Profile Role
+                        Legacy Profile Role (read-only)
                       </label>
                       <select
                         value={editSupaRole}
-                        onChange={e => {
-                          const nextRole = e.target.value;
-                          setEditSupaRole(nextRole);
-                          setEditPrivileges(privilegesForAppRole(nextRole));
-                          setEditRolesText(`${nextRole}, ${editSupaTier}`);
-                        }}
+                        disabled
                         className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
                       >
                         {!editSupaRole && <option value="" disabled>unrecognized</option>}

@@ -33,7 +33,6 @@ import {
   resolveAuthorization,
   resolveSubscriptionTier,
   supabase,
-  updateProfileRoleAndTier,
   type SupabaseProfileRow
 } from './lib/supabaseClient';
 import { AuditLoggerService } from './services/auditLogger';
@@ -101,7 +100,6 @@ function AppShell() {
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [supabaseProfiles, setSupabaseProfiles] = useState<SupabaseProfileRow[]>([]);
   const [loadingDirectory, setLoadingDirectory] = useState(false);
-  const [updatingProfileId, setUpdatingProfileId] = useState<string | null>(null);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab>('terms');
   const [workspacePreset, setWorkspacePreset] = useState<WorkspacePresetId>(() => readWorkspacePreset());
@@ -368,29 +366,6 @@ function AppShell() {
     setActiveTab('overview');
   };
 
-  const handleDirectoryRoleChange = async (profileId: string, nextRole: string) => {
-    if (!isStrictSuperAdmin) return;
-    setUpdatingProfileId(profileId);
-    try {
-      const target = supabaseProfiles.find(p => p.id === profileId);
-      const nextTier = resolveSubscriptionTier(nextRole, target?.subscription_tier);
-      const updated = await updateProfileRoleAndTier(profileId, {
-        role: nextRole,
-        subscription_tier: nextTier
-      });
-      setSupabaseProfiles(prev => prev.map(p => (p.id === profileId ? updated : p)));
-      if (user && profileId === user.id) {
-        const refreshed = await syncSupabaseAdminAndDirectory(user);
-        setUser(refreshed);
-      }
-      notify('success', `Updated role to ${normalizeAppRole(updated.role)} (${resolveSubscriptionTier(updated.role, updated.subscription_tier)}).`);
-    } catch (err: any) {
-      notify('error', err?.message || 'Unable to update user role.');
-    } finally {
-      setUpdatingProfileId(null);
-    }
-  };
-
   const canCreateReceipt = hasPrivilege(user, 'receipt:create');
   const canCustomizeTemplate = hasPrivilege(user, 'template:customize');
   const isStrictSuperAdmin = isStrictSuperAdminSession(user);
@@ -655,7 +630,7 @@ function AppShell() {
           <p className="text-[11px] text-slate-500 flex items-center justify-between gap-2">
             <span>Tier:</span>
             <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 font-semibold text-indigo-700 dark:text-indigo-300">
-              {user.subscription_tier || user.tier || resolveSubscriptionTier(user.role || user.supabaseRole)}
+              {user.subscription_tier || user.tier || resolveSubscriptionTier()}
             </span>
           </p>
           {user.vaultId && (
@@ -816,7 +791,7 @@ function AppShell() {
             </div>
 
             <span className="hidden md:inline-flex px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold whitespace-nowrap shrink-0">
-              {user.subscription_tier || user.tier || resolveSubscriptionTier(user.role || user.supabaseRole)}
+              {user.subscription_tier || user.tier || resolveSubscriptionTier()}
             </span>
 
             {canAccessAdmin && (
@@ -963,7 +938,7 @@ function AppShell() {
                   <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[360px] overflow-y-auto">
                     {supabaseProfiles.map(prof => {
                       const normRole = normalizeAppRole(prof.role);
-                      const tierLabel = resolveSubscriptionTier(normRole, prof.subscription_tier);
+                      const tierLabel = resolveSubscriptionTier(prof.subscription_tier);
                       return (
                         <div
                           key={prof.id}
@@ -984,10 +959,9 @@ function AppShell() {
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             <select
-                              aria-label={`Role for ${prof.email || prof.id}`}
+                              aria-label={`Legacy profile role (read-only) for ${prof.email || prof.id}`}
                               value={normRole === 'main_admin' ? 'super_admin' : normRole || ''}
-                              disabled={updatingProfileId === prof.id}
-                              onChange={e => handleDirectoryRoleChange(prof.id, e.target.value)}
+                              disabled
                               className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white cursor-pointer"
                             >
                               {!normRole && <option value="" disabled>unrecognized</option>}
@@ -995,6 +969,7 @@ function AppShell() {
                               <option value="admin">admin</option>
                               <option value="owner">owner</option>
                               <option value="manager">manager</option>
+                              <option value="contributor">contributor</option>
                               <option value="member">member</option>
                               <option value="viewer">viewer</option>
                             </select>

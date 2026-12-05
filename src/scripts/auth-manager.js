@@ -103,21 +103,13 @@
         return existing;
       }
 
-      const initialRole = String(meta.role || '').trim();
-      const initialLow = initialRole.toLowerCase();
-      const initialTier = String(
-        meta.subscription_tier ||
-        ((initialLow === 'super_admin' || initialLow === 'main_admin' || initialLow === 'main admin') ? 'Enterprise Tier' : 'Free Tier')
-      ).trim();
-
+      // Profile attributes only. Role, tier and organization come from database defaults and server rules.
       const defaultRow = {
         id: sbUser.id,
         email: sbUser.email || '',
         full_name: fallbackName || meta.full_name || sbUser.email?.split('@')[0] || 'User',
-        property_role: fallbackPropRole || meta.property_role || 'tenant',
-        subscription_tier: initialTier
+        property_role: fallbackPropRole || meta.property_role || 'tenant'
       };
-      if (initialRole) defaultRow.role = initialRole;
       if (resolvedLegalAcceptedAt) defaultRow.legal_accepted_at = resolvedLegalAcceptedAt;
       let { data: upserted, error: upsertErr } = await sbClient
         .from('profiles')
@@ -207,8 +199,6 @@
       organizationRole,
       organizationId,
       vaultId: organizationId ? `org_${organizationId.toLowerCase()}` : '',
-      tier: isSuperAdmin ? 'Enterprise Tier' : userObj.tier,
-      subscription_tier: isSuperAdmin ? 'Enterprise Tier' : userObj.subscription_tier,
       isPrimary: organizationRole === 'owner',
       isMainAdmin: isSuperAdmin,
       isSuperAdmin,
@@ -232,7 +222,7 @@
 
   function mapSupabaseSessionUser(sbUser, profile, fallbackName = '', fallbackPropRole = 'tenant', authz = emptyAuthorization(sbUser?.id)) {
     const meta = sbUser?.user_metadata || {};
-    const tier = profile?.subscription_tier || meta.subscription_tier || 'Free Tier';
+    const tier = profile?.subscription_tier || 'Free Tier';
 
     return applySupabaseAuthorization({
       id: sbUser.id,
@@ -1014,9 +1004,6 @@
           }
           data = { ok: true, user: await authorizeSupabaseUser(sbClient, sbRes.user), token: sbRes.token };
         } else if (sbClient && sbClient.auth && typeof sbClient.auth.signUp === 'function') {
-          const orgId = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
-            ? crypto.randomUUID()
-            : `org-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
           const { data: sbData, error: sbError } = await sbClient.auth.signUp({
             email: cleanEmail,
             password: rawPassword,
@@ -1024,7 +1011,6 @@
               data: {
                 full_name: cleanName,
                 property_role: propertyRole || 'tenant',
-                organization_id: orgId,
                 legal_accepted_at: acceptedAt
               }
             }
@@ -2386,9 +2372,7 @@
                     ? 'main_admin'
                     : (['owner', 'manager', 'member', 'viewer'].includes(rLow) ? rLow : 'owner');
             const isMaster = normalizedRole === 'super_admin' || normalizedRole === 'admin' || normalizedRole === 'main_admin';
-            const tier = (normalizedRole === 'super_admin' || normalizedRole === 'main_admin')
-              ? 'Enterprise Tier'
-              : (p.subscription_tier || 'Free Tier');
+            const tier = p.subscription_tier || 'Free Tier';
             return {
               id: p.id,
               name: p.full_name || p.email?.split('@')[0] || 'User',
@@ -3205,6 +3189,8 @@
         roleEl.value = ['super_admin', 'admin', 'owner', 'manager', 'member', 'viewer'].includes(normalizedRole)
           ? normalizedRole
           : 'member';
+        // Supabase profile roles cannot be changed from the app.
+        roleEl.disabled = !!user.isSupabaseProfile;
       }
       if (tierEl) tierEl.value = user.subscription_tier || user.tier || 'Free Tier';
       if (statusEl) {
@@ -3297,20 +3283,18 @@
         if (activeUser && activeUser.authProvider === 'supabase' && (targetUser?.isSupabaseProfile || !token)) {
           const sbBridge = (typeof window !== 'undefined' && window.ForecasterSupabase) ? window.ForecasterSupabase : null;
           const sbClient = getSupabaseAuthClient();
-          const roleToSave = payload.role || targetUser?.role || 'member';
           const tierToSave = payload.tier || payload.subscription_tier || targetUser?.tier || 'Free Tier';
           let updatedProfile = null;
 
+          // Subscription tier only: profiles.role is never written from the app.
           if (sbBridge && typeof sbBridge.updateProfileRoleAndTier === 'function') {
             updatedProfile = await sbBridge.updateProfileRoleAndTier(userId, {
-              role: roleToSave,
               subscription_tier: tierToSave
             });
           } else if (sbClient) {
             const { data: profData, error: profErr } = await sbClient
               .from('profiles')
               .update({
-                role: String(roleToSave).toLowerCase(),
                 subscription_tier: tierToSave,
                 updated_at: new Date().toISOString()
               })
@@ -3341,7 +3325,7 @@
           }
 
           if (typeof window.triggerToast === 'function') {
-            window.triggerToast(`Updated Supabase profile to ${updatedProfile?.role || roleToSave} (${updatedProfile?.subscription_tier || tierToSave}).`, 'success');
+            window.triggerToast(`Updated subscription tier to ${updatedProfile?.subscription_tier || tierToSave}.`, 'success');
           }
           await this.loadAdminDashboard();
           return true;

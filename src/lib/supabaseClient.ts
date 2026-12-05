@@ -196,11 +196,9 @@ export async function resolveAuthorization(userId: string): Promise<Authorizatio
   return { platformRole, organizationRole, organizationId };
 }
 
-export function resolveSubscriptionTier(role: unknown, rawTier?: unknown): string {
-  const normalized = String(role || '').trim().toLowerCase();
-  if (normalized === 'super_admin' || normalized === 'main_admin' || normalized === 'main admin') return 'Enterprise Tier';
-  const tier = String(rawTier || '').trim();
-  return tier || 'Free Tier';
+// Billing/entitlement label only; never derived from a role and never used for authorization.
+export function resolveSubscriptionTier(rawTier?: unknown): string {
+  return String(rawTier || '').trim() || 'Free Tier';
 }
 
 async function fetchUserProfileWithStatus(userId: string): Promise<{ data: SupabaseProfileRow | null; error: any }> {
@@ -283,18 +281,12 @@ export async function ensureUserProfile(
     return existing;
   }
 
-  const initialRole = String(meta.role || 'Owner').trim() || 'Owner';
-  const initialTier = String(
-    meta.subscription_tier || (isSuperAdminRole(initialRole) ? 'Enterprise Tier' : 'Free Tier')
-  ).trim();
+  // Profile attributes only. Role, tier and organization come from database defaults and server rules.
   const profileRow: Record<string, any> = {
     id: user.id,
     email: user.email || '',
     full_name: fullName,
     property_role: propertyRole,
-    role: initialRole,
-    subscription_tier: initialTier,
-    ...(meta.organization_id ? { organization_id: meta.organization_id } : {}),
     ...(legalAcceptedAt ? { legal_accepted_at: legalAcceptedAt } : {})
   };
   let { data, error } = await supabase
@@ -340,18 +332,12 @@ export async function updateProfileRoleAndTier(
   updates: { role?: string; subscription_tier?: string }
 ): Promise<SupabaseProfileRow> {
   if (!userId) throw new Error('User ID is required.');
-  const patch: Record<string, unknown> = {
+  if (updates.role !== undefined) throw new Error('Changing profiles.role from the app is not allowed.');
+  if (updates.subscription_tier === undefined) throw new Error('Subscription tier is required.');
+  const patch = {
+    subscription_tier: String(updates.subscription_tier || '').trim() || 'Free Tier',
     updated_at: new Date().toISOString()
   };
-  if (updates.role !== undefined) {
-    const cleanRole = normalizeAppRole(updates.role);
-    if (!cleanRole) throw new Error('Unrecognized role.');
-    patch.role = cleanRole;
-  }
-  if (updates.subscription_tier !== undefined) {
-    const cleanTier = String(updates.subscription_tier || '').trim() || 'Free Tier';
-    patch.subscription_tier = cleanTier;
-  }
 
   const { data, error } = await supabase
     .from('profiles')
@@ -361,7 +347,7 @@ export async function updateProfileRoleAndTier(
     .maybeSingle();
 
   if (error) {
-    throw new Error(error.message || 'Failed to update profile role or subscription tier.');
+    throw new Error(error.message || 'Failed to update subscription tier.');
   }
   if (!data) {
     throw new Error('Profile record not found or update blocked by Row Level Security.');
@@ -390,10 +376,6 @@ export async function supabaseSignUp(
   propertyRole: 'landlord' | 'tenant' | 'both' = 'landlord',
   legalAcceptedAt?: string
 ) {
-  const orgId =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `org-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const acceptedAt = legalAcceptedAt || new Date().toISOString();
 
   const { data, error } = await supabase.auth.signUp({
@@ -403,7 +385,6 @@ export async function supabaseSignUp(
       data: {
         full_name: name.trim(),
         property_role: propertyRole,
-        organization_id: orgId,
         legal_accepted_at: acceptedAt
       }
     }
@@ -418,7 +399,7 @@ export async function supabaseSignUp(
     legal_accepted_at: acceptedAt
   });
   disableOfflineMode();
-  return { ...data, organizationId: profile?.organization_id || orgId, profile };
+  return { ...data, organizationId: profile?.organization_id || null, profile };
 }
 
 export interface TesterFeedbackInput {

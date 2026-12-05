@@ -46,7 +46,7 @@ export function mapSupabaseUser(
   const { platformRole, organizationRole, organizationId } = authorization;
   const isSuperAdmin = platformRole === 'super_admin';
   const isAdmin = platformRole !== null;
-  const resolvedTier = resolveSubscriptionTier(platformRole, profile?.subscription_tier || meta.subscription_tier);
+  const resolvedTier = resolveSubscriptionTier(profile?.subscription_tier);
 
   const privileges: PrivilegeKey[] =
     isAdmin || organizationRole === 'owner'
