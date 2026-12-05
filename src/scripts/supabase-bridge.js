@@ -91,67 +91,10 @@
 
   client = createClientSafe();
 
-  function isAdminRole(sbRole) {
-    const low = String(sbRole || '').trim().toLowerCase();
-    return low === 'super_admin' || low === 'admin' || low === 'main_admin' || low === 'main admin';
-  }
-
-  function isSuperAdminRole(sbRole) {
-    return String(sbRole || '').trim().toLowerCase() === 'super_admin';
-  }
-
-  function evaluateAdminFlags(profile, sbUser) {
-    const profileRole = String(profile?.role || '').trim().toLowerCase();
-    const metaRole = String(sbUser?.user_metadata?.role || '').trim().toLowerCase();
-    const elevated = isAdminRole(profileRole) || isAdminRole(metaRole);
-
-    let effectiveRole;
-    if (profileRole === 'super_admin' || metaRole === 'super_admin') {
-      effectiveRole = 'super_admin';
-    } else if (profileRole === 'admin' || metaRole === 'admin') {
-      effectiveRole = 'admin';
-    } else if (profileRole === 'main_admin' || profileRole === 'main admin' || metaRole === 'main_admin' || metaRole === 'main admin') {
-      effectiveRole = 'main_admin';
-    } else {
-      effectiveRole = normalizeRoleFromSupabase(profile?.role || sbUser?.user_metadata?.role || 'owner');
-    }
-
-    const strictSuperAdmin = effectiveRole === 'super_admin';
-    return {
-      isSuperAdmin: strictSuperAdmin,
-      isAdmin: elevated,
-      effectiveRole
-    };
-  }
-
   // Billing tier only: never derived from a role or from user-editable metadata.
   function resolveTierFromProfile(rawTier) {
     const t = String(rawTier || '').trim();
     return t || 'Free Tier';
-  }
-
-  function normalizeRoleFromSupabase(sbRole) {
-    const low = String(sbRole || '').trim().toLowerCase();
-    if (low === 'super_admin') return 'super_admin';
-    if (low === 'admin') return 'admin';
-    if (low === 'main_admin' || low === 'main admin') return 'main_admin';
-    if (low === 'owner') return 'owner';
-    if (low === 'manager') return 'manager';
-    if (low === 'member') return 'member';
-    if (low === 'viewer') return 'viewer';
-    return 'owner';
-  }
-
-  function toSupabaseRole(appRole) {
-    const low = String(appRole || '').trim().toLowerCase();
-    if (low === 'super_admin') return 'super_admin';
-    if (low === 'admin') return 'admin';
-    if (low === 'main_admin' || low === 'main admin') return 'main_admin';
-    if (low === 'owner') return 'owner';
-    if (low === 'manager') return 'manager';
-    if (low === 'member') return 'member';
-    if (low === 'viewer') return 'viewer';
-    return 'owner';
   }
 
   function generateUuidV4() {
@@ -209,28 +152,24 @@
   function mapProfileToUser(sbUser, profile) {
     if (!sbUser) return null;
     const meta = sbUser.user_metadata || {};
-    const { isSuperAdmin, isAdmin, effectiveRole } = evaluateAdminFlags(profile, sbUser);
-    const isMainAdmin = isSuperAdmin || isAdmin;
-    const role = effectiveRole;
-    const rawRole = String(effectiveRole || profile?.role || meta.role || 'owner').trim();
     const resolvedTier = resolveTierFromProfile(profile?.subscription_tier);
-    const orgId = profile?.organization_id || meta.organization_id || sbUser.id;
+    // Roles and workspace start unresolved; auth-manager adds them after verifying with the database.
     return {
       id: sbUser.id,
       name: profile?.full_name || meta.full_name || sbUser.email?.split('@')[0] || 'User',
       email: profile?.email || sbUser.email || '',
-      role,
-      supabaseRole: rawRole,
+      role: null,
+      supabaseRole: null,
       subscription_tier: resolvedTier,
       tier: resolvedTier,
-      isPrimary: role === 'owner' || isMainAdmin,
-      isMainAdmin,
-      isSuperAdmin,
-      isAdmin,
+      isPrimary: false,
+      isMainAdmin: false,
+      isSuperAdmin: false,
+      isAdmin: false,
       user_metadata: meta,
       isDemo: false,
-      organizationId: orgId,
-      vaultId: `org_${String(orgId).toLowerCase()}`,
+      organizationId: null,
+      vaultId: '',
       propertyRole: profile?.property_role || meta.property_role || 'tenant',
       avatarUrl: profile?.avatar_url || '',
       legal_accepted_at: profile?.legal_accepted_at || meta.legal_accepted_at || null,
@@ -414,15 +353,29 @@
     return false;
   }
 
-  function getActiveOrganizationId() {
-    if (_cachedProfile && _cachedProfile.organization_id) return _cachedProfile.organization_id;
+  // The active organization counts only when profiles names it and organization_members confirms it.
+  // Read fresh each time: no cache, localStorage, metadata or user ID stands in for it.
+  async function resolveVerifiedOrganization(userId) {
+    const sbClient = getClient();
+    if (!sbClient || !userId) return null;
     try {
-      const u = JSON.parse(localStorage.getItem('forecaster_auth_user') || 'null');
-      if (u && u.organizationId) return u.organizationId;
-      if (u && u.vaultId && u.vaultId.startsWith('org_')) return u.vaultId.slice(4);
-      if (u && u.id) return u.id;
-    } catch (_) {}
-    return null;
+      const { data: profile, error: profileError } = await sbClient
+        .from('profiles')
+        .select('organization_id')
+        .eq('id', userId)
+        .maybeSingle();
+      const orgId = !profileError && typeof profile?.organization_id === 'string' ? profile.organization_id : '';
+      if (!orgId) return null;
+      const { data: membership, error: membershipError } = await sbClient
+        .from('organization_members')
+        .select('role')
+        .eq('organization_id', orgId)
+        .eq('user_id', userId)
+        .maybeSingle();
+      return !membershipError && ['owner', 'manager', 'contributor', 'viewer'].includes(membership?.role) ? orgId : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   async function safeUpsertTable(tableName, rows) {
@@ -631,7 +584,8 @@
       if (!profile) {
         profile = await ensureUserProfile(user);
       }
-      const orgId = profile?.organization_id || getActiveOrganizationId() || user.id;
+      const orgId = await resolveVerifiedOrganization(user.id);
+      if (!orgId) return null;
       return { sbClient, session: data.session, userId: user.id, orgId, profile };
     } catch (_) {
       return null;
@@ -642,8 +596,6 @@
     URL: SUPABASE_URL,
     ANON_KEY: SUPABASE_ANON_KEY,
     client,
-    normalizeRoleFromSupabase,
-    toSupabaseRole,
     _pendingApprovals: [],
     _lastChecklistShareUrl: '',
     _lastChecklistWhatsAppUrl: '',
@@ -683,15 +635,6 @@
     ensureUserProfile: ensureUserProfile,
     fetchAllProfiles: fetchAllProfiles,
     updateProfileRoleAndTier: updateProfileRoleAndTier,
-    isAdminRole: isAdminRole,
-    isSuperAdminRole: isSuperAdminRole,
-    evaluateAdminFlags: evaluateAdminFlags,
-    isSuperAdmin: function (profile, sbUser) {
-      return evaluateAdminFlags(profile, sbUser).isSuperAdmin;
-    },
-    isAdmin: function (profile, sbUser) {
-      return evaluateAdminFlags(profile, sbUser).isAdmin;
-    },
     mapProfileToUser: mapProfileToUser,
 
     restoreSession: async function () {
@@ -1139,9 +1082,10 @@
       const session = await this.getSession();
       if (!session || !session.user) return { ok: false, skipped: true };
       disableOfflineMode();
-      const profile = await ensureProfileForUser(session.user);
-      const orgId = profile?.organization_id || getActiveOrganizationId();
-      if (!orgId) return { ok: false, skipped: true };
+      await ensureProfileForUser(session.user);
+      const orgId = await resolveVerifiedOrganization(session.user.id);
+      // Throwing makes CloudSync keep its unsynced-changes flag instead of reporting success.
+      if (!orgId) throw new Error('Active workspace could not be verified. Cloud sync did not run; local data is unchanged.');
 
       const readTable = async (tbl) => {
         try {
@@ -1267,9 +1211,10 @@
       const session = await this.getSession();
       if (!session || !session.user) return { ok: false, skipped: true };
       disableOfflineMode();
-      const profile = await ensureProfileForUser(session.user);
-      const orgId = profile?.organization_id || getActiveOrganizationId();
-      if (!orgId) return { ok: false, skipped: true };
+      await ensureProfileForUser(session.user);
+      const orgId = await resolveVerifiedOrganization(session.user.id);
+      // Not marked skipped, so CloudSync reports the failure and keeps unsynced changes.
+      if (!orgId) return { ok: false, error: 'Active workspace could not be verified. Cloud sync did not run; local data is unchanged.' };
 
       const getArr = (k, mem) => {
         if (Array.isArray(mem)) return mem;
@@ -1420,8 +1365,8 @@
       if (!sbClient || !backupData || typeof backupData !== 'object') return { ok: false, skipped: true };
       const session = await this.getSession();
       if (!session || !session.user) return { ok: false, skipped: true };
-      const profile = await ensureProfileForUser(session.user);
-      const orgId = profile?.organization_id || getActiveOrganizationId();
+      await ensureProfileForUser(session.user);
+      const orgId = await resolveVerifiedOrganization(session.user.id);
       if (!orgId) return { ok: false, skipped: true };
 
       const mods = backupData.modules || {};
@@ -1525,7 +1470,8 @@
       }
 
       const shareToken = generateShareToken();
-      const orgId = getActiveOrganizationId() || generateUuidV4();
+      const checklistSession = await this.getSession();
+      const orgId = await resolveVerifiedOrganization(checklistSession?.user?.id);
       const nowIso = new Date().toISOString();
       const expiresIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
@@ -1550,13 +1496,15 @@
       if (sbClient) {
         try {
           const session = await this.getSession();
-          if (session?.user) {
-            const prof = await ensureProfileForUser(session.user);
-            const resolvedOrg = prof?.organization_id || orgId;
+          if (session?.user && !orgId) {
+            if (typeof window.triggerToast === 'function') {
+              window.triggerToast('Workspace not verified: this checklist is saved on this device only.', 'warning');
+            }
+          } else if (session?.user) {
             const { data, error } = await sbClient
               .from('restock_checklist')
               .insert({
-                organization_id: resolvedOrg,
+                organization_id: orgId,
                 created_by: session.user.id,
                 share_token: shareToken,
                 items,
@@ -2163,9 +2111,11 @@
         try { return JSON.parse(localStorage.getItem('forecaster_auth_user') || 'null'); } catch (_) { return null; }
       })();
 
+      const feedbackSession = await this.getSession();
+      const feedbackOrgId = await resolveVerifiedOrganization(feedbackSession?.user?.id);
       const entry = {
         id: generateUuidV4(),
-        organization_id: getActiveOrganizationId(),
+        organization_id: feedbackOrgId,
         user_id: authUser?.id || null,
         user_email: authUser?.email || null,
         feedback_type: type,

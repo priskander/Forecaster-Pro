@@ -64,9 +64,8 @@
       const activeUser = getStoredAuthUserSafe();
       if (activeUser && !activeUser.isDemo) {
         const fromUser = normalizeTierId(activeUser.subscription_tier || activeUser.tier);
-        if (fromUser) return fromUser;
-        // A Supabase account never takes a paid tier from the browser's saved value.
-        if (activeUser.authProvider === 'supabase') return 'free';
+        // A signed-in account never takes a paid tier from the browser's saved value.
+        return fromUser || 'free';
       }
       const saved = localStorage.getItem(SUBSCRIPTION_STORAGE_KEY) || 'free';
       return TIERS[saved] ? saved : 'free';
@@ -217,6 +216,16 @@
         if (typeof window.triggerToast === 'function') {
           window.triggerToast('Connecting to App Store / Google Play In-App Billing...', 'info');
         }
+        return;
+      }
+
+      // Signed-in accounts: no payment is taken, so no plan is granted.
+      const activeUser = getStoredAuthUserSafe();
+      if (activeUser && !activeUser.isDemo) {
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast('Online payments are not available yet. Your plan is unchanged.', 'info');
+        }
+        this.closeModal();
         return;
       }
 
