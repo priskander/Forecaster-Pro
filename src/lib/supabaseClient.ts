@@ -182,14 +182,18 @@ export async function resolveAuthorization(userId: string): Promise<Authorizatio
       .eq('id', userId)
       .maybeSingle();
     if (!profileError && typeof profile?.organization_id === 'string' && profile.organization_id) {
-      organizationId = profile.organization_id;
+      const candidateOrganizationId = profile.organization_id;
       const { data: membership, error: membershipError } = await supabase
         .from('organization_members')
         .select('role')
-        .eq('organization_id', organizationId)
+        .eq('organization_id', candidateOrganizationId)
         .eq('user_id', userId)
         .maybeSingle();
-      if (!membershipError) organizationRole = normalizeOrganizationRole(membership?.role);
+      const verifiedRole = membershipError ? null : normalizeOrganizationRole(membership?.role);
+      if (verifiedRole) {
+        organizationId = candidateOrganizationId;
+        organizationRole = verifiedRole;
+      }
     }
   } catch {}
 

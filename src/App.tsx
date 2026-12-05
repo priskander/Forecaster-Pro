@@ -235,7 +235,25 @@ function AppShell() {
 
       return enrichedUser;
     } catch {
-      return baseUser;
+      setSupabaseProfiles([]);
+      if (baseUser.authProvider !== 'supabase') return baseUser;
+      // A failed authorization refresh must not preserve stale client-side privileges.
+      return {
+        ...baseUser,
+        role: undefined,
+        supabaseRole: undefined,
+        platformRole: null,
+        organizationRole: null,
+        organizationId: null,
+        vaultId: undefined,
+        isPrimary: false,
+        isMainAdmin: false,
+        isSuperAdmin: false,
+        isAdmin: false,
+        roles: [],
+        responsibilities: [],
+        privileges: []
+      };
     }
   }, []);
 

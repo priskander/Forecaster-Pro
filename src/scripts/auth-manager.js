@@ -172,14 +172,15 @@
         .eq('id', userId)
         .maybeSingle();
       if (!profileError && typeof profile?.organization_id === 'string' && profile.organization_id) {
-        result.organizationId = profile.organization_id;
+        const candidateOrganizationId = profile.organization_id;
         const { data: membership, error: membershipError } = await sbClient
           .from('organization_members')
           .select('role')
-          .eq('organization_id', profile.organization_id)
+          .eq('organization_id', candidateOrganizationId)
           .eq('user_id', userId)
           .maybeSingle();
         if (!membershipError && ['owner', 'manager', 'contributor', 'viewer'].includes(membership?.role)) {
+          result.organizationId = candidateOrganizationId;
           result.organizationRole = membership.role;
         }
       }
@@ -425,32 +426,22 @@
     isSuperAdmin: function() {
       if (!this.isLoggedIn()) return false;
       const user = this.getUser();
-      if (!user || user.isDemo) return false;
-      if (isSupabaseDomainUser(user)) return getSupabaseAuthzFor(user).platformRole === 'super_admin';
-      return String(user.role || '').trim().toLowerCase() === 'super_admin';
+      if (!user || user.isDemo || !isSupabaseDomainUser(user)) return false;
+      return getSupabaseAuthzFor(user).platformRole === 'super_admin';
     },
 
     hasAdminPanelAccess: function() {
       if (!this.isLoggedIn()) return false;
       const user = this.getUser();
-      if (!user || user.isDemo) return false;
-      if (isSupabaseDomainUser(user)) return getSupabaseAuthzFor(user).platformRole !== null;
-      const r = String(user.role || '').trim().toLowerCase();
-      return r === 'super_admin' || r === 'admin' || r === 'main_admin' || r === 'main admin';
+      if (!user || user.isDemo || !isSupabaseDomainUser(user)) return false;
+      return getSupabaseAuthzFor(user).platformRole !== null;
     },
 
     isAdmin: function() {
       if (!this.isLoggedIn()) return false;
       const user = this.getUser();
-      if (!user || user.isDemo) return false;
-      if (isSupabaseDomainUser(user)) return getSupabaseAuthzFor(user).platformRole !== null;
-      // Local-vault accounts only from here on.
-      return !!(
-        user.isAdmin ||
-        user.isSuperAdmin ||
-        isElevatedRoleValue(user.role) ||
-        isElevatedRoleValue(user.profile?.role)
-      );
+      if (!user || user.isDemo || !isSupabaseDomainUser(user)) return false;
+      return getSupabaseAuthzFor(user).platformRole !== null;
     },
 
     isMainAdmin: function() {
@@ -461,15 +452,17 @@
       const user = this.getUser();
       if (!user) return false;
       if (isSupabaseDomainUser(user)) return getSupabaseAuthzFor(user).organizationRole === 'owner';
-      const r = String(user.role || '').trim().toLowerCase();
-      return user.isPrimary === true || r === 'owner' || this.isSuperAdmin() || this.isAdmin();
+      // Legacy accounts may use only their explicit legacy workspace role; primary/admin flags
+      // are not promoted into workspace-owner or platform authority.
+      return String(user.role || '').trim().toLowerCase() === 'owner';
     },
 
     getRole: function() {
       const user = this.getUser();
       if (!user) return null;
       if (isSupabaseDomainUser(user)) return getSupabaseAuthzFor(user).organizationRole;
-      return String(user.role || (user.isPrimary ? 'owner' : 'member')).trim().toLowerCase();
+      const legacyRole = String(user.role || '').trim().toLowerCase();
+      return ['owner', 'manager', 'member', 'viewer'].includes(legacyRole) ? legacyRole : 'member';
     },
 
     canEdit: function() {

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import { createClient } from '@supabase/supabase-js';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import fs from 'fs';
@@ -3062,51 +3063,167 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  // Get current user session
-  app.get('/api/auth/me', (req, res) => {
+  // Get current user session. Supabase authority is resolved from a request-scoped,
+  // authenticated anon client; legacy sessions are explicitly isolated from platform/org RBAC.
+  app.get('/api/auth/me', async (req, res) => {
     try {
-      const token = extractRequestToken(req);
-
-      const user = resolveTokenUser(token);
-      if (!user) {
+      const authorizationHeader = String(req.headers.authorization || '').trim();
+      if (authorizationHeader && !/^Bearer\s+\S+$/i.test(authorizationHeader)) {
         return res.status(401).json({ ok: false, error: 'Not authenticated' });
       }
+      const bearerToken = authorizationHeader ? authorizationHeader.replace(/^Bearer\s+/i, '').trim() : '';
+      const cookieToken = bearerToken ? '' : (parseCookieHeader(req.headers.cookie)[SESSION_COOKIE_NAME] || '').trim();
+      const token = bearerToken || cookieToken;
+      if (!token) return res.status(401).json({ ok: false, error: 'Not authenticated' });
 
-      if (!user.vaultId) {
-        if (user.parentId) {
-          const parent = (db.users || {})[user.parentId];
-          user.vaultId = parent?.vaultId || 'shared-main-vault';
-        } else if (user.isMainAdmin || user.role === 'main_admin') {
-          user.vaultId = 'shared-main-vault';
-        } else {
-          user.vaultId = 'vault_' + user.id;
+      // Supabase access tokens are JWT-shaped. A JWT must pass Supabase Auth verification;
+      // it is never reinterpreted as a legacy application token after verification fails.
+      const isJwt = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token);
+      if (isJwt) {
+        const supabaseUrl = String(process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
+        const anonKey = String(process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
+        if (!supabaseUrl || !anonKey || anonKey === process.env.SUPABASE_SERVICE_ROLE_KEY) {
+          return res.status(503).json({ ok: false, error: 'Supabase session verification is not configured.' });
         }
+
+        const sb = createClient(supabaseUrl, anonKey, {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+          global: { headers: { Authorization: 'Bearer ' + token } }
+        });
+        const { data: authData, error: authError } = await sb.auth.getUser(token);
+        const authUser = authData?.user;
+        if (authError || !authUser?.id) {
+          return res.status(401).json({ ok: false, error: 'Supabase session is invalid or expired.' });
+        }
+
+        const callRpc = async (name: 'is_super_admin' | 'is_app_admin') => {
+          try {
+            const result = await sb.rpc(name);
+            return Boolean(result && !result.error && result.data === true);
+          } catch {
+            return false;
+          }
+        };
+        const [isSuperAdmin, isAppAdmin] = await Promise.all([
+          callRpc('is_super_admin'),
+          callRpc('is_app_admin')
+        ]);
+        const platformRole = isSuperAdmin ? 'super_admin' : isAppAdmin ? 'admin' : null;
+
+        let profile: any = null;
+        let organizationId: string | null = null;
+        let organizationRole: 'owner' | 'manager' | 'contributor' | 'viewer' | null = null;
+        try {
+          const { data: profileData, error: profileError } = await sb
+            .from('profiles')
+            .select('id,email,full_name,subscription_tier,organization_id,property_role,avatar_url')
+            .eq('id', authUser.id)
+            .maybeSingle();
+          if (!profileError && profileData) {
+            profile = profileData;
+            const candidateOrgId = typeof profileData.organization_id === 'string' ? profileData.organization_id.trim() : '';
+            if (candidateOrgId) {
+              const { data: membership, error: membershipError } = await sb
+                .from('organization_members')
+                .select('role')
+                .eq('organization_id', candidateOrgId)
+                .eq('user_id', authUser.id)
+                .maybeSingle();
+              const validRole = ['owner', 'manager', 'contributor', 'viewer'].includes(membership?.role)
+                ? membership.role
+                : null;
+              if (!membershipError && validRole) {
+                organizationId = candidateOrgId;
+                organizationRole = validRole as 'owner' | 'manager' | 'contributor' | 'viewer';
+              }
+            }
+          }
+        } catch {
+          // Profile or membership lookup failures never grant workspace authority.
+          profile = null;
+          organizationId = null;
+          organizationRole = null;
+        }
+
+        const privileges: PropertyPrivilege[] = organizationRole === 'owner'
+          ? ['receipt:create', 'receipt:dispatch', 'receipt:edit_data', 'template:customize', 'admin:manage_roles', 'audit:view']
+          : organizationRole === 'manager'
+            ? ['receipt:create', 'receipt:dispatch', 'receipt:edit_data', 'template:customize', 'audit:view']
+            : organizationRole === 'contributor'
+              ? ['receipt:create', 'receipt:dispatch']
+              : [];
+        const platformLabels = isSuperAdmin ? ['super_admin', 'Main Admin'] : isAppAdmin ? ['admin', 'Admin'] : [];
+        const organizationLabels = organizationRole ? [organizationRole] : [];
+        return res.json({
+          ok: true,
+          user: {
+            id: authUser.id,
+            name: profile?.full_name || authUser.email?.split('@')[0] || 'User',
+            email: profile?.email || authUser.email || '',
+            tier: profile?.subscription_tier || 'Free Tier',
+            role: organizationRole || undefined,
+            platformRole,
+            organizationRole,
+            organizationId,
+            propertyRole: profile?.property_role || 'tenant',
+            avatarUrl: profile?.avatar_url || '',
+            isPrimary: organizationRole === 'owner',
+            isMainAdmin: isSuperAdmin,
+            isSuperAdmin,
+            isAdmin: platformRole !== null,
+            isDemo: false,
+            authProvider: 'supabase',
+            vaultId: organizationId ? 'org_' + organizationId.toLowerCase() : undefined,
+            roles: [...platformLabels, ...organizationLabels],
+            responsibilities: [],
+            privileges,
+            mustChangePassword: false
+          }
+        });
       }
 
-      const isMaster = !user.isDemo && (!!user.isMainAdmin || user.role === 'main_admin');
-      res.json({
+      // Legacy opaque tokens are accepted only when present in the server token registry.
+      // They retain a separate legacy role namespace; legacy main_admin flags never become
+      // Supabase platform roles, and no owner role is synthesized from isPrimary.
+      const legacyUser = resolveTokenUser(token);
+      if (!legacyUser) return res.status(401).json({ ok: false, error: 'Not authenticated' });
+      const legacyRole = ['owner', 'manager', 'member', 'viewer'].includes(legacyUser.role)
+        ? legacyUser.role
+        : 'member';
+      const isolatedLegacyUser = {
+        ...legacyUser,
+        role: legacyRole,
+        isMainAdmin: false,
+        isPrimary: legacyRole === 'owner' && legacyUser.isPrimary === true
+      };
+      return res.json({
         ok: true,
         user: {
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          tier: user.tier,
-          role: user.isDemo && (user.role === 'owner' || user.role === 'main_admin') ? 'manager' : (user.role || (user.isPrimary ? 'owner' : 'member')),
-          propertyRole: user.propertyRole || 'tenant',
-          avatarUrl: user.avatarUrl || '',
-          isPrimary: user.isDemo ? false : !!user.isPrimary,
-          isMainAdmin: isMaster,
-          isDemo: !!user.isDemo,
-          parentId: user.parentId,
-          vaultId: user.vaultId,
-          mustChangePassword: !!user.mustChangePassword,
-          ...resolveUserRbac(user),
-          createdAt: user.createdAt,
-          lastLogin: user.lastLogin
+          id: isolatedLegacyUser.id,
+          name: isolatedLegacyUser.name,
+          email: isolatedLegacyUser.email,
+          tier: isolatedLegacyUser.tier,
+          role: legacyRole,
+          platformRole: null,
+          organizationRole: null,
+          organizationId: null,
+          propertyRole: isolatedLegacyUser.propertyRole || 'tenant',
+          avatarUrl: isolatedLegacyUser.avatarUrl || '',
+          isPrimary: false,
+          isMainAdmin: false,
+          isSuperAdmin: false,
+          isAdmin: false,
+          isDemo: !!isolatedLegacyUser.isDemo,
+          authProvider: 'legacy',
+          vaultId: isolatedLegacyUser.vaultId || undefined,
+          mustChangePassword: !!isolatedLegacyUser.mustChangePassword,
+          ...resolveUserRbac(isolatedLegacyUser),
+          createdAt: isolatedLegacyUser.createdAt,
+          lastLogin: isolatedLegacyUser.lastLogin
         }
       });
     } catch (err: any) {
-      res.status(500).json({ ok: false, error: err.message });
+      return res.status(500).json({ ok: false, error: 'Unable to verify the current session.' });
     }
   });
 

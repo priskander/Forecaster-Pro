@@ -203,11 +203,14 @@ export const propertyApi = {
         disableOfflineMode();
         const profile = await fetchUserProfile(data.session.user.id);
         const u = mapSupabaseUser(data.session.user, profile, undefined, await resolveAuthorization(data.session.user.id));
+        if (!u.organizationId || !u.organizationRole || !u.vaultId) {
+          throw new Error('Workspace access denied: this account has no verified organization_members membership for its active profile workspace.');
+        }
         const now = new Date().toISOString();
         return {
           ok: true,
           workspace: {
-            vaultId: u.vaultId || 'org_default',
+            vaultId: u.vaultId,
             landlord: {
               nameEN: u.name,
               nameAR: '',
