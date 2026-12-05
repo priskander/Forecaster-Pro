@@ -1,12 +1,24 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 
-export const SUPABASE_URL: string =
-  (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_URL) ||
-  'https://uswuncpkqbxohvevrhyn.supabase.co';
+// Public browser configuration only. No fallbacks: a missing value must fail loudly.
+export const SUPABASE_URL: string = String((import.meta as any).env.VITE_SUPABASE_URL || '').trim();
 
-export const SUPABASE_ANON_KEY: string =
-  (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_ANON_KEY) ||
-  'sb_publishable_qbq3QgRsGK1kIf3VdxTQ6Q_0eVMzlSn';
+export const SUPABASE_ANON_KEY: string = String((import.meta as any).env.VITE_SUPABASE_ANON_KEY || '').trim();
+
+function isPublicSupabaseKey(key: string): boolean {
+  if (key.startsWith('sb_publishable_')) return true;
+  try {
+    // Legacy JWT keys: accept only the "anon" role
+    const payload = key.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(payload)).role === 'anon';
+  } catch {
+    return false;
+  }
+}
+
+if (!SUPABASE_URL || !isPublicSupabaseKey(SUPABASE_ANON_KEY)) {
+  throw new Error('Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY (anon or sb_publishable_ key only).');
+}
 
 export function disableOfflineMode(): void {
   if (typeof window === 'undefined') return;
