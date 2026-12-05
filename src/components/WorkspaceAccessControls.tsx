@@ -360,8 +360,8 @@ export const WorkspaceAccessControls: React.FC<WorkspaceAccessControlsProps> = (
             No <span className="font-mono">organization_members</span> memberships found for your user ID.
           </div>
         ) : (
-          <form onSubmit={handleSwitchWorkspace} className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end text-xs">
-            <div className="flex-1">
+          <form onSubmit={handleSwitchWorkspace} className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end text-xs min-w-0">
+            <div className="flex-1 min-w-0">
               <label htmlFor="workspace-switch-select" className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Verified Workspaces ({memberships.length})
               </label>
@@ -369,7 +369,7 @@ export const WorkspaceAccessControls: React.FC<WorkspaceAccessControlsProps> = (
                 id="workspace-switch-select"
                 value={selectedOrgId}
                 onChange={e => setSelectedOrgId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold text-slate-900 dark:text-white"
+                className="w-full min-w-0 truncate px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold text-slate-900 dark:text-white"
               >
                 <option value="">-- Select Verified Workspace --</option>
                 {memberships.map(m => (
@@ -382,7 +382,7 @@ export const WorkspaceAccessControls: React.FC<WorkspaceAccessControlsProps> = (
             <button
               type="submit"
               disabled={switchingWorkspace || !selectedOrgId}
-              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold cursor-pointer whitespace-nowrap"
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold cursor-pointer whitespace-nowrap shrink-0"
             >
               {switchingWorkspace ? 'Verifying & Switching...' : 'Switch Workspace'}
             </button>
@@ -407,10 +407,10 @@ export const WorkspaceAccessControls: React.FC<WorkspaceAccessControlsProps> = (
               type="button"
               onClick={loadOwnerMembers}
               disabled={loadingOrgMembers}
-              className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Users className="w-3.5 h-3.5" />
-              <span>{loadingOrgMembers ? 'Loading...' : `Members (${orgMembers.length})`}</span>
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              <span className="whitespace-nowrap">{loadingOrgMembers ? 'Loading...' : `Members (${orgMembers.length})`}</span>
             </button>
           </div>
 

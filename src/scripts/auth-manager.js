@@ -1857,12 +1857,14 @@
     },
 
     /* -------------------------------------------------------------------------
-     * SUB-USERS & TEAM MANAGEMENT (Primary User Only)
+     * WORKSPACE TEAM & RBAC ACCESS MODAL (Supabase Verified RBAC)
      * ------------------------------------------------------------------------- */
-    openSubUsersModal: function(initialTab = 'create') {
-      if (!this.isPrimaryUser()) {
+    openSubUsersModal: function(initialTab = 'access') {
+      const user = this.getUser();
+      const isSupabase = Boolean(user && user.authProvider === 'supabase' && !user.isDemo);
+      if (!this.isLoggedIn() || (!isSupabase && !this.isPrimaryUser())) {
         if (typeof window.triggerToast === 'function') {
-          window.triggerToast('Only the primary account owner can manage sub-users.', 'error');
+          window.triggerToast('Sign in to manage workspace access and team members.', 'error');
         }
         return;
       }
@@ -1876,19 +1878,12 @@
       const modal = document.getElementById('sub-users-modal');
       if (!modal) return;
 
-      // Clear previous error banners & previews
-      const errBanner = document.getElementById('sub-user-error-banner');
-      if (errBanner) {
-        errBanner.textContent = '';
-        errBanner.classList.add('hidden');
-      }
-
       modal.classList.remove('hidden');
       modal.style.display = 'flex';
       document.body.classList.add('overflow-hidden');
-      
-      this.switchSubUsersTab(initialTab);
-      this.selectSubUserRole(this.currentSubUserRole || 'member');
+
+      const safeTab = initialTab === 'list' ? 'list' : 'access';
+      this.switchSubUsersTab(safeTab);
       this.renderWorkspaceAccessControls();
       this.loadSubUsers();
     },
@@ -1903,93 +1898,28 @@
     },
 
     switchSubUsersTab: function(tab) {
-      this.activeSubUsersTab = tab;
+      const safeTab = tab === 'list' ? 'list' : 'access';
+      this.activeSubUsersTab = safeTab;
 
-      const tabs = ['create', 'list', 'emails'];
+      const tabs = ['access', 'list'];
       tabs.forEach(t => {
         const pane = document.getElementById(`sub-users-tab-pane-${t}`);
         const btn = document.getElementById(`sub-users-tab-btn-${t}`);
-        if (pane) pane.classList.toggle('hidden', t !== tab);
+        if (pane) pane.classList.toggle('hidden', t !== safeTab);
         if (btn) {
-          if (t === tab) {
-            btn.className = 'px-2 sm:px-4 py-2 text-xs font-bold rounded-xl bg-blue-600 text-white shadow-xs flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer text-center';
+          if (t === safeTab) {
+            btn.className = 'px-2 sm:px-4 py-2 text-xs font-bold rounded-xl bg-blue-600 text-white shadow-xs flex items-center justify-center gap-1.5 transition cursor-pointer text-center whitespace-nowrap min-w-0';
           } else {
-            btn.className = 'px-2 sm:px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer text-center';
+            btn.className = 'px-2 sm:px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 flex items-center justify-center gap-1.5 transition cursor-pointer text-center whitespace-nowrap min-w-0';
           }
         }
       });
 
-      if (tab === 'list') {
+      if (safeTab === 'list') {
         this.loadSubUsers();
-      } else if (tab === 'emails') {
-        this.loadDispatchedEmails();
+      } else {
+        this.renderWorkspaceAccessControls();
       }
-    },
-
-    selectSubUserRole: function(role) {
-      this.currentSubUserRole = role;
-      const validRoles = ['manager', 'member', 'viewer'];
-      
-      validRoles.forEach(r => {
-        const card = document.getElementById(`role-card-${r}`);
-        const radio = document.getElementById(`role-radio-${r}`);
-        const checkIcon = document.getElementById(`role-check-${r}`);
-        const isSelected = r === role;
-
-        if (radio) radio.checked = isSelected;
-        if (card) {
-          if (isSelected) {
-            card.className = 'relative flex flex-col p-3 rounded-2xl border-2 border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 shadow-xs transition-all cursor-pointer ring-2 ring-blue-500/20';
-          } else {
-            card.className = 'relative flex flex-col p-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 transition-all cursor-pointer';
-          }
-        }
-        if (checkIcon) {
-          checkIcon.classList.toggle('hidden', !isSelected);
-        }
-      });
-
-      // Render Dynamic Role Privilege Matrix Card
-      this.renderRolePrivilegeMatrix(role);
-    },
-
-    renderRolePrivilegeMatrix: function(role) {
-      const matrixEl = document.getElementById('role-privileges-matrix');
-      if (!matrixEl) return;
-
-      const cfg = ROLE_CONFIG[role] || ROLE_CONFIG.member;
-      let rowsHTML = '';
-
-      cfg.permissions.forEach(p => {
-        const statusHTML = p.allowed
-          ? '<span class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400"><span>✅</span> Full Access</span>'
-          : `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400"><span>🔒</span> ${p.note || 'Restricted'}</span>`;
-
-        rowsHTML += `
-          <div class="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-700/60 last:border-b-0 text-xs">
-            <span class="text-slate-700 dark:text-slate-300 font-medium">${p.label}</span>
-            ${statusHTML}
-          </div>
-        `;
-      });
-
-      matrixEl.innerHTML = `
-        <div class="p-3.5 bg-slate-50 dark:bg-slate-900/50 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 space-y-2">
-          <div class="flex items-center justify-between pb-1.5 border-b border-slate-200 dark:border-slate-700">
-            <div class="flex items-center gap-2">
-              <span class="text-base">${cfg.icon}</span>
-              <div>
-                <h5 class="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">${cfg.label} Privileges</h5>
-                <p class="text-[10px] text-slate-500 dark:text-slate-400">${cfg.tagline}</p>
-              </div>
-            </div>
-            <span class="px-2 py-0.5 rounded text-[10px] font-bold border ${cfg.badgeClass}">Active Selection</span>
-          </div>
-          <div class="space-y-0.5">
-            ${rowsHTML}
-          </div>
-        </div>
-      `;
     },
 
     loadSubUsers: async function() {
@@ -1997,330 +1927,74 @@
       const countBadge = document.getElementById('sub-users-count-badge');
       if (!listEl) return;
 
-      listEl.replaceChildren(makeEl('div', 'text-center py-8 text-xs text-slate-400', 'Loading workspace sub-users...'));
+      const user = this.getUser();
+      const sbBridge = (typeof window !== 'undefined' && window.ForecasterSupabase) ? window.ForecasterSupabase : null;
+
+      if (!user || user.authProvider !== 'supabase' || !sbBridge || !sbBridge.isConfigured()) {
+        if (countBadge) countBadge.textContent = '0';
+        const infoCard = makeEl('div', 'text-center py-8 px-4 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl bg-slate-50/50 dark:bg-slate-900/20');
+        infoCard.appendChild(makeEl('p', 'text-xs font-bold text-slate-700 dark:text-slate-200', 'Supabase Session Required'));
+        infoCard.appendChild(makeEl('p', 'text-[11px] text-slate-500 dark:text-slate-400 mt-1', 'Verified workspace team rosters are loaded directly from organization_members.'));
+        listEl.replaceChildren(infoCard);
+        return;
+      }
+
+      const verifiedOrgId = user.hasWorkspaceMembership ? String(user.organizationId || user.vaultId || '').trim() : '';
+      if (!verifiedOrgId) {
+        if (countBadge) countBadge.textContent = '0';
+        const blocked = makeEl('div', 'p-4 rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold', 'Cloud Sync Blocked (Local Saved): No active organization_members membership found for your workspace.');
+        listEl.replaceChildren(blocked);
+        return;
+      }
+
+      listEl.replaceChildren(makeEl('div', 'text-center py-8 text-xs text-slate-400', 'Loading verified workspace members...'));
 
       try {
-        const token = this.getToken();
-        const res = await fetch('/api/auth/sub-users', {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
-
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          throw new Error(data.error || 'Failed to load sub-users');
+        const res = await sbBridge.fetchOrganizationMembersForOwner(verifiedOrgId);
+        if (res && res.error) {
+          throw new Error(res.error);
         }
+        const members = Array.isArray(res?.members) ? res.members : [];
+        if (countBadge) countBadge.textContent = String(members.length);
 
-        const subUsers = data.subUsers || [];
-        if (countBadge) countBadge.textContent = String(subUsers.length);
-
-        if (subUsers.length === 0) {
-          const emptyCard = makeEl('div', 'text-center py-10 px-4 border border-dashed border-slate-200 dark:border-slate-700 rounded-3xl bg-slate-50/50 dark:bg-slate-900/20');
-          emptyCard.appendChild(makeEl('span', 'text-3xl block mb-2', '👥'));
-          emptyCard.appendChild(makeEl('p', 'text-sm font-extrabold text-slate-800 dark:text-slate-200', 'No sub-users created yet'));
-          emptyCard.appendChild(makeEl('p', 'text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto', 'Invite managers, members, or viewers with automated credentials.'));
-          const createFirstBtn = makeEl('button', 'mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer inline-flex items-center gap-1.5');
-          createFirstBtn.type = 'button';
-          createFirstBtn.appendChild(makeEl('span', '', '➕'));
-          createFirstBtn.appendChild(document.createTextNode(' Create First Sub-User'));
-          createFirstBtn.addEventListener('click', () => this.switchSubUsersTab('create'));
-          emptyCard.appendChild(createFirstBtn);
+        if (members.length === 0) {
+          const emptyCard = makeEl('div', 'text-center py-8 px-4 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl bg-slate-50/50 dark:bg-slate-900/20');
+          emptyCard.appendChild(makeEl('span', 'text-2xl block mb-1.5', '👥'));
+          emptyCard.appendChild(makeEl('p', 'text-xs font-extrabold text-slate-800 dark:text-slate-200', 'No verified workspace members found'));
           listEl.replaceChildren(emptyCard);
           return;
         }
 
-        const container = makeEl('div', 'space-y-2.5');
-        subUsers.forEach(u => {
-          const roleCfg = ROLE_CONFIG[u.role] || ROLE_CONFIG.member;
-          const row = makeEl('div', 'p-4 bg-slate-50 dark:bg-slate-900/60 border border-slate-200/90 dark:border-slate-700/80 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-blue-300 dark:hover:border-slate-600 transition shadow-xs');
+        const container = makeEl('div', 'space-y-2');
+        members.forEach((m) => {
+          const roleKey = String(m.role || 'viewer').toLowerCase();
+          const roleCfg = ROLE_CONFIG[roleKey] || ROLE_CONFIG.viewer;
+          const displayName = m.fullName || m.email || m.userId || 'Member';
+          const row = makeEl('div', 'p-3.5 bg-slate-50 dark:bg-slate-900/60 border border-slate-200/90 dark:border-slate-700/80 rounded-2xl flex items-center justify-between gap-3');
 
           const leftWrap = makeEl('div', 'flex items-center gap-3 min-w-0');
-          const avatarDiv = makeEl('div', 'w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-extrabold text-xs flex items-center justify-center shrink-0 shadow-md shadow-blue-500/20', getInitials(u.name));
+          const avatarDiv = makeEl('div', 'w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-extrabold text-xs flex items-center justify-center shrink-0', getInitials(displayName));
           const infoWrap = makeEl('div', 'min-w-0');
-
-          const topLine = makeEl('div', 'flex items-center gap-2 flex-wrap');
-          topLine.appendChild(makeEl('span', 'text-sm font-extrabold text-slate-900 dark:text-white truncate', u.name || ''));
-          topLine.appendChild(makeEl('span', `inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${roleCfg.badgeClass}`, `${roleCfg.icon} ${roleCfg.label}`));
-
-          const statusSpan = u.mustChangePassword
-            ? makeEl('span', 'inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800', '⚠️ Needs First Login')
-            : makeEl('span', 'inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800', '✅ Active');
-          if (u.mustChangePassword) {
-            statusSpan.title = 'Temporary password sent via email; password change required on first login';
+          infoWrap.appendChild(makeEl('p', 'text-xs font-extrabold text-slate-900 dark:text-white truncate', displayName));
+          if (m.email) {
+            infoWrap.appendChild(makeEl('p', 'text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate', m.email));
           }
-          topLine.appendChild(statusSpan);
+          leftWrap.append(avatarDiv, infoWrap);
 
-          infoWrap.appendChild(topLine);
-          infoWrap.appendChild(makeEl('p', 'text-xs text-slate-500 dark:text-slate-404 truncate mt-0.5', u.email || ''));
+          const roleBadge = makeEl(
+            'span',
+            `inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap shrink-0 ${roleCfg.badgeClass}`,
+            `${roleCfg.icon} ${roleKey}`
+          );
 
-          if (u.temporaryPassword) {
-            const tempRow = makeEl('div', 'mt-1 flex items-center gap-1.5 text-[10px]');
-            tempRow.appendChild(makeEl('span', 'text-slate-400', 'Temp Pass:'));
-            tempRow.appendChild(makeEl('code', 'px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 font-mono font-bold border border-blue-200 dark:border-blue-900', u.temporaryPassword));
-            infoWrap.appendChild(tempRow);
-          }
-
-          leftWrap.appendChild(avatarDiv);
-          leftWrap.appendChild(infoWrap);
-
-          const actionsWrap = makeEl('div', 'flex items-center gap-2 self-end sm:self-center shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800 w-full sm:w-auto justify-end');
-
-          const resendBtn = makeEl('button', 'px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-blue-50 dark:hover:bg-slate-700 hover:text-blue-600 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs');
-          resendBtn.type = 'button';
-          resendBtn.title = 'Generate new temp password & send email';
-          resendBtn.dataset.action = 'resend-subuser';
-          resendBtn.dataset.subuserId = String(u.id || '');
-          resendBtn.appendChild(makeEl('span', '', '✉️'));
-          resendBtn.appendChild(document.createTextNode(' Resend Email'));
-          resendBtn.addEventListener('click', () => this.resendSubUserEmail(u.id, u.name));
-
-          const deleteBtn = makeEl('button', 'px-3 py-1.5 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-600 hover:text-white text-rose-600 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs border border-rose-200/60 dark:border-rose-900');
-          deleteBtn.type = 'button';
-          deleteBtn.title = 'Revoke sub-user access';
-          deleteBtn.dataset.action = 'delete-subuser';
-          deleteBtn.dataset.subuserId = String(u.id || '');
-          deleteBtn.appendChild(makeEl('span', '', '🗑️'));
-          deleteBtn.appendChild(document.createTextNode(' Remove'));
-          deleteBtn.addEventListener('click', () => this.deleteSubUser(u.id, u.name));
-
-          actionsWrap.appendChild(resendBtn);
-          actionsWrap.appendChild(deleteBtn);
-
-          row.appendChild(leftWrap);
-          row.appendChild(actionsWrap);
+          row.append(leftWrap, roleBadge);
           container.appendChild(row);
         });
 
         listEl.replaceChildren(container);
       } catch (err) {
-        listEl.replaceChildren(makeEl('div', 'p-3 text-xs text-rose-600 bg-rose-50 dark:bg-rose-950/40 rounded-xl font-semibold', err?.message || 'Failed to load sub-users'));
-      }
-    },
-
-    loadDispatchedEmails: async function() {
-      const emailsListEl = document.getElementById('dispatched-emails-list');
-      if (!emailsListEl) return;
-
-      emailsListEl.replaceChildren(makeEl('div', 'text-center py-8 text-xs text-slate-400', 'Loading sent automated emails...'));
-
-      try {
-        const token = this.getToken();
-        const res = await fetch('/api/emails/outbox', {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
-
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          throw new Error(data.error || 'Failed to load email outbox');
-        }
-
-        const outbox = data.outbox || [];
-        if (outbox.length === 0) {
-          const emptyBox = makeEl('div', 'text-center py-10 px-4 border border-dashed border-slate-200 dark:border-slate-700 rounded-3xl bg-slate-50/50 dark:bg-slate-900/20');
-          emptyBox.appendChild(makeEl('span', 'text-3xl block mb-2', '📬'));
-          emptyBox.appendChild(makeEl('p', 'text-sm font-extrabold text-slate-800 dark:text-slate-200', 'No emails dispatched yet'));
-          emptyBox.appendChild(makeEl('p', 'text-xs text-slate-500 dark:text-slate-400 mt-1', 'Automatic invitations will appear here as soon as you create sub-users.'));
-          emailsListEl.replaceChildren(emptyBox);
-          return;
-        }
-
-        const container = makeEl('div', 'space-y-3');
-        outbox.forEach(mail => {
-          const sentDate = new Date(mail.sentAt).toLocaleString();
-          const card = makeEl('div', 'p-4 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-2.5');
-
-          const headerRow = makeEl('div', 'flex items-center justify-between flex-wrap gap-2');
-          const leftMeta = makeEl('div', 'flex items-center gap-2');
-          leftMeta.appendChild(makeEl('span', 'text-base', '✉️'));
-
-          const titleWrap = makeEl('div');
-          titleWrap.appendChild(makeEl('h6', 'text-xs font-bold text-slate-900 dark:text-white truncate max-w-xs sm:max-w-md', mail.subject || 'System Email'));
-
-          const recipP = makeEl('p', 'text-[10px] text-slate-500 dark:text-slate-404');
-          recipP.appendChild(document.createTextNode('To: '));
-          recipP.appendChild(makeEl('strong', '', mail.toName || ''));
-          recipP.appendChild(document.createTextNode(` <${mail.to || ''}> • ${sentDate}`));
-          titleWrap.appendChild(recipP);
-          leftMeta.appendChild(titleWrap);
-
-          const statusBadge = makeEl('span', 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800', 'Delivered ✅');
-
-          headerRow.appendChild(leftMeta);
-          headerRow.appendChild(statusBadge);
-
-          const bodyBox = makeEl('div', 'p-3 bg-white dark:bg-slate-800 rounded-xl border border-slate-200/80 dark:border-slate-700 text-xs font-mono text-slate-700 dark:text-slate-300 whitespace-pre-wrap leading-relaxed max-h-36 overflow-y-auto custom-scrollbar', mail.body || '');
-
-          card.appendChild(headerRow);
-          card.appendChild(bodyBox);
-          container.appendChild(card);
-        });
-
-        emailsListEl.replaceChildren(container);
-      } catch (err) {
-        emailsListEl.replaceChildren(makeEl('div', 'p-3 text-xs text-rose-600 bg-rose-50 dark:bg-rose-950/40 rounded-xl font-semibold', err?.message || 'Failed to load email outbox'));
-      }
-    },
-
-    handleCreateSubUserSubmit: async function(e) {
-      e.preventDefault();
-      const nameInput = document.getElementById('sub-user-name');
-      const emailInput = document.getElementById('sub-user-email');
-      const errBanner = document.getElementById('sub-user-error-banner');
-      const previewCard = document.getElementById('sub-user-email-preview-card');
-      const submitBtn = document.getElementById('sub-user-submit-btn');
-
-      if (errBanner) errBanner.classList.add('hidden');
-      if (previewCard) previewCard.classList.add('hidden');
-
-      const name = nameInput?.value?.trim() || '';
-      const email = emailInput?.value?.trim() || '';
-      const role = this.currentSubUserRole || 'member';
-
-      if (!name || !email) {
-        if (errBanner) {
-          errBanner.textContent = 'Please provide both full name and email address.';
-          errBanner.classList.remove('hidden');
-        }
-        return;
-      }
-
-      if (submitBtn) {
-        submitBtn.disabled = true;
-        submitBtn.replaceChildren(makeEl('span', '', '⏳'), document.createTextNode(' Dispatching Invitation...'));
-      }
-
-      try {
-        const token = this.getToken();
-        const res = await fetch('/api/auth/sub-users', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          },
-          body: JSON.stringify({ name, email, role })
-        });
-
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          throw new Error(data.error || 'Failed to create sub-user.');
-        }
-
-        // Clear input form
-        if (nameInput) nameInput.value = '';
-        if (emailInput) emailInput.value = '';
-
-        // Show automated email notification dispatch preview card using safe DOM construction
-        if (previewCard && data.email) {
-          const card = makeEl('div', 'p-4 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-2xl space-y-2 animate-in fade-in duration-200');
-
-          const topBar = makeEl('div', 'flex items-center justify-between');
-          const topTitle = makeEl('span', 'text-xs font-bold text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5');
-          topTitle.appendChild(makeEl('span', '', '✉️'));
-          topTitle.appendChild(document.createTextNode(' Automated Email Dispatched Successfully!'));
-          topBar.appendChild(topTitle);
-          topBar.appendChild(makeEl('span', 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-200 dark:bg-emerald-800 text-emerald-900 dark:text-emerald-100', 'Delivered'));
-          card.appendChild(topBar);
-
-          const desc = makeEl('p', 'text-xs text-slate-700 dark:text-slate-300');
-          desc.appendChild(document.createTextNode('An invitation email has been sent to '));
-          desc.appendChild(makeEl('strong', '', data.subUser?.email || ''));
-          desc.appendChild(document.createTextNode(' with their role credentials and security instructions to change their password on first login.'));
-          card.appendChild(desc);
-
-          const detailsBox = makeEl('div', 'p-3 bg-white dark:bg-slate-900 rounded-xl text-xs font-mono border border-emerald-100 dark:border-emerald-900 space-y-1');
-
-          const rowRecip = makeEl('div');
-          rowRecip.appendChild(makeEl('strong', '', 'Recipient:'));
-          rowRecip.appendChild(document.createTextNode(` ${data.subUser?.email || ''}`));
-          detailsBox.appendChild(rowRecip);
-
-          const rowRole = makeEl('div');
-          rowRole.appendChild(makeEl('strong', '', 'Assigned Role:'));
-          rowRole.appendChild(document.createTextNode(' '));
-          rowRole.appendChild(makeEl('span', 'uppercase font-bold text-blue-600', data.subUser?.role || ''));
-          detailsBox.appendChild(rowRole);
-
-          const rowPass = makeEl('div');
-          rowPass.appendChild(makeEl('strong', '', 'Temporary Password:'));
-          rowPass.appendChild(document.createTextNode(' '));
-          rowPass.appendChild(makeEl('code', 'px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950 text-blue-600 font-bold border border-blue-200 dark:border-blue-900', data.temporaryPassword || ''));
-          detailsBox.appendChild(rowPass);
-
-          detailsBox.appendChild(makeEl('div', 'text-[10px] text-amber-600 dark:text-amber-400 mt-1', '⚠️ Sub-user will be required to change this temporary password immediately upon signing in.'));
-          card.appendChild(detailsBox);
-
-          previewCard.replaceChildren(card);
-          previewCard.classList.remove('hidden');
-        }
-
-        if (typeof window.triggerToast === 'function') {
-          window.triggerToast(`Sub-user ${data.subUser.name} created! Automated email dispatched.`, 'success');
-        }
-
-        this.loadSubUsers();
-      } catch (err) {
-        if (errBanner) {
-          errBanner.textContent = err.message;
-          errBanner.classList.remove('hidden');
-        }
-      } finally {
-        if (submitBtn) {
-          submitBtn.disabled = false;
-          submitBtn.replaceChildren(makeEl('span', '', '✨'), document.createTextNode(' Create Sub-User & Send Automated Email'));
-        }
-      }
-    },
-
-    deleteSubUser: async function(id, name) {
-      if (!confirm(`Are you sure you want to revoke access for ${name}? They will no longer be able to log in.`)) {
-        return;
-      }
-
-      try {
-        const token = this.getToken();
-        const res = await fetch(`/api/auth/sub-users/${encodeURIComponent(id)}`, {
-          method: 'DELETE',
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
-
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          throw new Error(data.error || 'Failed to remove sub-user.');
-        }
-
-        if (typeof window.triggerToast === 'function') {
-          window.triggerToast(`Sub-user ${name} removed.`, 'info');
-        }
-
-        this.loadSubUsers();
-      } catch (err) {
-        if (typeof window.triggerToast === 'function') {
-          window.triggerToast(err.message, 'error');
-        }
-      }
-    },
-
-    resendSubUserEmail: async function(id, name) {
-      try {
-        const token = this.getToken();
-        const res = await fetch(`/api/auth/sub-users/${encodeURIComponent(id)}/resend-email`, {
-          method: 'POST',
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
-
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          throw new Error(data.error || 'Failed to resend credentials.');
-        }
-
-        if (typeof window.triggerToast === 'function') {
-          window.triggerToast(`New temporary password generated and welcome email sent to ${name}!`, 'success');
-        }
-
-        this.loadSubUsers();
-      } catch (err) {
-        if (typeof window.triggerToast === 'function') {
-          window.triggerToast(err.message, 'error');
-        }
+        if (countBadge) countBadge.textContent = '0';
+        listEl.replaceChildren(makeEl('div', 'p-3 text-xs text-rose-600 bg-rose-50 dark:bg-rose-950/40 rounded-xl font-semibold', err?.message || 'Failed to load verified workspace members'));
       }
     },
 
@@ -3753,7 +3427,7 @@
       if (document.getElementById('sub-users-modal')) return;
 
       const modalsHTML = `
-        <!-- =================== SUB-USERS MANAGEMENT POP-UP MODAL (PRIMARY USER ONLY) =================== -->
+        <!-- =================== WORKSPACE TEAM & RBAC ACCESS MODAL =================== -->
         <div id="sub-users-modal" class="hidden fixed inset-0 z-[100] overflow-y-auto bg-slate-950/80 backdrop-blur-md p-3 sm:p-6 flex items-center justify-center transition-all duration-200" style="position: fixed; inset: 0; z-index: 100; overflow-y: auto; display: none;" onclick="if (event.target === this) window.ForecasterAuth.closeSubUsersModal()" role="dialog" aria-modal="true" aria-labelledby="sub-users-modal-title">
           <div class="relative w-full max-w-2xl bg-white dark:bg-slate-800 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col my-auto max-h-[92vh] sm:max-h-[88vh] min-h-0 overflow-hidden animate-in fade-in zoom-in-95 duration-150" style="margin: auto;" onclick="event.stopPropagation()">
             
@@ -3765,14 +3439,9 @@
                     👥
                   </div>
                   <div class="min-w-0">
-                    <div class="flex items-center gap-2 flex-wrap">
-                      <h3 id="sub-users-modal-title" class="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white truncate">Workspace Team &amp; Sub-Users</h3>
-                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 shrink-0">
-                        👑 Primary Admin
-                      </span>
-                    </div>
+                    <h3 id="sub-users-modal-title" class="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white truncate">Workspace Team &amp; Access</h3>
                     <p class="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Provision team members with Manager, Member, or Viewer roles and automated email credentials.
+                      Switch verified workspaces and manage member access with Manager, Contributor, or Viewer roles.
                     </p>
                   </div>
                 </div>
@@ -3780,15 +3449,14 @@
               </div>
 
               <!-- Responsive Segmented Tabs Navigation -->
-              <div class="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 dark:bg-slate-900/60 rounded-2xl mt-3 sm:mt-4 border border-slate-200/60 dark:border-slate-700/50">
-                <button type="button" id="sub-users-tab-btn-create" class="px-2 sm:px-4 py-2 text-xs font-bold rounded-xl bg-blue-600 text-white shadow-xs flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer text-center" onclick="window.ForecasterAuth.switchSubUsersTab('create')">
-                  <span>➕</span> <span class="hidden sm:inline">Create</span> Sub-User
+              <div class="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-slate-900/60 rounded-2xl mt-3 sm:mt-4 border border-slate-200/60 dark:border-slate-700/50">
+                <button type="button" id="sub-users-tab-btn-access" class="px-2 sm:px-4 py-2 text-xs font-bold rounded-xl bg-blue-600 text-white shadow-xs flex items-center justify-center gap-1.5 transition cursor-pointer text-center whitespace-nowrap min-w-0" onclick="window.ForecasterAuth.switchSubUsersTab('access')">
+                  <span class="shrink-0">🛡️</span>
+                  <span class="truncate">Workspace &amp; Invite</span>
                 </button>
-                <button type="button" id="sub-users-tab-btn-list" class="px-2 sm:px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer text-center" onclick="window.ForecasterAuth.switchSubUsersTab('list')">
-                  <span>👥</span> Team (<span id="sub-users-count-badge">0</span>)
-                </button>
-                <button type="button" id="sub-users-tab-btn-emails" class="px-2 sm:px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer text-center" onclick="window.ForecasterAuth.switchSubUsersTab('emails')">
-                  <span>📬</span> <span class="hidden sm:inline">Dispatched</span> Emails
+                <button type="button" id="sub-users-tab-btn-list" class="px-2 sm:px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 flex items-center justify-center gap-1.5 transition cursor-pointer text-center whitespace-nowrap min-w-0" onclick="window.ForecasterAuth.switchSubUsersTab('list')">
+                  <span class="shrink-0">👥</span>
+                  <span class="whitespace-nowrap">Team (<span id="sub-users-count-badge">0</span>)</span>
                 </button>
               </div>
             </div>
@@ -3796,111 +3464,20 @@
             <!-- Modal Scrollable Body -->
             <div class="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-4 sm:p-6 space-y-4">
               
-              <!-- PANE 1: CREATE SUB-USER FORM -->
-              <div id="sub-users-tab-pane-create" class="space-y-4">
-                <!-- Error Banner -->
-                <div id="sub-user-error-banner" class="hidden p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold"></div>
-
-                <!-- Form Card -->
-                <form id="create-sub-user-form" class="space-y-4" onsubmit="window.ForecasterAuth.handleCreateSubUserSubmit(event)">
-                  
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                    <div>
-                      <label class="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">Full Name</label>
-                      <input type="text" id="sub-user-name" required class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-xs font-semibold text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none" placeholder="e.g. Alex Morgan"/>
-                    </div>
-                    <div>
-                      <label class="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">Email Address</label>
-                      <input type="email" id="sub-user-email" required class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-xs font-semibold text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none" placeholder="alex.morgan@company.com"/>
-                    </div>
-                  </div>
-
-                  <!-- Dynamic Role Selector -->
-                  <div>
-                    <div class="flex items-center justify-between mb-2">
-                      <label class="block text-xs font-bold text-slate-700 dark:text-slate-200">Select User Role</label>
-                      <span class="text-[11px] text-slate-400 font-medium">Click card to select privileges</span>
-                    </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      <!-- Manager Card -->
-                      <div id="role-card-manager" class="relative flex flex-col p-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 transition-all cursor-pointer" onclick="window.ForecasterAuth.selectSubUserRole('manager')">
-                        <div class="flex items-center justify-between mb-1">
-                          <span class="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                            <span>👔</span> Manager
-                          </span>
-                          <span id="role-check-manager" class="hidden text-blue-600 font-bold text-xs">✓</span>
-                          <input type="radio" id="role-radio-manager" name="sub-user-role-input" value="manager" class="hidden"/>
-                        </div>
-                        <span class="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">Operations, financials, stock &amp; cloud sync.</span>
-                      </div>
-
-                      <!-- Member Card -->
-                      <div id="role-card-member" class="relative flex flex-col p-3 rounded-2xl border-2 border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 shadow-xs transition-all cursor-pointer ring-2 ring-blue-500/20" onclick="window.ForecasterAuth.selectSubUserRole('member')">
-                        <div class="flex items-center justify-between mb-1">
-                          <span class="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                            <span>👤</span> Member
-                          </span>
-                          <span id="role-check-member" class="text-blue-600 font-bold text-xs">✓</span>
-                          <input type="radio" id="role-radio-member" name="sub-user-role-input" value="member" checked class="hidden"/>
-                        </div>
-                        <span class="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">Daily operational entry (ledger, vehicles, stock).</span>
-                      </div>
-
-                      <!-- Viewer Card -->
-                      <div id="role-card-viewer" class="relative flex flex-col p-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 transition-all cursor-pointer" onclick="window.ForecasterAuth.selectSubUserRole('viewer')">
-                        <div class="flex items-center justify-between mb-1">
-                          <span class="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                            <span>👁️</span> Viewer
-                          </span>
-                          <span id="role-check-viewer" class="hidden text-blue-600 font-bold text-xs">✓</span>
-                          <input type="radio" id="role-radio-viewer" name="sub-user-role-input" value="viewer" class="hidden"/>
-                        </div>
-                        <span class="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">Read-only oversight for reports &amp; analytics.</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Dynamic Role Privileges Matrix -->
-                  <div id="role-privileges-matrix"></div>
-
-                  <!-- Automated Email Notice -->
-                  <div class="p-3.5 bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 rounded-2xl flex items-start gap-3 text-xs text-blue-900 dark:text-blue-200">
-                    <span class="text-lg shrink-0">📨</span>
-                    <div class="text-[11.5px] leading-relaxed">
-                      <strong>Automatic Email Dispatch:</strong> When submitted, the server generates a secure <strong>temporary password</strong> and emails it to the sub-user with sign-in instructions. The sub-user will be required to create their permanent password on their first login.
-                    </div>
-                  </div>
-
-                  <!-- Submit Button -->
-                  <button type="submit" id="sub-user-submit-btn" class="w-full py-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-2xl text-xs font-bold transition shadow-md shadow-blue-500/25 flex items-center justify-center gap-2 cursor-pointer">
-                    <span>✨</span> Create Sub-User &amp; Send Automated Email
-                  </button>
-                </form>
-
-                <!-- Email Notification Dispatch Preview Card -->
-                <div id="sub-user-email-preview-card" class="hidden"></div>
+              <!-- PANE 1: VERIFIED SUPABASE WORKSPACE ACCESS & OWNER INVITATION -->
+              <div id="sub-users-tab-pane-access" class="space-y-4 min-w-0">
+                <div id="vanilla-subusers-workspace-root" class="empty:hidden min-w-0"></div>
               </div>
 
-              <!-- PANE 2: SUB-USERS LIST -->
-              <div id="sub-users-tab-pane-list" class="hidden space-y-3">
-                <div class="flex items-center justify-between pb-1">
-                  <p class="text-xs text-slate-500 dark:text-slate-400">All team members provisioned under your primary account.</p>
-                  <button type="button" class="text-xs font-bold text-blue-600 hover:underline cursor-pointer flex items-center gap-1" onclick="window.ForecasterAuth.loadSubUsers()">
+              <!-- PANE 2: VERIFIED WORKSPACE TEAM LIST -->
+              <div id="sub-users-tab-pane-list" class="hidden space-y-3 min-w-0">
+                <div class="flex items-center justify-between gap-2 pb-1">
+                  <p class="text-xs text-slate-500 dark:text-slate-400">Verified members in your active organization workspace.</p>
+                  <button type="button" class="text-xs font-bold text-blue-600 hover:underline cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0" onclick="window.ForecasterAuth.loadSubUsers()">
                     <span>🔄</span> Refresh
                   </button>
                 </div>
                 <div id="sub-users-list"></div>
-              </div>
-
-              <!-- PANE 3: DISPATCHED EMAILS OUTBOX -->
-              <div id="sub-users-tab-pane-emails" class="hidden space-y-3">
-                <div class="flex items-center justify-between pb-1">
-                  <p class="text-xs text-slate-500 dark:text-slate-400">Audit log of automated welcome emails dispatched by Forecaster Pro.</p>
-                  <button type="button" class="text-xs font-bold text-blue-600 hover:underline cursor-pointer flex items-center gap-1" onclick="window.ForecasterAuth.loadDispatchedEmails()">
-                    <span>🔄</span> Refresh Outbox
-                  </button>
-                </div>
-                <div id="dispatched-emails-list"></div>
               </div>
 
             </div>
@@ -4193,10 +3770,10 @@
             drawerTeamBtn.id = 'drawer-sub-users-btn';
             drawerTeamBtn.type = 'button';
             drawerTeamBtn.className = 'w-full p-2.5 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950/40 dark:to-indigo-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 rounded-xl text-xs font-bold flex items-center justify-between cursor-pointer';
-            drawerTeamBtn.onclick = () => window.ForecasterAuth.openSubUsersModal();
+            drawerTeamBtn.onclick = () => window.ForecasterAuth.openSubUsersModal('access');
             drawerTeamBtn.innerHTML = `
-              <span class="flex items-center gap-2"><span>👥</span> Workspace Team &amp; Sub-Users</span>
-              <span class="text-[10px] font-bold text-amber-600">Primary Admin</span>
+              <span class="flex items-center gap-2"><span>👥</span> Workspace Team &amp; Access</span>
+              <span class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">Workspace Owner</span>
             `;
             const toolsSection = mobileDrawer.querySelector('.pt-2.border-t');
             if (toolsSection) {
@@ -4580,26 +4157,31 @@
       if (seq !== this._wsRenderSeq) return;
 
       const self = this;
-      targets.forEach((container) => {
-        const card = makeEl('div', 'p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-3 text-xs');
+      const countBadge = document.getElementById('sub-users-count-badge');
+      if (countBadge && isVerifiedOwner) {
+        countBadge.textContent = String(ownerMembers.length);
+      }
 
-        const headerRow = makeEl('div', 'flex flex-wrap items-center justify-between gap-2');
-        const titleWrap = makeEl('div', '');
-        const title = makeEl('h5', 'font-extrabold text-sm text-slate-900 dark:text-white', 'Workspace Access & RBAC');
+      targets.forEach((container) => {
+        const card = makeEl('div', 'p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-3 text-xs min-w-0 overflow-hidden');
+
+        const headerRow = makeEl('div', 'flex flex-wrap items-center justify-between gap-2 min-w-0');
+        const titleWrap = makeEl('div', 'min-w-0');
+        const title = makeEl('h5', 'font-extrabold text-sm text-slate-900 dark:text-white truncate', 'Workspace Access & RBAC');
         const sub = makeEl('p', 'text-[11px] text-slate-500 dark:text-slate-400', 'Platform Role stays separate from verified organization_members authority.');
         titleWrap.append(title, sub);
 
-        const badgesWrap = makeEl('div', 'flex flex-wrap items-center gap-1.5');
+        const badgesWrap = makeEl('div', 'flex flex-wrap items-center gap-1.5 shrink-0');
         const pBadge = makeEl(
           'span',
-          'px-2 py-0.5 rounded-full text-[10px] font-bold border ' + (user.isSuperAdmin || user.isAppAdmin
+          'px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ' + (user.isSuperAdmin || user.isAppAdmin
             ? 'bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800'
             : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'),
           `Platform: ${platformLabel}`
         );
         const wBadge = makeEl(
           'span',
-          'px-2 py-0.5 rounded-full text-[10px] font-bold border ' + (verifiedRole
+          'px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ' + (verifiedRole
             ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
             : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'),
           verifiedRole ? `Workspace: ${verifiedRole}` : 'No Workspace Membership'
@@ -4629,15 +4211,15 @@
           const mErrEl = makeEl('div', 'p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[11px]', membershipErr);
           card.appendChild(mErrEl);
         } else if (memberships.length > 0) {
-          const switchWrap = makeEl('div', 'flex flex-col sm:flex-row sm:items-center gap-2');
-          const selectEl = makeEl('select', 'flex-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white');
+          const switchWrap = makeEl('div', 'flex flex-col sm:flex-row sm:items-center gap-2 min-w-0');
+          const selectEl = makeEl('select', 'w-full sm:flex-1 min-w-0 max-w-full truncate overflow-hidden text-ellipsis bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white');
           memberships.forEach((m) => {
             const opt = makeEl('option', '', `${m.organizationName || m.organizationId} (${m.role})`);
             opt.value = m.organizationId;
             if (m.organizationId === verifiedOrgId) opt.selected = true;
             selectEl.appendChild(opt);
           });
-          const switchBtn = makeEl('button', 'px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs whitespace-nowrap cursor-pointer', 'Switch Workspace');
+          const switchBtn = makeEl('button', 'w-full sm:w-auto px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer', 'Switch Workspace');
           switchBtn.type = 'button';
           switchBtn.onclick = async () => {
             const targetOrg = selectEl.value;
@@ -4661,6 +4243,7 @@
                 showFeedback(res?.error || 'Workspace switch denied.', true);
               } else {
                 showFeedback('Switched workspace and refreshed verified access.', false);
+                self.loadSubUsers();
               }
             } finally {
               switchBtn.disabled = false;
@@ -4672,22 +4255,22 @@
         }
 
         if (isVerifiedOwner) {
-          const inviteSection = makeEl('div', 'pt-3 border-t border-slate-200 dark:border-slate-700 space-y-2.5');
+          const inviteSection = makeEl('div', 'pt-3 border-t border-slate-200 dark:border-slate-700 space-y-2.5 min-w-0');
           const inviteTitle = makeEl('h6', 'font-extrabold text-xs text-slate-900 dark:text-white', 'Owner Member Invitation (add_member_by_email)');
-          const inviteForm = makeEl('form', 'grid grid-cols-1 sm:grid-cols-12 gap-2 items-center');
-          const emailInput = makeEl('input', 'sm:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white');
+          const inviteForm = makeEl('form', 'grid grid-cols-1 sm:grid-cols-12 gap-2 items-center min-w-0');
+          const emailInput = makeEl('input', 'sm:col-span-6 w-full min-w-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white');
           emailInput.type = 'email';
           emailInput.required = true;
           emailInput.placeholder = 'member@company.com';
 
-          const roleSelect = makeEl('select', 'sm:col-span-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white');
+          const roleSelect = makeEl('select', 'sm:col-span-3 w-full min-w-0 truncate bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white');
           ['manager', 'contributor', 'viewer'].forEach((r) => {
             const opt = makeEl('option', '', r.charAt(0).toUpperCase() + r.slice(1));
             opt.value = r;
             roleSelect.appendChild(opt);
           });
 
-          const inviteBtn = makeEl('button', 'sm:col-span-3 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer', 'Invite Member');
+          const inviteBtn = makeEl('button', 'sm:col-span-3 w-full px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs whitespace-nowrap cursor-pointer', 'Invite Member');
           inviteBtn.type = 'submit';
           inviteForm.append(emailInput, roleSelect, inviteBtn);
 
@@ -4703,6 +4286,7 @@
                 emailInput.value = '';
                 showFeedback(res.message || 'Member invited successfully.', false);
                 self.renderWorkspaceAccessControls();
+                self.loadSubUsers();
               }
             } finally {
               inviteBtn.disabled = false;
@@ -4714,10 +4298,10 @@
           if (ownerMembersErr) {
             inviteSection.appendChild(makeEl('p', 'text-[11px] text-amber-600 dark:text-amber-400', ownerMembersErr));
           } else if (ownerMembers.length > 0) {
-            const rosterWrap = makeEl('div', 'flex flex-wrap gap-1.5 pt-1');
+            const rosterWrap = makeEl('div', 'flex flex-wrap gap-1.5 pt-1 min-w-0');
             ownerMembers.forEach((m) => {
               rosterWrap.appendChild(
-                makeEl('span', 'px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] font-semibold text-slate-700 dark:text-slate-300', `${m.email || m.fullName || m.userId} · ${m.role}`)
+                makeEl('span', 'max-w-full truncate px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10.5px] font-semibold text-slate-700 dark:text-slate-300', `${m.email || m.fullName || m.userId} · ${m.role}`)
               );
             });
             inviteSection.appendChild(rosterWrap);

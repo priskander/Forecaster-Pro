@@ -1192,18 +1192,18 @@
         } else if (cat.id === 'team') {
           panel.appendChild(
             this.buildActionRow(
-              '➕',
-              isAr ? 'دعوة عضو فرعي' : 'Invite Sub-User',
-              isAr ? 'إنشاء مدير أو عضو أو مشاهد' : 'Create Manager, Member, or Viewer',
+              '🛡️',
+              isAr ? 'تبديل مساحة العمل ودعوة الأعضاء' : 'Switch Workspace & Invite',
+              isAr ? 'تبديل المنظمة أو دعوة مدير أو مساهم أو مشاهد' : 'Switch workspace or invite Manager, Contributor, or Viewer',
               null,
-              () => { window.ForecasterAuth?.openSubUsersModal?.('create'); }
+              () => { window.ForecasterAuth?.openSubUsersModal?.('access'); }
             )
           );
           panel.appendChild(
             this.buildActionRow(
-              '📋',
-              isAr ? 'إدارة الفريق والبريد الصادر' : 'Manage Team & Outbox',
-              isAr ? 'عرض الأدوار والدعوات المرسلة' : 'View roles and dispatched email invites',
+              '👥',
+              isAr ? 'أعضاء مساحة العمل الموثقين' : 'Verified Workspace Team',
+              isAr ? 'عرض قائمة أعضاء organization_members' : 'View verified organization_members team list',
               null,
               () => { window.ForecasterAuth?.openSubUsersModal?.('list'); }
             )
