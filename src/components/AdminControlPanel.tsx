@@ -25,6 +25,7 @@ import type {
 import {
   ALL_PRIVILEGES,
   hasPrivilege,
+  isStrictSuperAdminSession,
   PRIVILEGE_METADATA,
   ROLE_PRESETS
 } from '../utils/privileges';
@@ -44,14 +45,7 @@ export const AdminControlPanel: React.FC<AdminControlPanelProps> = ({
   onCurrentUserUpdated,
   onNotify
 }) => {
-  const isPlatformAdmin = Boolean(
-    user &&
-      !user.isDemo &&
-      (user.isSuperAdmin ||
-        user.isAppAdmin ||
-        user.platformRole === 'super_admin' ||
-        user.platformRole === 'app_admin')
-  );
+  const isPlatformAdmin = isStrictSuperAdminSession(user);
   const canManageRoles = isPlatformAdmin && hasPrivilege(user, 'admin:manage_roles');
   const canViewAudit = isPlatformAdmin && hasPrivilege(user, 'audit:view');
 

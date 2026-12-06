@@ -229,8 +229,10 @@ export function resolveUserRbac(user: any): {
   }
 
   const isDemo = !!user.isDemo;
-  const isMainAdmin = !isDemo && (!!user.isMainAdmin || user.role === 'main_admin');
-  const isOwner = !isDemo && (user.role === 'owner' || !!user.isPrimary);
+  // Platform authority is never inferred from legacy flags or role labels.
+  const isMainAdmin = !isDemo && user.platformRole === 'super_admin';
+  // Legacy workspace owners retain only their explicit stored role; isPrimary is not a role.
+  const isOwner = !isDemo && user.role === 'owner';
 
   let defaultRoles: string[] = ['Team Member'];
   let defaultResponsibilities: string[] = [
