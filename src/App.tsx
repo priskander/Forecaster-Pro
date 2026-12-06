@@ -48,7 +48,7 @@ import type {
   UserSession
 } from './types/propertyReceipt';
 import { createDefaultContractTemplate } from './utils/contractTemplate';
-import { hasPrivilege } from './utils/privileges';
+import { hasPrivilege, isStrictSuperAdminSession } from './utils/privileges';
 import {
   hasCompletedOnboarding,
   ONBOARDING_DONE_KEY,
@@ -386,14 +386,7 @@ function AppShell() {
 
   const canCreateReceipt = hasPrivilege(user, 'receipt:create');
   const canCustomizeTemplate = hasPrivilege(user, 'template:customize');
-  const isStrictPlatformAdmin = Boolean(
-    user &&
-      !user.isDemo &&
-      (user.isSuperAdmin ||
-        user.isAppAdmin ||
-        user.platformRole === 'super_admin' ||
-        user.platformRole === 'app_admin')
-  );
+  const isStrictPlatformAdmin = isStrictSuperAdminSession(user);
   const canAccessAdmin = isStrictPlatformAdmin;
 
   // Keep active tab valid if user's own privileges change dynamically

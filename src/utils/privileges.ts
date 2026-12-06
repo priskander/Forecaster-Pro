@@ -114,6 +114,15 @@ export const ROLE_PRESETS: RolePreset[] = [
   }
 ];
 
+// Supabase sessions use the verified platform role; local/demo sessions keep their own role field.
+export function isStrictSuperAdminSession(
+  user: Pick<UserSession, 'isDemo' | 'authProvider' | 'platformRole' | 'role'> | null | undefined
+): boolean {
+  if (!user || user.isDemo) return false;
+  if (user.authProvider === 'supabase') return user.platformRole === 'super_admin';
+  return String(user.role || '').trim().toLowerCase() === 'super_admin';
+}
+
 /**
  * Dynamically evaluate whether the signed-in user holds a specific granular privilege.
  * Access is resolved exclusively from user.id, user.name, user.roles, and user.privileges
