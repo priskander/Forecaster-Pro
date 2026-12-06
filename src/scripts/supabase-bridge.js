@@ -886,12 +886,12 @@
     return {
       id,
       organization_id: orgId,
-      ...(uid ? { user_id: uid } : {}),
+      // Live public.accounts has no user_id / account_subtype columns; accountSubtype stays inside `data`.
+      ...(uid ? { created_by: uid } : {}),
       type: String(safe.type || 'general'),
       label: String(safe.label || 'Account'),
       nickname: safe.nickname || null,
       bank: safe.bank || safe.provider || null,
-      account_subtype: safe.accountSubtype || null,
       initial_balance: Number(safe.initialBalance || 0),
       data: { ...safe, id },
       updated_at: safe.updatedAt || nowIso
@@ -903,7 +903,7 @@
     return {
       id,
       organization_id: orgId,
-      ...(uid ? { user_id: uid } : {}),
+      ...(uid ? { user_id: uid, created_by: uid } : {}),
       date: String(t?.date || ''),
       category: String(t?.category || 'Others'),
       subcategory: t?.subcategory || null,
