@@ -55,7 +55,6 @@
       if (banner) banner.classList.add('hidden');
     }
     if (window.ForecasterCloudSync) {
-      window.ForecasterCloudSync._lastSyncError = null;
       if (typeof window.ForecasterCloudSync.updateUI === 'function') {
         window.ForecasterCloudSync.updateUI(false);
       }
@@ -65,6 +64,7 @@
     }
   }
 
+  const UPLOAD_ERROR_KEY = 'forecaster_cloud_upload_error';
   let client = null;
   let authListenerBound = false;
   let authSubscription = null;
@@ -347,7 +347,9 @@
 
     const workspaceRole = activeMembership ? activeMembership.role : null;
     const hasWorkspaceMembership = Boolean(activeMembership && workspaceRole && profileOrganizationId);
+    const verificationFailed = Boolean(superRes?.error || appRes?.error || profileRes?.error || membershipsRes?.error);
     const verified = {
+      verificationFailed,
       platformRole,
       isSuperAdmin,
       isAppAdmin,
@@ -359,7 +361,7 @@
       memberships,
       profile
     };
-    _cachedVerifiedAccess = verified;
+    _cachedVerifiedAccess = verificationFailed ? null : verified;
     return verified;
   }
 
@@ -756,7 +758,7 @@
     if (!sbClient || !Array.isArray(rows) || rows.length === 0) return { ok: true, count: 0 };
     try {
       const { error } = await sbClient.from(tableName).upsert(rows, { onConflict: 'id' });
-      if (error) return { ok: false, error: error.message };
+      if (error) return { ok: false, error: `${tableName}: ${error.message}` };
       return { ok: true, count: rows.length };
     } catch (err) {
       return { ok: false, error: err?.message || 'Upsert failed' };
@@ -884,12 +886,12 @@
     return {
       id,
       organization_id: orgId,
-      ...(uid ? { user_id: uid } : {}),
+      // Live public.accounts has no user_id / account_subtype columns; accountSubtype stays inside `data`.
+      ...(uid ? { created_by: uid } : {}),
       type: String(safe.type || 'general'),
       label: String(safe.label || 'Account'),
       nickname: safe.nickname || null,
       bank: safe.bank || safe.provider || null,
-      account_subtype: safe.accountSubtype || null,
       initial_balance: Number(safe.initialBalance || 0),
       data: { ...safe, id },
       updated_at: safe.updatedAt || nowIso
@@ -901,7 +903,7 @@
     return {
       id,
       organization_id: orgId,
-      ...(uid ? { user_id: uid } : {}),
+      ...(uid ? { user_id: uid, created_by: uid } : {}),
       date: String(t?.date || ''),
       category: String(t?.category || 'Others'),
       subcategory: t?.subcategory || null,
@@ -943,6 +945,169 @@
       status: c?.status || null,
       data: { ...(c || {}), id },
       updated_at: new Date().toISOString()
+    };
+  }
+
+  // ---- Row builders matched to the live public schema (only existing columns are sent) ----
+  function toDateOnly(v) {
+    const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(v || ''));
+    return m ? m[1] : null;
+  }
+
+  function toTransferRow(tr, orgId, uid) {
+    const id = String(tr?.id || generateUuidV4());
+    return {
+      id,
+      organization_id: orgId,
+      ...(uid ? { created_by: uid } : {}),
+      date: toDateOnly(tr?.date),
+      from_id: tr?.fromId || tr?.fromAccountId || null,
+      to_id: tr?.toId || tr?.toAccountId || null,
+      amount: Number(tr?.amount || 0),
+      fee: Number(tr?.fee || 0),
+      method: tr?.method || null,
+      notes: tr?.notes || null,
+      data: { ...(tr || {}), id }
+    };
+  }
+
+  function toHiddenItemRow(h, orgId, uid) {
+    const id = String(h?.id || generateUuidV4());
+    return {
+      id,
+      organization_id: orgId,
+      ...(uid ? { created_by: uid } : {}),
+      item_type: h?.itemType || null,
+      data: { ...(h || {}), id }
+    };
+  }
+
+  function toRentalPropertyRow(p, orgId, uid) {
+    const id = String(p?.id || generateUuidV4());
+    return {
+      id,
+      organization_id: orgId,
+      ...(uid ? { created_by: uid } : {}),
+      name: p?.name || p?.propertyName || null,
+      unit_number: p?.unitNumber || null,
+      electricity_meter: p?.electricityMeter || null,
+      water_meter: p?.waterMeter || null,
+      gas_meter: p?.gasMeter || null,
+      data: { ...(p || {}), id },
+      updated_at: new Date().toISOString()
+    };
+  }
+
+  function toRentalTenantRow(t, orgId, uid) {
+    const id = String(t?.id || generateUuidV4());
+    return {
+      id,
+      organization_id: orgId,
+      ...(uid ? { created_by: uid } : {}),
+      full_name: t?.fullName || t?.name || null,
+      phone: t?.phone || null,
+      data: { ...(t || {}), id },
+      updated_at: new Date().toISOString()
+    };
+  }
+
+  function toRentalReceiptRow(r, orgId, uid) {
+    const id = String(r?.id || generateUuidV4());
+    return {
+      id,
+      organization_id: orgId,
+      ...(uid ? { created_by: uid } : {}),
+      contract_id: r?.contractId || null,
+      receipt_number: r?.receiptNumber || null,
+      amount: Number(r?.amount || 0),
+      payment_date: toDateOnly(r?.paymentDate || r?.date),
+      data: { ...(r || {}), id }
+    };
+  }
+
+  // deposit_deductions has no `data` column, so every field is stored in its own column.
+  function toDepositDeductionRow(d, orgId, uid) {
+    const id = String(d?.id || generateUuidV4());
+    return {
+      id,
+      organization_id: orgId,
+      ...(uid ? { created_by: uid } : {}),
+      contract_id: d?.contractId || null,
+      date: toDateOnly(d?.date),
+      reason_en: d?.reasonEn || d?.reason || d?.description || null,
+      reason_ar: d?.reasonAr || null,
+      amount: Number(d?.amount || 0),
+      linked_part_id: d?.linkedPartId || null
+    };
+  }
+
+  function fromDepositDeductionRow(row) {
+    return {
+      id: row.id,
+      contractId: row.contract_id || '',
+      date: row.date || '',
+      reason: row.reason_en || '',
+      reasonAr: row.reason_ar || '',
+      amount: Number(row.amount || 0),
+      linkedPartId: row.linked_part_id || ''
+    };
+  }
+
+  function toVehicleFuelRow(f, orgId, uid) {
+    const id = String(f?.id || generateUuidV4());
+    return {
+      id,
+      organization_id: orgId,
+      ...(uid ? { created_by: uid } : {}),
+      vehicle_id: f?.vehicleId || null,
+      date: toDateOnly(f?.dateTime || f?.date),
+      odometer: Number(f?.odometer || 0),
+      liters: Number(f?.liters || 0),
+      cost: Number(f?.cost || 0),
+      data: { ...(f || {}), id }
+    };
+  }
+
+  function toVehicleMaintenanceRow(m, orgId, uid) {
+    const id = String(m?.id || generateUuidV4());
+    const labor = Number(m?.laborCost || 0);
+    const parts = m?.partsCost != null ? Number(m.partsCost || 0) : Math.max(0, Number(m?.totalCost || 0) - labor);
+    return {
+      id,
+      organization_id: orgId,
+      ...(uid ? { created_by: uid } : {}),
+      vehicle_id: m?.vehicleId || null,
+      date: toDateOnly(m?.date),
+      odometer: Number(m?.odometer || 0),
+      labor_cost: labor,
+      parts_cost: parts,
+      data: { ...(m || {}), id }
+    };
+  }
+
+  // tester_feedback live columns: id, organization_id, user_id, category, message, status, created_at
+  function toFeedbackRow(entry) {
+    return {
+      id: entry.id,
+      organization_id: entry.organization_id,
+      user_id: entry.user_id,
+      category: entry.feedback_type || 'bug',
+      message: `${entry.title}\n\n${entry.description}\n\n---\nPage: ${entry.page_context || ''}\nFrom: ${entry.user_email || ''}`,
+      status: entry.status || 'open'
+    };
+  }
+
+  function fromFeedbackRow(r) {
+    if (!r || r.title || !r.message) return r;
+    const [body, meta = ''] = String(r.message).split('\n\n---\n');
+    const idx = body.indexOf('\n\n');
+    return {
+      ...r,
+      feedback_type: r.feedback_type || r.category,
+      title: idx >= 0 ? body.slice(0, idx) : body,
+      description: idx >= 0 ? body.slice(idx + 2) : '',
+      page_context: (/^Page: (.*)$/m.exec(meta) || [])[1] || '',
+      user_email: (/^From: (.*)$/m.exec(meta) || [])[1] || ''
     };
   }
 
@@ -1036,7 +1201,14 @@
       if (!session || !session.user) return null;
       disableOfflineMode();
       const profile = await ensureProfileForUser(session.user);
-      const verified = await verifySupabaseAccessFromServer(session.user, profile);
+      let verified = await verifySupabaseAccessFromServer(session.user, profile);
+      if (verified.verificationFailed) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        verified = await verifySupabaseAccessFromServer(session.user);
+      }
+      if (verified.verificationFailed) {
+        return { session, user: null, verificationFailed: true };
+      }
       const mapped = mapProfileToUser(session.user, verified);
       syncSubscriptionFromUser(mapped);
       return { session, user: mapped, profile: verified.profile || profile, verified, token: session.access_token };
@@ -1162,20 +1334,17 @@
 
     /* -----------------------------------------------------------------------
      * DIRECT SUPABASE CRUD OPERATIONS
-     * (payment_accounts, accounts, transactions, stock_items, vehicles, rental_contracts, restock_checklist)
+     * (accounts, transactions, stock_items, vehicles, rental_contracts, restock_checklist)
      * ----------------------------------------------------------------------- */
     upsertPaymentAccount: async function (acc) {
       if (!acc || typeof acc !== 'object') return { ok: false, skipped: true };
       const ctx = await getSupabaseContext();
       if (!ctx) return { ok: false, skipped: true };
       const row = toPaymentAccountRow(acc, ctx.orgId, ctx.userId);
-      const [payRes, accRes] = await Promise.all([
-        ctx.sbClient.from('payment_accounts').upsert(row, { onConflict: 'id' }),
-        ctx.sbClient.from('accounts').upsert(row, { onConflict: 'id' })
-      ]);
-      if (payRes.error && accRes.error) {
-        console.warn('[ForecasterSupabase] upsertPaymentAccount warning:', payRes.error.message, accRes.error.message);
-        return { ok: false, error: payRes.error.message || accRes.error.message };
+      const { error } = await ctx.sbClient.from('accounts').upsert(row, { onConflict: 'id' });
+      if (error) {
+        console.warn('[ForecasterSupabase] upsertPaymentAccount warning:', error.message);
+        return { ok: false, error: `accounts: ${error.message}` };
       }
       return { ok: true, id: row.id };
     },
@@ -1184,13 +1353,10 @@
       if (!id) return { ok: false, skipped: true };
       const ctx = await getSupabaseContext();
       if (!ctx) return { ok: false, skipped: true };
-      const [payRes, accRes] = await Promise.all([
-        ctx.sbClient.from('payment_accounts').delete().eq('id', String(id)).eq('organization_id', ctx.orgId),
-        ctx.sbClient.from('accounts').delete().eq('id', String(id)).eq('organization_id', ctx.orgId)
-      ]);
-      if (payRes.error && accRes.error) {
-        console.warn('[ForecasterSupabase] deletePaymentAccount warning:', payRes.error.message, accRes.error.message);
-        return { ok: false, error: payRes.error.message || accRes.error.message };
+      const { error } = await ctx.sbClient.from('accounts').delete().eq('id', String(id)).eq('organization_id', ctx.orgId);
+      if (error) {
+        console.warn('[ForecasterSupabase] deletePaymentAccount warning:', error.message);
+        return { ok: false, error: `accounts: ${error.message}` };
       }
       return { ok: true, deletedId: String(id) };
     },
@@ -1403,18 +1569,9 @@
       if (!f || typeof f !== 'object') return { ok: false, skipped: true };
       const ctx = await getSupabaseContext();
       if (!ctx) return { ok: false, skipped: true };
-      const id = String(f.id || generateUuidV4());
-      const { error } = await ctx.sbClient.from('vehicle_fuel').upsert({
-        id,
-        organization_id: ctx.orgId,
-        vehicle_id: f.vehicleId || null,
-        date_time: f.dateTime || null,
-        odometer: Number(f.odometer || 0),
-        liters: Number(f.liters || 0),
-        cost: Number(f.cost || 0),
-        data: { ...f, id },
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'id' });
+      const row = toVehicleFuelRow(f, ctx.orgId, ctx.userId);
+      const id = row.id;
+      const { error } = await ctx.sbClient.from('vehicle_fuel').upsert(row, { onConflict: 'id' });
       if (error) return { ok: false, error: error.message };
       return { ok: true, id };
     },
@@ -1432,18 +1589,9 @@
       if (!m || typeof m !== 'object') return { ok: false, skipped: true };
       const ctx = await getSupabaseContext();
       if (!ctx) return { ok: false, skipped: true };
-      const id = String(m.id || generateUuidV4());
-      const { error } = await ctx.sbClient.from('vehicle_maintenance').upsert({
-        id,
-        organization_id: ctx.orgId,
-        vehicle_id: m.vehicleId || null,
-        date: m.date || null,
-        odometer: Number(m.odometer || 0),
-        total_cost: Number(m.totalCost || 0),
-        description: m.description || '',
-        data: { ...m, id },
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'id' });
+      const row = toVehicleMaintenanceRow(m, ctx.orgId, ctx.userId);
+      const id = row.id;
+      const { error } = await ctx.sbClient.from('vehicle_maintenance').upsert(row, { onConflict: 'id' });
       if (error) return { ok: false, error: error.message };
       return { ok: true, id };
     },
@@ -1514,11 +1662,25 @@
       const orgId = ctx.orgId;
       disableOfflineMode();
 
+      const readErrors = [];
+      const legacyOptional = new Set(['inventory_stock', 'pharmacy_meds', 'spare_parts']);
       const readTable = async (tbl) => {
         try {
           const { data, error } = await sbClient.from(tbl).select('id, data').eq('organization_id', orgId);
+          if (error && !legacyOptional.has(tbl)) readErrors.push(`${tbl}: ${error.message}`);
           if (error || !Array.isArray(data)) return null;
           return data.map((row) => (row && row.data && typeof row.data === 'object' ? { ...row.data, id: row.data.id || row.id } : row)).filter(Boolean);
+        } catch (_) {
+          return null;
+        }
+      };
+
+      const readDepositDeductions = async () => {
+        try {
+          const { data, error } = await sbClient.from('deposit_deductions').select('*').eq('organization_id', orgId);
+          if (error) readErrors.push(`deposit_deductions: ${error.message}`);
+          if (error || !Array.isArray(data)) return null;
+          return data.filter(Boolean).map(fromDepositDeductionRow);
         } catch (_) {
           return null;
         }
@@ -1527,6 +1689,7 @@
       const readUnifiedStockItems = async () => {
         try {
           const { data, error } = await sbClient.from('stock_items').select('*').eq('organization_id', orgId);
+          if (error) readErrors.push(`stock_items: ${error.message}`);
           if (error || !Array.isArray(data)) return null;
           const inv = [];
           const pharm = [];
@@ -1564,12 +1727,11 @@
       };
 
       const [
-        payAccounts, accounts, transactions, transfers, unifiedStock,
+        accounts, transactions, transfers, unifiedStock,
         legacyStock, legacyPharm, legacyParts, hiddenItems,
         vehicles, fuels, maint,
         rentalProperties, rentalContracts, rentalTenants, rentalReceipts, depositDeductions
       ] = await Promise.all([
-        readTable('payment_accounts'),
         readTable('accounts'),
         readTable('transactions'),
         readTable('transfers'),
@@ -1585,7 +1747,7 @@
         readTable('rental_contracts'),
         readTable('rental_tenants'),
         readTable('rental_receipts'),
-        readTable('deposit_deductions')
+        readDepositDeductions()
       ]);
 
       const mergeItems = (primary, secondary) => {
@@ -1597,7 +1759,6 @@
       };
 
       const allQueriesFailed =
-        payAccounts === null &&
         accounts === null &&
         transactions === null &&
         transfers === null &&
@@ -1619,9 +1780,7 @@
         return { ok: false, error: 'Unable to read workspace tables from Supabase.' };
       }
 
-      const finalAccounts = (payAccounts === null && accounts === null)
-        ? null
-        : mergeItems(payAccounts, accounts).map(sanitizeAccountPayloadForDb);
+      const finalAccounts = accounts === null ? null : accounts.map(sanitizeAccountPayloadForDb);
 
       const finalStockData = unifiedStock
         ? (unifiedStock.inv.length > 0 ? unifiedStock.inv : mergeItems(unifiedStock.inv, [...(legacyStock || []), ...(legacyParts || [])]))
@@ -1635,6 +1794,7 @@
 
       return {
         ok: true,
+        readErrors,
         vault: {
           ...(Array.isArray(finalAccounts) ? { accounts: finalAccounts } : {}),
           ...(Array.isArray(transactions) ? { transactions } : {}),
@@ -1720,105 +1880,40 @@
       const accountRows = (dataSrc.accounts || []).map((a) => toPaymentAccountRow(a, orgId, uid));
       const txnRows = (dataSrc.transactions || []).map((t) => toTransactionRow(t, orgId, uid));
 
-      const [payAccRes, legacyAccRes, txnRes] = await Promise.all([
-        safeUpsertTable('payment_accounts', accountRows),
+      const primaryResults = await Promise.all([
         safeUpsertTable('accounts', accountRows),
         safeUpsertTable('transactions', txnRows)
       ]);
 
       const secondaryTasks = [
-        safeUpsertTable('transfers', (dataSrc.transfers || []).map((tr) => buildOrgRow(tr, orgId, uid, () => ({
-          date: tr.date || '',
-          from_account_id: tr.fromId || tr.fromAccountId || null,
-          to_account_id: tr.toId || tr.toAccountId || null,
-          amount: Number(tr.amount || 0),
-          fee: Number(tr.fee || 0),
-          method: tr.method || null,
-          notes: tr.notes || null
-        })))),
+        safeUpsertTable('transfers', (dataSrc.transfers || []).map((tr) => toTransferRow(tr, orgId, uid))),
         safeUpsertTable('stock_items', unifiedStockRows),
-        safeUpsertTable('hidden_items', (dataSrc.hiddenItems || []).map((h) => buildOrgRow(h, orgId, uid, () => ({
-          item_type: h.itemType || null,
-          name: h.name || null
-        })))),
+        safeUpsertTable('hidden_items', (dataSrc.hiddenItems || []).map((h) => toHiddenItemRow(h, orgId, uid))),
         safeUpsertTable('vehicles', (dataSrc.vehicles || []).map((v) => toVehicleRow(v, orgId, uid))),
-        safeUpsertTable('vehicle_fuel', (dataSrc.fuels || []).map((f) => ({
-          id: String(f.id || generateUuidV4()),
-          organization_id: orgId,
-          vehicle_id: f.vehicleId || null,
-          date_time: f.dateTime || null,
-          odometer: Number(f.odometer || 0),
-          liters: Number(f.liters || 0),
-          cost: Number(f.cost || 0),
-          data: f,
-          updated_at: new Date().toISOString()
-        }))),
-        safeUpsertTable('vehicle_maintenance', (dataSrc.maint || []).map((m) => ({
-          id: String(m.id || generateUuidV4()),
-          organization_id: orgId,
-          vehicle_id: m.vehicleId || null,
-          date: m.date || null,
-          odometer: Number(m.odometer || 0),
-          total_cost: Number(m.totalCost || 0),
-          description: m.description || '',
-          data: m,
-          updated_at: new Date().toISOString()
-        }))),
-        safeUpsertTable('rental_properties', (dataSrc.rentalProperties || []).map((p) => ({
-          id: String(p.id || generateUuidV4()),
-          organization_id: orgId,
-          code: p.code || null,
-          name: p.name || null,
-          unit_type: p.unitType || null,
-          monthly_rent: Number(p.monthlyRent || 0),
-          status: p.status || null,
-          data: p,
-          updated_at: new Date().toISOString()
-        }))),
+        safeUpsertTable('vehicle_fuel', (dataSrc.fuels || []).map((f) => toVehicleFuelRow(f, orgId, uid))),
+        safeUpsertTable('vehicle_maintenance', (dataSrc.maint || []).map((m) => toVehicleMaintenanceRow(m, orgId, uid))),
+        safeUpsertTable('rental_properties', (dataSrc.rentalProperties || []).map((p) => toRentalPropertyRow(p, orgId, uid))),
         safeUpsertTable('rental_contracts', (dataSrc.rentalContracts || []).map((c) => toRentalContractRow(c, orgId))),
-        safeUpsertTable('rental_tenants', (dataSrc.rentalTenants || []).map((t) => ({
-          id: String(t.id || generateUuidV4()),
-          organization_id: orgId,
-          full_name: t.fullName || t.name || null,
-          national_id: t.nationalId || null,
-          phone: t.phone || null,
-          data: t,
-          updated_at: new Date().toISOString()
-        }))),
-        safeUpsertTable('rental_receipts', (dataSrc.rentalReceipts || []).map((r) => ({
-          id: String(r.id || generateUuidV4()),
-          organization_id: orgId,
-          contract_id: r.contractId || null,
-          property_id: r.propertyId || null,
-          receipt_number: r.receiptNumber || null,
-          amount: Number(r.amount || 0),
-          status: r.status || null,
-          data: r,
-          updated_at: new Date().toISOString()
-        }))),
-        safeUpsertTable('deposit_deductions', (dataSrc.depositDeductions || []).map((d) => ({
-          id: String(d.id || generateUuidV4()),
-          organization_id: orgId,
-          contract_id: d.contractId || null,
-          amount: Number(d.amount || 0),
-          reason: d.reason || null,
-          data: d,
-          updated_at: new Date().toISOString()
-        })))
+        safeUpsertTable('rental_tenants', (dataSrc.rentalTenants || []).map((t) => toRentalTenantRow(t, orgId, uid))),
+        safeUpsertTable('rental_receipts', (dataSrc.rentalReceipts || []).map((r) => toRentalReceiptRow(r, orgId, uid))),
+        safeUpsertTable('deposit_deductions', (dataSrc.depositDeductions || []).map((d) => toDepositDeductionRow(d, orgId, uid)))
       ];
 
-      await Promise.allSettled(secondaryTasks);
+      const secondaryResults = await Promise.all(secondaryTasks);
 
-      const criticalErrors = [];
-      if (accountRows.length > 0 && !payAccRes.ok && !legacyAccRes.ok) {
-        criticalErrors.push(payAccRes.error || legacyAccRes.error || 'Payment accounts sync failed');
-      }
-      if (txnRows.length > 0 && !txnRes.ok) {
-        criticalErrors.push(txnRes.error || 'Transactions sync failed');
-      }
-      if (criticalErrors.length > 0) {
-        console.warn('[ForecasterSupabase] syncWorkspaceToSupabase partial failure:', criticalErrors.join('; '));
-        return { ok: false, error: criticalErrors.join('; ') };
+      const failures = [...primaryResults, ...secondaryResults].filter((r) => !r.ok).map((r) => r.error);
+      try {
+        if (failures.length > 0) {
+          localStorage.setItem(UPLOAD_ERROR_KEY, JSON.stringify({ orgId, message: failures.join('; ') }));
+          // Keep local changes marked as pending so a later pull cannot treat them as uploaded
+          localStorage.setItem('forecaster_cloud_pending_changes', 'true');
+        } else {
+          localStorage.removeItem(UPLOAD_ERROR_KEY);
+        }
+      } catch (_) {}
+      if (failures.length > 0) {
+        console.warn('[ForecasterSupabase] syncWorkspaceToSupabase partial failure:', failures.join('; '));
+        return { ok: false, error: failures.join('; ') };
       }
       return { ok: true };
     },
@@ -2608,16 +2703,9 @@
         try {
           const session = await this.getSession();
           if (session?.user) {
-            await sbClient.from('tester_feedback').insert({
-              organization_id: entry.organization_id,
-              user_id: session.user.id,
-              user_email: session.user.email,
-              feedback_type: type,
-              title,
-              description,
-              page_context: entry.page_context,
-              status: 'open'
-            });
+            await sbClient.from('tester_feedback').insert(
+              toFeedbackRow({ ...entry, user_id: session.user.id, user_email: session.user.email })
+            );
           }
         } catch (err) {
           console.warn('[ForecasterSupabase] Feedback cloud save notice:', err?.message || err);
@@ -2657,7 +2745,7 @@
             .limit(100);
           if (!error && Array.isArray(data)) {
             const seen = new Map();
-            [...data, ...items].forEach((r) => { if (r && r.id) seen.set(r.id, r); });
+            [...data.map(fromFeedbackRow), ...items].forEach((r) => { if (r && r.id) seen.set(r.id, r); });
             items = Array.from(seen.values());
           }
         } catch (_) {}
