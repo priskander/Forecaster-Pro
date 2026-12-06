@@ -659,7 +659,7 @@ export async function supabaseSignUp(
 export const CORE_SCHEMA_TABLES = [
   'organizations',
   'profiles',
-  'payment_accounts',
+  'accounts',
   'transactions',
   'inventory_items',
   'rental_contracts',
