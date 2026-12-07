@@ -3,6 +3,7 @@ import type {
   AuditEventPayload,
   UserSession
 } from '../types/propertyReceipt';
+import { DEMO_MEMORY_TOKEN } from '../utils/storageSecurity';
 
 const OFFLINE_QUEUE_KEY = 'pi_audit_logger_offline_queue_v1';
 const MAX_QUEUED_EVENTS = 100;
@@ -102,6 +103,10 @@ export class AuditLoggerService {
     const event = this.buildEvent(input);
     const token = this.getToken();
 
+    if (token === DEMO_MEMORY_TOKEN) {
+      return { event, persistedRemote: false, queuedOffline: false };
+    }
+
     if (!token || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
       this.enqueueOffline(event);
       return { event, persistedRemote: false, queuedOffline: true };
@@ -144,7 +149,7 @@ export class AuditLoggerService {
   public async flushOfflineQueue(): Promise<{ flushed: number; remaining: number }> {
     const token = this.getToken();
     const queue = this.getOfflineQueue();
-    if (!token || queue.length === 0) {
+    if (!token || token === DEMO_MEMORY_TOKEN || queue.length === 0) {
       return { flushed: 0, remaining: queue.length };
     }
 

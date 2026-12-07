@@ -1109,17 +1109,155 @@ async function runTests() {
     'Cached localStorage auth session persists across reload even when network verification is unavailable'
   );
 
+  // Include safe UI preferences alongside user caches to confirm Sign Out purges user data while keeping UI prefs
+  authStore.set('pro_theme', 'dark');
+  authStore.set('forecaster_lang', 'en');
   await authSandbox.ForecasterAuth.logout();
   assert(
     authSandbox.ForecasterAuth.isLoggedIn() === false &&
     authStore.get('forecaster_explicit_logout') === 'true' &&
+    authStore.get('pro_theme') === 'dark' &&
+    authStore.get('forecaster_lang') === 'en' &&
     !authStore.has('forecaster_auth_user') &&
     !authStore.has('forecaster_auth_token') &&
-    JSON.parse(authStore.get('pro_transactions') || '[]').length === 1 &&
-    JSON.parse(authStore.get('pro_rental_properties_v1') || '[]').length === 1 &&
-    JSON.parse(authStore.get('pro_vehicles') || '[]').length === 1,
-    'Non-Wiping Sign Out',
-    'Sign Out clears session tokens without wiping any stored pro_* workspace data'
+    !authStore.has('pro_transactions') &&
+    !authStore.has('pro_rental_properties_v1') &&
+    !authStore.has('pro_vehicles'),
+    'Sign-Out Cache Purge',
+    'Sign Out purges all cached user/workspace/vehicle/rental records while preserving explicit logout and UI prefs'
+  );
+
+  // 10.4 Unauthenticated Empty Hydration, Isolated In-Memory Demo Mode & Sensitive Field Scrubbing
+  const unauthStore = new Map<string, string>([
+    ['pro_transactions', JSON.stringify([{ id: 'tx_leaked_1', amount: 999 }])],
+    ['pro_accounts', JSON.stringify([{ id: 'acc_leaked_1', label: 'Leaked Account' }])],
+    ['pro_stock', JSON.stringify([{ id: 'stk_leaked_1', name: 'Leaked Stock' }])],
+    ['pro_pharmacy', JSON.stringify([{ id: 'phm_leaked_1', name: 'Leaked Med' }])]
+  ]);
+  const unauthSandbox: any = {
+    console, JSON, Array, Object, Number, String, Boolean, Math, Date, Promise, Error, Set, Map,
+    crypto,
+    setTimeout, clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    localStorage: {
+      getItem: (k: string) => unauthStore.get(k) ?? null,
+      setItem: (k: string, v: string) => unauthStore.set(k, String(v)),
+      removeItem: (k: string) => unauthStore.delete(k)
+    },
+    document: {
+      readyState: 'loading',
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => ({ id: '', className: '', innerHTML: '', appendChild: () => {}, remove: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} }, style: {} }),
+      body: { appendChild: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} } },
+      addEventListener: () => {}
+    },
+    addEventListener: () => {},
+    triggerToast: () => {}
+  };
+  unauthSandbox.window = unauthSandbox;
+  unauthSandbox.globalThis = unauthSandbox;
+  vm.runInNewContext(appCoreCode, unauthSandbox);
+  unauthSandbox.loadIntegratedDatabases();
+  assert(
+    Array.isArray(unauthSandbox.transactions) && unauthSandbox.transactions.length === 0 &&
+    Array.isArray(unauthSandbox.accounts) && unauthSandbox.accounts.length === 0 &&
+    Array.isArray(unauthSandbox.stockData) && unauthSandbox.stockData.length === 0 &&
+    Array.isArray(unauthSandbox.pharmacyData) && unauthSandbox.pharmacyData.length === 0,
+    'Unauthenticated Empty Hydration',
+    'Unauthenticated state does not hydrate leftover pro_* records from localStorage'
+  );
+
+  // Isolated In-Memory Demo Mode (zero localStorage writes + full memory clear on exit)
+  const demoStore = new Map<string, string>();
+  const demoSandbox: any = {
+    console, JSON, Array, Object, Number, String, Boolean, Math, Date, Promise, Error, Set, Map,
+    crypto,
+    setTimeout, clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    localStorage: {
+      getItem: (k: string) => demoStore.get(k) ?? null,
+      setItem: (k: string, v: string) => demoStore.set(k, String(v)),
+      removeItem: (k: string) => demoStore.delete(k),
+      get length() { return demoStore.size; },
+      key: (i: number) => Array.from(demoStore.keys())[i] ?? null
+    },
+    document: {
+      readyState: 'loading',
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => ({ id: '', className: '', innerHTML: '', appendChild: () => {}, remove: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} }, style: {} }),
+      body: { appendChild: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} } },
+      addEventListener: () => {}
+    },
+    addEventListener: () => {},
+    triggerToast: () => {}
+  };
+  demoSandbox.window = demoSandbox;
+  demoSandbox.globalThis = demoSandbox;
+  vm.runInNewContext(appCoreCode, demoSandbox);
+  vm.runInNewContext(authManagerCode, demoSandbox);
+  demoSandbox.ForecasterAuth.enterDemoMode();
+  demoSandbox.transactions.push({ id: 'tx_demo_user_added', amount: 123 });
+  demoSandbox.saveTransactionsDatabase();
+  const demoActiveOk =
+    demoSandbox.ForecasterAuth.isDemoMode() === true &&
+    demoSandbox.transactions.length > 0 &&
+    demoSandbox.accounts.length > 0 &&
+    demoStore.size === 0;
+  demoSandbox.ForecasterAuth.exitDemoMode();
+  const demoClearedOk =
+    demoSandbox.ForecasterAuth.isDemoMode() === false &&
+    demoSandbox.transactions.length === 0 &&
+    demoSandbox.accounts.length === 0 &&
+    demoStore.size === 0;
+  assert(
+    demoActiveOk && demoClearedOk,
+    'Isolated In-Memory Demo Mode',
+    'Demo Mode uses synthetic memory-only data with zero localStorage writes and wipes cleanly on exit'
+  );
+
+  // Sensitive Fields Scrubbed from Plaintext Storage
+  const sbBridgeCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/supabase-bridge.js'), 'utf-8');
+  const scrubSandbox: any = {
+    console, JSON, Array, Object, Set, Map, String, RegExp, Date, Promise, Error,
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    document: { getElementById: () => null, addEventListener: () => {} },
+    addEventListener: () => {}
+  };
+  scrubSandbox.window = scrubSandbox;
+  scrubSandbox.globalThis = scrubSandbox;
+  vm.runInNewContext(sbBridgeCode, scrubSandbox);
+  const scrubbedSample = scrubSandbox.ForecasterStorageSecurity.scrubSensitiveForStorage({
+    id: 'veh_1',
+    make: 'Generic Motors',
+    plate: 'PLT-100',
+    chassisNumber: 'SECRET-CHS-999',
+    engineNumber: 'SECRET-ENG-888',
+    compulsoryInsuranceNumber: 'SECRET-INS-777',
+    vin: 'SECRET-VIN-666',
+    tenantNationalId: '29901010199999',
+    nationalId: '29901010199999',
+    deedNumber: 'DEED-999',
+    contractReference: 'LC-999'
+  });
+  assert(
+    scrubbedSample.plate === 'PLT-100' &&
+    scrubbedSample.chassisNumber === undefined &&
+    scrubbedSample.engineNumber === undefined &&
+    scrubbedSample.compulsoryInsuranceNumber === undefined &&
+    scrubbedSample.vin === undefined &&
+    scrubbedSample.tenantNationalId === undefined &&
+    scrubbedSample.nationalId === undefined &&
+    scrubbedSample.deedNumber === undefined &&
+    scrubbedSample.contractReference === undefined,
+    'Sensitive Field Storage Scrub',
+    'National IDs, deed/contract references, VIN, chassis, engine, and insurance numbers are omitted from plaintext storage'
   );
 
   // ============================================================================

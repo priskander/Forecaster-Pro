@@ -65,7 +65,99 @@
     return 'EGP ' + (parseFloat(value) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
+  function rentalIsDemo() {
+    if (typeof window !== 'undefined' && window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.isDemoMode === 'function') {
+      return window.ForecasterStorageSecurity.isDemoMode();
+    }
+    return typeof window !== 'undefined' && typeof window.isDemoUser === 'function' && window.isDemoUser();
+  }
+
+  function rentalHasSession() {
+    if (typeof window !== 'undefined' && typeof window.hasActiveClientSession === 'function') {
+      return window.hasActiveClientSession();
+    }
+    if (rentalIsDemo()) return true;
+    try {
+      if (localStorage.getItem('forecaster_explicit_logout') === 'true') return false;
+      return Boolean(localStorage.getItem('forecaster_auth_user') && (localStorage.getItem('forecaster_auth_token') || window.__forecasterSupabaseConnected));
+    } catch (_) { return false; }
+  }
+
+  function scrubSensitiveRentalRecord(item) {
+    if (typeof window !== 'undefined' && window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.scrubSensitiveForStorage === 'function') {
+      return window.ForecasterStorageSecurity.scrubSensitiveForStorage(item);
+    }
+    if (Array.isArray(item)) return item.map(scrubSensitiveRentalRecord);
+    if (!item || typeof item !== 'object') return item;
+    const blocked = new Set(['nationalid', 'tenantnationalid', 'deednumber', 'contractreference', 'chassisnumber', 'enginenumber', 'compulsoryinsurancenumber', 'vin']);
+    const out = {};
+    Object.keys(item).forEach((k) => {
+      if (!blocked.has(String(k).toLowerCase().replace(/[^a-z0-9]/g, '')) && item[k] !== undefined) {
+        out[k] = scrubSensitiveRentalRecord(item[k]);
+      }
+    });
+    return out;
+  }
+
+  window.resetRentalInMemory = function () {
+    rentalContracts = [];
+    rentalNotificationLog = [];
+    rentalNotificationConfig = { emailWebhook: '', smsWebhook: '' };
+  };
+
+  window.loadSyntheticDemoRentals = function () {
+    const startYear = new Date().getFullYear();
+    rentalContracts = [
+      {
+        id: 'rc_demo_101',
+        propertyId: 'prop_demo_101',
+        property: 'Sample Residence — Unit 101',
+        tenantName: 'Sample Tenant A',
+        phone: '+000-000-0001',
+        email: 'tenant-a@demo.invalid',
+        startDate: `${startYear}-01-01`,
+        endDate: `${startYear + 1}-12-31`,
+        rentAmount: 24000,
+        deposit: 24000,
+        frequency: 'Monthly',
+        nextPaymentDate: `${startYear}-12-01`,
+        status: 'Active',
+        alertDays: 60,
+        notes: 'Synthetic residential lease sample record.'
+      },
+      {
+        id: 'rc_demo_102',
+        propertyId: 'prop_demo_102',
+        property: 'Sample Commercial Suite 202',
+        tenantName: 'Sample Tenant B',
+        phone: '+000-000-0002',
+        email: 'tenant-b@demo.invalid',
+        startDate: `${startYear}-03-01`,
+        endDate: `${startYear + 2}-02-28`,
+        rentAmount: 38500,
+        deposit: 38500,
+        frequency: 'Monthly',
+        nextPaymentDate: `${startYear}-12-01`,
+        status: 'Active',
+        alertDays: 60,
+        notes: 'Synthetic commercial lease sample record.'
+      }
+    ];
+    rentalNotificationLog = [];
+    rentalNotificationConfig = { emailWebhook: '', smsWebhook: '' };
+  };
+
   function loadRentalDatabase() {
+    if (rentalIsDemo()) {
+      if (!Array.isArray(rentalContracts) || rentalContracts.length === 0) {
+        window.loadSyntheticDemoRentals();
+      }
+      return;
+    }
+    if (!rentalHasSession()) {
+      window.resetRentalInMemory();
+      return;
+    }
     try { rentalContracts = JSON.parse(localStorage.getItem(RENTAL_DB_KEY) || '[]'); } catch (e) { rentalContracts = []; }
     try { rentalNotificationLog = JSON.parse(localStorage.getItem(RENTAL_LOG_KEY) || '[]'); } catch (e) { rentalNotificationLog = []; }
     try { rentalNotificationConfig = Object.assign({ emailWebhook: '', smsWebhook: '' }, JSON.parse(localStorage.getItem(RENTAL_CONFIG_KEY) || '{}')); } catch (e) { rentalNotificationConfig = { emailWebhook: '', smsWebhook: '' }; }
@@ -74,23 +166,28 @@
     if (email) email.value = rentalNotificationConfig.emailWebhook || '';
     if (sms) sms.value = rentalNotificationConfig.smsWebhook || '';
   }
+  window.loadRentalDatabase = loadRentalDatabase;
 
   function notifyCloudChange() {
+    if (rentalIsDemo()) return;
     if (window.ForecasterCloudSync && !window.ForecasterCloudSync._isApplyingRemote && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
   }
 
   function saveRentalDatabase() {
-    localStorage.setItem(RENTAL_DB_KEY, JSON.stringify(rentalContracts));
+    if (rentalIsDemo()) return;
+    localStorage.setItem(RENTAL_DB_KEY, JSON.stringify(scrubSensitiveRentalRecord(rentalContracts)));
     notifyCloudChange();
   }
 
   function saveRentalLog() {
+    if (rentalIsDemo()) return;
     localStorage.setItem(RENTAL_LOG_KEY, JSON.stringify(rentalNotificationLog.slice(0, 300)));
   }
 
   function saveRentalConfig() {
+    if (rentalIsDemo()) return;
     localStorage.setItem(RENTAL_CONFIG_KEY, JSON.stringify(rentalNotificationConfig));
     notifyCloudChange();
   }
@@ -876,8 +973,26 @@
     }
   ];
 
+  const scrubVehicleSensitiveForStorage = (list) => {
+    if (typeof window !== 'undefined' && window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.scrubSensitiveForStorage === 'function') {
+      return window.ForecasterStorageSecurity.scrubSensitiveForStorage(list);
+    }
+    const blocked = new Set(['chassisnumber', 'enginenumber', 'compulsoryinsurancenumber', 'vin', 'nationalid', 'tenantnationalid']);
+    return (Array.isArray(list) ? list : []).map((v) => {
+      if (!v || typeof v !== 'object') return v;
+      const out = {};
+      Object.keys(v).forEach((k) => {
+        if (!blocked.has(String(k).toLowerCase().replace(/[^a-z0-9]/g, '')) && v[k] !== undefined) {
+          out[k] = v[k];
+        }
+      });
+      return out;
+    });
+  };
+
   const save=(skipCloudNotify = false)=>{
-    localStorage.setItem(VDB,JSON.stringify(vehicles));
+    if (isDemoUser()) return;
+    localStorage.setItem(VDB,JSON.stringify(scrubVehicleSensitiveForStorage(vehicles)));
     localStorage.setItem(VFU,JSON.stringify(fuels));
     localStorage.setItem(VMN,JSON.stringify(maint));
     if (!skipCloudNotify && window.ForecasterCloudSync && !window.ForecasterCloudSync._isApplyingRemote && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
@@ -887,6 +1002,21 @@
   const esc=v=>String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
   const money=v=>`EGP ${Number(v||0).toFixed(2)}`;
   const vget=id=>Array.isArray(vehicles)?vehicles.find(v=>v&&v.id===id):null;
+
+  window.loadSyntheticDemoVehicles = function() {
+    vehicles = JSON.parse(JSON.stringify(SEED_VEHICLES));
+    fuels = JSON.parse(JSON.stringify(SEED_FUELS));
+    maint = JSON.parse(JSON.stringify(SEED_MAINT));
+    if (!Array.isArray(window.stockData)) window.stockData = [];
+    SEED_PARTS.forEach(sp => {
+      const existing = window.stockData.find(p => p.id === sp.id || (p.name && p.name.toLowerCase() === sp.name.toLowerCase()));
+      if (!existing) {
+        window.stockData.push(JSON.parse(JSON.stringify(sp)));
+      } else if (!existing.lifespan) {
+        existing.lifespan = sp.lifespan;
+      }
+    });
+  };
 
   window.restoreRegisteredVehicles = function(force = false) {
     if (!force && vehicles && vehicles.length > 0) return false;
@@ -925,7 +1055,9 @@
         existing.lifespan = sp.lifespan;
       }
     });
-    localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    if (!isDemoUser()) {
+      localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    }
 
     save();
 
@@ -1087,13 +1219,9 @@
   };
 
   const load = () => {
-    try { vehicles = JSON.parse(localStorage.getItem(VDB) || '[]'); } catch (e) { vehicles = []; }
-    try { fuels = JSON.parse(localStorage.getItem(VFU) || '[]'); } catch (e) { fuels = []; }
-    try { maint = JSON.parse(localStorage.getItem(VMN) || '[]'); } catch (e) { maint = []; }
-    
     if (isDemoUser()) {
-      if (vehicles.length === 0) {
-        window.restoreRegisteredVehicles(false);
+      if (!Array.isArray(vehicles) || vehicles.length === 0) {
+        window.loadSyntheticDemoVehicles();
       } else if (Array.isArray(window.stockData)) {
         SEED_PARTS.forEach(sp => {
           const existing = window.stockData.find(p => p.id === sp.id || (p.name && p.name.toLowerCase() === sp.name.toLowerCase()));
@@ -1102,9 +1230,24 @@
           }
         });
       }
-    } else {
-      window.cleanDemoDataIfNonDemo();
+      return;
     }
+
+    const hasSession = typeof window.hasActiveClientSession === 'function'
+      ? window.hasActiveClientSession()
+      : Boolean(localStorage.getItem('forecaster_explicit_logout') !== 'true' && localStorage.getItem('forecaster_auth_user') && (localStorage.getItem('forecaster_auth_token') || window.__forecasterSupabaseConnected));
+
+    if (!hasSession) {
+      vehicles = [];
+      fuels = [];
+      maint = [];
+      return;
+    }
+
+    try { vehicles = JSON.parse(localStorage.getItem(VDB) || '[]'); } catch (e) { vehicles = []; }
+    try { fuels = JSON.parse(localStorage.getItem(VFU) || '[]'); } catch (e) { fuels = []; }
+    try { maint = JSON.parse(localStorage.getItem(VMN) || '[]'); } catch (e) { maint = []; }
+    window.cleanDemoDataIfNonDemo();
   };
   window.loadVehicleDatabase = load;
   const parts=()=>Array.isArray(window.stockData)?window.stockData.filter(p=>p&&!p.isHidden&&(p.itemType===PART||p.itemType==='residential-spare-part')):[];
@@ -1656,7 +1799,7 @@
     maint.unshift(maintRecord);
 
     v.odometer=Math.max(Number(v.odometer||0),od);
-    localStorage.setItem('pro_stock',JSON.stringify(window.stockData));
+    if (!isDemoUser()) localStorage.setItem('pro_stock',JSON.stringify(window.stockData));
     save();
     if (window.ForecasterSupabase) {
       if (typeof window.ForecasterSupabase.upsertVehicleMaintenance === 'function') window.ForecasterSupabase.upsertVehicleMaintenance(maintRecord);
@@ -1716,7 +1859,7 @@
     }
 
     maint=maint.filter(x=>x.id!==id);
-    localStorage.setItem('pro_stock',JSON.stringify(window.stockData));
+    if (!isDemoUser()) localStorage.setItem('pro_stock',JSON.stringify(window.stockData));
     save();
     if (window.ForecasterSupabase) {
       if (typeof window.ForecasterSupabase.deleteVehicleMaintenance === 'function') window.ForecasterSupabase.deleteVehicleMaintenance(id);
@@ -1791,10 +1934,21 @@
               ${v.trafficUnit ? `<div class="text-[9px] text-slate-500 dark:text-slate-400 mt-0.5">${esc(v.trafficUnit)}</div>` : ''}
             </td>
             <td class="py-3 px-2 align-top text-[10px]">
-              ${v.chassisNumber ? `<div>Chassis: <strong>${esc(v.chassisNumber)}</strong></div>` : ''}
-              ${v.engineNumber ? `<div>Engine: <strong>${esc(v.engineNumber)}</strong></div>` : ''}
-              ${v.compulsoryInsuranceNumber ? `<div class="text-[9px] text-slate-400">Ins: ${esc(v.compulsoryInsuranceNumber)}</div>` : ''}
-              ${!v.chassisNumber && !v.engineNumber && !v.compulsoryInsuranceNumber ? '<span class="text-slate-400 italic">—</span>' : ''}
+              ${(() => {
+                const isPrivacyMasked = Boolean(window.ForecasterPrivacy && typeof window.ForecasterPrivacy.isMasked === 'function' && window.ForecasterPrivacy.isMasked());
+                const fmtSensitive = (val) => {
+                  const s = String(val || '').trim();
+                  if (!s) return '';
+                  if (!isPrivacyMasked) return esc(s);
+                  return s.length <= 4 ? '••••' : esc('••••' + s.slice(-4));
+                };
+                return `
+                  ${v.chassisNumber ? `<div>Chassis: <strong>${fmtSensitive(v.chassisNumber)}</strong></div>` : ''}
+                  ${v.engineNumber ? `<div>Engine: <strong>${fmtSensitive(v.engineNumber)}</strong></div>` : ''}
+                  ${v.compulsoryInsuranceNumber ? `<div class="text-[9px] text-slate-400">Ins: ${fmtSensitive(v.compulsoryInsuranceNumber)}</div>` : ''}
+                  ${!v.chassisNumber && !v.engineNumber && !v.compulsoryInsuranceNumber ? '<span class="text-slate-400 italic">—</span>' : ''}
+                `;
+              })()}
             </td>
             <td class="py-3 px-2 align-top">
               <div class="font-bold text-slate-900 dark:text-white">${Number(v.odometer||0).toFixed(1)} km</div>
@@ -2008,7 +2162,47 @@
   const RPM_DB_KEY = 'pro_rental_properties_v1';
   let rpmProperties = [];
 
+  function rpmIsDemo() {
+    if (typeof window !== 'undefined' && window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.isDemoMode === 'function') {
+      return window.ForecasterStorageSecurity.isDemoMode();
+    }
+    return typeof window !== 'undefined' && typeof window.isDemoUser === 'function' && window.isDemoUser();
+  }
+
+  function rpmHasSession() {
+    if (typeof window !== 'undefined' && typeof window.hasActiveClientSession === 'function') {
+      return window.hasActiveClientSession();
+    }
+    if (rpmIsDemo()) return true;
+    try {
+      if (localStorage.getItem('forecaster_explicit_logout') === 'true') return false;
+      return Boolean(localStorage.getItem('forecaster_auth_user') && (localStorage.getItem('forecaster_auth_token') || window.__forecasterSupabaseConnected));
+    } catch (_) { return false; }
+  }
+
+  window.rpmReset = function() {
+    rpmProperties = [];
+  };
+
+  window.rpmSeedDemo = function() {
+    const nowIso = new Date().toISOString();
+    rpmProperties = [
+      { id: 'prop_demo_101', name: 'Sample Residence — Unit 101', createdAt: nowIso },
+      { id: 'prop_demo_102', name: 'Sample Commercial Suite 202', createdAt: nowIso }
+    ];
+  };
+
   function rpmLoad() {
+    if (rpmIsDemo()) {
+      if (!Array.isArray(rpmProperties) || rpmProperties.length === 0) {
+        window.rpmSeedDemo();
+      }
+      return;
+    }
+    if (!rpmHasSession()) {
+      rpmProperties = [];
+      return;
+    }
     try { rpmProperties = JSON.parse(localStorage.getItem(RPM_DB_KEY) || '[]'); }
     catch (e) { rpmProperties = []; }
   }
@@ -2019,7 +2213,11 @@
   }
 
   function rpmSave() {
-    localStorage.setItem(RPM_DB_KEY, JSON.stringify(rpmProperties));
+    if (rpmIsDemo()) return;
+    const cleaned = (typeof window !== 'undefined' && window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.scrubSensitiveForStorage === 'function')
+      ? window.ForecasterStorageSecurity.scrubSensitiveForStorage(rpmProperties)
+      : rpmProperties;
+    localStorage.setItem(RPM_DB_KEY, JSON.stringify(cleaned));
     if (window.ForecasterCloudSync && !window.ForecasterCloudSync._isApplyingRemote && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }

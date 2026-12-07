@@ -695,7 +695,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                   type="text"
                   value={smartPrompt}
                   onChange={e => setSmartPrompt(e.target.value)}
-                  placeholder="e.g. Received 24,000 EGP Instapay from Tarek for Apt 4B November rent + 850 utilities"
+                  placeholder="e.g. Received 24,000 EGP Instapay from Sample Tenant for Unit 4B rent + 850 utilities"
                   className="flex-1 px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
                 />
                 <button

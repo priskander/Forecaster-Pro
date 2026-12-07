@@ -475,16 +475,31 @@
     activeSubUsersTab: 'create',
 
     getUser: function() {
+      if (typeof window !== 'undefined' && window.__forecasterClientDemoMode === true && window.__forecasterClientDemoUser) {
+        return window.__forecasterClientDemoUser;
+      }
       return getStoredUser();
     },
 
     getToken: function() {
+      if (typeof window !== 'undefined' && window.__forecasterClientDemoMode === true) {
+        return '';
+      }
       return getStoredToken();
     },
 
     _cookieSessionActive: false,
 
+    isDemoMode: function() {
+      if (typeof window !== 'undefined' && window.__forecasterClientDemoMode === true) return true;
+      const u = this.getUser();
+      return Boolean(u && u.isDemo === true);
+    },
+
     isLoggedIn: function() {
+      if (typeof window !== 'undefined' && window.__forecasterClientDemoMode === true && window.__forecasterClientDemoUser) {
+        return true;
+      }
       return !!(this.getUser() && (this.getToken() || this._cookieSessionActive || (typeof window !== 'undefined' && window.__forecasterSupabaseConnected)));
     },
 
@@ -601,7 +616,7 @@
     syncDemoLoginButtonVisibility: function() {
       const wrap = document.getElementById('auth-demo-login-wrap');
       if (!wrap) return;
-      const show = this.isDemoQueryEnabled() || this.isSuperAdmin();
+      const show = !this.isLoggedIn() || this.isDemoQueryEnabled() || this.isSuperAdmin();
       wrap.classList.toggle('hidden', !show);
     },
 
@@ -989,6 +1004,23 @@
           }
         }
 
+        // Reset isolated demo state cleanly before activating real user session
+        if (typeof window !== 'undefined') {
+          window.__forecasterClientDemoMode = false;
+          window.__forecasterClientDemoUser = null;
+          window.transactions = [];
+          window.accounts = [];
+          window.accountTransfers = [];
+          window.stockData = [];
+          window.pharmacyData = [];
+          window.vehicles = [];
+          window.fuels = [];
+          window.maint = [];
+          window.budgetLimits = { income: 0, expense: 0 };
+          if (typeof window.resetRentalInMemory === 'function') window.resetRentalInMemory();
+          if (typeof window.rpmReset === 'function') window.rpmReset();
+        }
+
         // Prevent cross-account snapshot leakage on shared browsers when switching accounts
         if (prevUser && prevUser.id && data.user && data.user.id !== prevUser.id) {
           localStorage.removeItem('forecaster_pre_pull_local_snapshot_v1');
@@ -1025,6 +1057,17 @@
           disableOfflineMode();
         }
         syncSubscriptionState(data.user);
+
+        // Hydrate authorized local workspace data for this authenticated user
+        if (typeof window.loadIntegratedDatabases === 'function') window.loadIntegratedDatabases();
+        if (typeof window.loadVehicleDatabase === 'function') window.loadVehicleDatabase();
+        if (typeof window.loadRentalDatabase === 'function') window.loadRentalDatabase();
+        if (typeof window.rpmLoad === 'function') window.rpmLoad();
+        if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+        if (typeof window.renderVehicleManagement === 'function') window.renderVehicleManagement();
+        if (typeof window.renderRentalManagement === 'function') window.renderRentalManagement();
+        if (typeof window.rpmRenderDropdown === 'function') window.rpmRenderDropdown();
+        if (typeof window.renderAllViews === 'function') window.renderAllViews();
 
         // Update active user UI immediately before background cloud sync
         this.closeAuthModal();
@@ -1167,6 +1210,13 @@
           data.user.legal_accepted_at = acceptedAt;
         }
 
+        if (typeof window !== 'undefined') {
+          window.__forecasterClientDemoMode = false;
+          window.__forecasterClientDemoUser = null;
+          if (typeof window.resetRentalInMemory === 'function') window.resetRentalInMemory();
+          if (typeof window.rpmReset === 'function') window.rpmReset();
+        }
+
         localStorage.removeItem('forecaster_pre_pull_local_snapshot_v1');
         localStorage.removeItem('forecaster_pre_pull_local_snapshot_staging_v1');
         localStorage.removeItem('forecaster_pre_pull_local_snapshot_prev_v1');
@@ -1244,86 +1294,40 @@
       }
     },
 
-    loginDemoAccount: async function() {
+    enterDemoMode: function() {
       try {
         this.clearAuthErrors();
-        if (!this.isDemoQueryEnabled() && !this.isSuperAdmin()) {
-          throw new Error('Demo account access requires ?demo=true or Super Admin privileges.');
-        }
-        localStorage.removeItem('forecaster_explicit_logout');
+        if (typeof window !== 'undefined') {
+          window.__forecasterClientDemoMode = true;
+          window.__forecasterClientDemoUser = {
+            id: 'demo_explorer',
+            name: 'Demo Explorer',
+            email: 'demo@example.invalid',
+            role: 'owner',
+            isPrimary: true,
+            isDemo: true,
+            vaultId: 'demo-memory-sandbox',
+            authProvider: 'local',
+            propertyRole: 'both',
+            subscription_tier: 'Demo Sandbox'
+          };
+          window.transactions = [];
+          window.accounts = [];
+          window.accountTransfers = [];
+          window.stockData = [];
+          window.pharmacyData = [];
+          window.vehicles = [];
+          window.fuels = [];
+          window.maint = [];
+          window.budgetLimits = { income: 4500, expense: 2500 };
 
-        const res = await fetch('/api/auth/demo-login', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' }
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          throw new Error(data.error || 'Failed to initialize demo account.');
-        }
-
-        this._cookieSessionActive = true;
-        localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
-        localStorage.setItem(AUTH_TOKEN_KEY, data.token);
-        localStorage.setItem('forecaster_is_demo', 'true');
-
-        if (data.demoVault) {
-          if (Array.isArray(data.demoVault.transactions)) {
-            window.transactions = data.demoVault.transactions;
-            localStorage.setItem('pro_transactions', JSON.stringify(data.demoVault.transactions));
+          if (typeof window.loadIntegratedDatabases === 'function') window.loadIntegratedDatabases();
+          if (typeof window.loadSyntheticDemoVehicles === 'function') window.loadSyntheticDemoVehicles();
+          if (typeof window.loadSyntheticDemoRentals === 'function') window.loadSyntheticDemoRentals();
+          if (typeof window.rpmSeedDemo === 'function') window.rpmSeedDemo();
+          if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') {
+            window.applyPropertyRoleToBudgetBlueprints();
           }
-          if (Array.isArray(data.demoVault.accounts)) {
-            window.accounts = data.demoVault.accounts;
-            localStorage.setItem('pro_accounts', JSON.stringify(data.demoVault.accounts));
-          }
-          const s = data.demoVault.stock || data.demoVault.stockData;
-          if (Array.isArray(s)) {
-            window.stockData = s;
-            localStorage.setItem('pro_stock', JSON.stringify(s));
-          }
-          const p = data.demoVault.pharmacy || data.demoVault.pharmacyData;
-          if (Array.isArray(p)) {
-            window.pharmacyData = p;
-            localStorage.setItem('pro_pharmacy', JSON.stringify(p));
-          }
-          if (Array.isArray(data.demoVault.vehicles)) {
-            window.vehicles = data.demoVault.vehicles;
-            localStorage.setItem('pro_vehicles', JSON.stringify(data.demoVault.vehicles));
-          }
-          if (Array.isArray(data.demoVault.fuels)) {
-            window.fuels = data.demoVault.fuels;
-            localStorage.setItem('pro_vehicle_fuel', JSON.stringify(data.demoVault.fuels));
-          }
-          if (Array.isArray(data.demoVault.maint)) {
-            window.maint = data.demoVault.maint;
-            localStorage.setItem('pro_vehicle_maintenance', JSON.stringify(data.demoVault.maint));
-          }
-          if (data.demoVault.budgetLimits) {
-            window.budgetLimits = data.demoVault.budgetLimits;
-            localStorage.setItem('pro_budget_limits', JSON.stringify(data.demoVault.budgetLimits));
-          }
-          if (Array.isArray(data.demoVault.rentalProperties)) {
-            localStorage.setItem('pro_rental_properties_v1', JSON.stringify(data.demoVault.rentalProperties));
-          }
-          if (Array.isArray(data.demoVault.rentalContracts)) {
-            localStorage.setItem('pro_rental_contracts_v1', JSON.stringify(data.demoVault.rentalContracts));
-          }
-        }
-
-        try {
-          const prof = JSON.parse(localStorage.getItem('forecaster_profile_user') || '{}');
-          prof.name = data.user.name;
-          prof.email = data.user.email;
-          prof.propertyRole = data.user.propertyRole || 'both';
-          localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
-        } catch (e) {}
-
-        if (window.ForecasterCloudSync && data.user && data.user.vaultId) {
-          window.ForecasterCloudSync.setVaultId(data.user.vaultId, false);
-        }
-
-        if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') {
-          window.applyPropertyRoleToBudgetBlueprints();
         }
 
         this.closeAuthModal();
@@ -1331,11 +1335,8 @@
         if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.updateUI === 'function') {
           window.ForecasterCloudSync.updateUI(false);
         }
-
         if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
-        if (typeof window.loadRentalDatabase === 'function') window.loadRentalDatabase();
         if (typeof window.renderRentalManagement === 'function') window.renderRentalManagement();
-        if (typeof window.rpmLoad === 'function') window.rpmLoad();
         if (typeof window.rpmRenderDropdown === 'function') window.rpmRenderDropdown();
         if (typeof window.renderVehicleManagement === 'function') window.renderVehicleManagement();
         if (typeof window.refreshRentCategoryForPropertyRole === 'function') {
@@ -1345,14 +1346,55 @@
         }
 
         if (typeof window.triggerToast === 'function') {
-          window.triggerToast('Welcome to the Live Demo Account! Preloaded with demo fleet, stock, and ledger.', 'success');
+          window.triggerToast('Demo Mode active — exploring isolated synthetic sample data in memory only.', 'info');
         }
       } catch (err) {
-        this.showAuthError(formatFriendlyAuthError(err, 'Failed to initialize demo account.'));
+        this.showAuthError(formatFriendlyAuthError(err, 'Unable to start Demo Mode.'));
       }
     },
 
+    exitDemoMode: function() {
+      if (typeof window !== 'undefined') {
+        window.__forecasterClientDemoMode = false;
+        window.__forecasterClientDemoUser = null;
+        window.transactions = [];
+        window.accounts = [];
+        window.accountTransfers = [];
+        window.budgetLimits = { income: 0, expense: 0 };
+        window.stockData = [];
+        window.pharmacyData = [];
+        window.vehicles = [];
+        window.fuels = [];
+        window.maint = [];
+        if (typeof window.resetRentalInMemory === 'function') window.resetRentalInMemory();
+        if (typeof window.rpmReset === 'function') window.rpmReset();
+        if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+        if (typeof window.renderVehicleManagement === 'function') window.renderVehicleManagement();
+        if (typeof window.renderRentalManagement === 'function') window.renderRentalManagement();
+        if (typeof window.rpmRenderDropdown === 'function') window.rpmRenderDropdown();
+        if (typeof window.renderAllViews === 'function') window.renderAllViews();
+      }
+      this.closeProfileDropdown();
+      this.updateUI();
+      if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.updateUI === 'function') {
+        window.ForecasterCloudSync.updateUI(false);
+      }
+    },
+
+    loginDemoAccount: async function() {
+      this.enterDemoMode();
+    },
+
     logout: async function() {
+      const wasDemoOnly = Boolean(typeof window !== 'undefined' && window.__forecasterClientDemoMode === true);
+      if (wasDemoOnly) {
+        this.exitDemoMode();
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast('Exited Demo Mode. All sample data cleared from memory.', 'info');
+        }
+        return;
+      }
+
       try {
         const token = this.getToken();
         const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
@@ -1369,11 +1411,74 @@
         try { await window.ForecasterSupabase.signOut(); } catch (_) {}
       }
 
-      // Clear ONLY authentication session markers; never wipe stored workspace or ledger data on Sign Out
       localStorage.setItem('forecaster_explicit_logout', 'true');
-      localStorage.removeItem(AUTH_USER_KEY);
-      localStorage.removeItem(AUTH_TOKEN_KEY);
-      localStorage.removeItem('forecaster_is_demo');
+
+      if (typeof window !== 'undefined' && window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.purgeAllUserCaches === 'function') {
+        window.ForecasterStorageSecurity.purgeAllUserCaches({ resetMemory: true });
+      } else if (typeof window !== 'undefined') {
+        const safeUiKeys = new Set(['pro_theme', 'forecaster_lang', 'forecaster_explicit_logout']);
+        const knownKeys = [
+          AUTH_USER_KEY, AUTH_TOKEN_KEY, 'forecaster_is_demo', 'forecaster_profile_user',
+          'forecaster_active_vault_id', 'forecaster_cloud_vault_id', 'forecaster_cloud_last_sync_time',
+          'forecaster_cloud_pending_changes', 'forecaster_cloud_autosync_enabled', 'forecaster_cloud_upload_error',
+          'forecaster_pre_pull_local_snapshot_v1', 'forecaster_pre_pull_local_snapshot_staging_v1',
+          'forecaster_pre_pull_local_snapshot_prev_v1', 'forecaster_restock_checklists_v1',
+          'forecaster_tester_feedback_v1', 'forecaster_offline_mode', 'pro_offline_mode',
+          'pro_transactions', 'pro_expenses', 'pro_income', 'pro_accounts', 'pro_account_transfers',
+          'pro_budget_limits', 'pro_allocations_mode', 'pro_allocations_month',
+          'pro_custom_categories', 'pro_custom_subcategories', 'pro_stock', 'pro_pharmacy',
+          'pro_spare_parts', 'pro_hidden_items', 'pro_vehicles', 'pro_vehicle_fuel', 'pro_vehicle_maintenance',
+          'pro_rental_properties_v1', 'pro_rental_contracts_v1', 'pro_rental_tenants_v1',
+          'pro_rental_receipts_v1', 'pro_rental_deposit_deductions_v1', 'pro_rental_notifications_v1',
+          'pro_rental_notification_config_v1', 'pro_rental_suite_config_v1',
+          'pro_notification_read_signatures_v2', 'pro_notification_read_signatures', 'pro_privacy_mask_v1'
+        ];
+        const toRemove = new Set(knownKeys);
+        try {
+          if (typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+            for (let i = 0; i < localStorage.length; i++) {
+              const k = localStorage.key(i);
+              if (k && !safeUiKeys.has(k)) toRemove.add(k);
+            }
+          }
+          toRemove.forEach((k) => {
+            if (!safeUiKeys.has(k)) {
+              try { localStorage.removeItem(k); } catch (_) {}
+            }
+          });
+        } catch (_) {}
+
+        try {
+          if (typeof sessionStorage !== 'undefined') {
+            const safeSess = new Set(['fp_sw_refresh_done_20261130']);
+            const sessRemove = [];
+            if (typeof sessionStorage.length === 'number' && typeof sessionStorage.key === 'function') {
+              for (let i = 0; i < sessionStorage.length; i++) {
+                const k = sessionStorage.key(i);
+                if (k && !safeSess.has(k)) sessRemove.push(k);
+              }
+            }
+            sessRemove.forEach((k) => { try { sessionStorage.removeItem(k); } catch (_) {} });
+          }
+        } catch (_) {}
+
+        window.__forecasterClientDemoMode = false;
+        window.__forecasterClientDemoUser = null;
+        window.__forecasterSupabaseConnected = false;
+        window.transactions = [];
+        window.accounts = [];
+        window.accountTransfers = [];
+        window.budgetLimits = { income: 0, expense: 0 };
+        window.stockData = [];
+        window.pharmacyData = [];
+        window.vehicles = [];
+        window.fuels = [];
+        window.maint = [];
+        if (typeof window.resetRentalInMemory === 'function') window.resetRentalInMemory();
+        if (typeof window.rpmReset === 'function') window.rpmReset();
+      }
+
+      localStorage.setItem('forecaster_explicit_logout', 'true');
 
       if (window.ForecasterGitHubSync && typeof window.ForecasterGitHubSync.clearCredentials === 'function') {
         try {
@@ -1391,7 +1496,7 @@
       }
 
       if (typeof window.triggerToast === 'function') {
-        window.triggerToast('You have been signed out. Local workspace data remains saved.', 'info');
+        window.triggerToast('You have been signed out and cached session data has been cleared from this browser.', 'info');
       }
     },
 
@@ -3635,6 +3740,38 @@
       const headerLabel = document.getElementById('header-profile-label');
       const subuserHint = document.getElementById('auth-register-subuser-hint');
 
+      const isChecklistRoute = (() => {
+        try {
+          return typeof window !== 'undefined' && typeof window.location !== 'undefined' && new URLSearchParams(window.location.search || '').has('checklist');
+        } catch (_) {
+          return false;
+        }
+      })();
+      const isAuthedOrDemo = Boolean(isLoggedIn && user);
+      const isDemoSession = Boolean(this.isDemoMode());
+
+      const landingGateEl = document.getElementById('public-unauth-landing-gate');
+      const primaryNavEl = document.getElementById('app-primary-nav');
+      const mainShellEl = document.getElementById('app-main-shell');
+      const mobileBottomNavEl = document.getElementById('mobile-bottom-nav');
+      const demoBannerEl = document.getElementById('demo-mode-banner');
+
+      if (landingGateEl) {
+        landingGateEl.classList.toggle('hidden', isAuthedOrDemo || isChecklistRoute);
+      }
+      if (primaryNavEl) {
+        primaryNavEl.classList.toggle('hidden', !isAuthedOrDemo);
+      }
+      if (mainShellEl) {
+        mainShellEl.classList.toggle('hidden', !isAuthedOrDemo);
+      }
+      if (mobileBottomNavEl) {
+        mobileBottomNavEl.classList.toggle('hidden', !isAuthedOrDemo);
+      }
+      if (demoBannerEl) {
+        demoBannerEl.classList.toggle('hidden', !(isAuthedOrDemo && isDemoSession));
+      }
+
       this.ensureModalsInjected();
 
       if (isLoggedIn && user) {
@@ -4072,6 +4209,15 @@
             await window.ForecasterCloudSync.pullVault(userObj.vaultId, userObj.authProvider !== 'supabase' && !hasPendingLocal);
           }
         }
+        if (typeof window.loadIntegratedDatabases === 'function') window.loadIntegratedDatabases();
+        if (typeof window.loadVehicleDatabase === 'function') window.loadVehicleDatabase();
+        if (typeof window.loadRentalDatabase === 'function') window.loadRentalDatabase();
+        if (typeof window.rpmLoad === 'function') window.rpmLoad();
+        if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+        if (typeof window.renderVehicleManagement === 'function') window.renderVehicleManagement();
+        if (typeof window.renderRentalManagement === 'function') window.renderRentalManagement();
+        if (typeof window.rpmRenderDropdown === 'function') window.rpmRenderDropdown();
+        if (typeof window.renderAllViews === 'function') window.renderAllViews();
         if (userObj.mustChangePassword) {
           this.openChangePasswordModal();
         }
@@ -4192,6 +4338,24 @@
         localStorage.removeItem(AUTH_USER_KEY);
         localStorage.removeItem(AUTH_TOKEN_KEY);
         localStorage.removeItem('forecaster_is_demo');
+      }
+
+      if (!this.isLoggedIn() && !this.isDemoMode()) {
+        if (typeof window !== 'undefined' && window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.purgeAllUserCaches === 'function') {
+          window.ForecasterStorageSecurity.purgeAllUserCaches({ resetMemory: true });
+        } else if (typeof window !== 'undefined') {
+          window.transactions = [];
+          window.accounts = [];
+          window.accountTransfers = [];
+          window.budgetLimits = { income: 0, expense: 0 };
+          window.stockData = [];
+          window.pharmacyData = [];
+          window.vehicles = [];
+          window.fuels = [];
+          window.maint = [];
+          if (typeof window.resetRentalInMemory === 'function') window.resetRentalInMemory();
+          if (typeof window.rpmReset === 'function') window.rpmReset();
+        }
       }
 
       if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') {

@@ -4,7 +4,8 @@ import { propertyApi } from '../services/propertyApi';
 import type { PropertyReceipt, PropertyUnit, TenantProfile, UserSession } from '../types/propertyReceipt';
 import { STANDARD_FURNISHED_INVENTORY_ITEMS } from '../utils/contractTemplate';
 import { canWriteWorkspaceRecords, hasPrivilege } from '../utils/privileges';
-import { MaskedValue } from './MaskedValue';
+import { maskSensitiveId } from '../utils/storageSecurity';
+import { MaskedValue, usePrivacy } from './MaskedValue';
 
 interface PortfolioOverviewProps {
   token: string;
@@ -31,6 +32,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   onCreateContractForProperty,
   onNotify
 }) => {
+  const { isPrivacyMasked } = usePrivacy();
   const canCreate = hasPrivilege(user, 'receipt:create');
   const canEdit = hasPrivilege(user, 'receipt:edit_data');
 
@@ -606,7 +608,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                       <option value="">Pick Registered Tenant...</option>
                       {tenants.map(t => (
                         <option key={t.id} value={t.id}>
-                          {t.fullName} {t.nationalId ? `(${t.nationalId})` : ''}
+                          {t.fullName} {t.nationalId ? `(${isPrivacyMasked ? '••••••••' : maskSensitiveId(t.nationalId)})` : ''}
                         </option>
                       ))}
                     </select>
@@ -687,7 +689,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                       type="tel"
                       value={tenantPhone}
                       onChange={e => setTenantPhone(e.target.value)}
-                      placeholder="+2010..."
+                      placeholder="+000-000-0000"
                       className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono"
                     />
                   </div>

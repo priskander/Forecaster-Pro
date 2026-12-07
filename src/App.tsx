@@ -50,6 +50,12 @@ import type {
 import { createDefaultContractTemplate } from './utils/contractTemplate';
 import { hasPrivilege, isStrictSuperAdminSession } from './utils/privileges';
 import {
+  createSyntheticDemoSession,
+  DEMO_MEMORY_TOKEN,
+  purgeAllClientUserData,
+  resetDemoMemoryWorkspace
+} from './utils/storageSecurity';
+import {
   hasCompletedOnboarding,
   ONBOARDING_DONE_KEY,
   readWorkspacePreset,
@@ -306,12 +312,37 @@ function AppShell() {
   );
 
   useEffect(() => {
+    const { data } =
+      supabase.auth.onAuthStateChange?.(event => {
+        if (event === 'SIGNED_OUT') {
+          purgeAllClientUserData();
+          tokenRef.current = '';
+          setToken('');
+          setUser(null);
+          setWorkspace(null);
+          setActiveTab('overview');
+        }
+      }) || {};
+    return () => {
+      data?.subscription?.unsubscribe?.();
+    };
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     (async () => {
       let storedToken = '';
+      let explicitLogout = false;
       try {
+        explicitLogout = window.localStorage.getItem('forecaster_explicit_logout') === 'true';
         storedToken = window.localStorage.getItem('forecaster_auth_token') || '';
       } catch {}
+
+      if (explicitLogout) {
+        purgeAllClientUserData();
+        if (!cancelled) setCheckingSession(false);
+        return;
+      }
 
       try {
         let res: { ok: boolean; user: UserSession } | null = null;
@@ -366,42 +397,52 @@ function AppShell() {
   }, [loadWorkspace, syncSupabaseAdminAndDirectory]);
 
   const handleAuthenticated = async (nextToken: string, nextUser: UserSession) => {
+    resetDemoMemoryWorkspace();
     const resolvedTok = nextToken || '__cookie__';
     tokenRef.current = resolvedTok;
     setToken(resolvedTok);
     setUser(nextUser);
     const enrichedUser = await syncSupabaseAdminAndDirectory(nextUser);
     setUser(enrichedUser);
-    try {
-      window.localStorage.removeItem('forecaster_explicit_logout');
-      window.localStorage.setItem('forecaster_auth_user', JSON.stringify(enrichedUser));
-      window.localStorage.setItem('forecaster_is_demo', enrichedUser.isDemo ? 'true' : 'false');
-      if (nextToken && nextToken !== '__cookie__') {
-        window.localStorage.setItem('forecaster_auth_token', nextToken);
-      }
-      if (enrichedUser.vaultId) {
-        window.localStorage.setItem('forecaster_cloud_vault_id', enrichedUser.vaultId);
-      } else {
-        window.localStorage.removeItem('forecaster_cloud_vault_id');
-      }
-    } catch {}
+    if (!enrichedUser.isDemo) {
+      try {
+        window.localStorage.removeItem('forecaster_explicit_logout');
+        window.localStorage.setItem('forecaster_auth_user', JSON.stringify(enrichedUser));
+        window.localStorage.setItem('forecaster_is_demo', 'false');
+        if (nextToken && nextToken !== '__cookie__') {
+          window.localStorage.setItem('forecaster_auth_token', nextToken);
+        }
+        if (enrichedUser.vaultId) {
+          window.localStorage.setItem('forecaster_cloud_vault_id', enrichedUser.vaultId);
+        } else {
+          window.localStorage.removeItem('forecaster_cloud_vault_id');
+        }
+      } catch {}
+    }
     loadWorkspace(resolvedTok);
     if (!enrichedUser.isDemo && !hasCompletedOnboarding()) {
       setOnboardingOpen(true);
     }
   };
 
+  const handleEnterDemo = () => {
+    resetDemoMemoryWorkspace();
+    const demoUser = createSyntheticDemoSession();
+    tokenRef.current = DEMO_MEMORY_TOKEN;
+    setToken(DEMO_MEMORY_TOKEN);
+    setUser(demoUser);
+    setActiveTab('overview');
+    loadWorkspace(DEMO_MEMORY_TOKEN);
+  };
+
   const handleLogout = async () => {
-    if (token) {
+    if (token && token !== DEMO_MEMORY_TOKEN) {
       await propertyApi.logout(token).catch(() => {});
     }
     try {
       window.localStorage.setItem('forecaster_explicit_logout', 'true');
-      window.localStorage.removeItem('forecaster_auth_user');
-      window.localStorage.removeItem('forecaster_auth_token');
-      window.localStorage.removeItem('forecaster_is_demo');
-      window.localStorage.removeItem('forecaster_cloud_vault_id');
     } catch {}
+    purgeAllClientUserData();
     tokenRef.current = '';
     setToken('');
     setUser(null);
@@ -473,7 +514,13 @@ function AppShell() {
   }
 
   if (!user || !token) {
-    return <AuthScreen demoModeEnabled={demoModeEnabled} onAuthenticated={handleAuthenticated} />;
+    return (
+      <AuthScreen
+        demoModeEnabled={demoModeEnabled}
+        onAuthenticated={handleAuthenticated}
+        onEnterDemo={handleEnterDemo}
+      />
+    );
   }
 
   const navItems: { id: ActiveTab; label: string; icon: React.ReactNode; visible: boolean }[] = [
@@ -882,13 +929,23 @@ function AppShell() {
                 <span>Cloud Sync Blocked (Local Saved)</span>
               </button>
             ) : user.isDemo ? (
-              <span
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 text-[11px] font-semibold whitespace-nowrap shrink-0"
-                title="Demo workspace data is saved locally in your browser."
-              >
-                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-                <span>Demo (Local Saved)</span>
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span
+                  data-testid="demo-mode-badge"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                  title="Synthetic Demo Mode runs strictly in memory with sample dummy records and never syncs or writes to your account."
+                >
+                  <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                  <span>Demo Mode · Synthetic Sample Data</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="px-2.5 py-1 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Exit Demo
+                </button>
+              </div>
             ) : user.workspaceRole === 'viewer' ? (
               <button
                 type="button"

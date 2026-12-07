@@ -274,8 +274,18 @@
   };
 
   function notifyCloudSyncChanged() {
+    if (typeof window.isDemoUser === 'function' && window.isDemoUser()) return;
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
+    }
+  }
+
+  function persistModuleList(key, list) {
+    if (typeof window.isDemoUser === 'function' && window.isDemoUser()) return;
+    if (typeof window.safePersistLocalKey === 'function') {
+      window.safePersistLocalKey(key, JSON.stringify(list));
+    } else {
+      localStorage.setItem(key, JSON.stringify(list));
     }
   }
 
@@ -283,7 +293,7 @@
     const item = (window.stockData || []).find(s => s.id === id);
     if (!item) return;
     item.isHidden = true;
-    localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    persistModuleList('pro_stock', window.stockData);
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
       window.ForecasterSupabase.upsertStockItem(item);
     }
@@ -296,7 +306,7 @@
     const item = (window.stockData || []).find(s => s.id === id);
     if (!item) return;
     item.isHidden = false;
-    localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    persistModuleList('pro_stock', window.stockData);
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
       window.ForecasterSupabase.upsertStockItem(item);
     }
@@ -310,7 +320,7 @@
     const item = (window.pharmacyData || []).find(p => p.id === id);
     if (!item) return;
     item.isHidden = true;
-    localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+    persistModuleList('pro_pharmacy', window.pharmacyData);
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
       window.ForecasterSupabase.upsertStockItem(item, 'pharmacy');
     }
@@ -323,7 +333,7 @@
     const item = (window.pharmacyData || []).find(p => p.id === id);
     if (!item) return;
     item.isHidden = false;
-    localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+    persistModuleList('pro_pharmacy', window.pharmacyData);
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
       window.ForecasterSupabase.upsertStockItem(item, 'pharmacy');
     }

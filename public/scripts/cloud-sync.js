@@ -17,6 +17,31 @@
   const LOCAL_SAFETY_SNAPSHOT_PREV_KEY = 'forecaster_pre_pull_local_snapshot_prev_v1';
   const DEFAULT_VAULT_ID = 'shared-main-vault';
 
+  function isCloudSyncDemoMode() {
+    if (typeof window !== 'undefined') {
+      if (window.__forecasterClientDemoMode === true) return true;
+      if (window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.isDemoMode === 'function' && window.ForecasterStorageSecurity.isDemoMode()) return true;
+      if (typeof window.isDemoUser === 'function' && window.isDemoUser()) return true;
+    }
+    return false;
+  }
+
+  function scrubCloudStorageValue(val) {
+    if (typeof window !== 'undefined' && window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.scrubSensitiveForStorage === 'function') {
+      return window.ForecasterStorageSecurity.scrubSensitiveForStorage(val);
+    }
+    if (Array.isArray(val)) return val.map(scrubCloudStorageValue);
+    if (!val || typeof val !== 'object') return val;
+    const blocked = new Set(['nationalid', 'tenantnationalid', 'deednumber', 'contractreference', 'chassisnumber', 'enginenumber', 'compulsoryinsurancenumber', 'vin']);
+    const out = {};
+    Object.keys(val).forEach((k) => {
+      if (!blocked.has(String(k).toLowerCase().replace(/[^a-z0-9]/g, '')) && val[k] !== undefined) {
+        out[k] = scrubCloudStorageValue(val[k]);
+      }
+    });
+    return out;
+  }
+
   const LOCAL_SNAPSHOT_STORAGE_KEYS = [
     'pro_transactions',
     'pro_accounts',
@@ -610,6 +635,7 @@
     },
 
     pullVault: async function(targetVaultId, forceReplace = false) {
+      if (isCloudSyncDemoMode()) return false;
       const vaultId = (targetVaultId || this.getVaultId()).trim().toLowerCase();
       this._lastPullError = null;
       try {
@@ -754,22 +780,22 @@
             localStorage.setItem('pro_spare_parts', JSON.stringify(Array.isArray(remote.spareParts) ? remote.spareParts : []));
             localStorage.setItem('pro_hidden_items', JSON.stringify(Array.isArray(remote.hiddenItems) ? remote.hiddenItems : []));
 
-            localStorage.setItem('pro_vehicles', JSON.stringify(Array.isArray(remote.vehicles) ? remote.vehicles : []));
+            localStorage.setItem('pro_vehicles', JSON.stringify(scrubCloudStorageValue(Array.isArray(remote.vehicles) ? remote.vehicles : [])));
             localStorage.setItem('pro_vehicle_fuel', JSON.stringify(Array.isArray(remote.fuels) ? remote.fuels : []));
             localStorage.setItem('pro_vehicle_maintenance', JSON.stringify(Array.isArray(remote.maint) ? remote.maint : []));
 
             // Rentals, Tenants, Receipts, Deductions & Contracts
             if (Array.isArray(remote.rentalProperties)) {
-              localStorage.setItem('pro_rental_properties_v1', JSON.stringify(remote.rentalProperties));
+              localStorage.setItem('pro_rental_properties_v1', JSON.stringify(scrubCloudStorageValue(remote.rentalProperties)));
             }
             if (Array.isArray(remote.rentalContracts)) {
-              localStorage.setItem('pro_rental_contracts_v1', JSON.stringify(remote.rentalContracts));
+              localStorage.setItem('pro_rental_contracts_v1', JSON.stringify(scrubCloudStorageValue(remote.rentalContracts)));
             }
             if (Array.isArray(remote.rentalTenants)) {
-              localStorage.setItem('pro_rental_tenants_v1', JSON.stringify(remote.rentalTenants));
+              localStorage.setItem('pro_rental_tenants_v1', JSON.stringify(scrubCloudStorageValue(remote.rentalTenants)));
             }
             if (Array.isArray(remote.rentalReceipts)) {
-              localStorage.setItem('pro_rental_receipts_v1', JSON.stringify(remote.rentalReceipts));
+              localStorage.setItem('pro_rental_receipts_v1', JSON.stringify(scrubCloudStorageValue(remote.rentalReceipts)));
             }
             if (Array.isArray(remote.rentalDepositDeductions)) {
               localStorage.setItem('pro_rental_deposit_deductions_v1', JSON.stringify(remote.rentalDepositDeductions));
@@ -781,7 +807,7 @@
               localStorage.setItem('pro_rental_notification_config_v1', JSON.stringify(remote.rentalNotificationConfig));
             }
             if (remote.rentalSuiteConfig && typeof remote.rentalSuiteConfig === 'object') {
-              localStorage.setItem('pro_rental_suite_config_v1', JSON.stringify(remote.rentalSuiteConfig));
+              localStorage.setItem('pro_rental_suite_config_v1', JSON.stringify(scrubCloudStorageValue(remote.rentalSuiteConfig)));
             }
 
             // User Settings & Sanitized Profile
@@ -894,6 +920,7 @@
     },
 
     applyRemoteData: function(remoteVault) {
+      if (isCloudSyncDemoMode()) return false;
       if (!remoteVault || typeof remoteVault !== 'object') return false;
 
       let changed = false;
@@ -950,7 +977,8 @@
         let curArr = [];
         try { curArr = JSON.parse(localStorage.getItem(storageKey) || '[]'); } catch (e) {}
         if (!Array.isArray(curArr)) curArr = [];
-        const target = mergePendingArray(curArr, remoteArr);
+        const scrubbedRemote = scrubCloudStorageValue(remoteArr);
+        const target = mergePendingArray(curArr, scrubbedRemote);
         if (isDiff(curArr, target)) {
           localStorage.setItem(storageKey, JSON.stringify(target));
           changed = true;
@@ -1202,6 +1230,10 @@
     },
 
     syncNow: async function(showFeedback = false) {
+      if (isCloudSyncDemoMode()) {
+        this.updateUI(false);
+        return false;
+      }
       const token = (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function')
         ? window.ForecasterAuth.getToken()
         : (localStorage.getItem('forecaster_auth_token') || '');
@@ -1376,8 +1408,8 @@
     },
 
     notifyDataChanged: function() {
-      // Prevent loopback cascade when remote data was just applied
-      if (this._isApplyingRemote) return;
+      // Prevent loopback cascade or Demo Mode persistence/network calls
+      if (this._isApplyingRemote || isCloudSyncDemoMode()) return;
       this._changeSeq = (this._changeSeq || 0) + 1;
       try { localStorage.setItem(DIRTY_KEY, 'true'); } catch (_) {}
       this.updateUI(false);
@@ -1515,6 +1547,7 @@
     },
 
     restoreHistory: async function(showFeedback = true, options = {}) {
+      if (isCloudSyncDemoMode()) return false;
       try {
         const token = (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function')
           ? window.ForecasterAuth.getToken()
@@ -1576,6 +1609,10 @@
       this.updateUI(false);
       // Startup sync: pull latest cloud vault first when there are no unsynced local changes so stale/empty browser storage never overwrites newer cloud records
       setTimeout(async () => {
+        if (isCloudSyncDemoMode()) {
+          this.updateUI(false);
+          return;
+        }
         const token = (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function')
           ? window.ForecasterAuth.getToken()
           : (localStorage.getItem('forecaster_auth_token') || '');

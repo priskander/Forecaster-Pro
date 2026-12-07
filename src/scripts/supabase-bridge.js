@@ -64,6 +64,225 @@
     }
   }
 
+  const SAFE_UI_PREF_KEYS = new Set(['pro_theme', 'forecaster_lang', 'forecaster_explicit_logout']);
+  const SAFE_SESSION_KEYS = new Set(['fp_sw_refresh_done_20261130']);
+  const SENSITIVE_STORAGE_FIELDS = new Set([
+    'nationalid',
+    'tenantnationalid',
+    'deednumber',
+    'contractreference',
+    'chassisnumber',
+    'enginenumber',
+    'compulsoryinsurancenumber',
+    'vin'
+  ]);
+
+  function normalizeFieldKey(key) {
+    return String(key || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  }
+
+  function scrubSensitiveForStorage(value) {
+    if (Array.isArray(value)) {
+      return value.map(scrubSensitiveForStorage);
+    }
+    if (value && typeof value === 'object') {
+      const out = {};
+      Object.keys(value).forEach((k) => {
+        if (SENSITIVE_STORAGE_FIELDS.has(normalizeFieldKey(k))) return;
+        const v = value[k];
+        if (v !== undefined) {
+          out[k] = scrubSensitiveForStorage(v);
+        }
+      });
+      return out;
+    }
+    return value;
+  }
+
+  function maskSensitiveValue(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    if (raw.length <= 4) return '••••';
+    return `••••${raw.slice(-4)}`;
+  }
+
+  function isStorageSecurityDemoMode() {
+    if (typeof window === 'undefined') return false;
+    if (window.__forecasterClientDemoMode === true) return true;
+    try {
+      if (typeof window.isDemoUser === 'function' && window.isDemoUser()) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function hasActiveStorageSession() {
+    if (typeof window === 'undefined') return false;
+    if (window.__forecasterClientDemoMode === true) return true;
+    try {
+      if (window.ForecasterAuth && typeof window.ForecasterAuth.isLoggedIn === 'function') {
+        return Boolean(window.ForecasterAuth.isLoggedIn() || isStorageSecurityDemoMode());
+      }
+      if (localStorage.getItem('forecaster_explicit_logout') === 'true') {
+        return false;
+      }
+      const rawUser = localStorage.getItem('forecaster_auth_user');
+      const rawToken = localStorage.getItem('forecaster_auth_token');
+      if (rawUser && (rawToken || window.__forecasterSupabaseConnected)) {
+        return true;
+      }
+      if (typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && /^sb-.*-auth-token$/i.test(k) && localStorage.getItem(k)) {
+            return true;
+          }
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function clearIndexedDbBestEffort() {
+    if (typeof window === 'undefined' || !window.indexedDB) return;
+    const knownNames = ['forecaster_pro', 'forecaster_db', 'forecaster-pro', 'firebaseLocalStorageDb', 'keyval-store'];
+    try {
+      if (typeof window.indexedDB.databases === 'function') {
+        window.indexedDB.databases().then((dbs) => {
+          (Array.isArray(dbs) ? dbs : []).forEach((db) => {
+            if (db && db.name) {
+              try { window.indexedDB.deleteDatabase(db.name); } catch (_) {}
+            }
+          });
+        }).catch(() => {});
+      }
+    } catch (_) {}
+    knownNames.forEach((name) => {
+      try { window.indexedDB.deleteDatabase(name); } catch (_) {}
+    });
+  }
+
+  function purgeAllUserCaches(options = {}) {
+    const resetMemory = options?.resetMemory !== false;
+    if (typeof window === 'undefined') return;
+    window.__forecasterClientDemoMode = false;
+    window.__forecasterClientDemoUser = null;
+    window.__forecasterSupabaseConnected = false;
+
+    const KNOWN_USER_CACHE_KEYS = [
+      'forecaster_auth_user',
+      'forecaster_auth_token',
+      'forecaster_is_demo',
+      'forecaster_profile_user',
+      'forecaster_active_vault_id',
+      'forecaster_cloud_vault_id',
+      'forecaster_cloud_last_sync_time',
+      'forecaster_cloud_pending_changes',
+      'forecaster_cloud_autosync_enabled',
+      'forecaster_cloud_upload_error',
+      'forecaster_pre_pull_local_snapshot_v1',
+      'forecaster_pre_pull_local_snapshot_staging_v1',
+      'forecaster_pre_pull_local_snapshot_prev_v1',
+      'forecaster_restock_checklists_v1',
+      'forecaster_tester_feedback_v1',
+      'forecaster_offline_mode',
+      'pro_offline_mode',
+      'pro_transactions',
+      'pro_expenses',
+      'pro_income',
+      'pro_accounts',
+      'pro_account_transfers',
+      'pro_budget_limits',
+      'pro_allocations_mode',
+      'pro_allocations_month',
+      'pro_custom_categories',
+      'pro_custom_subcategories',
+      'pro_stock',
+      'pro_pharmacy',
+      'pro_spare_parts',
+      'pro_hidden_items',
+      'pro_vehicles',
+      'pro_vehicle_fuel',
+      'pro_vehicle_maintenance',
+      'pro_rental_properties_v1',
+      'pro_rental_contracts_v1',
+      'pro_rental_tenants_v1',
+      'pro_rental_receipts_v1',
+      'pro_rental_deposit_deductions_v1',
+      'pro_rental_notifications_v1',
+      'pro_rental_notification_config_v1',
+      'pro_rental_suite_config_v1',
+      'pro_notification_read_signatures_v2',
+      'pro_notification_read_signatures',
+      'pro_privacy_mask_v1'
+    ];
+
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const toDelete = new Set(KNOWN_USER_CACHE_KEYS);
+        if (typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && !SAFE_UI_PREF_KEYS.has(k)) toDelete.add(k);
+          }
+        }
+        toDelete.forEach((k) => {
+          if (!SAFE_UI_PREF_KEYS.has(k)) {
+            try { localStorage.removeItem(k); } catch (_) {}
+          }
+        });
+      }
+    } catch (_) {}
+
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        const sessDelete = [];
+        if (typeof sessionStorage.length === 'number' && typeof sessionStorage.key === 'function') {
+          for (let i = 0; i < sessionStorage.length; i++) {
+            const k = sessionStorage.key(i);
+            if (k && !SAFE_SESSION_KEYS.has(k)) sessDelete.push(k);
+          }
+        }
+        sessDelete.forEach((k) => {
+          try { sessionStorage.removeItem(k); } catch (_) {}
+        });
+      }
+    } catch (_) {}
+
+    clearIndexedDbBestEffort();
+
+    if (resetMemory) {
+      window.transactions = [];
+      window.accounts = [];
+      window.accountTransfers = [];
+      window.budgetLimits = { income: 0, expense: 0 };
+      window.stockData = [];
+      window.pharmacyData = [];
+      window.vehicles = [];
+      window.fuels = [];
+      window.maint = [];
+      try { if (typeof window.resetRentalInMemory === 'function') window.resetRentalInMemory(); } catch (_) {}
+      try { if (typeof window.rpmReset === 'function') window.rpmReset(); } catch (_) {}
+      try { if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects(); } catch (_) {}
+      try { if (typeof window.renderVehicleManagement === 'function') window.renderVehicleManagement(); } catch (_) {}
+      try { if (typeof window.renderRentalManagement === 'function') window.renderRentalManagement(); } catch (_) {}
+      try { if (typeof window.rpmRenderDropdown === 'function') window.rpmRenderDropdown(); } catch (_) {}
+      try { if (typeof window.renderAllViews === 'function') window.renderAllViews(); } catch (_) {}
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    window.ForecasterStorageSecurity = {
+      SAFE_UI_PREF_KEYS,
+      SAFE_SESSION_KEYS,
+      SENSITIVE_STORAGE_FIELDS,
+      isDemoMode: isStorageSecurityDemoMode,
+      hasActiveSession: hasActiveStorageSession,
+      scrubSensitiveForStorage,
+      maskSensitiveValue,
+      purgeAllUserCaches
+    };
+  }
+
   const UPLOAD_ERROR_KEY = 'forecaster_cloud_upload_error';
   let client = null;
   let authListenerBound = false;
@@ -87,7 +306,10 @@
               if (session && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED')) {
                 disableOfflineMode();
               } else if (event === 'SIGNED_OUT' && typeof window !== 'undefined') {
-                window.__forecasterSupabaseConnected = false;
+                purgeAllUserCaches({ resetMemory: true });
+                if (window.ForecasterAuth && typeof window.ForecasterAuth.updateUI === 'function') {
+                  window.ForecasterAuth.updateUI();
+                }
               }
             }) || {};
           authSubscription = data?.subscription || null;
@@ -1112,6 +1334,7 @@
   }
 
   async function getSupabaseContext() {
+    if (typeof window !== 'undefined' && isStorageSecurityDemoMode()) return null;
     const sbClient = getClient();
     if (!sbClient) return null;
     try {

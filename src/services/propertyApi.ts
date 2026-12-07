@@ -22,6 +22,7 @@ import type {
   TenantProfile,
   UserSession
 } from '../types/propertyReceipt';
+import { DEMO_MEMORY_TOKEN, handleDemoPropertyApiRequest } from '../utils/storageSecurity';
 
 const ALL_OWNER_PRIVILEGES: PrivilegeKey[] = [
   'receipt:create',
@@ -131,6 +132,9 @@ async function requestJson<T>(
   options: RequestInit = {},
   token?: string
 ): Promise<T> {
+  if (token === DEMO_MEMORY_TOKEN) {
+    return handleDemoPropertyApiRequest<T>(url, options);
+  }
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> | undefined)
@@ -232,6 +236,9 @@ export const propertyApi = {
   },
 
   async fetchCurrentUser(token: string) {
+    if (token === DEMO_MEMORY_TOKEN) {
+      return handleDemoPropertyApiRequest<{ ok: boolean; user: UserSession }>('/api/auth/me', { method: 'GET' });
+    }
     try {
       const { data } = await supabase.auth.getSession();
       if (data?.session?.access_token && data.session.user) {
@@ -274,6 +281,13 @@ export const propertyApi = {
   },
 
   async fetchWorkspace(token: string) {
+    if (token === DEMO_MEMORY_TOKEN) {
+      return handleDemoPropertyApiRequest<{
+        ok: boolean;
+        workspace: PropertyWorkspace;
+        rbac: { roles: string[]; responsibilities: string[]; privileges: PrivilegeKey[] };
+      }>('/api/property-suite/workspace', { method: 'GET' });
+    }
     try {
       return await requestJson<{
         ok: boolean;

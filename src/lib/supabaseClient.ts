@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
+import { purgeAllClientUserData } from '../utils/storageSecurity';
 
 // Public browser configuration only. No fallbacks: a missing value must fail loudly.
 export const SUPABASE_URL: string = String((import.meta as any).env.VITE_SUPABASE_URL || '').trim();
@@ -75,6 +76,7 @@ export function getSupabaseClient(): SupabaseClient {
             disableOfflineMode();
           } else if (event === 'SIGNED_OUT') {
             (window as any).__forecasterSupabaseConnected = false;
+            purgeAllClientUserData();
           }
         }) ?? {};
       _authSubscription = data?.subscription ?? null;

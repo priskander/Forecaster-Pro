@@ -10,6 +10,7 @@
   // Global Demo Detection
   window.isDemoUser = function() {
     try {
+      if (window.__forecasterClientDemoMode === true) return true;
       if (localStorage.getItem('forecaster_is_demo') === 'true') return true;
       const u = JSON.parse(localStorage.getItem('forecaster_auth_user') || 'null');
       if (u && (u.isDemo === true || u.email === 'demo@forecasterpro.com' || u.vaultId === 'demo-showcase-vault')) return true;
@@ -18,6 +19,42 @@
     } catch (e) {}
     return false;
   };
+
+  function safePersistLocalKey(key, value) {
+    if (typeof window.isDemoUser === 'function' && window.isDemoUser()) return false;
+    if (!hasActiveClientSession()) return false;
+    try {
+      localStorage.setItem(key, value);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+  window.safePersistLocalKey = safePersistLocalKey;
+
+  function hasActiveClientSession() {
+    if (typeof window !== 'undefined' && window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.hasActiveSession === 'function') {
+      return window.ForecasterStorageSecurity.hasActiveSession();
+    }
+    if (typeof window.isDemoUser === 'function' && window.isDemoUser()) return true;
+    try {
+      if (localStorage.getItem('forecaster_explicit_logout') === 'true') return false;
+      if (window.ForecasterAuth && typeof window.ForecasterAuth.isLoggedIn === 'function') {
+        return Boolean(window.ForecasterAuth.isLoggedIn());
+      }
+      const rawUser = localStorage.getItem('forecaster_auth_user');
+      const rawToken = localStorage.getItem('forecaster_auth_token');
+      if (rawUser && (rawToken || window.__forecasterSupabaseConnected)) return true;
+      if (typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && /^sb-.*-auth-token$/i.test(k) && localStorage.getItem(k)) return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+  window.hasActiveClientSession = hasActiveClientSession;
 
   // Core Data Stores
   window.transactions = [];
@@ -220,13 +257,49 @@
   ];
 
   const DEFAULT_MASTER_ACCOUNTS = [
-    { id: 'acc_cash_default', type: 'cash', label: '💵 Cash Wallet', initialBalance: 3500, createdAt: new Date().toISOString() },
-    { id: 'acc_bank_default', type: 'card', label: '💳 Main Bank Account', network: 'Visa', mode: 'Debit', bank: 'Primary Bank', initialBalance: 28500, createdAt: new Date().toISOString() },
-    { id: 'acc_wallet_default', type: 'wallet', label: '📱 Vodafone Cash', kind: 'Telecom', provider: 'Vodafone Cash', initialBalance: 4200, createdAt: new Date().toISOString() }
+    { id: 'acc_cash_default', type: 'cash', label: '💵 Sample Cash Wallet', initialBalance: 3500, createdAt: new Date().toISOString() },
+    { id: 'acc_bank_default', type: 'card', label: '💳 Sample Bank Card (•••• 0001)', network: 'Visa', mode: 'Debit', bank: 'Sample Bank', last4: '0001', initialBalance: 28500, createdAt: new Date().toISOString() },
+    { id: 'acc_wallet_default', type: 'wallet', label: '📱 Sample Mobile Wallet', kind: 'Digital', provider: 'Sample Pay', initialBalance: 4200, createdAt: new Date().toISOString() }
   ];
 
   /* DATABASE LOADING */
   window.loadIntegratedDatabases = function() {
+    const isDemo = (typeof window.isDemoUser === 'function' ? window.isDemoUser() : false);
+
+    // Zero real data when unauthenticated: keep all stores empty until auth or Demo Mode starts
+    if (!isDemo && !hasActiveClientSession()) {
+      window.stockData = [];
+      window.pharmacyData = [];
+      window.transactions = [];
+      window.budgetLimits = { income: 0, expense: 0 };
+      window.accounts = [];
+      window.accountTransfers = [];
+      return;
+    }
+
+    // Isolated in-memory Demo Mode: synthetic data ONLY, zero localStorage reads/writes
+    if (isDemo) {
+      if (!Array.isArray(window.stockData) || window.stockData.length === 0) {
+        window.stockData = JSON.parse(JSON.stringify(DEFAULT_MASTER_STOCK));
+      }
+      if (!Array.isArray(window.pharmacyData) || window.pharmacyData.length === 0) {
+        window.pharmacyData = JSON.parse(JSON.stringify(DEFAULT_MASTER_PHARMACY));
+      }
+      if (!Array.isArray(window.transactions) || window.transactions.length === 0) {
+        window.transactions = JSON.parse(JSON.stringify(DEFAULT_MASTER_TRANSACTIONS));
+      }
+      if (!Array.isArray(window.accounts) || window.accounts.length === 0) {
+        window.accounts = JSON.parse(JSON.stringify(DEFAULT_MASTER_ACCOUNTS));
+      }
+      if (!Array.isArray(window.accountTransfers)) {
+        window.accountTransfers = [];
+      }
+      if (!window.budgetLimits || (!window.budgetLimits.income && !window.budgetLimits.expense)) {
+        window.budgetLimits = { income: 4500, expense: 2500 };
+      }
+      return;
+    }
+
     window.stockData = JSON.parse(localStorage.getItem('pro_stock') || '[]');
     window.pharmacyData = JSON.parse(localStorage.getItem('pro_pharmacy') || '[]');
     
@@ -234,6 +307,7 @@
     if (savedTxns) {
       window.transactions = JSON.parse(savedTxns);
     } else {
+      window.transactions = [];
       const oldExpenses = JSON.parse(localStorage.getItem('pro_expenses') || '[]');
       const oldIncome = JSON.parse(localStorage.getItem('pro_income') || '[]');
       
@@ -264,37 +338,21 @@
       }
     }
 
-    const isDemo = (typeof window.isDemoUser === 'function' ? window.isDemoUser() : false);
+    // Clean non-demo accounts: Never auto-seed forged demo records into a real user workspace!
+    if (!Array.isArray(window.transactions)) window.transactions = [];
+    if (!Array.isArray(window.stockData)) window.stockData = [];
+    if (!Array.isArray(window.pharmacyData)) window.pharmacyData = [];
 
-    if (isDemo) {
-      // Auto-restore complete master history ONLY if running in interactive demo mode
-      if ((!window.transactions || window.transactions.length === 0) &&
-          (!window.stockData || window.stockData.length === 0) &&
-          (!window.pharmacyData || window.pharmacyData.length === 0)) {
-        window.stockData = JSON.parse(JSON.stringify(DEFAULT_MASTER_STOCK));
-        window.pharmacyData = JSON.parse(JSON.stringify(DEFAULT_MASTER_PHARMACY));
-        window.transactions = JSON.parse(JSON.stringify(DEFAULT_MASTER_TRANSACTIONS));
-        localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
-        localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
-        localStorage.setItem('pro_transactions', JSON.stringify(window.transactions));
-      }
-    } else {
-      // Clean non-demo accounts: Never auto-seed forged demo records into a real user workspace!
-      if (!Array.isArray(window.transactions)) window.transactions = [];
-      if (!Array.isArray(window.stockData)) window.stockData = [];
-      if (!Array.isArray(window.pharmacyData)) window.pharmacyData = [];
-
-      // Automatically purge any demo data that might have leaked into non-demo localStorage
-      if (typeof window.cleanDemoDataIfNonDemo === 'function') {
-        window.cleanDemoDataIfNonDemo();
-      }
+    // Automatically purge any demo data that might have leaked into non-demo localStorage
+    if (typeof window.cleanDemoDataIfNonDemo === 'function') {
+      window.cleanDemoDataIfNonDemo();
     }
 
     const storedLimits = localStorage.getItem('pro_budget_limits');
     if (storedLimits) {
       window.budgetLimits = JSON.parse(storedLimits);
     } else {
-      window.budgetLimits = isDemo ? { income: 4500, expense: 2500 } : { income: 0, expense: 0 };
+      window.budgetLimits = { income: 0, expense: 0 };
     }
 
     // Self-contained PCI-DSS storage scrubber (strips SAD fields and masks accidental 13-19 digit PANs)
@@ -343,16 +401,10 @@
       window.accounts = [];
     }
     if (!Array.isArray(window.accounts) || window.accounts.length === 0) {
-      if (isDemo) {
-        window.accounts = JSON.parse(JSON.stringify(DEFAULT_MASTER_ACCOUNTS)).map(sanitizeAccPci).filter(Boolean);
-        try { localStorage.setItem('pro_accounts', JSON.stringify(window.accounts)); } catch (_) {}
-      } else {
-        // New/clean workspaces start 100% empty (0 accounts)
-        window.accounts = [];
-        try {
-          if (savedAccounts === null) localStorage.setItem('pro_accounts', JSON.stringify([]));
-        } catch (_) {}
-      }
+      window.accounts = [];
+      try {
+        if (savedAccounts === null) safePersistLocalKey('pro_accounts', JSON.stringify([]));
+      } catch (_) {}
     }
 
     // Load Account Transfers
@@ -369,7 +421,8 @@
   };
 
   window.saveTransactionsDatabase = function() {
-    localStorage.setItem('pro_transactions', JSON.stringify(window.transactions));
+    if (typeof window.isDemoUser === 'function' && window.isDemoUser()) return;
+    safePersistLocalKey('pro_transactions', JSON.stringify(window.transactions));
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
@@ -414,9 +467,12 @@
       .map(window.sanitizeAccountRecordPci)
       .filter(Boolean);
     window.accounts = sanitized;
+    if (typeof window.isDemoUser === 'function' && window.isDemoUser()) {
+      return true;
+    }
     try {
-      localStorage.setItem('pro_accounts', JSON.stringify(sanitized));
-      localStorage.setItem('pro_account_transfers', JSON.stringify(window.accountTransfers || []));
+      safePersistLocalKey('pro_accounts', JSON.stringify(sanitized));
+      safePersistLocalKey('pro_account_transfers', JSON.stringify(window.accountTransfers || []));
     } catch (storageErr) {
       console.error('[saveAccountsDatabase Storage Error]', storageErr);
       if (typeof window.triggerToast === 'function') {
@@ -1121,14 +1177,14 @@
   window._catIconsRendered = false;
 
   window.saveCustomCategories = function() {
-    localStorage.setItem('pro_custom_categories', JSON.stringify(window.customCategories || []));
+    safePersistLocalKey('pro_custom_categories', JSON.stringify(window.customCategories || []));
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
   };
 
   window.saveCustomSubcategories = function() {
-    localStorage.setItem('pro_custom_subcategories', JSON.stringify(window.customSubcategories || {}));
+    safePersistLocalKey('pro_custom_subcategories', JSON.stringify(window.customSubcategories || {}));
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
@@ -1701,7 +1757,7 @@
 
     if (!Array.isArray(window.stockData)) window.stockData = [];
     window.stockData.push(asset);
-    localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    safePersistLocalKey('pro_stock', JSON.stringify(window.stockData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
       window.ForecasterSupabase.upsertStockItem(asset, 'inventory');
     }
@@ -1773,7 +1829,7 @@
 
     if (!Array.isArray(window.pharmacyData)) window.pharmacyData = [];
     window.pharmacyData.push(med);
-    localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+    safePersistLocalKey('pro_pharmacy', JSON.stringify(window.pharmacyData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
       window.ForecasterSupabase.upsertStockItem(med, 'pharmacy');
     }
@@ -1936,7 +1992,7 @@
 
     if (!Array.isArray(window.stockData)) window.stockData = [];
     window.stockData.push(part);
-    localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    safePersistLocalKey('pro_stock', JSON.stringify(window.stockData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
       window.ForecasterSupabase.upsertStockItem(part, 'spare_part');
     }
@@ -2207,7 +2263,7 @@
     item.quantity -= amount;
     const today = new Date().toISOString().split('T')[0];
     item.consumptionLogs.push({ date: today, amount: amount, type: 'consumed' });
-    localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    safePersistLocalKey('pro_stock', JSON.stringify(window.stockData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
       window.ForecasterSupabase.upsertStockItem(item);
     }
@@ -2230,7 +2286,7 @@
     med.quantity -= amount;
     const today = new Date().toISOString().split('T')[0];
     med.consumptionLogs.push({ date: today, amount: amount, type: 'consumed' });
-    localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+    safePersistLocalKey('pro_pharmacy', JSON.stringify(window.pharmacyData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
       window.ForecasterSupabase.upsertStockItem(med, 'pharmacy');
     }
@@ -2251,7 +2307,7 @@
       return;
     }
     window.stockData = (window.stockData || []).filter(s => s.id !== id);
-    localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    safePersistLocalKey('pro_stock', JSON.stringify(window.stockData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteStockItem === 'function') {
       window.ForecasterSupabase.deleteStockItem(id);
     }
@@ -2272,7 +2328,7 @@
       return;
     }
     window.pharmacyData = (window.pharmacyData || []).filter(m => m.id !== id);
-    localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+    safePersistLocalKey('pro_pharmacy', JSON.stringify(window.pharmacyData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteStockItem === 'function') {
       window.ForecasterSupabase.deleteStockItem(id);
     }
@@ -2468,7 +2524,7 @@
     med.accountId = accountId;
     med.updatedAt = new Date().toISOString();
 
-    localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+    safePersistLocalKey('pro_pharmacy', JSON.stringify(window.pharmacyData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
       window.ForecasterSupabase.upsertStockItem(med, 'pharmacy');
     }
@@ -2586,7 +2642,7 @@
     item.accountId = accountId;
     item.updatedAt = new Date().toISOString();
 
-    localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    safePersistLocalKey('pro_stock', JSON.stringify(window.stockData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
       window.ForecasterSupabase.upsertStockItem(item);
     }
@@ -2847,7 +2903,7 @@
 
   window.setAllocationsMonth = function(val) {
     window.allocationsSelectedMonth = val;
-    localStorage.setItem('pro_allocations_month', val);
+    safePersistLocalKey('pro_allocations_month', val);
     window.renderAllViews();
   };
 
@@ -2949,9 +3005,9 @@
     });
 
     if (updated) {
-      localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
-      localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
-      localStorage.setItem('pro_transactions', JSON.stringify(window.transactions));
+      safePersistLocalKey('pro_pharmacy', JSON.stringify(window.pharmacyData));
+      safePersistLocalKey('pro_stock', JSON.stringify(window.stockData));
+      safePersistLocalKey('pro_transactions', JSON.stringify(window.transactions));
     }
   };
 
@@ -3060,7 +3116,7 @@
 
         window.budgetLimits.income = autoIncome;
         window.budgetLimits.expense = autoExpense;
-        localStorage.setItem('pro_budget_limits', JSON.stringify(window.budgetLimits));
+        safePersistLocalKey('pro_budget_limits', JSON.stringify(window.budgetLimits));
 
         // Dynamically sync blueprint percentages with historical forecasts
         if (histData && histData.expCategoryPercentages) {
@@ -3170,8 +3226,8 @@
     
     window.budgetLimits.income = incVal;
     window.budgetLimits.expense = expVal;
-    localStorage.setItem('pro_budget_limits', JSON.stringify(window.budgetLimits));
-    localStorage.setItem('pro_allocations_mode', 'manual');
+    safePersistLocalKey('pro_budget_limits', JSON.stringify(window.budgetLimits));
+    safePersistLocalKey('pro_allocations_mode', 'manual');
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
@@ -4148,7 +4204,7 @@
       type: 'consumed_manual'
     });
 
-    localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    safePersistLocalKey('pro_stock', JSON.stringify(window.stockData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
       window.ForecasterSupabase.upsertStockItem(part, 'spare_part');
     }
@@ -4191,7 +4247,7 @@
       modifiedBatches.push(batch);
     }
 
-    localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    safePersistLocalKey('pro_stock', JSON.stringify(window.stockData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItems === 'function' && modifiedBatches.length > 0) {
       window.ForecasterSupabase.upsertStockItems(modifiedBatches);
     }
@@ -4312,7 +4368,7 @@
     const schedLabel = schedDef ? schedDef.label : (schedId || 'Routine');
     const result = window.deductMedicineStock(medName, doseQty, schedLabel);
     if (result.success) {
-      localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+      safePersistLocalKey('pro_pharmacy', JSON.stringify(window.pharmacyData));
       if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItems === 'function' && Array.isArray(result.modifiedBatches)) {
         window.ForecasterSupabase.upsertStockItems(result.modifiedBatches, 'pharmacy');
       }
@@ -4439,7 +4495,7 @@
     });
 
     if (consumedCount > 0) {
-      localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+      safePersistLocalKey('pro_pharmacy', JSON.stringify(window.pharmacyData));
       if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItems === 'function' && modifiedBatches.length > 0) {
         window.ForecasterSupabase.upsertStockItems(modifiedBatches, 'pharmacy');
       }
@@ -4794,7 +4850,7 @@
       modifiedBatches.push(batch);
     }
 
-    localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+    safePersistLocalKey('pro_pharmacy', JSON.stringify(window.pharmacyData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItems === 'function' && modifiedBatches.length > 0) {
       window.ForecasterSupabase.upsertStockItems(modifiedBatches, 'pharmacy');
     }
@@ -4939,7 +4995,7 @@
         createdAt: nowIso
       });
     }
-    localStorage.setItem('pro_accounts', JSON.stringify(window.accounts));
+    safePersistLocalKey('pro_accounts', JSON.stringify(window.accounts));
 
     if (!Array.isArray(window.transactions)) window.transactions = [];
     if (!window.transactions.some(t => t.id === 'sample_tx_income')) {
@@ -4957,7 +5013,7 @@
         { id: 'sample_item_b', name: 'Sample Item B', category: 'Household', quantity: 2, currentStock: 2, minStock: 5, threshold: 5, unit: 'bottle', price: 95, unitPrice: 95, consumptionLogs: [] }
       );
     }
-    localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+    safePersistLocalKey('pro_stock', JSON.stringify(window.stockData));
 
     if (!Array.isArray(window.vehicles)) window.vehicles = [];
     if (!window.vehicles.some(v => v.id === 'sample_veh_1')) {
@@ -4974,7 +5030,7 @@
         createdAt: nowIso
       });
     }
-    localStorage.setItem('pro_vehicles', JSON.stringify(window.vehicles));
+    safePersistLocalKey('pro_vehicles', JSON.stringify(window.vehicles));
 
     const props = JSON.parse(localStorage.getItem('pro_rental_properties_v1') || '[]');
     if (!props.some(p => p.id === 'sample_prop_101')) {
@@ -4987,7 +5043,7 @@
         monthlyRent: 8000,
         status: 'Vacant'
       });
-      localStorage.setItem('pro_rental_properties_v1', JSON.stringify(props));
+      safePersistLocalKey('pro_rental_properties_v1', JSON.stringify(props));
     }
 
     if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
@@ -6804,12 +6860,12 @@
             .map(a => (typeof window.sanitizeAccountRecordPci === 'function' ? window.sanitizeAccountRecordPci(a) : a))
             .filter(Boolean);
           window.accounts = scrubbedAccounts;
-          localStorage.setItem('pro_accounts', JSON.stringify(scrubbedAccounts));
+          safePersistLocalKey('pro_accounts', JSON.stringify(scrubbedAccounts));
         }
 
         if (newTransfers) {
           window.accountTransfers = newTransfers;
-          localStorage.setItem('pro_account_transfers', JSON.stringify(newTransfers));
+          safePersistLocalKey('pro_account_transfers', JSON.stringify(newTransfers));
         }
 
         fileInput.value = '';

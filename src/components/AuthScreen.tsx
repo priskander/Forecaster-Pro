@@ -7,9 +7,10 @@ import { LegalModal, type LegalTab } from './LegalModal';
 interface AuthScreenProps {
   demoModeEnabled: boolean;
   onAuthenticated: (token: string, user: UserSession) => void;
+  onEnterDemo?: () => void;
 }
 
-export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthenticated }) => {
+export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthenticated, onEnterDemo }) => {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -319,18 +320,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ demoModeEnabled, onAuthe
             </button>
           </form>
 
-          {demoModeEnabled && isDemoQueryExplicit && (
+          {(onEnterDemo || (demoModeEnabled && isDemoQueryExplicit)) && (
             <div className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-              <span className="text-xs text-slate-500 dark:text-slate-400">
-                Interactive demo environment enabled
-              </span>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                <span className="font-semibold text-slate-700 dark:text-slate-200">Try interactive preview</span>
+                <span className="block text-[11px]">Synthetic sample data in memory only</span>
+              </div>
               <button
                 type="button"
+                data-testid="try-demo-btn"
                 disabled={submitting}
-                onClick={handleDemoSignIn}
+                onClick={() => {
+                  if (onEnterDemo) {
+                    onEnterDemo();
+                  } else {
+                    handleDemoSignIn();
+                  }
+                }}
                 className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer whitespace-nowrap"
               >
-                Explore Demo
+                Try Demo
               </button>
             </div>
           )}

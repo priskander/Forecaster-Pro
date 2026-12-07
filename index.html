@@ -559,8 +559,8 @@
     </div>
   </header>
 
-  <!-- NAVIGATION BAR (Always visible & responsive across desktop, tablet, and mobile) -->
-  <nav class="bg-white dark:bg-slate-900 px-4 md:px-8 py-2.5 sm:py-3 flex items-center gap-2 md:gap-3 border-b border-slate-200 dark:border-slate-800 overflow-x-auto custom-scrollbar flex-nowrap lg:flex-wrap touch-pan-x">
+  <!-- NAVIGATION BAR (Shown only when authenticated or in Demo Mode) -->
+  <nav id="app-primary-nav" class="hidden bg-white dark:bg-slate-900 px-4 md:px-8 py-2.5 sm:py-3 flex items-center gap-2 md:gap-3 border-b border-slate-200 dark:border-slate-800 overflow-x-auto custom-scrollbar flex-nowrap lg:flex-wrap touch-pan-x">
     <a class="nav-link flex items-center gap-2 bg-blue-600 text-white px-3.5 py-2 rounded-lg font-semibold shadow-sm transition-all flex-shrink-0" href="javascript:void(0)" onclick="switchView('dashboard', this)"><span>📊</span> Dashboard</a>
     <a class="nav-link flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0" href="javascript:void(0)" onclick="switchView('insights', this)"><span>👁️</span> Insights &amp; Alerts</a>
     <a class="nav-link flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0" href="javascript:void(0)" onclick="switchView('transactions', this)"><span>📝</span> Transactions</a>
@@ -577,8 +577,71 @@
     <span class="text-sm font-semibold text-slate-800 dark:text-slate-200" id="toast-message"></span>
   </div>
 
+  <!-- PUBLIC UNAUTHENTICATED LANDING / SIGN-IN GATE -->
+  <section id="public-unauth-landing-gate" class="max-w-3xl w-full mx-auto px-4 sm:px-6 py-10 sm:py-16 flex-grow flex items-center justify-center">
+    <div class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-xl p-6 sm:p-10 space-y-6">
+      <div class="flex items-start gap-4">
+        <div class="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-700 to-indigo-600 text-white flex items-center justify-center text-2xl shrink-0 shadow-md shadow-blue-500/20">
+          🔐
+        </div>
+        <div class="space-y-1">
+          <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+            Protected Workspace
+          </span>
+          <h1 class="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+            Sign in to access your Forecaster Pro workspace
+          </h1>
+          <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+            Workspace records, payment accounts, rentals, contracts, inventory, and fleet details remain isolated and are never loaded while signed out.
+          </p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+        <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 space-y-1">
+          <div class="font-bold text-slate-800 dark:text-slate-100">🔒 Zero Stale Exposure</div>
+          <p class="text-slate-500 dark:text-slate-400 text-[11px]">No workspace, tenant, or vehicle data hydrates without an active verified session.</p>
+        </div>
+        <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 space-y-1">
+          <div class="font-bold text-slate-800 dark:text-slate-100">🧹 Clean Sign-Out</div>
+          <p class="text-slate-500 dark:text-slate-400 text-[11px]">Signing out purges cached browser records while keeping only your theme and language preferences.</p>
+        </div>
+        <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 space-y-1">
+          <div class="font-bold text-slate-800 dark:text-slate-100">🧪 Synthetic Demo Mode</div>
+          <p class="text-slate-500 dark:text-slate-400 text-[11px]">Explore every tab with isolated in-memory dummy data that never touches cloud storage.</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-3 pt-2">
+        <button type="button" id="landing-signin-btn" onclick="window.ForecasterAuth?.openAuthModal('login')" class="px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-500/20 cursor-pointer transition">
+          🔓 Sign In
+        </button>
+        <button type="button" id="landing-register-btn" onclick="window.ForecasterAuth?.openAuthModal('register')" class="px-5 py-3 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-bold cursor-pointer transition">
+          ✨ Create Account
+        </button>
+        <button type="button" id="landing-try-demo-btn" onclick="window.ForecasterAuth?.enterDemoMode()" class="px-5 py-3 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-bold cursor-pointer transition sm:ml-auto">
+          🧪 Try Demo
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ISOLATED DEMO MODE BANNER -->
+  <div id="demo-mode-banner" class="hidden max-w-7xl w-full mx-auto px-4 md:px-8 pt-4">
+    <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs">
+      <div class="flex items-center gap-2 font-semibold">
+        <span>🧪</span>
+        <span>Demo Mode — Viewing synthetic sample data in memory only. Changes are not saved or synced.</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="window.ForecasterAuth?.openAuthModal('login')" class="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer">Sign In</button>
+        <button type="button" onclick="window.ForecasterAuth?.logout()" class="px-3 py-1 rounded-lg bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700 font-bold cursor-pointer">Exit Demo</button>
+      </div>
+    </div>
+  </div>
+
   <!-- MAIN APP SCREEN WRAPPERS -->
-  <main id="app-main-shell" class="max-w-7xl w-full mx-auto p-4 md:p-8 flex-grow space-y-6">
+  <main id="app-main-shell" class="hidden max-w-7xl w-full mx-auto p-4 md:p-8 flex-grow space-y-6">
 
     <!-- =================== DASHBOARD VIEW =================== -->
     <div class="view-section active space-y-6" id="view-dashboard" style="display: block;">
@@ -2383,7 +2446,7 @@
   </footer>
 
   <!-- =================== MOBILE BOTTOM NAVIGATION BAR =================== -->
-  <nav id="mobile-bottom-nav" class="md:hidden fixed bottom-0 inset-x-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 z-40 px-1.5 py-1.5 flex items-center justify-around">
+  <nav id="mobile-bottom-nav" class="hidden md:hidden fixed bottom-0 inset-x-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 z-40 px-1.5 py-1.5 flex items-center justify-around">
     <button class="mobile-nav-item flex flex-col items-center gap-0.5 text-blue-600 dark:text-blue-400 text-[10px] font-bold p-1 transition cursor-pointer" data-target-view="dashboard" onclick="switchView('dashboard')">
       <i class="w-5 h-5" data-lucide="layout-dashboard"></i>
       <span>Dashboard</span>
@@ -3268,15 +3331,15 @@
           <span>🔓</span> Sign In
         </button>
 
-        <div id="auth-demo-login-wrap" class="hidden space-y-4">
+        <div id="auth-demo-login-wrap" class="space-y-4">
           <div class="relative flex py-1 items-center">
             <div class="flex-grow border-t border-slate-100 dark:border-slate-700"></div>
-            <span class="flex-shrink mx-3 text-[10px] font-bold uppercase text-slate-400">or quick access</span>
+            <span class="flex-shrink mx-3 text-[10px] font-bold uppercase text-slate-400">or try preview</span>
             <div class="flex-grow border-t border-slate-100 dark:border-slate-700"></div>
           </div>
 
-          <button type="button" id="auth-demo-login-btn" class="w-full py-2.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-emerald-500/20" onclick="window.ForecasterAuth.loginDemoAccount()">
-            <span>🚗</span> Explore Demo Account (Preloaded Fleet &amp; Ledger)
+          <button type="button" id="auth-demo-login-btn" class="w-full py-2.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-emerald-500/20" onclick="window.ForecasterAuth.enterDemoMode()">
+            <span>🧪</span> Try Demo (Synthetic In-Memory Sample)
           </button>
         </div>
       </form>

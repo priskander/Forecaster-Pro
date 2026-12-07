@@ -1628,9 +1628,9 @@ if (isDemoModeEnabled()) {
       { id: 'exp_fuel_fuel_sample_3', date: '2026-10-30', category: 'Transportation', subcategory: 'Fuel & Petrol', icon: '🚗', amount: 532.00, description: 'Vehicle Fuel: Generic Sedan (ABC 1234) — 38L (Highway & City driving fill-up)', type: 'expense', accountId: 'acc_demo_cash', refType: 'fuel', refId: 'fuel_sample_3' }
     ],
     accounts: [
-      { id: 'acc_demo_cash', type: 'cash', label: '💵 Cash Wallet (Demo)', initialBalance: 1500, createdAt: new Date().toISOString() },
-      { id: 'acc_demo_cib', type: 'card', label: '💳 Sample Bank Card (Demo)', network: 'Visa', mode: 'Debit', bank: 'Commercial International Bank (CIB)', initialBalance: 12000, createdAt: new Date().toISOString() },
-      { id: 'acc_demo_wallet', type: 'wallet', label: '📱 Mobile Wallet (Demo)', kind: 'Telecom', provider: 'Vodafone Cash', initialBalance: 2500, createdAt: new Date().toISOString() }
+      { id: 'acc_demo_cash', type: 'cash', label: '💵 Sample Cash Wallet (Demo)', initialBalance: 1500, createdAt: new Date().toISOString() },
+      { id: 'acc_demo_cib', type: 'card', label: '💳 Sample Bank Card (Demo)', network: 'Visa', mode: 'Debit', bank: 'Sample Bank', initialBalance: 12000, createdAt: new Date().toISOString() },
+      { id: 'acc_demo_wallet', type: 'wallet', label: '📱 Sample Mobile Wallet (Demo)', kind: 'Digital', provider: 'Sample Wallet', initialBalance: 2500, createdAt: new Date().toISOString() }
     ],
     accountTransfers: [],
     stockData: [
@@ -1824,8 +1824,8 @@ if (isDemoModeEnabled()) {
         currency: 'EGP',
         status: 'Occupied',
         tenantName: 'Sample Tenant A',
-        tenantPhone: '+201000000001',
-        tenantEmail: 'tenant1@example.com'
+        tenantPhone: '+000-000-0001',
+        tenantEmail: 'tenant-a@demo.invalid'
       },
       {
         id: 'prop_pi_102',
@@ -1837,9 +1837,9 @@ if (isDemoModeEnabled()) {
         monthlyRent: 38500,
         currency: 'EGP',
         status: 'Occupied',
-        tenantName: 'Sample Consulting LLC',
-        tenantPhone: '+201000000002',
-        tenantEmail: 'accounts@example-consulting.com'
+        tenantName: 'Sample Tenant B',
+        tenantPhone: '+000-000-0002',
+        tenantEmail: 'tenant-b@demo.invalid'
       },
       {
         id: 'prop_pi_103',
@@ -1862,8 +1862,8 @@ if (isDemoModeEnabled()) {
         propertyId: 'prop_pi_101',
         property: 'Sample Residence — Apt 4B',
         tenantName: 'Sample Tenant A',
-        phone: '+201000000001',
-        email: 'tenant1@example.com',
+        phone: '+000-000-0001',
+        email: 'tenant-a@demo.invalid',
         startDate: '2026-01-01',
         endDate: '2027-12-31',
         rentAmount: 24000,
@@ -1874,9 +1874,9 @@ if (isDemoModeEnabled()) {
         id: 'rc_demo_102',
         propertyId: 'prop_pi_102',
         property: 'Sample Executive Suite 204',
-        tenantName: 'Sample Consulting LLC',
-        phone: '+201000000002',
-        email: 'accounts@example-consulting.com',
+        tenantName: 'Sample Tenant B',
+        phone: '+000-000-0002',
+        email: 'tenant-b@demo.invalid',
         startDate: '2026-03-01',
         endDate: '2028-02-28',
         rentAmount: 38500,
@@ -6568,9 +6568,9 @@ async function startServer() {
         { id: 'tx_demo_4', date: '2026-07-05', description: 'Monthly Power Utility Bills (Demo)', category: 'Utilities', type: 'expense', amount: 150.00, accountId: 'acc_demo_cash' }
       ];
       vault.accounts = [
-        { id: 'acc_demo_cash', type: 'cash', label: '💵 Cash Wallet (Demo)', initialBalance: 1500, createdAt: new Date().toISOString() },
-        { id: 'acc_demo_cib', type: 'card', label: '💳 CIB Debit Card (Demo)', network: 'Visa', mode: 'Debit', bank: 'Commercial International Bank (CIB)', initialBalance: 12000, createdAt: new Date().toISOString() },
-        { id: 'acc_demo_wallet', type: 'wallet', label: '📱 Vodafone Cash (Demo)', kind: 'Telecom', provider: 'Vodafone Cash', initialBalance: 2500, createdAt: new Date().toISOString() }
+        { id: 'acc_demo_cash', type: 'cash', label: '💵 Sample Cash Wallet (Demo)', initialBalance: 1500, createdAt: new Date().toISOString() },
+        { id: 'acc_demo_cib', type: 'card', label: '💳 Sample Bank Card (Demo)', network: 'Visa', mode: 'Debit', bank: 'Sample Bank', initialBalance: 12000, createdAt: new Date().toISOString() },
+        { id: 'acc_demo_wallet', type: 'wallet', label: '📱 Sample Mobile Wallet (Demo)', kind: 'Digital', provider: 'Sample Wallet', initialBalance: 2500, createdAt: new Date().toISOString() }
       ];
       vault.accountTransfers = [];
       vault.stockData = [

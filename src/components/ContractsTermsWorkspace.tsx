@@ -32,8 +32,9 @@ import {
   numberToArabicWords
 } from '../utils/contractTemplate';
 import { canWriteWorkspaceRecords, hasPrivilege } from '../utils/privileges';
+import { maskSensitiveId } from '../utils/storageSecurity';
 import { ContractDocumentSheet } from './ContractDocumentSheet';
-import { MaskedValue } from './MaskedValue';
+import { MaskedValue, usePrivacy } from './MaskedValue';
 
 type SubTab = 'contracts' | 'parties' | 'terms';
 
@@ -93,6 +94,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   onContractDeleted,
   onNotify
 }) => {
+  const { isPrivacyMasked } = usePrivacy();
   const canWrite = canWriteWorkspaceRecords(user);
   const canCreate = canWrite && hasPrivilege(user, 'receipt:create');
   const canEdit = canWrite && hasPrivilege(user, 'receipt:edit_data');
@@ -1539,7 +1541,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                     <option value="">-- Select Registered Tenant --</option>
                     {tenants.map(t => (
                       <option key={t.id} value={t.id}>
-                        {t.fullName} {t.nationalId ? `(${t.nationalId})` : ''}
+                        {t.fullName} {t.nationalId ? `(${isPrivacyMasked ? '••••••••' : maskSensitiveId(t.nationalId)})` : ''}
                       </option>
                     ))}
                   </select>
