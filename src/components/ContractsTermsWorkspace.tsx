@@ -31,7 +31,7 @@ import {
   getArabicWeekday,
   numberToArabicWords
 } from '../utils/contractTemplate';
-import { hasPrivilege } from '../utils/privileges';
+import { canWriteWorkspaceRecords, hasPrivilege } from '../utils/privileges';
 import { ContractDocumentSheet } from './ContractDocumentSheet';
 import { MaskedValue } from './MaskedValue';
 
@@ -93,9 +93,10 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   onContractDeleted,
   onNotify
 }) => {
-  const canCreate = hasPrivilege(user, 'receipt:create');
-  const canEdit = hasPrivilege(user, 'receipt:edit_data');
-  const canCustomize = hasPrivilege(user, 'template:customize');
+  const canWrite = canWriteWorkspaceRecords(user);
+  const canCreate = canWrite && hasPrivilege(user, 'receipt:create');
+  const canEdit = canWrite && hasPrivilege(user, 'receipt:edit_data');
+  const canCustomize = canWrite && hasPrivilege(user, 'template:customize');
 
   const [subTab, setSubTab] = useState<SubTab>('contracts');
   const [selectedContractId, setSelectedContractId] = useState<string>(contracts[0]?.id || '');
@@ -404,11 +405,19 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
       };
 
       if (editingContract) {
+        if (!canEdit) {
+          onNotify('error', 'Read-only viewer role cannot update lease contracts directly. Submit a change request instead.');
+          return;
+        }
         const res = await propertyApi.updateContract(token, editingContract.id, payload);
         onContractUpdated(res.contract);
         setSelectedContractId(res.contract.id);
         onNotify('success', `Updated lease contract ${res.contract.contractNumber}.`);
       } else {
+        if (!canCreate) {
+          onNotify('error', 'Read-only viewer role cannot create lease contracts directly. Submit a change request instead.');
+          return;
+        }
         const res = await propertyApi.createContract(token, payload);
         onContractCreated(res.contract);
         setSelectedContractId(res.contract.id);
@@ -423,6 +432,10 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   };
 
   const handleDeleteContract = async (id: string) => {
+    if (!canEdit) {
+      onNotify('error', 'Read-only viewer role cannot delete lease contracts directly.');
+      return;
+    }
     try {
       await propertyApi.deleteContract(token, id);
       onContractDeleted(id);
@@ -447,6 +460,10 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
 
   const handleSaveLandlordProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEdit && !canCustomize) {
+      onNotify('error', 'Read-only viewer role cannot modify landlord profile directly.');
+      return;
+    }
     setSavingLandlord(true);
     try {
       const res = await propertyApi.updateLandlord(token, lpForm);
@@ -487,6 +504,10 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
 
   const handleSaveTenant = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (editingTenant ? !canEdit : !canCreate && !canEdit) {
+      onNotify('error', 'Read-only viewer role cannot modify tenant records directly.');
+      return;
+    }
     setSavingTenant(true);
     try {
       const payload: Partial<TenantProfile> = {
@@ -517,6 +538,10 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   };
 
   const handleDeleteTenant = async (id: string) => {
+    if (!canEdit) {
+      onNotify('error', 'Read-only viewer role cannot delete tenant records directly.');
+      return;
+    }
     try {
       await propertyApi.deleteTenant(token, id);
       onTenantDeleted(id);
@@ -529,6 +554,10 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
 
   const handleSaveMasterTemplate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canCustomize) {
+      onNotify('error', 'Read-only viewer role cannot modify contract terms directly.');
+      return;
+    }
     setSavingTpl(true);
     try {
       const res = await propertyApi.updateContractTemplate(token, tplDraft);

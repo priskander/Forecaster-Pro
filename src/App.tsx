@@ -188,11 +188,46 @@ function AppShell() {
   );
 
   const syncSupabaseAdminAndDirectory = useCallback(async (baseUser: UserSession): Promise<UserSession> => {
+    const isSupa = baseUser.authProvider === 'supabase' && !baseUser.isDemo;
     try {
       const { data: sessData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
       const sbSession = sessData?.session;
       if (!sbSession?.user || !sbSession?.access_token) {
-        return baseUser;
+        if (!isSupa) return baseUser;
+        return {
+          ...baseUser,
+          role: undefined,
+          supabaseRole: undefined,
+          platformRole: null,
+          workspaceRole: null,
+          hasWorkspaceMembership: false,
+          organizationId: null,
+          vaultId: undefined,
+          isPrimary: false,
+          isMainAdmin: false,
+          isSuperAdmin: false,
+          isAdmin: false,
+          roles: [],
+          privileges: []
+        };
+      }
+      if (isSupa && sbSession.user.id !== baseUser.id) {
+        return {
+          ...baseUser,
+          role: undefined,
+          supabaseRole: undefined,
+          platformRole: null,
+          workspaceRole: null,
+          hasWorkspaceMembership: false,
+          organizationId: null,
+          vaultId: undefined,
+          isPrimary: false,
+          isMainAdmin: false,
+          isSuperAdmin: false,
+          isAdmin: false,
+          roles: [],
+          privileges: []
+        };
       }
 
       // Prefer backend /api/auth/me JWT + RPC verification; fallback to verified Supabase client RPCs
@@ -205,7 +240,7 @@ function AppShell() {
           }
         });
         const data = await res.json().catch(() => null);
-        if (res.ok && data?.ok && data?.user) {
+        if (res.ok && data?.ok && data?.user && data.user.id === sbSession.user.id) {
           return data.user as UserSession;
         }
       } catch {
@@ -214,10 +249,30 @@ function AppShell() {
 
       const { data: userRes } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
       const sbUser = userRes?.user || sbSession.user;
+      if (isSupa && sbUser.id !== baseUser.id) {
+        throw new Error('Supabase session mismatch.');
+      }
       const verified = await verifySupabaseAccessFromServer(sbUser);
       return mapSupabaseUser(sbUser, verified);
     } catch {
-      return baseUser;
+      if (!isSupa) return baseUser;
+      return {
+        ...baseUser,
+        role: undefined,
+        supabaseRole: undefined,
+        platformRole: null,
+        workspaceRole: null,
+        hasWorkspaceMembership: false,
+        organizationId: null,
+        vaultId: undefined,
+        isPrimary: false,
+        isMainAdmin: false,
+        isSuperAdmin: false,
+        isAdmin: false,
+        roles: [],
+        responsibilities: [],
+        privileges: []
+      };
     }
   }, []);
 
@@ -354,17 +409,24 @@ function AppShell() {
     setActiveTab('overview');
   };
 
-  const handleSessionVerified = useCallback((nextUser: UserSession) => {
-    setUser(nextUser);
-    try {
-      window.localStorage.setItem('forecaster_auth_user', JSON.stringify(nextUser));
-      if (nextUser.vaultId) {
-        window.localStorage.setItem('forecaster_cloud_vault_id', nextUser.vaultId);
-      } else {
-        window.localStorage.removeItem('forecaster_cloud_vault_id');
+  const handleSessionVerified = useCallback(
+    (nextUser: UserSession) => {
+      const prevOrgId = user?.organizationId || null;
+      setUser(nextUser);
+      try {
+        window.localStorage.setItem('forecaster_auth_user', JSON.stringify(nextUser));
+        if (nextUser.vaultId) {
+          window.localStorage.setItem('forecaster_cloud_vault_id', nextUser.vaultId);
+        } else {
+          window.localStorage.removeItem('forecaster_cloud_vault_id');
+        }
+      } catch {}
+      if (nextUser.organizationId && nextUser.organizationId !== prevOrgId) {
+        loadWorkspace(tokenRef.current || '__cookie__');
       }
-    } catch {}
-  }, []);
+    },
+    [loadWorkspace, user?.organizationId]
+  );
 
   const handleClearStaleWorkspace = useCallback(() => {
     try {
@@ -828,13 +890,15 @@ function AppShell() {
                 <span>Demo (Local Saved)</span>
               </span>
             ) : user.workspaceRole === 'viewer' ? (
-              <span
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 text-[11px] font-semibold whitespace-nowrap shrink-0"
-                title="Viewer accounts have read-only cloud access; local workspace state remains intact."
+              <button
+                type="button"
+                onClick={() => setActiveTab('workspace')}
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:bg-purple-100/80 dark:hover:bg-purple-900/50"
+                title="Viewer accounts have read-only cloud access; click to submit a Change Request proposal."
               >
                 <span className="w-2 h-2 rounded-full bg-purple-500 shrink-0" />
-                <span>Read-Only (Local Saved)</span>
-              </span>
+                <span>Read-Only (Propose Change)</span>
+              </button>
             ) : null}
 
             <span className="hidden md:inline-flex px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold whitespace-nowrap shrink-0">
@@ -949,6 +1013,7 @@ function AppShell() {
           ) : activeTab === 'template' && canCustomizeTemplate ? (
             <TemplateCustomizer
               token={token}
+              user={user}
               template={workspace.template}
               sampleReceipt={workspace.receipts[0]}
               onTemplateSaved={handleTemplateSaved}

@@ -390,6 +390,32 @@ export async function fetchWorkspaceMemberships(userId: string): Promise<Organiz
   return memberships;
 }
 
+export const SUPABASE_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export const SUPABASE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function isValidUuid(value: unknown): boolean {
+  return SUPABASE_UUID_REGEX.test(String(value || '').trim());
+}
+
+export async function verifyActiveSupabaseSessionUser(expectedUserId: string): Promise<User> {
+  const cleanUserId = String(expectedUserId || '').trim();
+  if (!cleanUserId) {
+    throw new Error('Authenticated user ID is required.');
+  }
+  const { data: sessionRes, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError) {
+    throw new Error(sessionError.message || 'Unable to verify the signed-in Supabase session.');
+  }
+  const sbUser = sessionRes?.session?.user || null;
+  if (!sbUser) {
+    throw new Error('Active Supabase session not found.');
+  }
+  if (sbUser.id !== cleanUserId) {
+    throw new Error('The active Supabase session does not match this user.');
+  }
+  return sbUser;
+}
+
 export async function verifyWorkspaceMembership(
   userId: string,
   organizationId: string
@@ -406,6 +432,38 @@ export async function verifyWorkspaceMembership(
   }
   const role = normalizeWorkspaceRole((data as any).role);
   return { isMember: Boolean(role), role };
+}
+
+export async function verifyEmailMembership(
+  targetEmail: string,
+  orgId: string
+): Promise<{ userId: string; role: WorkspaceMemberRole | null } | null> {
+  const cleanEmail = String(targetEmail || '').trim().toLowerCase();
+  const cleanOrg = String(orgId || '').trim();
+  if (!cleanEmail || !isValidUuid(cleanOrg)) return null;
+
+  const { data: profile, error: profileError } = await supabase
+    .from('profiles')
+    .select('id, email')
+    .eq('email', cleanEmail)
+    .maybeSingle();
+  if (profileError) {
+    throw new Error(profileError.message || 'Unable to verify the member profile.');
+  }
+  if (!profile?.id) return null;
+
+  const { data: membership, error: membershipError } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('organization_id', cleanOrg)
+    .eq('user_id', profile.id)
+    .maybeSingle();
+  if (membershipError) {
+    throw new Error(membershipError.message || 'Unable to verify the member workspace membership.');
+  }
+  return membership
+    ? { userId: String(profile.id), role: normalizeWorkspaceRole((membership as any).role) }
+    : null;
 }
 
 export async function verifySupabaseAccessFromServer(user: User): Promise<VerifiedSupabaseAccessState> {
@@ -464,6 +522,12 @@ export async function switchActiveWorkspace(
   if (!userId || !cleanOrg) {
     throw new Error('Target workspace organization ID is required.');
   }
+  if (!isValidUuid(cleanOrg)) {
+    throw new Error('Select a valid workspace UUID before switching.');
+  }
+
+  // 0. Ensure active Supabase session matches caller
+  await verifyActiveSupabaseSessionUser(userId);
 
   // 1. Fail-closed pre-check: caller must hold verified organization_members membership
   const membership = await verifyWorkspaceMembership(userId, cleanOrg);
@@ -480,20 +544,39 @@ export async function switchActiveWorkspace(
     throw new Error((rpcData as any).error || 'Workspace switch rejected by database.');
   }
 
-  // 3. Re-fetch verified user + profile + membership + RPC roles before updating UI
+  // 3. Re-fetch user, profile.organization_id, organization_members, and RPC roles before updating UI
   const { data: userRes, error: userErr } = await supabase.auth.getUser();
-  if (userErr || !userRes?.user) {
+  if (userErr || !userRes?.user || userRes.user.id !== userId) {
     throw new Error('Unable to re-verify Supabase session after workspace switch.');
   }
-  const verified = await verifySupabaseAccessFromServer(userRes.user);
-  if (!verified.hasWorkspaceMembership || verified.organizationId !== cleanOrg) {
-    throw new Error('Workspace switch could not be verified in organization_members.');
+
+  const [{ data: profileRow, error: profileErr }, postMembership, verified] = await Promise.all([
+    supabase.from('profiles').select('organization_id').eq('id', userId).maybeSingle(),
+    verifyWorkspaceMembership(userId, cleanOrg),
+    verifySupabaseAccessFromServer(userRes.user)
+  ]);
+
+  if (profileErr) {
+    throw new Error(profileErr.message || 'Unable to re-fetch active profile workspace.');
+  }
+  if (!profileRow || profileRow.organization_id !== cleanOrg) {
+    throw new Error('Switch could not be verified against profiles.organization_id.');
+  }
+  if (!postMembership.isMember || !postMembership.role) {
+    throw new Error('Switch blocked: no valid organization_members membership exists for the selected workspace.');
+  }
+  if (
+    !verified.hasWorkspaceMembership ||
+    verified.organizationId !== cleanOrg ||
+    verified.workspaceRole !== postMembership.role
+  ) {
+    throw new Error('Switch blocked: refreshed authorization does not match the selected workspace membership.');
   }
   return verified;
 }
 
 export async function fetchOrganizationMembersForOwner(orgId: string): Promise<OrganizationMembershipItem[]> {
-  if (!orgId) return [];
+  if (!orgId || !isValidUuid(orgId)) return [];
   const { data, error } = await supabase
     .from('organization_members')
     .select('organization_id, user_id, role, created_at')
@@ -542,26 +625,33 @@ export async function inviteWorkspaceMemberByEmail(
   orgId: string,
   email: string,
   role: InvitableWorkspaceRole
-): Promise<{ ok: true; members: OrganizationMembershipItem[] }> {
+): Promise<{ ok: true; members: OrganizationMembershipItem[]; verifiedRole: WorkspaceMemberRole; notice: string }> {
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanOrg = String(orgId || '').trim();
-  if (!callerUserId || !cleanOrg) {
+  if (!callerUserId || !isValidUuid(cleanOrg)) {
     throw new Error('Active verified workspace is required.');
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    throw new Error('Please enter a valid member email address.');
+  if (!SUPABASE_EMAIL_REGEX.test(cleanEmail) || cleanEmail.length > 254) {
+    throw new Error('Enter a valid member email address (maximum 254 characters).');
   }
   if (!['manager', 'contributor', 'viewer'].includes(role)) {
     throw new Error('Invalid invite role. Allowed roles: manager, contributor, viewer.');
   }
 
-  // 1. Caller must hold verified owner membership in organization_members
+  // 0. Ensure active Supabase session matches caller
+  await verifyActiveSupabaseSessionUser(callerUserId);
+
+  // 1. Caller must hold verified owner membership in organization_members for active org
   const callerMembership = await verifyWorkspaceMembership(callerUserId, cleanOrg);
   if (!callerMembership.isMember || callerMembership.role !== 'owner') {
     throw new Error('Access denied: only a verified workspace owner can invite members.');
   }
 
-  // 2. Pre-check duplicate membership across org members
+  // 2. Pre-check duplicate membership across profiles + organization_members
+  const before = await verifyEmailMembership(cleanEmail, cleanOrg);
+  if (before?.role) {
+    throw new Error(`Already a workspace member with role: ${before.role}.`);
+  }
   const existingBefore = await fetchOrganizationMembersForOwner(cleanOrg).catch(() => [] as OrganizationMembershipItem[]);
   if (existingBefore.some(m => String(m.email || '').trim().toLowerCase() === cleanEmail)) {
     throw new Error(`${cleanEmail} is already a member of this workspace.`);
@@ -574,6 +664,10 @@ export async function inviteWorkspaceMemberByEmail(
     p_role: role
   });
   if (rpcErr) {
+    const afterError = await verifyEmailMembership(cleanEmail, cleanOrg).catch(() => null);
+    if (afterError?.role) {
+      throw new Error(`Already a workspace member with role: ${afterError.role}.`);
+    }
     const msg = String(rpcErr.message || '');
     if (/duplicate|already/i.test(msg)) {
       throw new Error(`${cleanEmail} is already a member of this workspace.`);
@@ -587,9 +681,250 @@ export async function inviteWorkspaceMemberByEmail(
     throw new Error((rpcData as any).error || 'Member invitation rejected.');
   }
 
-  // 4. Post-check re-fetch of organization_members
-  const membersAfter = await fetchOrganizationMembersForOwner(cleanOrg).catch(() => existingBefore);
-  return { ok: true, members: membersAfter };
+  // 4. Post-RPC verification against organization_members
+  const [membersAfter, after] = await Promise.all([
+    fetchOrganizationMembersForOwner(cleanOrg).catch(() => existingBefore),
+    verifyEmailMembership(cleanEmail, cleanOrg).catch(() => null)
+  ]);
+
+  const rosterMatch = membersAfter.find(
+    m => String(m.email || '').trim().toLowerCase() === cleanEmail || (after?.userId && m.user_id === after.userId)
+  );
+  const verifiedRole = after?.role || rosterMatch?.role || null;
+
+  if (!verifiedRole) {
+    throw new Error(
+      'The RPC completed, but this client could not verify a matching profile and organization_members row. No success is claimed.'
+    );
+  }
+  if (verifiedRole !== role) {
+    throw new Error(`Already a workspace member with role: ${verifiedRole}. No role change was assumed.`);
+  }
+
+  return {
+    ok: true,
+    members: membersAfter,
+    verifiedRole,
+    notice: `Added ${cleanEmail} as ${verifiedRole}.`
+  };
+}
+
+export type ChangeRequestAction = 'create' | 'update' | 'delete';
+export type ChangeRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface WorkspaceChangeRequest {
+  id: string;
+  organization_id: string;
+  requested_by?: string | null;
+  created_by?: string | null;
+  action: ChangeRequestAction | string;
+  target_table: string;
+  target_id?: string | null;
+  payload?: Record<string, any> | null;
+  reason?: string | null;
+  status: ChangeRequestStatus | string;
+  created_at?: string | null;
+}
+
+export interface SubmitChangeRequestInput {
+  organizationId: string;
+  action: ChangeRequestAction;
+  targetTable: string;
+  targetId?: string | null;
+  reason: string;
+  payload?: Record<string, any>;
+}
+
+const ALLOWED_CHANGE_REQUEST_ACTIONS: ReadonlySet<ChangeRequestAction> = new Set(['create', 'update', 'delete']);
+const ALLOWED_CHANGE_REQUEST_TABLES: ReadonlySet<string> = new Set([
+  'transactions',
+  'accounts',
+  'stock_items',
+  'inventory_stock',
+  'vehicles',
+  'rental_properties',
+  'rental_receipts',
+  'rental_contracts'
+]);
+
+function normalizeChangeRequestRow(row: any): WorkspaceChangeRequest {
+  const payload = row?.payload && typeof row.payload === 'object' ? row.payload : row?.proposed_data && typeof row.proposed_data === 'object' ? row.proposed_data : null;
+  return {
+    id: String(row?.id || ''),
+    organization_id: String(row?.organization_id || ''),
+    requested_by: row?.requested_by || row?.user_id || row?.created_by || null,
+    created_by: row?.created_by || row?.requested_by || row?.user_id || null,
+    action: String(row?.action || row?.operation || row?.request_type || payload?.action || 'create'),
+    target_table: String(row?.target_table || row?.table_name || row?.entity_type || payload?.target_table || 'transactions'),
+    target_id: row?.target_id || row?.entity_id || null,
+    payload,
+    reason: row?.reason || row?.notes || row?.summary || payload?.summary || payload?.reason || null,
+    status: String(row?.status || 'pending'),
+    created_at: row?.created_at || null
+  };
+}
+
+export async function fetchWorkspaceChangeRequestsForCaller(
+  callerUserId: string,
+  orgId: string
+): Promise<WorkspaceChangeRequest[]> {
+  const cleanOrg = String(orgId || '').trim();
+  if (!callerUserId || !isValidUuid(cleanOrg)) return [];
+
+  const sbUser = await verifyActiveSupabaseSessionUser(callerUserId);
+  const membership = await verifyWorkspaceMembership(sbUser.id, cleanOrg);
+  if (!membership.isMember || !membership.role) {
+    throw new Error('Verified workspace membership is required to load change requests.');
+  }
+
+  const { data, error } = await supabase
+    .from('change_requests')
+    .select('*')
+    .eq('organization_id', cleanOrg)
+    .order('created_at', { ascending: false })
+    .limit(50);
+
+  if (error) {
+    throw new Error(formatFriendlySupabaseError(error, 'Unable to load workspace change requests.'));
+  }
+
+  const rows = (Array.isArray(data) ? data : []).map(normalizeChangeRequestRow);
+  // Viewers see only their own submitted proposals; never expose admin/approval queues to viewers.
+  if (membership.role === 'viewer') {
+    return rows.filter(r => !r.requested_by || r.requested_by === sbUser.id || r.created_by === sbUser.id);
+  }
+  return rows;
+}
+
+export async function submitWorkspaceChangeRequest(
+  callerUserId: string,
+  input: SubmitChangeRequestInput
+): Promise<WorkspaceChangeRequest> {
+  const cleanOrg = String(input.organizationId || '').trim();
+  const cleanTable = String(input.targetTable || '').trim();
+  const cleanReason = String(input.reason || '').trim();
+  const cleanTargetId = String(input.targetId || '').trim() || null;
+
+  if (!callerUserId || !isValidUuid(cleanOrg)) {
+    throw new Error('Active verified workspace organization ID is required.');
+  }
+  if (!ALLOWED_CHANGE_REQUEST_ACTIONS.has(input.action)) {
+    throw new Error('Invalid change request action. Allowed actions: create, update, delete.');
+  }
+  if (!ALLOWED_CHANGE_REQUEST_TABLES.has(cleanTable)) {
+    throw new Error('Unsupported target workspace table for change request.');
+  }
+  if (!cleanReason || cleanReason.length > 1000) {
+    throw new Error('Provide a concise proposal description (1 to 1000 characters).');
+  }
+
+  const sbUser = await verifyActiveSupabaseSessionUser(callerUserId);
+  const [{ data: profileRow, error: profileErr }, membership] = await Promise.all([
+    supabase.from('profiles').select('organization_id').eq('id', sbUser.id).maybeSingle(),
+    verifyWorkspaceMembership(sbUser.id, cleanOrg)
+  ]);
+
+  if (profileErr) {
+    throw new Error(profileErr.message || 'Unable to verify active profile workspace.');
+  }
+  if (!profileRow || profileRow.organization_id !== cleanOrg) {
+    throw new Error('Active profile organization does not match the selected workspace.');
+  }
+  if (!membership.isMember || !membership.role) {
+    throw new Error('Access denied: verified organization_members membership is required to submit change requests.');
+  }
+
+  const proposalPayload: Record<string, any> = {
+    ...(input.payload || {}),
+    action: input.action,
+    target_table: cleanTable,
+    summary: cleanReason,
+    submitted_role: membership.role
+  };
+
+  const baseRow: Record<string, any> = {
+    organization_id: cleanOrg,
+    requested_by: sbUser.id,
+    action: input.action,
+    target_table: cleanTable,
+    target_id: cleanTargetId,
+    payload: proposalPayload,
+    reason: cleanReason,
+    status: 'pending'
+  };
+
+  let candidate: Record<string, any> = { ...baseRow };
+  let lastError: any = null;
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const { data, error } = await supabase
+      .from('change_requests')
+      .insert(candidate)
+      .select()
+      .single();
+
+    if (!error && data) {
+      return normalizeChangeRequestRow(data);
+    }
+
+    lastError = error;
+    const code = String((error as any)?.code || '');
+    const msg = String(error?.message || '');
+
+    // Never bypass RLS or authorization failures
+    if (code === '42501' || /permission denied|row-level security/i.test(msg)) {
+      throw new Error(formatFriendlySupabaseError(error, 'Database RLS rejected the change request submission.'));
+    }
+
+    // Adapt only if PostgREST / Postgres reports a schema column name mismatch
+    if (code === 'PGRST204' || code === '42703' || /column .* does not exist|could not find the .* column/i.test(msg)) {
+      const next = { ...candidate };
+      let adapted = false;
+      if (/requested_by/i.test(msg) && 'requested_by' in next) {
+        delete next.requested_by;
+        next.created_by = sbUser.id;
+        adapted = true;
+      } else if (/created_by/i.test(msg) && 'created_by' in next) {
+        delete next.created_by;
+        adapted = true;
+      } else if (/reason/i.test(msg) && 'reason' in next) {
+        delete next.reason;
+        adapted = true;
+      } else if (/target_table/i.test(msg) && 'target_table' in next) {
+        delete next.target_table;
+        next.table_name = cleanTable;
+        adapted = true;
+      } else if (/table_name/i.test(msg) && 'table_name' in next) {
+        delete next.table_name;
+        next.entity_type = cleanTable;
+        adapted = true;
+      } else if (/entity_type/i.test(msg) && 'entity_type' in next) {
+        delete next.entity_type;
+        adapted = true;
+      } else if (/target_id/i.test(msg) && 'target_id' in next) {
+        delete next.target_id;
+        adapted = true;
+      } else if (/\baction\b/i.test(msg) && 'action' in next) {
+        delete next.action;
+        next.operation = input.action;
+        adapted = true;
+      } else if (/operation/i.test(msg) && 'operation' in next) {
+        delete next.operation;
+        adapted = true;
+      } else if (/payload/i.test(msg) && 'payload' in next) {
+        delete next.payload;
+        next.proposed_data = proposalPayload;
+        adapted = true;
+      }
+      if (adapted) {
+        candidate = next;
+        continue;
+      }
+    }
+    break;
+  }
+
+  throw new Error(formatFriendlySupabaseError(lastError, 'Unable to submit change request to public.change_requests.'));
 }
 
 export async function supabaseSignInWithPassword(email: string, password: string) {

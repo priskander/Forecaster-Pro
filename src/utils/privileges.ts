@@ -114,6 +114,13 @@ export const ROLE_PRESETS: RolePreset[] = [
   }
 ];
 
+const WORKSPACE_WRITE_PRIVILEGES: ReadonlySet<PrivilegeKey> = new Set([
+  'receipt:create',
+  'receipt:dispatch',
+  'receipt:edit_data',
+  'template:customize'
+]);
+
 // Supabase sessions use the verified platform role; local/demo sessions keep their own role field.
 export function isStrictSuperAdminSession(
   user: Pick<UserSession, 'isDemo' | 'authProvider' | 'platformRole' | 'role'> | null | undefined
@@ -123,29 +130,91 @@ export function isStrictSuperAdminSession(
   return String(user.role || '').trim().toLowerCase() === 'super_admin';
 }
 
+export function isReadOnlyViewerSession(
+  user:
+    | Pick<UserSession, 'isDemo' | 'authProvider' | 'workspaceRole' | 'hasWorkspaceMembership' | 'role'>
+    | null
+    | undefined
+): boolean {
+  if (!user) return true;
+  if (user.authProvider === 'supabase' && !user.isDemo) {
+    if (!user.hasWorkspaceMembership || !user.workspaceRole) return true;
+    return user.workspaceRole === 'viewer';
+  }
+  return String(user.role || '').trim().toLowerCase() === 'viewer';
+}
+
+export function canWriteWorkspaceRecords(
+  user:
+    | Pick<UserSession, 'id' | 'isDemo' | 'authProvider' | 'workspaceRole' | 'hasWorkspaceMembership' | 'organizationId' | 'role'>
+    | null
+    | undefined
+): boolean {
+  if (!user || !user.id) return false;
+  if (user.authProvider === 'supabase' && !user.isDemo) {
+    return Boolean(
+      user.hasWorkspaceMembership &&
+        user.organizationId &&
+        user.workspaceRole &&
+        user.workspaceRole !== 'viewer'
+    );
+  }
+  return String(user.role || '').trim().toLowerCase() !== 'viewer';
+}
+
+export function canSubmitWorkspaceChangeRequest(
+  user:
+    | Pick<UserSession, 'id' | 'isDemo' | 'authProvider' | 'workspaceRole' | 'hasWorkspaceMembership' | 'organizationId'>
+    | null
+    | undefined
+): boolean {
+  if (!user || !user.id || user.isDemo || user.authProvider !== 'supabase') return false;
+  return Boolean(
+    user.hasWorkspaceMembership &&
+      user.organizationId &&
+      (user.workspaceRole === 'viewer' || user.workspaceRole === 'contributor')
+  );
+}
+
 /**
  * Dynamically evaluate whether the signed-in user holds a specific granular privilege.
  * Access is resolved exclusively from user.id, user.name, user.roles, and user.privileges
  * returned by the authenticated session — never from hardcoded email addresses.
+ * Viewer and unverified Supabase workspace sessions never hold workspace write privileges.
  */
 export function hasPrivilege(
-  user: Pick<UserSession, 'id' | 'name' | 'roles' | 'privileges'> | null | undefined,
+  user:
+    | Pick<
+        UserSession,
+        'id' | 'name' | 'roles' | 'privileges' | 'isDemo' | 'authProvider' | 'workspaceRole' | 'hasWorkspaceMembership' | 'role'
+      >
+    | null
+    | undefined,
   privilege: PrivilegeKey
 ): boolean {
   if (!user || !user.id || !Array.isArray(user.privileges)) {
+    return false;
+  }
+  if (WORKSPACE_WRITE_PRIVILEGES.has(privilege) && isReadOnlyViewerSession(user)) {
     return false;
   }
   return user.privileges.includes(privilege);
 }
 
 export function hasAnyPrivilege(
-  user: Pick<UserSession, 'id' | 'name' | 'roles' | 'privileges'> | null | undefined,
+  user:
+    | Pick<
+        UserSession,
+        'id' | 'name' | 'roles' | 'privileges' | 'isDemo' | 'authProvider' | 'workspaceRole' | 'hasWorkspaceMembership' | 'role'
+      >
+    | null
+    | undefined,
   privileges: PrivilegeKey[]
 ): boolean {
   if (!user || !user.id || !Array.isArray(user.privileges)) {
     return false;
   }
-  return privileges.some(priv => user.privileges.includes(priv));
+  return privileges.some(priv => hasPrivilege(user, priv));
 }
 
 export function hasRole(

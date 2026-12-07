@@ -3,7 +3,7 @@ import { Building2, Plus, Sparkles, X } from 'lucide-react';
 import { propertyApi } from '../services/propertyApi';
 import type { PropertyReceipt, PropertyUnit, TenantProfile, UserSession } from '../types/propertyReceipt';
 import { STANDARD_FURNISHED_INVENTORY_ITEMS } from '../utils/contractTemplate';
-import { hasPrivilege } from '../utils/privileges';
+import { canWriteWorkspaceRecords, hasPrivilege } from '../utils/privileges';
 import { MaskedValue } from './MaskedValue';
 
 interface PortfolioOverviewProps {
@@ -147,6 +147,11 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
 
   const handleSaveProperty = async (e: React.FormEvent) => {
     e.preventDefault();
+    const requiredPriv = editingUnit ? canEdit : canCreate;
+    if (!canWriteWorkspaceRecords(user) || !requiredPriv) {
+      onNotify('error', 'Read-only viewer role cannot modify property units directly. Submit a change request instead.');
+      return;
+    }
     setSaving(true);
     try {
       const payload: Partial<PropertyUnit> = {

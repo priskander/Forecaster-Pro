@@ -21,7 +21,7 @@ import type {
   ReceiptTemplateConfig,
   UserSession
 } from '../types/propertyReceipt';
-import { hasPrivilege } from '../utils/privileges';
+import { canWriteWorkspaceRecords, hasPrivilege, isReadOnlyViewerSession } from '../utils/privileges';
 import { MaskedValue } from './MaskedValue';
 import { ReceiptPreviewSheet } from './ReceiptPreviewSheet';
 
@@ -67,9 +67,11 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   onReceiptDeleted,
   onNotify
 }) => {
-  const canCreate = hasPrivilege(user, 'receipt:create');
-  const canEdit = hasPrivilege(user, 'receipt:edit_data');
-  const canDispatch = hasPrivilege(user, 'receipt:dispatch');
+  const isViewerReadOnly = isReadOnlyViewerSession(user);
+  const canWrite = canWriteWorkspaceRecords(user);
+  const canCreate = canWrite && hasPrivilege(user, 'receipt:create');
+  const canEdit = canWrite && hasPrivilege(user, 'receipt:edit_data');
+  const canDispatch = canWrite && hasPrivilege(user, 'receipt:dispatch');
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | PropertyReceipt['status']>('ALL');
@@ -288,6 +290,10 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
 
   const handleSaveReceipt = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canWrite || (editingReceipt ? !canEdit : !canCreate)) {
+      onNotify('error', 'Read-only viewer role cannot modify receipts directly. Submit a change request instead.');
+      return;
+    }
     setSaving(true);
     try {
       const payload: Partial<PropertyReceipt> = {
@@ -331,6 +337,10 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
 
   const handleConfirmDelete = async () => {
     if (!confirmDeleteTarget) return;
+    if (!canWrite || !canEdit) {
+      onNotify('error', 'Read-only viewer role cannot delete receipts directly. Submit a change request instead.');
+      return;
+    }
     try {
       await propertyApi.deleteReceipt(token, confirmDeleteTarget.id);
       onReceiptDeleted(confirmDeleteTarget.id);
@@ -384,6 +394,10 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
 
   const handleRecordExternalDispatch = async () => {
     if (!dispatchReceipt) return;
+    if (!canWrite || !canDispatch) {
+      onNotify('error', 'Read-only viewer role cannot dispatch receipts.');
+      return;
+    }
     try {
       const res = await propertyApi.dispatchReceipt(
         token,
@@ -474,7 +488,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
               Saved Receipts ({filteredReceipts.length})
             </h3>
             <span className="text-[11px] font-mono text-slate-500">
-              {canEdit ? 'Edit Enabled' : 'Read / Append'}
+              {canEdit ? 'Edit Enabled' : isViewerReadOnly ? 'Read-Only' : 'Read / Append'}
             </span>
           </div>
 

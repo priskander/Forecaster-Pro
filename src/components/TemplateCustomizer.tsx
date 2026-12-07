@@ -4,12 +4,15 @@ import { propertyApi } from '../services/propertyApi';
 import type {
   PropertyReceipt,
   ReceiptCustomField,
-  ReceiptTemplateConfig
+  ReceiptTemplateConfig,
+  UserSession
 } from '../types/propertyReceipt';
+import { canWriteWorkspaceRecords, hasPrivilege } from '../utils/privileges';
 import { ReceiptPreviewSheet } from './ReceiptPreviewSheet';
 
 interface TemplateCustomizerProps {
   token: string;
+  user?: UserSession;
   template: ReceiptTemplateConfig;
   sampleReceipt?: PropertyReceipt;
   onTemplateSaved: (nextTemplate: ReceiptTemplateConfig) => void;
@@ -49,6 +52,7 @@ const FALLBACK_PREVIEW_RECEIPT: PropertyReceipt = {
 
 export const TemplateCustomizer: React.FC<TemplateCustomizerProps> = ({
   token,
+  user,
   template,
   sampleReceipt,
   onTemplateSaved,
@@ -116,6 +120,10 @@ export const TemplateCustomizer: React.FC<TemplateCustomizerProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (user && (!canWriteWorkspaceRecords(user) || !hasPrivilege(user, 'template:customize'))) {
+      onNotify('error', 'Read-only viewer role cannot modify receipt templates directly.');
+      return;
+    }
     setSaving(true);
     try {
       const res = await propertyApi.updateTemplate(token, draft);
