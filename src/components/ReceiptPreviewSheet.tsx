@@ -1,26 +1,44 @@
 import React from 'react';
 import type { PropertyReceipt, ReceiptTemplateConfig } from '../types/propertyReceipt';
+import {
+  normalizePropertyReceipt,
+  normalizeReceiptTemplate,
+  safeFormatMoney,
+  safeTrim
+} from '../utils/receiptNormalizer';
 import { MaskedValue } from './MaskedValue';
 
 interface ReceiptPreviewSheetProps {
-  receipt: PropertyReceipt;
-  template: ReceiptTemplateConfig;
-}
-
-function formatMoney(amount: number, currency: string): string {
-  return `${Number(amount || 0).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  })} ${currency}`;
+  receipt?: PropertyReceipt | null;
+  template?: ReceiptTemplateConfig | null;
 }
 
 export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receipt, template }) => {
+  if (!receipt || typeof receipt !== 'object') {
+    return (
+      <div
+        id="printable-receipt-sheet"
+        className="bg-white text-slate-900 border border-slate-200 rounded-2xl p-8 text-center space-y-1.5"
+      >
+        <p className="text-sm font-semibold text-slate-800">No receipt selected for preview</p>
+        <p dir="rtl" className="font-arabic text-xs text-slate-500">
+          لا يوجد إيصال محدد للمعاينة حالياً
+        </p>
+      </div>
+    );
+  }
+
+  const safeReceipt = normalizePropertyReceipt(receipt);
+  const safeTemplate = normalizeReceiptTemplate(template);
+
   const getLabel = (key: string, fallbackEN: string, fallbackAR: string) => ({
-    en: template.labels?.[key]?.en || fallbackEN,
-    ar: template.labels?.[key]?.ar || fallbackAR
+    en: safeTrim(safeTemplate.labels?.[key]?.en) || fallbackEN,
+    ar: safeTrim(safeTemplate.labels?.[key]?.ar) || fallbackAR
   });
 
-  const enabledCustomFields = (template.customFields || []).filter(cf => cf.enabled);
+  const enabledCustomFields = (Array.isArray(safeTemplate.customFields) ? safeTemplate.customFields : []).filter(
+    cf => Boolean(cf && cf.enabled)
+  );
 
   const lReceiptNo = getLabel('receiptNo', 'Receipt No.', 'رقم الإيصال');
   const lDate = getLabel('date', 'Payment Date', 'تاريخ السداد');
@@ -35,6 +53,15 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
   const lTotal = getLabel('total', 'Total Amount Received', 'إجمالي المبلغ المستلم');
   const lSignature = getLabel('signature', 'Authorized Landlord Signature', 'توقيع المالك / المفوض');
 
+  const contactSummary = [safeTrim(safeReceipt.tenantPhone), safeTrim(safeReceipt.tenantEmail)]
+    .filter(Boolean)
+    .join(' • ');
+  const statusBadgeText = (safeTrim(safeReceipt.status, 'Paid') || 'PAID').toUpperCase();
+  const unitCodeDisplay = safeTrim(safeReceipt.unitCode);
+  const propertyHeadingEN = unitCodeDisplay
+    ? `${safeTrim(safeReceipt.propertyNameEN, 'Property Unit') || 'Property Unit'} (${unitCodeDisplay})`
+    : safeTrim(safeReceipt.propertyNameEN, 'Property Unit') || 'Property Unit';
+
   return (
     <div
       id="printable-receipt-sheet"
@@ -44,26 +71,34 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-200 pb-5">
         <div className="space-y-1">
           <p className="text-[11px] font-mono uppercase tracking-widest text-slate-500">
-            {template.portfolioTitleEN}
+            {safeTemplate.portfolioTitleEN || 'Property Portfolio'}
           </p>
           <h2 className="text-xl font-bold tracking-tight text-slate-900">
-            {template.landlordNameEN}
+            {safeTemplate.landlordNameEN || 'Property Owner'}
           </h2>
-          <p className="text-xs font-medium text-slate-600">{template.headerTitleEN}</p>
-          {template.taxIdLabel && (
+          <p className="text-xs font-medium text-slate-600">
+            {safeTemplate.headerTitleEN || 'Official Rental & Financial Receipt'}
+          </p>
+          {safeTrim(safeTemplate.taxIdLabel) && (
             <p className="text-[11px] font-mono text-slate-500 pt-1">
-              Tax Ref: <MaskedValue value={template.taxIdLabel} maskText="••••••••••" />
+              Tax Ref: <MaskedValue value={safeTrim(safeTemplate.taxIdLabel)} maskText="••••••••••" />
             </p>
           )}
         </div>
 
         <div dir="rtl" className="font-arabic space-y-1 text-right">
-          <p className="text-[11px] font-medium text-slate-500">{template.portfolioTitleAR}</p>
-          <h2 className="text-xl font-bold text-slate-900">{template.landlordNameAR}</h2>
-          <p className="text-xs font-medium text-slate-700">{template.headerTitleAR}</p>
+          <p className="text-[11px] font-medium text-slate-500">
+            {safeTemplate.portfolioTitleAR || 'محفظة إدارة العقارات'}
+          </p>
+          <h2 className="text-xl font-bold text-slate-900">
+            {safeTemplate.landlordNameAR || 'المالك / المؤجر'}
+          </h2>
+          <p className="text-xs font-medium text-slate-700">
+            {safeTemplate.headerTitleAR || 'إيصال استلام إيجار ومستحقات مالية'}
+          </p>
           <div className="pt-1 flex items-center justify-end gap-2">
             <span className="inline-block px-2 py-0.5 border border-slate-300 rounded text-[11px] font-mono font-semibold text-slate-800">
-              {receipt.status.toUpperCase()}
+              {statusBadgeText}
             </span>
           </div>
         </div>
@@ -76,7 +111,9 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
             <span className="text-slate-500 font-medium">{lReceiptNo.en}</span>
             <span dir="rtl" className="font-arabic text-slate-500">{lReceiptNo.ar}</span>
           </div>
-          <p className="text-sm font-mono font-bold text-slate-900 tabular-nums">{receipt.receiptNumber}</p>
+          <p className="text-sm font-mono font-bold text-slate-900 tabular-nums">
+            {safeReceipt.receiptNumber || '—'}
+          </p>
         </div>
 
         <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
@@ -84,7 +121,9 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
             <span className="text-slate-500 font-medium">{lDate.en}</span>
             <span dir="rtl" className="font-arabic text-slate-500">{lDate.ar}</span>
           </div>
-          <p className="text-sm font-mono font-semibold text-slate-900 tabular-nums">{receipt.paymentDate}</p>
+          <p className="text-sm font-mono font-semibold text-slate-900 tabular-nums">
+            {safeReceipt.paymentDate || '—'}
+          </p>
         </div>
 
         <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
@@ -92,10 +131,10 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
             <span className="text-slate-500 font-medium">{lTenant.en}</span>
             <span dir="rtl" className="font-arabic text-slate-500">{lTenant.ar}</span>
           </div>
-          <p className="text-sm font-semibold text-slate-900">{receipt.tenantName}</p>
-          {(receipt.tenantPhone || receipt.tenantEmail) && (
+          <p className="text-sm font-semibold text-slate-900">{safeReceipt.tenantName || '—'}</p>
+          {contactSummary && (
             <p className="text-[11px] text-slate-500 font-mono">
-              <MaskedValue value={[receipt.tenantPhone, receipt.tenantEmail].filter(Boolean).join(' • ')} maskText="•••••••• • ••••••••" />
+              <MaskedValue value={contactSummary} maskText="•••••••• • ••••••••" />
             </p>
           )}
         </div>
@@ -105,11 +144,9 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
             <span className="text-slate-500 font-medium">{lProperty.en}</span>
             <span dir="rtl" className="font-arabic text-slate-500">{lProperty.ar}</span>
           </div>
-          <p className="text-sm font-semibold text-slate-900">
-            {receipt.propertyNameEN} ({receipt.unitCode})
-          </p>
+          <p className="text-sm font-semibold text-slate-900">{propertyHeadingEN}</p>
           <p dir="rtl" className="font-arabic text-xs text-slate-600">
-            {receipt.propertyNameAR}
+            {safeReceipt.propertyNameAR || '—'}
           </p>
         </div>
 
@@ -118,7 +155,7 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
             <span className="text-slate-500 font-medium">{lPeriod.en}</span>
             <span dir="rtl" className="font-arabic text-slate-500">{lPeriod.ar}</span>
           </div>
-          <p className="text-sm font-semibold text-slate-900">{receipt.billingPeriod}</p>
+          <p className="text-sm font-semibold text-slate-900">{safeReceipt.billingPeriod || '—'}</p>
         </div>
 
         <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
@@ -127,7 +164,7 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
             <span dir="rtl" className="font-arabic text-slate-500">{lMethod.ar}</span>
           </div>
           <p className="text-sm font-semibold text-slate-900">
-            {receipt.paymentMethod} — {receipt.category}
+            {safeReceipt.paymentMethod || '—'} — {safeReceipt.category || 'Monthly Rent'}
           </p>
         </div>
       </div>
@@ -138,13 +175,13 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
           {enabledCustomFields.map(field => (
             <div key={field.id} className="flex items-center justify-between gap-3 py-1.5 px-3 rounded-lg border border-slate-200">
               <div>
-                <p className="text-[11px] font-medium text-slate-500">{field.labelEN}</p>
+                <p className="text-[11px] font-medium text-slate-500">{field.labelEN || field.key}</p>
                 <p className="text-xs font-mono font-semibold text-slate-900 mt-0.5">
-                  {receipt.customFieldValues?.[field.key] || '—'}
+                  {safeTrim(safeReceipt.customFieldValues?.[field.key]) || '—'}
                 </p>
               </div>
               <span dir="rtl" className="font-arabic text-[11px] text-slate-500 text-right">
-                {field.labelAR}
+                {field.labelAR || field.labelEN || '—'}
               </span>
             </div>
           ))}
@@ -166,40 +203,52 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
               <td className="py-2.5 px-4 font-medium text-slate-800">{lBaseRent.en}</td>
               <td dir="rtl" className="py-2.5 px-4 text-right font-arabic text-slate-700">{lBaseRent.ar}</td>
               <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums">
-                <MaskedValue value={formatMoney(receipt.baseRent, receipt.currency)} maskText={`•••••• ${receipt.currency}`} />
+                <MaskedValue
+                  value={safeFormatMoney(safeReceipt.baseRent, safeReceipt.currency)}
+                  maskText={`•••••• ${safeReceipt.currency}`}
+                />
               </td>
             </tr>
 
-            {template.showUtilitiesModule && (
+            {safeTemplate.showUtilitiesModule && (
               <tr>
                 <td className="py-2.5 px-4 font-medium text-slate-800">{lUtilities.en}</td>
                 <td dir="rtl" className="py-2.5 px-4 text-right font-arabic text-slate-700">{lUtilities.ar}</td>
                 <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums">
-                  <MaskedValue value={formatMoney(receipt.utilitiesAmount, receipt.currency)} maskText={`•••••• ${receipt.currency}`} />
+                  <MaskedValue
+                    value={safeFormatMoney(safeReceipt.utilitiesAmount, safeReceipt.currency)}
+                    maskText={`•••••• ${safeReceipt.currency}`}
+                  />
                 </td>
               </tr>
             )}
 
-            {template.showSecurityDepositModule && (
+            {safeTemplate.showSecurityDepositModule && (
               <tr>
                 <td className="py-2.5 px-4 font-medium text-slate-800">{lDeposit.en}</td>
                 <td dir="rtl" className="py-2.5 px-4 text-right font-arabic text-slate-700">{lDeposit.ar}</td>
                 <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums">
-                  <MaskedValue value={formatMoney(receipt.securityDepositAmount, receipt.currency)} maskText={`•••••• ${receipt.currency}`} />
+                  <MaskedValue
+                    value={safeFormatMoney(safeReceipt.securityDepositAmount, safeReceipt.currency)}
+                    maskText={`•••••• ${safeReceipt.currency}`}
+                  />
                 </td>
               </tr>
             )}
 
-            {template.showVatModule && (
+            {safeTemplate.showVatModule && (
               <tr>
                 <td className="py-2.5 px-4 font-medium text-slate-800">
-                  {lVat.en} ({receipt.vatRate}%)
+                  {lVat.en} ({safeReceipt.vatRate}%)
                 </td>
                 <td dir="rtl" className="py-2.5 px-4 text-right font-arabic text-slate-700">
-                  {lVat.ar} ({receipt.vatRate}%)
+                  {lVat.ar} ({safeReceipt.vatRate}%)
                 </td>
                 <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums">
-                  <MaskedValue value={formatMoney(receipt.vatAmount, receipt.currency)} maskText={`•••••• ${receipt.currency}`} />
+                  <MaskedValue
+                    value={safeFormatMoney(safeReceipt.vatAmount, safeReceipt.currency)}
+                    maskText={`•••••• ${safeReceipt.currency}`}
+                  />
                 </td>
               </tr>
             )}
@@ -209,7 +258,10 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
               <td className="py-3 px-4 font-bold">{lTotal.en}</td>
               <td dir="rtl" className="py-3 px-4 text-right font-arabic font-bold">{lTotal.ar}</td>
               <td className="py-3 px-4 text-right font-mono text-sm font-bold tabular-nums">
-                <MaskedValue value={formatMoney(receipt.totalAmount, receipt.currency)} maskText={`•••••• ${receipt.currency}`} />
+                <MaskedValue
+                  value={safeFormatMoney(safeReceipt.totalAmount, safeReceipt.currency)}
+                  maskText={`•••••• ${safeReceipt.currency}`}
+                />
               </td>
             </tr>
           </tfoot>
@@ -217,15 +269,15 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
       </div>
 
       {/* Bilingual Notes */}
-      {(receipt.notesEN || receipt.notesAR) && (
+      {(safeTrim(safeReceipt.notesEN) || safeTrim(safeReceipt.notesAR)) && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs bg-slate-50 border border-slate-200 rounded-xl p-4">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Remarks</p>
-            <p className="text-slate-700 leading-relaxed">{receipt.notesEN || '—'}</p>
+            <p className="text-slate-700 leading-relaxed">{safeTrim(safeReceipt.notesEN) || '—'}</p>
           </div>
           <div dir="rtl" className="font-arabic text-right">
             <p className="text-[11px] font-semibold text-slate-500 mb-1">ملاحظات</p>
-            <p className="text-slate-700 leading-relaxed">{receipt.notesAR || '—'}</p>
+            <p className="text-slate-700 leading-relaxed">{safeTrim(safeReceipt.notesAR) || '—'}</p>
           </div>
         </div>
       )}
@@ -233,9 +285,9 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
       {/* Footer & Authorized Signature */}
       <div className="border-t border-slate-200 pt-5 flex flex-col sm:flex-row sm:items-end justify-between gap-6 text-xs">
         <div className="space-y-1.5 max-w-md">
-          <p className="text-slate-600 leading-relaxed">{template.footerNoteEN}</p>
+          <p className="text-slate-600 leading-relaxed">{safeTemplate.footerNoteEN || ''}</p>
           <p dir="rtl" className="font-arabic text-slate-600 leading-relaxed text-right sm:text-left">
-            {template.footerNoteAR}
+            {safeTemplate.footerNoteAR || ''}
           </p>
         </div>
 
@@ -244,7 +296,7 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
           <p className="font-semibold text-slate-800">{lSignature.en}</p>
           <p dir="rtl" className="font-arabic text-[11px] text-slate-500">{lSignature.ar}</p>
           <p className="text-[10px] font-mono text-slate-400 mt-1">
-            Issued by {receipt.createdBy}
+            Issued by {safeReceipt.createdBy || 'Workspace User'}
           </p>
         </div>
       </div>

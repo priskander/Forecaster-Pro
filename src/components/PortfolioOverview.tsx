@@ -373,7 +373,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
-                      <MaskedValue value={unit.monthlyRent.toLocaleString('en-US', { minimumFractionDigits: 2 })} maskText="••••••" /> {unit.currency}
+                      <MaskedValue value={Number(unit.monthlyRent || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} maskText="••••••" /> {unit.currency || 'EGP'}
                     </td>
                     <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
                       {canCreate && (

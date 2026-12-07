@@ -23,6 +23,7 @@ import type {
   UserSession
 } from '../types/propertyReceipt';
 import { DEMO_MEMORY_TOKEN, handleDemoPropertyApiRequest } from '../utils/storageSecurity';
+import { createDefaultReceiptTemplate, normalizePropertyWorkspace } from '../utils/receiptNormalizer';
 
 const ALL_OWNER_PRIVILEGES: PrivilegeKey[] = [
   'receipt:create',
@@ -282,18 +283,26 @@ export const propertyApi = {
 
   async fetchWorkspace(token: string) {
     if (token === DEMO_MEMORY_TOKEN) {
-      return handleDemoPropertyApiRequest<{
+      const demoRes = handleDemoPropertyApiRequest<{
         ok: boolean;
         workspace: PropertyWorkspace;
         rbac: { roles: string[]; responsibilities: string[]; privileges: PrivilegeKey[] };
       }>('/api/property-suite/workspace', { method: 'GET' });
+      return {
+        ...demoRes,
+        workspace: normalizePropertyWorkspace(demoRes.workspace)
+      };
     }
     try {
-      return await requestJson<{
+      const res = await requestJson<{
         ok: boolean;
         workspace: PropertyWorkspace;
         rbac: { roles: string[]; responsibilities: string[]; privileges: PrivilegeKey[] };
       }>('/api/property-suite/workspace', { method: 'GET' }, token);
+      return {
+        ...res,
+        workspace: normalizePropertyWorkspace(res.workspace)
+      };
     } catch (err) {
       const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
       if (data?.session?.user) {
@@ -304,7 +313,7 @@ export const propertyApi = {
         const now = new Date().toISOString();
         return {
           ok: true,
-          workspace: {
+          workspace: normalizePropertyWorkspace({
             vaultId: u.vaultId || 'org_default',
             landlord: {
               nameEN: u.name,
@@ -317,7 +326,7 @@ export const propertyApi = {
             properties: [],
             receipts: [],
             contracts: [],
-            template: {
+            template: createDefaultReceiptTemplate({
               landlordNameEN: u.name,
               landlordNameAR: '',
               portfolioTitleEN: 'Property Portfolio',
@@ -331,12 +340,10 @@ export const propertyApi = {
               showUtilitiesModule: true,
               footerNoteEN: '',
               footerNoteAR: '',
-              labels: {},
-              customFields: [],
               updatedAt: now
-            },
+            }),
             updatedAt: now
-          },
+          }),
           rbac: {
             roles: u.roles,
             responsibilities: u.responsibilities,

@@ -8,6 +8,8 @@ import type {
   UserSession
 } from '../types/propertyReceipt';
 import { canWriteWorkspaceRecords, hasPrivilege } from '../utils/privileges';
+import { normalizeReceiptTemplate } from '../utils/receiptNormalizer';
+import { ReceiptErrorBoundary } from './ReceiptErrorBoundary';
 import { ReceiptPreviewSheet } from './ReceiptPreviewSheet';
 
 interface TemplateCustomizerProps {
@@ -58,7 +60,7 @@ export const TemplateCustomizer: React.FC<TemplateCustomizerProps> = ({
   onTemplateSaved,
   onNotify
 }) => {
-  const [draft, setDraft] = useState<ReceiptTemplateConfig>(() => JSON.parse(JSON.stringify(template)));
+  const [draft, setDraft] = useState<ReceiptTemplateConfig>(() => normalizeReceiptTemplate(template));
   const [saving, setSaving] = useState(false);
 
   const [newLabelEN, setNewLabelEN] = useState('');
@@ -67,16 +69,19 @@ export const TemplateCustomizer: React.FC<TemplateCustomizerProps> = ({
   const [newRequired, setNewRequired] = useState(false);
 
   const updateLabel = (key: string, lang: 'en' | 'ar', val: string) => {
-    setDraft(prev => ({
-      ...prev,
-      labels: {
-        ...prev.labels,
-        [key]: {
-          en: lang === 'en' ? val : prev.labels[key]?.en || '',
-          ar: lang === 'ar' ? val : prev.labels[key]?.ar || ''
+    setDraft(prev => {
+      const prevLabels = prev.labels && typeof prev.labels === 'object' ? prev.labels : {};
+      return {
+        ...prev,
+        labels: {
+          ...prevLabels,
+          [key]: {
+            en: lang === 'en' ? val : prevLabels[key]?.en || '',
+            ar: lang === 'ar' ? val : prevLabels[key]?.ar || ''
+          }
         }
-      }
-    }));
+      };
+    });
   };
 
   const handleAddCustomField = () => {
@@ -97,7 +102,7 @@ export const TemplateCustomizer: React.FC<TemplateCustomizerProps> = ({
     };
     setDraft(prev => ({
       ...prev,
-      customFields: [...prev.customFields, field]
+      customFields: [...(Array.isArray(prev.customFields) ? prev.customFields : []), field]
     }));
     setNewLabelEN('');
     setNewLabelAR('');
@@ -107,14 +112,16 @@ export const TemplateCustomizer: React.FC<TemplateCustomizerProps> = ({
   const handleRemoveCustomField = (id: string) => {
     setDraft(prev => ({
       ...prev,
-      customFields: prev.customFields.filter(f => f.id !== id)
+      customFields: (Array.isArray(prev.customFields) ? prev.customFields : []).filter(f => f.id !== id)
     }));
   };
 
   const handleToggleCustomField = (id: string) => {
     setDraft(prev => ({
       ...prev,
-      customFields: prev.customFields.map(f => (f.id === id ? { ...f, enabled: !f.enabled } : f))
+      customFields: (Array.isArray(prev.customFields) ? prev.customFields : []).map(f =>
+        f.id === id ? { ...f, enabled: !f.enabled } : f
+      )
     }));
   };
 
@@ -281,11 +288,11 @@ export const TemplateCustomizer: React.FC<TemplateCustomizerProps> = ({
             English &amp; Arabic Field Labels
           </p>
           <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-            {Object.entries(draft.labels).map(([key, pair]) => (
+            {Object.entries(draft.labels || {}).map(([key, pair]) => (
               <div key={key} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
-                  value={pair.en}
+                  value={pair?.en || ''}
                   onChange={e => updateLabel(key, 'en', e.target.value)}
                   placeholder={`${key} (EN)`}
                   className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
@@ -293,7 +300,7 @@ export const TemplateCustomizer: React.FC<TemplateCustomizerProps> = ({
                 <input
                   dir="rtl"
                   type="text"
-                  value={pair.ar}
+                  value={pair?.ar || ''}
                   onChange={e => updateLabel(key, 'ar', e.target.value)}
                   placeholder={`${key} (AR)`}
                   className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
@@ -309,7 +316,7 @@ export const TemplateCustomizer: React.FC<TemplateCustomizerProps> = ({
             Custom Receipt Fields
           </p>
           <div className="space-y-2">
-            {draft.customFields.map(field => (
+            {(draft.customFields || []).map(field => (
               <div
                 key={field.id}
                 className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800"
@@ -382,7 +389,9 @@ export const TemplateCustomizer: React.FC<TemplateCustomizerProps> = ({
           <span className="font-semibold text-slate-900 dark:text-white">Live Template Preview</span>
           <span className="font-mono text-[11px] text-slate-500">Updates in real time</span>
         </div>
-        <ReceiptPreviewSheet receipt={sampleReceipt || FALLBACK_PREVIEW_RECEIPT} template={draft} />
+        <ReceiptErrorBoundary title="Unable to render Bilingual Receipt preview">
+          <ReceiptPreviewSheet receipt={sampleReceipt || FALLBACK_PREVIEW_RECEIPT} template={draft} />
+        </ReceiptErrorBoundary>
       </div>
     </div>
   );

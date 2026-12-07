@@ -23,6 +23,7 @@ import { LegalModal, type LegalTab } from './components/LegalModal';
 import { MaskedValue, PrivacyProvider, usePrivacy } from './components/MaskedValue';
 import { OnboardingPresetModal } from './components/OnboardingPresetModal';
 import { PortfolioOverview } from './components/PortfolioOverview';
+import { ReceiptErrorBoundary } from './components/ReceiptErrorBoundary';
 import { ReceiptWorkspace } from './components/ReceiptWorkspace';
 import { SettingsAccordionMenu, type ThemeModePref } from './components/SettingsAccordionMenu';
 import { TemplateCustomizer } from './components/TemplateCustomizer';
@@ -49,6 +50,11 @@ import type {
 } from './types/propertyReceipt';
 import { createDefaultContractTemplate } from './utils/contractTemplate';
 import { hasPrivilege, isStrictSuperAdminSession } from './utils/privileges';
+import {
+  normalizePropertyReceipt,
+  normalizePropertyWorkspace,
+  normalizeReceiptTemplate
+} from './utils/receiptNormalizer';
 import {
   createSyntheticDemoSession,
   DEMO_MEMORY_TOKEN,
@@ -287,7 +293,7 @@ function AppShell() {
       setLoadingWorkspace(true);
       try {
         const res = await propertyApi.fetchWorkspace(activeToken);
-        setWorkspace(res.workspace);
+        setWorkspace(normalizePropertyWorkspace(res.workspace));
         setUser(prev => {
           if (!prev) return prev;
           if (prev.authProvider === 'supabase') {
@@ -562,37 +568,39 @@ function AppShell() {
   };
 
   const handleReceiptCreated = (receipt: PropertyReceipt) => {
-    setWorkspace(prev => (prev ? { ...prev, receipts: [receipt, ...prev.receipts] } : prev));
+    const safeReceipt = normalizePropertyReceipt(receipt);
+    setWorkspace(prev => (prev ? { ...prev, receipts: [safeReceipt, ...(prev.receipts || [])] } : prev));
   };
 
   const handleReceiptUpdated = (receipt: PropertyReceipt) => {
+    const safeReceipt = normalizePropertyReceipt(receipt);
     setWorkspace(prev =>
       prev
-        ? { ...prev, receipts: prev.receipts.map(r => (r.id === receipt.id ? receipt : r)) }
+        ? { ...prev, receipts: (prev.receipts || []).map(r => (r.id === safeReceipt.id ? safeReceipt : r)) }
         : prev
     );
   };
 
   const handleReceiptDeleted = (id: string) => {
     setWorkspace(prev =>
-      prev ? { ...prev, receipts: prev.receipts.filter(r => r.id !== id) } : prev
+      prev ? { ...prev, receipts: (prev.receipts || []).filter(r => r.id !== id) } : prev
     );
   };
 
   const handleTemplateSaved = (nextTemplate: ReceiptTemplateConfig) => {
-    setWorkspace(prev =>
-      prev
-        ? {
-            ...prev,
-            template: nextTemplate,
-            landlord: {
-              ...prev.landlord,
-              nameEN: nextTemplate.landlordNameEN,
-              nameAR: nextTemplate.landlordNameAR
-            }
-          }
-        : prev
-    );
+    setWorkspace(prev => {
+      if (!prev) return prev;
+      const safeTpl = normalizeReceiptTemplate(nextTemplate, prev.landlord);
+      return {
+        ...prev,
+        template: safeTpl,
+        landlord: {
+          ...prev.landlord,
+          nameEN: safeTpl.landlordNameEN,
+          nameAR: safeTpl.landlordNameAR
+        }
+      };
+    });
   };
 
   const handleCurrentUserUpdated = (updated: RbacDirectoryUser) => {
@@ -1033,19 +1041,24 @@ function AppShell() {
               onNotify={notify}
             />
           ) : activeTab === 'receipts' ? (
-            <ReceiptWorkspace
-              token={token}
-              user={user}
-              properties={workspace.properties}
-              receipts={workspace.receipts}
-              template={workspace.template}
-              preselectedProperty={preselectedProperty}
-              triggerCreateNonce={createReceiptNonce}
-              onReceiptCreated={handleReceiptCreated}
-              onReceiptUpdated={handleReceiptUpdated}
-              onReceiptDeleted={handleReceiptDeleted}
-              onNotify={notify}
-            />
+            <ReceiptErrorBoundary
+              resetKey={`${activeTab}:${workspace.vaultId}:${workspace.receipts?.length ?? 0}`}
+              title="Bilingual Receipt Preview"
+            >
+              <ReceiptWorkspace
+                token={token}
+                user={user}
+                properties={workspace.properties || []}
+                receipts={workspace.receipts || []}
+                template={workspace.template}
+                preselectedProperty={preselectedProperty}
+                triggerCreateNonce={createReceiptNonce}
+                onReceiptCreated={handleReceiptCreated}
+                onReceiptUpdated={handleReceiptUpdated}
+                onReceiptDeleted={handleReceiptDeleted}
+                onNotify={notify}
+              />
+            </ReceiptErrorBoundary>
           ) : activeTab === 'contracts' ? (
             <ContractsTermsWorkspace
               token={token}
@@ -1068,14 +1081,19 @@ function AppShell() {
               onNotify={notify}
             />
           ) : activeTab === 'template' && canCustomizeTemplate ? (
-            <TemplateCustomizer
-              token={token}
-              user={user}
-              template={workspace.template}
-              sampleReceipt={workspace.receipts[0]}
-              onTemplateSaved={handleTemplateSaved}
-              onNotify={notify}
-            />
+            <ReceiptErrorBoundary
+              resetKey={`${activeTab}:${workspace.vaultId}`}
+              title="Bilingual Template Customizer"
+            >
+              <TemplateCustomizer
+                token={token}
+                user={user}
+                template={workspace.template}
+                sampleReceipt={workspace.receipts?.[0]}
+                onTemplateSaved={handleTemplateSaved}
+                onNotify={notify}
+              />
+            </ReceiptErrorBoundary>
           ) : activeTab === 'workspace' && !user.isDemo ? (
             <WorkspaceAccessControls
               user={user}

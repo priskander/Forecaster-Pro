@@ -22,7 +22,17 @@ import type {
   UserSession
 } from '../types/propertyReceipt';
 import { canWriteWorkspaceRecords, hasPrivilege, isReadOnlyViewerSession } from '../utils/privileges';
+import {
+  normalizePropertyReceipt,
+  normalizePropertyUnit,
+  normalizeReceiptTemplate,
+  safeFormatMoney,
+  safeNumber,
+  safeText,
+  safeTrim
+} from '../utils/receiptNormalizer';
 import { MaskedValue } from './MaskedValue';
+import { ReceiptErrorBoundary } from './ReceiptErrorBoundary';
 import { ReceiptPreviewSheet } from './ReceiptPreviewSheet';
 
 interface ReceiptWorkspaceProps {
@@ -73,9 +83,19 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   const canEdit = canWrite && hasPrivilege(user, 'receipt:edit_data');
   const canDispatch = canWrite && hasPrivilege(user, 'receipt:dispatch');
 
+  const safeProperties = useMemo(
+    () => (Array.isArray(properties) ? properties.filter(Boolean).map((p, idx) => normalizePropertyUnit(p, idx)) : []),
+    [properties]
+  );
+  const safeReceipts = useMemo(
+    () => (Array.isArray(receipts) ? receipts.filter(Boolean).map((r, idx) => normalizePropertyReceipt(r, idx)) : []),
+    [receipts]
+  );
+  const safeTemplate = useMemo(() => normalizeReceiptTemplate(template), [template]);
+
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | PropertyReceipt['status']>('ALL');
-  const [selectedId, setSelectedId] = useState<string>(receipts[0]?.id || '');
+  const [selectedId, setSelectedId] = useState<string>(() => safeReceipts[0]?.id || '');
 
   // Form Modal State
   const [formOpen, setFormOpen] = useState(false);
@@ -105,7 +125,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   const [baseRent, setBaseRent] = useState('0');
   const [utilitiesAmount, setUtilitiesAmount] = useState('0');
   const [securityDepositAmount, setSecurityDepositAmount] = useState('0');
-  const [vatRate, setVatRate] = useState(String(template.showVatModule ? template.defaultVatPercent : 0));
+  const [vatRate, setVatRate] = useState(String(safeTemplate.showVatModule ? safeTemplate.defaultVatPercent : 0));
   const [currency, setCurrency] = useState<PropertyReceipt['currency']>('EGP');
   const [status, setStatus] = useState<PropertyReceipt['status']>('Paid');
   const [notesEN, setNotesEN] = useState('');
@@ -113,10 +133,10 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (receipts.length > 0 && !receipts.some(r => r.id === selectedId)) {
-      setSelectedId(receipts[0].id);
+    if (safeReceipts.length > 0 && !safeReceipts.some(r => r.id === selectedId)) {
+      setSelectedId(safeReceipts[0].id);
     }
-  }, [receipts, selectedId]);
+  }, [safeReceipts, selectedId]);
 
   useEffect(() => {
     if (triggerCreateNonce && triggerCreateNonce > 0 && canCreate) {
@@ -126,37 +146,37 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   }, [triggerCreateNonce]);
 
   const selectedReceipt = useMemo(
-    () => receipts.find(r => r.id === selectedId) || receipts[0] || null,
-    [receipts, selectedId]
+    () => safeReceipts.find(r => r.id === selectedId) || safeReceipts[0] || null,
+    [safeReceipts, selectedId]
   );
 
   const filteredReceipts = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return receipts.filter(r => {
+    const q = safeTrim(search).toLowerCase();
+    return safeReceipts.filter(r => {
       if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
       if (!q) return true;
-      return `${r.receiptNumber} ${r.tenantName} ${r.propertyNameEN} ${r.unitCode} ${r.billingPeriod}`
+      return `${safeText(r.receiptNumber)} ${safeText(r.tenantName)} ${safeText(r.propertyNameEN)} ${safeText(r.unitCode)} ${safeText(r.billingPeriod)}`
         .toLowerCase()
         .includes(q);
     });
-  }, [receipts, search, statusFilter]);
+  }, [safeReceipts, search, statusFilter]);
 
   const applyPropertySelection = (unitId: string) => {
     setPropertyId(unitId);
-    const match = properties.find(p => p.id === unitId);
+    const match = safeProperties.find(p => p.id === unitId);
     if (match) {
       if (!editingReceipt) {
         setTenantName(match.tenantName || '');
         setTenantPhone(match.tenantPhone || '');
         setTenantEmail(match.tenantEmail || '');
-        setBaseRent(String(match.monthlyRent || 0));
+        setBaseRent(String(safeNumber(match.monthlyRent, 0)));
         setCurrency(match.currency || 'EGP');
       }
     }
   };
 
   const openCreateModal = (initialProperty?: PropertyUnit) => {
-    const defaultUnit = initialProperty || properties[0];
+    const defaultUnit = initialProperty ? normalizePropertyUnit(initialProperty) : safeProperties[0];
     setEditingReceipt(null);
     setSmartPrompt('');
     setPropertyId(defaultUnit?.id || '');
@@ -167,10 +187,10 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     setBillingPeriod(new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }));
     setCategory('Monthly Rent');
     setPaymentMethod('Bank Transfer');
-    setBaseRent(String(defaultUnit?.monthlyRent || 0));
+    setBaseRent(String(safeNumber(defaultUnit?.monthlyRent, 0)));
     setUtilitiesAmount('0');
     setSecurityDepositAmount('0');
-    setVatRate(String(template.showVatModule ? template.defaultVatPercent : 0));
+    setVatRate(String(safeTemplate.showVatModule ? safeTemplate.defaultVatPercent : 0));
     setCurrency(defaultUnit?.currency || 'EGP');
     setStatus('Paid');
     setNotesEN('');
@@ -180,37 +200,38 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   };
 
   const openEditModal = (receipt: PropertyReceipt) => {
-    setEditingReceipt(receipt);
+    const safeItem = normalizePropertyReceipt(receipt);
+    setEditingReceipt(safeItem);
     setSmartPrompt('');
-    setPropertyId(receipt.propertyId);
-    setTenantName(receipt.tenantName);
-    setTenantPhone(receipt.tenantPhone);
-    setTenantEmail(receipt.tenantEmail);
-    setPaymentDate(receipt.paymentDate);
-    setBillingPeriod(receipt.billingPeriod);
-    setCategory(receipt.category);
-    setPaymentMethod(receipt.paymentMethod);
-    setBaseRent(String(receipt.baseRent));
-    setUtilitiesAmount(String(receipt.utilitiesAmount));
-    setSecurityDepositAmount(String(receipt.securityDepositAmount));
-    setVatRate(String(receipt.vatRate));
-    setCurrency(receipt.currency);
-    setStatus(receipt.status);
-    setNotesEN(receipt.notesEN);
-    setNotesAR(receipt.notesAR);
-    setCustomFieldValues({ ...(receipt.customFieldValues || {}) });
+    setPropertyId(safeItem.propertyId);
+    setTenantName(safeItem.tenantName);
+    setTenantPhone(safeItem.tenantPhone);
+    setTenantEmail(safeItem.tenantEmail);
+    setPaymentDate(safeItem.paymentDate);
+    setBillingPeriod(safeItem.billingPeriod);
+    setCategory(safeItem.category);
+    setPaymentMethod(safeItem.paymentMethod);
+    setBaseRent(String(safeNumber(safeItem.baseRent, 0)));
+    setUtilitiesAmount(String(safeNumber(safeItem.utilitiesAmount, 0)));
+    setSecurityDepositAmount(String(safeNumber(safeItem.securityDepositAmount, 0)));
+    setVatRate(String(safeNumber(safeItem.vatRate, 0)));
+    setCurrency(safeItem.currency);
+    setStatus(safeItem.status);
+    setNotesEN(safeItem.notesEN);
+    setNotesAR(safeItem.notesAR);
+    setCustomFieldValues({ ...(safeItem.customFieldValues || {}) });
     setFormOpen(true);
   };
 
   const livePreviewTotals = useMemo(() => {
-    const b = Number(baseRent) || 0;
-    const u = template.showUtilitiesModule ? Number(utilitiesAmount) || 0 : 0;
-    const s = template.showSecurityDepositModule ? Number(securityDepositAmount) || 0 : 0;
-    const vr = template.showVatModule ? Number(vatRate) || 0 : 0;
+    const b = safeNumber(baseRent, 0);
+    const u = safeTemplate.showUtilitiesModule ? safeNumber(utilitiesAmount, 0) : 0;
+    const s = safeTemplate.showSecurityDepositModule ? safeNumber(securityDepositAmount, 0) : 0;
+    const vr = safeTemplate.showVatModule ? safeNumber(vatRate, 0) : 0;
     const vat = Math.round((b + u) * (vr / 100) * 100) / 100;
     const total = Math.round((b + u + s + vat) * 100) / 100;
     return { vat, total };
-  }, [baseRent, utilitiesAmount, securityDepositAmount, vatRate, template]);
+  }, [baseRent, utilitiesAmount, securityDepositAmount, vatRate, safeTemplate]);
 
   const handleGeminiSmartParse = async () => {
     if (!smartPrompt.trim()) return;
@@ -233,8 +254,8 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
 
       const ext = res.extracted;
       if (ext) {
-        if (ext.propertyId && properties.some(p => p.id === ext.propertyId)) {
-          const matched = properties.find(p => p.id === ext.propertyId)!;
+        if (ext.propertyId && safeProperties.some(p => p.id === ext.propertyId)) {
+          const matched = safeProperties.find(p => p.id === ext.propertyId)!;
           setPropertyId(matched.id);
           setTenantPhone(matched.tenantPhone || tenantPhone);
           setTenantEmail(matched.tenantEmail || tenantEmail);
@@ -269,7 +290,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   const handleGeminiDraftNotes = async () => {
     setAiWorking(true);
     try {
-      const unit = properties.find(p => p.id === propertyId);
+      const unit = safeProperties.find(p => p.id === propertyId);
       const summary = `Tenant: ${tenantName || 'Tenant'}, Property: ${unit?.nameEN || 'Unit'}, Period: ${billingPeriod}, Category: ${category}, Base Rent: ${baseRent} ${currency}, Utilities: ${utilitiesAmount}, Deposit: ${securityDepositAmount}`;
       const res = await propertyApi.geminiAssist<{ notesEN?: string; notesAR?: string }>(
         token,
@@ -305,10 +326,10 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
         billingPeriod,
         category,
         paymentMethod,
-        baseRent: Number(baseRent) || 0,
-        utilitiesAmount: template.showUtilitiesModule ? Number(utilitiesAmount) || 0 : 0,
-        securityDepositAmount: template.showSecurityDepositModule ? Number(securityDepositAmount) || 0 : 0,
-        vatRate: template.showVatModule ? Number(vatRate) || 0 : 0,
+        baseRent: safeNumber(baseRent, 0),
+        utilitiesAmount: safeTemplate.showUtilitiesModule ? safeNumber(utilitiesAmount, 0) : 0,
+        securityDepositAmount: safeTemplate.showSecurityDepositModule ? safeNumber(securityDepositAmount, 0) : 0,
+        vatRate: safeTemplate.showVatModule ? safeNumber(vatRate, 0) : 0,
         currency,
         status,
         notesEN,
@@ -372,25 +393,26 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   };
 
   const openDispatchModal = (receipt: PropertyReceipt, channel: 'WhatsApp' | 'Email') => {
-    setDispatchReceipt(receipt);
+    const safeItem = normalizePropertyReceipt(receipt);
+    setDispatchReceipt(safeItem);
     setDispatchChannel(channel);
-    setDispatchRecipient(channel === 'WhatsApp' ? receipt.tenantPhone : receipt.tenantEmail);
+    setDispatchRecipient(channel === 'WhatsApp' ? safeItem.tenantPhone : safeItem.tenantEmail);
     setCopiedMsg(false);
   };
 
   const dispatchMessageText = useMemo(() => {
     if (!dispatchReceipt) return '';
     return (
-      `${template.landlordNameEN} / ${template.landlordNameAR}\n` +
-      `${template.headerTitleEN} — #${dispatchReceipt.receiptNumber}\n` +
-      `Tenant: ${dispatchReceipt.tenantName}\n` +
-      `Unit: ${dispatchReceipt.propertyNameEN} (${dispatchReceipt.unitCode})\n` +
-      `Period: ${dispatchReceipt.billingPeriod}\n` +
-      `Total Received: ${dispatchReceipt.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })} ${dispatchReceipt.currency}\n` +
-      `Status: ${dispatchReceipt.status}\n` +
-      (dispatchReceipt.notesAR ? `ملاحظات: ${dispatchReceipt.notesAR}` : '')
+      `${safeTemplate.landlordNameEN} / ${safeTemplate.landlordNameAR}\n` +
+      `${safeTemplate.headerTitleEN} — #${safeText(dispatchReceipt.receiptNumber)}\n` +
+      `Tenant: ${safeText(dispatchReceipt.tenantName)}\n` +
+      `Unit: ${safeText(dispatchReceipt.propertyNameEN)} (${safeText(dispatchReceipt.unitCode)})\n` +
+      `Period: ${safeText(dispatchReceipt.billingPeriod)}\n` +
+      `Total Received: ${safeFormatMoney(dispatchReceipt.totalAmount, dispatchReceipt.currency)}\n` +
+      `Status: ${safeText(dispatchReceipt.status, 'Paid')}\n` +
+      (safeTrim(dispatchReceipt.notesAR) ? `ملاحظات: ${safeTrim(dispatchReceipt.notesAR)}` : '')
     );
-  }, [dispatchReceipt, template]);
+  }, [dispatchReceipt, safeTemplate]);
 
   const handleRecordExternalDispatch = async () => {
     if (!dispatchReceipt) return;
@@ -428,7 +450,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   const mailtoUrl = dispatchReceipt && dispatchChannel === 'Email'
     ? buildSanitizedMailtoUrl(
         dispatchRecipient,
-        `${template.landlordNameEN} — Receipt ${dispatchReceipt.receiptNumber}`,
+        `${safeTemplate.landlordNameEN} — Receipt ${safeText(dispatchReceipt.receiptNumber)}`,
         dispatchMessageText
       )
     : null;
@@ -553,10 +575,10 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                       <div className="text-right">
                         <p className="text-xs font-mono font-bold text-slate-900 dark:text-white tabular-nums">
                           <MaskedValue
-                            value={`${item.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })} ${item.currency}`}
+                            value={safeFormatMoney(item.totalAmount, item.currency)}
                           />
                         </p>
-                        <p className="text-[11px] font-mono text-slate-400 mt-0.5">{item.paymentDate}</p>
+                        <p className="text-[11px] font-mono text-slate-400 mt-0.5">{item.paymentDate || '—'}</p>
                       </div>
                     </div>
 
@@ -646,7 +668,12 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                 )}
               </div>
 
-              <ReceiptPreviewSheet receipt={selectedReceipt} template={template} />
+              <ReceiptErrorBoundary
+                resetKey={selectedReceipt.id}
+                title="Unable to render Bilingual Receipt preview"
+              >
+                <ReceiptPreviewSheet receipt={selectedReceipt} template={safeTemplate} />
+              </ReceiptErrorBoundary>
             </>
           ) : (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center text-xs text-slate-500">
@@ -671,7 +698,9 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                 <h4 className="text-base font-bold text-slate-900 dark:text-white">
                   {editingReceipt ? `Edit Receipt ${editingReceipt.receiptNumber}` : 'Log Rental Transaction & Receipt'}
                 </h4>
-                <p className="text-[11px] text-slate-500">Landlord: {template.landlordNameEN} ({template.landlordNameAR})</p>
+                <p className="text-[11px] text-slate-500">
+                  Landlord: {safeTemplate.landlordNameEN} ({safeTemplate.landlordNameAR})
+                </p>
               </div>
               <button
                 type="button"
@@ -718,7 +747,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                     onChange={e => applyPropertySelection(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                   >
-                    {properties.map(p => (
+                    {safeProperties.map(p => (
                       <option key={p.id} value={p.id}>
                         {p.code} — {p.nameEN}
                       </option>
@@ -821,7 +850,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
                   />
                 </div>
-                {template.showUtilitiesModule && (
+                {safeTemplate.showUtilitiesModule && (
                   <div>
                     <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Utilities ({currency})</label>
                     <input
@@ -834,7 +863,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                     />
                   </div>
                 )}
-                {template.showSecurityDepositModule && (
+                {safeTemplate.showSecurityDepositModule && (
                   <div>
                     <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Security Deposit</label>
                     <input
@@ -847,7 +876,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                     />
                   </div>
                 )}
-                {template.showVatModule && (
+                {safeTemplate.showVatModule && (
                   <div>
                     <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">VAT (%)</label>
                     <input
@@ -864,10 +893,10 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
               </div>
 
               {/* Template Dynamic Custom Fields */}
-              {template.customFields.filter(f => f.enabled).length > 0 && (
+              {(safeTemplate.customFields || []).filter(f => f && f.enabled).length > 0 && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  {template.customFields
-                    .filter(f => f.enabled)
+                  {(safeTemplate.customFields || [])
+                    .filter(f => f && f.enabled)
                     .map(field => (
                       <div key={field.id}>
                         <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">

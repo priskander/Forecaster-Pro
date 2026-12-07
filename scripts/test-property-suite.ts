@@ -708,6 +708,181 @@ async function main() {
       'Allocations (Tenant with recorded rental income): dynamically renders Rental Income (33,000.00) in Monthly Allocations per Category'
     );
 
+    // 6. Bilingual Receipt rendering, normalization & ErrorBoundary regression tests
+    process.env.VITE_SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://example.supabase.co';
+    process.env.VITE_SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_test';
+    const { createServer } = await import('vite');
+    const viteServer = await createServer({
+      configFile: false,
+      server: { middlewareMode: true, hmr: false },
+      appType: 'custom'
+    });
+    try {
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { PrivacyProvider } = await viteServer.ssrLoadModule('/src/components/MaskedValue.tsx');
+      const { ReceiptPreviewSheet } = await viteServer.ssrLoadModule('/src/components/ReceiptPreviewSheet.tsx');
+      const { ReceiptWorkspace } = await viteServer.ssrLoadModule('/src/components/ReceiptWorkspace.tsx');
+      const { TemplateCustomizer } = await viteServer.ssrLoadModule('/src/components/TemplateCustomizer.tsx');
+      const { ReceiptErrorBoundary } = await viteServer.ssrLoadModule('/src/components/ReceiptErrorBoundary.tsx');
+      const { createSyntheticDemoSession, createSyntheticDemoWorkspace } = await viteServer.ssrLoadModule('/src/utils/storageSecurity.ts');
+      const { normalizePropertyWorkspace, normalizeReceiptTemplate, normalizePropertyReceipt } = await viteServer.ssrLoadModule('/src/utils/receiptNormalizer.ts');
+
+      const demoWs = createSyntheticDemoWorkspace();
+      const demoUser = createSyntheticDemoSession();
+      assert(
+        Boolean(demoWs.template?.labels?.receiptNo?.en) && Array.isArray(demoWs.template?.customFields) && demoWs.template.customFields.length >= 2,
+        'Bilingual Receipt Demo Workspace: template includes full bilingual labels and customFields'
+      );
+
+      const demoPreviewHtml = renderToStaticMarkup(
+        React.createElement(
+          PrivacyProvider,
+          null,
+          React.createElement(ReceiptPreviewSheet, {
+            receipt: demoWs.receipts[0],
+            template: demoWs.template
+          })
+        )
+      );
+      assert(
+        demoPreviewHtml.includes(demoWs.receipts[0].receiptNumber) && demoPreviewHtml.includes('إيصال سداد إيجار'),
+        'Bilingual Receipt Preview: renders cleanly in Demo Mode with bilingual labels'
+      );
+
+      const demoWorkspaceHtml = renderToStaticMarkup(
+        React.createElement(
+          PrivacyProvider,
+          null,
+          React.createElement(ReceiptWorkspace, {
+            token: '__demo_memory__',
+            user: demoUser,
+            properties: demoWs.properties,
+            receipts: demoWs.receipts,
+            template: demoWs.template,
+            onReceiptCreated: () => {},
+            onReceiptUpdated: () => {},
+            onReceiptDeleted: () => {},
+            onNotify: () => {}
+          })
+        )
+      );
+      assert(
+        demoWorkspaceHtml.includes(demoWs.receipts[0].receiptNumber) && demoWorkspaceHtml.includes('Saved Receipts'),
+        'ReceiptWorkspace: renders cleanly in Demo Mode'
+      );
+
+      // Authenticated fallback / empty workspace + malformed / partial receipt & template
+      const malformedReceipt = normalizePropertyReceipt({
+        id: 'rcp_malformed',
+        status: undefined as any,
+        totalAmount: undefined as any,
+        baseRent: undefined as any,
+        currency: undefined as any,
+        customFieldValues: null as any,
+        dispatchHistory: null as any
+      });
+      const malformedTemplate = normalizeReceiptTemplate({
+        labels: undefined as any,
+        customFields: null as any,
+        landlordNameEN: undefined as any
+      });
+      const malformedHtml = renderToStaticMarkup(
+        React.createElement(
+          PrivacyProvider,
+          null,
+          React.createElement(ReceiptPreviewSheet, {
+            receipt: { ...malformedReceipt, status: undefined as any, totalAmount: undefined as any },
+            template: { ...malformedTemplate, labels: undefined as any, customFields: undefined as any }
+          })
+        )
+      );
+      assert(
+        malformedHtml.includes('RCP-1') && malformedHtml.includes('PAID'),
+        'Bilingual Receipt Preview: handles malformed/partial/undefined receipt and template fields without crashing'
+      );
+
+      const nullReceiptHtml = renderToStaticMarkup(
+        React.createElement(
+          PrivacyProvider,
+          null,
+          React.createElement(ReceiptPreviewSheet, {
+            receipt: null,
+            template: null
+          })
+        )
+      );
+      assert(
+        nullReceiptHtml.includes('No receipt selected'),
+        'Bilingual Receipt Preview: renders graceful empty state when receipt/template are null'
+      );
+
+      const authEmptyWs = normalizePropertyWorkspace({
+        vaultId: 'org_real_123',
+        properties: [],
+        receipts: [],
+        template: { labels: {}, customFields: [] } as any
+      });
+      const authEmptyWsHtml = renderToStaticMarkup(
+        React.createElement(
+          PrivacyProvider,
+          null,
+          React.createElement(ReceiptWorkspace, {
+            token: 'real_token',
+            user: { ...demoUser, isDemo: false, workspaceRole: 'owner', roles: ['Landlord Owner'] },
+            properties: authEmptyWs.properties,
+            receipts: authEmptyWs.receipts,
+            template: authEmptyWs.template,
+            onReceiptCreated: () => {},
+            onReceiptUpdated: () => {},
+            onReceiptDeleted: () => {},
+            onNotify: () => {}
+          })
+        )
+      );
+      assert(
+        authEmptyWsHtml.includes('No matching receipts'),
+        'ReceiptWorkspace: renders cleanly for empty authenticated workspace'
+      );
+
+      const customizerHtml = renderToStaticMarkup(
+        React.createElement(
+          PrivacyProvider,
+          null,
+          React.createElement(TemplateCustomizer, {
+            token: 'real_token',
+            user: { ...demoUser, isDemo: false, workspaceRole: 'owner', privileges: ['template:customize'] },
+            template: undefined as any,
+            sampleReceipt: undefined,
+            onTemplateSaved: () => {},
+            onNotify: () => {}
+          })
+        )
+      );
+      assert(
+        customizerHtml.includes('Receipt Template Customizer'),
+        'TemplateCustomizer: renders cleanly with missing template and undefined sampleReceipt'
+      );
+
+      // Verify ReceiptErrorBoundary derives error state cleanly and renders recoverable fallback UI
+      const derived = ReceiptErrorBoundary.getDerivedStateFromError(new Error('Simulated masked receipt crash'));
+      assert(
+        derived.hasError === true && derived.errorMessage === 'Simulated masked receipt crash',
+        'ReceiptErrorBoundary: captures runtime exceptions into recoverable fallback state'
+      );
+      const boundaryInstance = new ReceiptErrorBoundary({ children: null });
+      boundaryInstance.state = derived;
+      const boundaryHtml = renderToStaticMarkup(boundaryInstance.render() as React.ReactElement);
+      assert(
+        boundaryHtml.includes('Unable to render Bilingual Receipt preview') &&
+          boundaryHtml.includes('Simulated masked receipt crash') &&
+          boundaryHtml.includes('Retry Preview'),
+        'ReceiptErrorBoundary: renders recoverable fallback alert card instead of white screen'
+      );
+    } finally {
+      await viteServer.close();
+    }
+
     console.log('\nALL PROPERTY SUITE & RBAC TESTS PASSED');
   } finally {
     srv.kill('SIGTERM');

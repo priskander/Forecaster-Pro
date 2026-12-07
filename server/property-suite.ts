@@ -747,6 +747,35 @@ function getOrCreateWorkspace(
     dirty = true;
   }
   const workspace: PropertyWorkspaceData = db.propertyWorkspaces[cleanVaultId];
+  const defaultTemplate = createDefaultTemplate();
+  if (!Array.isArray(workspace.properties)) {
+    workspace.properties = [];
+    dirty = true;
+  }
+  if (!Array.isArray(workspace.receipts)) {
+    workspace.receipts = [];
+    dirty = true;
+  }
+  if (!workspace.template || typeof workspace.template !== 'object') {
+    workspace.template = defaultTemplate;
+    dirty = true;
+  } else {
+    if (!workspace.template.labels || typeof workspace.template.labels !== 'object' || Object.keys(workspace.template.labels).length === 0) {
+      workspace.template.labels = { ...defaultTemplate.labels };
+      dirty = true;
+    } else {
+      for (const [k, v] of Object.entries(defaultTemplate.labels)) {
+        if (!workspace.template.labels[k]) {
+          workspace.template.labels[k] = v;
+          dirty = true;
+        }
+      }
+    }
+    if (!Array.isArray(workspace.template.customFields)) {
+      workspace.template.customFields = defaultTemplate.customFields.map(cf => ({ ...cf }));
+      dirty = true;
+    }
+  }
   if (!Array.isArray(workspace.tenants)) {
     workspace.tenants = isDemoWorkspace ? createDefaultWorkspace(cleanVaultId, true).tenants : [];
     dirty = true;
@@ -757,6 +786,10 @@ function getOrCreateWorkspace(
   }
   if (!Array.isArray(workspace.contracts)) {
     workspace.contracts = [];
+    dirty = true;
+  }
+  if (!workspace.landlord || typeof workspace.landlord !== 'object') {
+    workspace.landlord = createDefaultWorkspace(cleanVaultId, isDemoWorkspace).landlord;
     dirty = true;
   }
   if (!workspace.landlord.nationalityAR) {

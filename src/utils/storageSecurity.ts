@@ -12,6 +12,7 @@ import type {
   UserSession
 } from '../types/propertyReceipt';
 import { createDefaultContractTemplate } from './contractTemplate';
+import { createDefaultReceiptTemplate } from './receiptNormalizer';
 
 export const DEMO_MEMORY_TOKEN = '__demo_memory__';
 
@@ -418,7 +419,7 @@ export function createSyntheticDemoWorkspace(): PropertyWorkspace {
     }
   ];
 
-  const template: ReceiptTemplateConfig = {
+  const template: ReceiptTemplateConfig = createDefaultReceiptTemplate({
     landlordNameEN: landlord.nameEN,
     landlordNameAR: landlord.nameAR,
     portfolioTitleEN: 'Synthetic Demo Portfolio',
@@ -432,10 +433,8 @@ export function createSyntheticDemoWorkspace(): PropertyWorkspace {
     showUtilitiesModule: true,
     footerNoteEN: 'Synthetic sample preview receipt — not a real financial or legal record.',
     footerNoteAR: 'إيصال معاينة نموذجي — بيانات غير حقيقية للاختبار فقط.',
-    labels: {},
-    customFields: [],
     updatedAt: now
-  };
+  });
 
   return {
     vaultId: 'demo-in-memory-only',
