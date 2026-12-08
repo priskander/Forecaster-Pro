@@ -43,6 +43,13 @@ interface ReceiptWorkspaceProps {
   template: ReceiptTemplateConfig;
   preselectedProperty?: PropertyUnit | null;
   triggerCreateNonce?: number;
+  filterContext?: {
+    propertyId?: string;
+    tenantName?: string;
+    receiptId?: string;
+    searchQuery?: string;
+    nonce: number;
+  } | null;
   onReceiptCreated: (receipt: PropertyReceipt) => void;
   onReceiptUpdated: (receipt: PropertyReceipt) => void;
   onReceiptDeleted: (id: string) => void;
@@ -72,6 +79,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   template,
   preselectedProperty,
   triggerCreateNonce,
+  filterContext,
   onReceiptCreated,
   onReceiptUpdated,
   onReceiptDeleted,
@@ -144,6 +152,31 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [triggerCreateNonce]);
+
+  useEffect(() => {
+    if (!filterContext || !filterContext.nonce) return;
+    if (filterContext.receiptId) {
+      const exact = safeReceipts.find(r => r.id === filterContext.receiptId);
+      if (exact) {
+        setSelectedId(exact.id);
+        setSearch('');
+        return;
+      }
+    }
+    const query = safeTrim(filterContext.searchQuery || filterContext.tenantName);
+    if (query) {
+      setSearch(query);
+      const match = safeReceipts.find(
+        r =>
+          (filterContext.propertyId && r.propertyId === filterContext.propertyId) ||
+          safeText(r.tenantName).toLowerCase().includes(query.toLowerCase())
+      );
+      if (match) setSelectedId(match.id);
+    } else if (filterContext.propertyId) {
+      const match = safeReceipts.find(r => r.propertyId === filterContext.propertyId);
+      if (match) setSelectedId(match.id);
+    }
+  }, [filterContext, safeReceipts]);
 
   const selectedReceipt = useMemo(
     () => safeReceipts.find(r => r.id === selectedId) || safeReceipts[0] || null,

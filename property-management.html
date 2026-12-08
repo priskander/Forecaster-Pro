@@ -3,19 +3,19 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Forecaster Pro — Property Management &amp; Receipt Suite</title>
-  <meta name="description" content="Unified financial ledger, intelligent depletion & expiry guard, rental contracts, and vehicle fleet management PWA." />
-  <meta property="og:title" content="Forecaster Pro — Property Management & Receipt Suite" />
-  <meta property="og:description" content="Unified financial ledger, intelligent depletion & expiry guard, rental contracts, and vehicle fleet management PWA." />
-  <meta property="og:type" content="website" />
-  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-  <link rel="icon" type="image/x-icon" href="/favicon.ico" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <title>Forecaster Pro — Redirecting to Rentals Suite</title>
+  <meta http-equiv="refresh" content="0; url=/?view=rentals&amp;tab=overview" />
+  <script>
+    (function () {
+      var allowed = { register: 1, overview: 1, receipts: 1, contracts: 1, parties: 1, terms: 1, template: 1, workspace: 1, admin: 1 };
+      var params = new URLSearchParams(window.location.search || '');
+      var rawTab = (params.get('tab') || '').trim().toLowerCase();
+      var tab = allowed[rawTab] ? rawTab : 'overview';
+      window.location.replace('/?view=rentals&tab=' + encodeURIComponent(tab));
+    })();
+  </script>
 </head>
-<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased">
-  <div id="root"></div>
-  <script type="module" src="/src/main.tsx"></script>
+<body>
+  <p>Redirecting to <a href="/?view=rentals&amp;tab=overview">Forecaster Pro Rentals Suite</a>...</p>
 </body>
 </html>

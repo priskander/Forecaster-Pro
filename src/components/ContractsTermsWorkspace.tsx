@@ -48,6 +48,21 @@ interface ContractsTermsWorkspaceProps {
   contracts: LeaseContractRecord[];
   preselectedProperty?: PropertyUnit | null;
   triggerCreateNonce?: number;
+  requestedSubTab?: { subTab: SubTab; nonce: number } | null;
+  focusContractId?: { id?: string; tenantName?: string; propertyId?: string; nonce: number } | null;
+  draftFromMainContract?: {
+    contractId?: string;
+    tenantName?: string;
+    tenantPhone?: string;
+    tenantEmail?: string;
+    propertyId?: string;
+    propertyName?: string;
+    startDate?: string;
+    endDate?: string;
+    monthlyRent?: number;
+    securityDeposit?: number;
+    nonce: number;
+  } | null;
   onLandlordUpdated: (landlord: LandlordProfile) => void;
   onTenantAdded: (tenant: TenantProfile) => void;
   onTenantUpdated: (tenant: TenantProfile) => void;
@@ -84,6 +99,9 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   contracts,
   preselectedProperty,
   triggerCreateNonce,
+  requestedSubTab,
+  focusContractId,
+  draftFromMainContract,
   onLandlordUpdated,
   onTenantAdded,
   onTenantUpdated,
@@ -296,6 +314,70 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [triggerCreateNonce]);
+
+  useEffect(() => {
+    if (requestedSubTab && requestedSubTab.nonce > 0) {
+      setSubTab(requestedSubTab.subTab);
+    }
+  }, [requestedSubTab]);
+
+  useEffect(() => {
+    if (!focusContractId || !focusContractId.nonce) return;
+    setSubTab('contracts');
+    const match =
+      (focusContractId.id && contracts.find(c => c.id === focusContractId.id)) ||
+      (focusContractId.propertyId && contracts.find(c => c.propertyId === focusContractId.propertyId)) ||
+      (focusContractId.tenantName &&
+        contracts.find(c =>
+          String(c.tenantSnapshot?.nameAR || '')
+            .toLowerCase()
+            .includes(String(focusContractId.tenantName || '').toLowerCase())
+        ));
+    if (match) {
+      setSelectedContractId(match.id);
+    }
+  }, [focusContractId, contracts]);
+
+  useEffect(() => {
+    if (!draftFromMainContract || !draftFromMainContract.nonce || !canCreate) return;
+    const matchedProp =
+      (draftFromMainContract.propertyId && properties.find(p => p.id === draftFromMainContract.propertyId)) ||
+      (draftFromMainContract.propertyName &&
+        properties.find(p =>
+          String(p.nameEN || '')
+            .toLowerCase()
+            .includes(String(draftFromMainContract.propertyName || '').toLowerCase())
+        )) ||
+      null;
+    openNewContractBuilder(matchedProp);
+    if (draftFromMainContract.tenantName) setTenantNameAR(draftFromMainContract.tenantName);
+    if (draftFromMainContract.tenantPhone) setTenantPhone(draftFromMainContract.tenantPhone);
+    if (draftFromMainContract.tenantEmail) setTenantEmail(draftFromMainContract.tenantEmail);
+    if (draftFromMainContract.propertyName && !matchedProp) {
+      setUnitAddressAR(draftFromMainContract.propertyName);
+      setUnitCode(draftFromMainContract.propertyName.slice(0, 12).toUpperCase());
+    }
+    if (draftFromMainContract.startDate) {
+      setStartDate(draftFromMainContract.startDate);
+      setContractDate(draftFromMainContract.startDate);
+      setContractDay(getArabicWeekday(draftFromMainContract.startDate));
+    }
+    if (draftFromMainContract.endDate) {
+      setEndDate(draftFromMainContract.endDate);
+    }
+    if (draftFromMainContract.startDate && draftFromMainContract.endDate) {
+      setLeaseDuration(computeLeaseDurationAR(draftFromMainContract.startDate, draftFromMainContract.endDate));
+    }
+    if (typeof draftFromMainContract.monthlyRent === 'number' && draftFromMainContract.monthlyRent > 0) {
+      setMonthlyRent(String(draftFromMainContract.monthlyRent));
+      setMonthlyRentWords(numberToArabicWords(draftFromMainContract.monthlyRent, 'جنيه'));
+    }
+    if (typeof draftFromMainContract.securityDeposit === 'number' && draftFromMainContract.securityDeposit >= 0) {
+      setSecurityDeposit(String(draftFromMainContract.securityDeposit));
+      setSecurityDepositWords(numberToArabicWords(draftFromMainContract.securityDeposit, 'جنيه'));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftFromMainContract]);
 
   const openEditContractBuilder = (ctr: LeaseContractRecord) => {
     setEditingContract(ctr);

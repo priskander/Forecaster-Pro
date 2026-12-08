@@ -86,10 +86,28 @@ async function main() {
   try {
     await waitForServer(baseUrl);
 
-    // Check /property-management route
-    const pmPage = await fetch(`${baseUrl}/property-management`);
-    const pmHtml = await pmPage.text();
-    assert(pmPage.status === 200 && pmHtml.includes('id="root"'), 'SPA Route: /property-management returns HTTP 200 React mount');
+    // Check 302 redirects for legacy standalone routes -> /?view=rentals&tab=...
+    const pmRedirect = await fetch(`${baseUrl}/property-management`, { redirect: 'manual' });
+    assert(
+      pmRedirect.status === 302 && pmRedirect.headers.get('location') === '/?view=rentals&tab=overview',
+      'Route Redirect: /property-management returns HTTP 302 to /?view=rentals&tab=overview'
+    );
+    const pmContractsRedirect = await fetch(`${baseUrl}/property-management.html?tab=contracts`, { redirect: 'manual' });
+    assert(
+      pmContractsRedirect.status === 302 && pmContractsRedirect.headers.get('location') === '/?view=rentals&tab=contracts',
+      'Route Redirect: /property-management.html?tab=contracts preserves tab in 302 redirect'
+    );
+    const receiptsRedirect = await fetch(`${baseUrl}/receipts`, { redirect: 'manual' });
+    assert(
+      receiptsRedirect.status === 302 && receiptsRedirect.headers.get('location') === '/?view=rentals&tab=receipts',
+      'Route Redirect: /receipts returns HTTP 302 to /?view=rentals&tab=receipts'
+    );
+    const embeddedRentalsPage = await fetch(`${baseUrl}/?view=rentals&tab=overview`);
+    const embeddedRentalsHtml = await embeddedRentalsPage.text();
+    assert(
+      embeddedRentalsPage.status === 200 && embeddedRentalsHtml.includes('id="rental-suite-embed-root"'),
+      'Embedded Route: /?view=rentals&tab=overview returns HTTP 200 with #rental-suite-embed-root'
+    );
 
     // Offline AuditLoggerService queue test while unauthenticated
     const logger = new AuditLoggerService({
@@ -530,6 +548,43 @@ async function main() {
     });
     assert(delCtrRes.ok, 'Contracts: Deleted generated lease contract cleanly');
 
+    // Deterministic tx_<receiptId> server receipt creation & vault deduplication
+    const detReceiptId = `rcp_linked_${Date.now()}`;
+    const detRcpRes = await fetch(`${baseUrl}/api/property-suite/receipts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookiePair },
+      body: JSON.stringify({
+        id: detReceiptId,
+        propertyId: ownerPropId,
+        tenantName: 'Mina Habib',
+        baseRent: 15000,
+        utilitiesAmount: 0,
+        vatRate: 0,
+        paymentMethod: 'Instapay',
+        accountId: 'acc_bank_1',
+        contractId: 'rent_det_1',
+        status: 'Paid'
+      })
+    });
+    const detRcpJson: any = await detRcpRes.json();
+    assert(
+      detRcpRes.status === 201 &&
+        detRcpJson.receipt?.id === detReceiptId &&
+        detRcpJson.linkedTransactionId === `tx_${detReceiptId}`,
+      'Server Deterministic Link: POST /api/property-suite/receipts preserves rcp_ ID and returns tx_<receiptId>'
+    );
+
+    const { mirrorReceiptTransactionToVault } = await import('../server/property-suite.ts');
+    const mockDb: any = { vaults: { test_vault: { transactions: [] } } };
+    mirrorReceiptTransactionToVault(mockDb, 'test_vault', detRcpJson.receipt, false);
+    mirrorReceiptTransactionToVault(mockDb, 'test_vault', { ...detRcpJson.receipt, totalAmount: 16000 }, false);
+    assert(
+      mockDb.vaults.test_vault.transactions.length === 1 &&
+        mockDb.vaults.test_vault.transactions[0].id === `tx_${detReceiptId}` &&
+        mockDb.vaults.test_vault.transactions[0].amount === 16000,
+      'Server Deterministic Link: mirrorReceiptTransactionToVault updates tx_<receiptId> in-place without double-counting'
+    );
+
     // Logout clears cookie and revokes session
     const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
       method: 'POST',
@@ -879,9 +934,314 @@ async function main() {
           boundaryHtml.includes('Retry Preview'),
         'ReceiptErrorBoundary: renders recoverable fallback alert card instead of white screen'
       );
+
+      // Verify ContractsTermsWorkspace renders with draftFromMainContract & requestedSubTab props without throwing
+      const { ContractsTermsWorkspace } = await viteServer.ssrLoadModule('/src/components/ContractsTermsWorkspace.tsx');
+      const ctDraftHtml = renderToStaticMarkup(
+        React.createElement(
+          PrivacyProvider,
+          null,
+          React.createElement(ContractsTermsWorkspace, {
+            token: '__demo_memory__',
+            user: demoUser,
+            landlord: demoWs.landlord,
+            tenants: demoWs.tenants,
+            properties: demoWs.properties,
+            contractTemplate: demoWs.contractTemplate,
+            contracts: demoWs.contracts,
+            requestedSubTab: { subTab: 'parties', nonce: 1 },
+            draftFromMainContract: {
+              contractId: 'rc_demo_101',
+              tenantName: 'Sample Tenant A',
+              propertyId: 'prop_demo_101',
+              propertyName: 'Sample Residence — Unit 101',
+              monthlyRent: 24000,
+              nonce: 1
+            },
+            onLandlordUpdated: () => {},
+            onTenantAdded: () => {},
+            onTenantUpdated: () => {},
+            onTenantDeleted: () => {},
+            onContractTemplateSaved: () => {},
+            onContractCreated: () => {},
+            onContractUpdated: () => {},
+            onContractDeleted: () => {},
+            onNotify: () => {}
+          })
+        )
+      );
+      assert(
+        ctDraftHtml.includes('Landlord') || ctDraftHtml.includes('Contracts'),
+        'ContractsTermsWorkspace: renders cleanly with requestedSubTab and draftFromMainContract props'
+      );
+
+      // Verify rental-embed module safely detects missing env vars without throwing synchronously
+      const rentalEmbedMod = await viteServer.ssrLoadModule('/src/rental-embed.tsx');
+      assert(
+        typeof rentalEmbedMod.isEmbedSupabaseConfigured === 'function' &&
+          rentalEmbedMod.isEmbedSupabaseConfigured({ VITE_SUPABASE_URL: '', VITE_SUPABASE_ANON_KEY: '' }) === false &&
+          rentalEmbedMod.isEmbedSupabaseConfigured({ VITE_SUPABASE_URL: 'https://demo.supabase.co', VITE_SUPABASE_ANON_KEY: 'sb_publishable_123' }) === true,
+        'Rental Embed Entry: safely validates Supabase config without throwing when env vars are missing'
+      );
     } finally {
       await viteServer.close();
     }
+
+    // 7. extended-features.js VM tests: Pay, deterministic tx_<receiptId>, viewer block, contributor change_requests, Demo Mode zero localStorage writes
+    const extCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/extended-features.js'), 'utf8');
+    const extStorage = new Map<string, string>();
+    let extStorageWrites = 0;
+    const extElements: Record<string, any> = {};
+    const makeExtEl = (id: string) => {
+      if (!extElements[id]) {
+        extElements[id] = {
+          id,
+          value: '',
+          checked: false,
+          disabled: false,
+          innerHTML: '',
+          textContent: '',
+          className: '',
+          style: {},
+          dataset: {},
+          classList: {
+            _set: new Set<string>(),
+            add(...cls: string[]) { cls.forEach(c => this._set.add(c)); },
+            remove(...cls: string[]) { cls.forEach(c => this._set.delete(c)); },
+            toggle(c: string, force?: boolean) {
+              if (force === undefined) this._set.has(c) ? this._set.delete(c) : this._set.add(c);
+              else if (force) this._set.add(c);
+              else this._set.delete(c);
+            },
+            contains(c: string) { return this._set.has(c); }
+          },
+          getAttribute(attr: string) { return this[`__attr_${attr}`] ?? null; },
+          setAttribute(attr: string, v: string) { this[`__attr_${attr}`] = v; },
+          appendChild() {},
+          removeChild() {},
+          insertBefore() {},
+          querySelector(sel: string) { return makeExtEl(`${id}_qs_${sel}`); },
+          querySelectorAll() { return []; },
+          addEventListener() {},
+          removeEventListener() {},
+          closest() { return null; },
+          focus() {},
+          reset() {},
+          children: [],
+          options: [],
+          scrollIntoView() {}
+        };
+      }
+      return extElements[id];
+    };
+    const changeRequestsSubmitted: any[] = [];
+    const directUpserts: any[] = [];
+    const directDeletes: string[] = [];
+    const demoReceiptsAdded: any[] = [];
+    let currentTestUser: any = { id: 'owner_1', workspaceRole: 'owner', role: 'owner' };
+    let currentCanEdit = true;
+    let currentIsViewer = false;
+    let currentCanDelete = true;
+    let currentIsDemo = false;
+
+    const extSandbox: any = {
+      console,
+      Math,
+      Date,
+      JSON,
+      Number,
+      String,
+      Array,
+      Object,
+      Set,
+      Map,
+      RegExp,
+      URLSearchParams,
+      parseFloat,
+      parseInt,
+      isNaN,
+      crypto: { randomUUID: () => `uuid_${Math.random().toString(36).slice(2, 10)}` },
+      CustomEvent: class CustomEvent { type: string; detail: any; constructor(t: string, init?: any) { this.type = t; this.detail = init?.detail; } },
+      fetch: async () => ({ ok: true, json: async () => ({ ok: true }) }),
+      confirm: () => true,
+      prompt: (_msg: string, defVal?: string) => (defVal && defVal.includes('-') ? '2028-12-31' : '30000'),
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      location: { search: '' },
+      navigator: { onLine: true },
+      transactions: [],
+      toasts: [] as any[],
+      triggerToast(msg: string, type: string) { extSandbox.toasts.push({ msg, type }); },
+      closeModal() {},
+      saveTransactionsDatabase() {},
+      renderAllViews() {},
+      switchView() {},
+      populatePaymentAccountSelects() {},
+      getPropertyRole: () => 'landlord',
+      classifyFinancialTransaction: ({ type, manualSubcategory }: any) => ({
+        type: type || 'income',
+        category: type === 'expense' ? 'Rent' : 'Rental Income',
+        subcategory: type === 'expense' ? (manualSubcategory || 'Monthly Lease') : 'Monthly Rent',
+        icon: '🏠'
+      }),
+      isDemoUser: () => currentIsDemo,
+      hasActiveClientSession: () => true,
+      ForecasterAuth: {
+        getUser: () => currentTestUser,
+        canEdit: () => currentCanEdit,
+        isViewer: () => currentIsViewer,
+        canDeleteOrRestore: () => currentCanDelete
+      },
+      ForecasterSupabase: {
+        upsertTransaction() {},
+        upsertRentalContract(c: any) { directUpserts.push(c); },
+        deleteRentalContract(id: string) { directDeletes.push(id); },
+        async submitChangeRequest(req: any) {
+          changeRequestsSubmitted.push(req);
+          return { ok: true, data: req };
+        }
+      },
+      __forecasterRentalEmbed: {
+        openTab() {},
+        addDemoReceipt(r: any) {
+          demoReceiptsAdded.push(r);
+          return r;
+        }
+      },
+      document: {
+        readyState: 'complete',
+        getElementById: (id: string) => makeExtEl(id),
+        querySelector: (sel: string) => {
+          if (sel.includes('rental-pay-type')) return { value: 'income', checked: true };
+          return null;
+        },
+        querySelectorAll: () => [],
+        createElement: () => makeExtEl('tmp_' + Math.random()),
+        documentElement: { classList: { contains: () => false } }
+      },
+      localStorage: {
+        getItem: (k: string) => (extStorage.has(k) ? extStorage.get(k)! : null),
+        setItem: (k: string, v: string) => { extStorageWrites++; extStorage.set(k, String(v)); },
+        removeItem: (k: string) => { extStorage.delete(k); }
+      }
+    };
+    Object.defineProperty(extSandbox, '__forecasterClientDemoMode', { get: () => currentIsDemo });
+    extSandbox.window = extSandbox;
+    extSandbox.window.addEventListener = () => {};
+    extSandbox.window.dispatchEvent = () => true;
+    vm.runInNewContext(extCode, extSandbox);
+
+    // 8a. Owner creates a contract & logs Pay with blank nextDue -> auto-advance, lastPaidDate/Amount, paymentHistory, deterministic tx_<receiptId>
+    extStorage.set('forecaster_auth_user', JSON.stringify({ id: 'owner_1' }));
+    extStorage.set('forecaster_auth_token', 'tok_1');
+    makeExtEl('rental-edit-id').value = '';
+    makeExtEl('rental-tenant-name').value = 'Nour El-Din';
+    makeExtEl('rental-tenant-phone').value = '+201055556666';
+    makeExtEl('rental-tenant-email').value = 'nour@example.com';
+    makeExtEl('rental-property').value = 'Zamalek Suite 5B';
+    makeExtEl('rental-start-date').value = '2026-01-01';
+    makeExtEl('rental-end-date').value = '2026-12-31';
+    makeExtEl('rental-rent').value = '18000';
+    makeExtEl('rental-deposit').value = '18000';
+    makeExtEl('rental-frequency').value = 'Quarterly';
+    makeExtEl('rental-next-payment').value = '2026-04-01';
+    makeExtEl('rental-status').value = 'Active';
+    makeExtEl('rental-alert-days').value = '60';
+    makeExtEl('rental-notes').value = '';
+    extSandbox.handleRentalSubmit({ preventDefault() {} });
+
+    const createdCtr = extSandbox.getRentalContracts()[0];
+    assert(Boolean(createdCtr && createdCtr.id), 'Rental Register: Owner created rental contract cleanly');
+
+    extSandbox.openRentalPaymentModal(createdCtr.id);
+    makeExtEl('rental-pay-amount').value = '18000';
+    makeExtEl('rental-pay-date').value = '2026-04-01';
+    makeExtEl('rental-pay-account').value = 'acc_main';
+    makeExtEl('rental-pay-desc').value = 'Q2 Rent';
+    makeExtEl('rental-pay-next-due').value = ''; // Blank -> should auto-advance Quarterly (+3m -> 2026-07-01)
+    makeExtEl('rental-pay-issue-receipt').checked = true;
+    extSandbox.handleRentalPaymentSubmit({ preventDefault() {} });
+
+    const updatedCtrAfterPay = extSandbox.getRentalContracts()[0];
+    const payTx = extSandbox.transactions[0];
+    assert(
+      extSandbox.transactions.length === 1 &&
+        payTx.id.startsWith('tx_rcp_') &&
+        payTx.id === `tx_${payTx.receiptId}`,
+      'Pay + Bilingual Receipt: creates 1 transaction with deterministic tx_<receiptId> (zero double-counting)'
+    );
+    assert(
+      updatedCtrAfterPay.lastPaidDate === '2026-04-01' &&
+        updatedCtrAfterPay.lastPaidAmount === 18000 &&
+        Array.isArray(updatedCtrAfterPay.paymentHistory) &&
+        updatedCtrAfterPay.paymentHistory.length === 1 &&
+        updatedCtrAfterPay.nextPaymentDate === '2026-07-01',
+      'Pay Contract Update: sets lastPaidDate, lastPaidAmount, paymentHistory, and auto-advances Quarterly nextPaymentDate (+3 months)'
+    );
+
+    // 8b. Viewer read-only enforcement
+    currentTestUser = { id: 'viewer_1', workspaceRole: 'viewer', role: 'viewer' };
+    currentCanEdit = false;
+    currentIsViewer = true;
+    currentCanDelete = false;
+    const txCountBeforeViewer = extSandbox.transactions.length;
+    const ctrCountBeforeViewer = extSandbox.getRentalContracts().length;
+    extSandbox.handleRentalPaymentSubmit({ preventDefault() {} });
+    extSandbox.renewRentalContract(createdCtr.id);
+    extSandbox.flagRentalNonRenewal(createdCtr.id);
+    extSandbox.deleteRentalContract(createdCtr.id);
+    assert(
+      extSandbox.transactions.length === txCountBeforeViewer &&
+        extSandbox.getRentalContracts().length === ctrCountBeforeViewer &&
+        extSandbox.getRentalContracts()[0].renewalDecision !== 'non-renew',
+      'RBAC Viewer Block: blocks Pay, Renew, Non-Renew, and Delete on rental contracts'
+    );
+
+    // 8c. Contributor routes contract updates/deletes to change_requests instead of direct upsert/delete
+    currentTestUser = { id: 'contrib_1', workspaceRole: 'contributor', role: 'contributor' };
+    currentCanEdit = true;
+    currentIsViewer = false;
+    currentCanDelete = false;
+    directUpserts.length = 0;
+    directDeletes.length = 0;
+    changeRequestsSubmitted.length = 0;
+
+    makeExtEl('rental-edit-id').value = createdCtr.id;
+    extSandbox.handleRentalSubmit({ preventDefault() {} });
+    extSandbox.renewRentalContract(createdCtr.id);
+    extSandbox.flagRentalNonRenewal(createdCtr.id);
+    extSandbox.deleteRentalContract(createdCtr.id);
+    assert(
+      changeRequestsSubmitted.length === 4 &&
+        changeRequestsSubmitted.some(r => r.action === 'update') &&
+        changeRequestsSubmitted.some(r => r.action === 'delete') &&
+        directUpserts.length === 0 &&
+        directDeletes.length === 0,
+      'RBAC Contributor Routing: routes contract edit, renew, non-renew, and delete through change_requests without direct mutations'
+    );
+
+    // 8d. Demo Mode: zero localStorage writes across Pay + bilingual receipt + row actions
+    currentTestUser = { id: 'demo_explorer', workspaceRole: 'owner', role: 'owner', isDemo: true };
+    currentIsDemo = true;
+    currentCanEdit = true;
+    currentIsViewer = false;
+    currentCanDelete = true;
+    extSandbox.loadSyntheticDemoRentals();
+    const demoCtr = extSandbox.getRentalContracts()[0];
+    extStorageWrites = 0;
+    extSandbox.openRentalPaymentModal(demoCtr.id);
+    makeExtEl('rental-pay-amount').value = '24000';
+    makeExtEl('rental-pay-date').value = '2026-12-01';
+    makeExtEl('rental-pay-next-due').value = '';
+    makeExtEl('rental-pay-issue-receipt').checked = true;
+    extSandbox.handleRentalPaymentSubmit({ preventDefault() {} });
+    extSandbox.openContractReceiptsTab(demoCtr.id);
+    extSandbox.openContractCopyTab(demoCtr.id, 'parties');
+    extSandbox.createBilingualContractCopyFromRow(demoCtr.id);
+    assert(
+      extStorageWrites === 0 && demoReceiptsAdded.length === 1 && demoReceiptsAdded[0].linkedTransactionId === `tx_${demoReceiptsAdded[0].id}`,
+      'Demo Mode Isolation: Pay with bilingual receipt and row actions execute in memory with 0 localStorage writes'
+    );
 
     console.log('\nALL PROPERTY SUITE & RBAC TESTS PASSED');
   } finally {

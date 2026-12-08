@@ -6702,7 +6702,10 @@ async function startServer() {
    * ------------------------------------------------------------------------- */
   if (isProductionEnv) {
     app.get(['/property-management', '/property-management.html', '/receipts'], (req, res) => {
-      res.sendFile(path.resolve(DIST_DIR, 'property-management.html'));
+      const allowedTabs = new Set(['register', 'overview', 'receipts', 'contracts', 'parties', 'terms', 'template', 'workspace', 'admin']);
+      const rawTab = typeof req.query.tab === 'string' ? req.query.tab.trim().toLowerCase() : '';
+      const targetTab = req.path === '/receipts' ? 'receipts' : (allowedTabs.has(rawTab) ? rawTab : 'overview');
+      return res.redirect(302, `/?view=rentals&tab=${encodeURIComponent(targetTab)}`);
     });
     app.use(express.static(DIST_DIR));
     app.get('*', (req, res) => {
@@ -6730,19 +6733,11 @@ async function startServer() {
       appType: 'spa',
     });
 
-    app.get(['/property-management', '/property-management.html', '/receipts'], async (req, res, next) => {
-      try {
-        const pmPath = path.resolve(__dirname, 'property-management.html');
-        if (fs.existsSync(pmPath)) {
-          let html = fs.readFileSync(pmPath, 'utf-8');
-          html = await vite.transformIndexHtml(req.originalUrl, html);
-          setDevNoStoreHeaders(res);
-          return res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
-        }
-        next();
-      } catch (e) {
-        next(e);
-      }
+    app.get(['/property-management', '/property-management.html', '/receipts'], (req, res) => {
+      const allowedTabs = new Set(['register', 'overview', 'receipts', 'contracts', 'parties', 'terms', 'template', 'workspace', 'admin']);
+      const rawTab = typeof req.query.tab === 'string' ? req.query.tab.trim().toLowerCase() : '';
+      const targetTab = req.path === '/receipts' ? 'receipts' : (allowedTabs.has(rawTab) ? rawTab : 'overview');
+      return res.redirect(302, `/?view=rentals&tab=${encodeURIComponent(targetTab)}`);
     });
 
     app.use(vite.middlewares);

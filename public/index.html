@@ -1762,15 +1762,25 @@
 
     <!-- =================== RENTAL MANAGEMENT TAB =================== -->
     <div class="view-section hidden space-y-6" id="view-rentals" style="display: none;">
-      <div class="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p class="text-sm font-bold text-slate-900 dark:text-white">Forecaster Pro — Property Management &amp; Bilingual Receipt Generator</p>
-          <p class="text-xs text-slate-500 dark:text-slate-400">Open the React workspace for dynamic role/privilege governance, customizable EN/AR receipts &amp; Audit Log.</p>
-          <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1 italic">Administrative record only — does not replace stamped legal leases or official ETA electronic receipts.</p>
+      <div class="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p class="text-sm font-bold text-slate-900 dark:text-white">Forecaster Pro — Rental Register, Portfolio &amp; Bilingual Receipt Suite</p>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Manage contracts, log rent payments, issue EN/AR receipts, maintain Tenant &amp; ID records, and customize templates inside one tab.</p>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1 italic">Administrative record only — does not replace stamped legal leases or official ETA electronic receipts.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5" id="rental-subtab-bar" role="tablist" aria-label="Rental Workspace Sections">
+            <button type="button" data-rental-subtab="register" onclick="window.openRentalSubTab('register')" class="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold whitespace-nowrap cursor-pointer">Contracts Register</button>
+            <button type="button" data-rental-subtab="overview" onclick="window.openRentalSubTab('overview')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Portfolio &amp; Units</button>
+            <button type="button" data-rental-subtab="receipts" onclick="window.openRentalSubTab('receipts')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Bilingual Receipts</button>
+            <button type="button" data-rental-subtab="contracts" onclick="window.openRentalSubTab('contracts')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Bilingual Contracts</button>
+            <button type="button" data-rental-subtab="parties" onclick="window.openRentalSubTab('parties')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Tenant &amp; ID</button>
+            <button type="button" data-rental-subtab="terms" onclick="window.openRentalSubTab('terms')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Terms</button>
+            <button type="button" data-rental-subtab="template" onclick="window.openRentalSubTab('template')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Template</button>
+          </div>
         </div>
-        <a href="/property-management" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold whitespace-nowrap">Open Property &amp; Receipt Suite &rarr;</a>
       </div>
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div id="rental-register-panel" class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm h-fit space-y-4">
           <div class="flex items-center justify-between gap-2">
             <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2" id="rental-form-title"><span>🏠</span> Log New Rental Contract</h2>
@@ -1803,7 +1813,7 @@
                 <div>
                   <div class="flex items-center justify-between mb-1">
                     <label class="block text-xs font-bold text-slate-500 dark:text-slate-400">Property / Unit</label>
-                    <a href="/property-management" class="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline">+ Manage in Property Suite &rarr;</a>
+                    <button type="button" onclick="window.openRentalSubTab('overview')" class="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">+ Manage in Portfolio &amp; Units &rarr;</button>
                   </div>
                   <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="rental-property" required=""></select>
                 </div>
@@ -1911,6 +1921,9 @@
             </p>
           </div>
         </div>
+      </div>
+      <div id="rental-suite-embed-panel" class="hidden">
+        <div id="rental-suite-embed-root"></div>
       </div>
     </div>
 
@@ -2679,6 +2692,10 @@
           <span class="text-slate-500 dark:text-slate-400 font-semibold">Property:</span>
           <span class="font-bold text-slate-700 dark:text-slate-300" id="rental-pay-property">—</span>
         </div>
+        <div class="hidden pt-1 border-t border-slate-200/70 dark:border-slate-700/70 flex justify-between items-center text-[11px]" id="rental-pay-last-info-wrap">
+          <span class="text-slate-500 dark:text-slate-400 font-semibold">Last Payment:</span>
+          <span class="font-bold text-emerald-700 dark:text-emerald-300" id="rental-pay-last-info">—</span>
+        </div>
       </div>
 
       <form class="space-y-3.5 pt-3" id="rental-payment-form" onsubmit="window.handleRentalPaymentSubmit(event)">
@@ -2747,12 +2764,20 @@
         <div>
           <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Update Contract Next Payment Date</label>
           <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="rental-pay-next-due" type="date"/>
-          <p class="text-[10px] text-slate-400 mt-1">Advances the contract schedule to the next payment cycle.</p>
+          <p class="text-[10px] text-slate-400 mt-1">Advances the contract schedule automatically when left blank.</p>
         </div>
+
+        <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-800/70 cursor-pointer">
+          <input id="rental-pay-issue-receipt" type="checkbox" class="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"/>
+          <span class="text-xs leading-snug">
+            <span class="block font-bold text-slate-800 dark:text-slate-100">Issue bilingual receipt (EN/AR)</span>
+            <span class="block text-[10px] text-slate-500 dark:text-slate-400">Creates a linked receipt with deterministic transaction id <code class="font-mono">tx_&lt;receiptId&gt;</code> without double-counting income.</span>
+          </span>
+        </label>
 
         <div class="flex gap-2 justify-end pt-2">
           <button class="bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-4 py-2.5 rounded-xl text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-600 transition" onclick="window.closeModal()" type="button">Cancel</button>
-          <button class="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5" type="submit">
+          <button id="rental-payment-submit-btn" class="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5" type="submit">
             <span>✅</span> Confirm &amp; Sync Ledger
           </button>
         </div>
@@ -4939,7 +4964,7 @@
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
               <button type="button" onclick="window.ForecasterSettings?.closeModal(); switchView('reports')" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer whitespace-nowrap">Open Reports</button>
-              <a href="/property-management.html" class="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">Open Property Suite</a>
+              <button type="button" onclick="window.ForecasterSettings?.closeModal(); window.openRentalSubTab?.('overview')" class="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap cursor-pointer">Open Property Suite</button>
             </div>
           </div>
           <div id="settings-pane-sync-mount" class="space-y-4"></div>
@@ -5018,5 +5043,6 @@
   <script src="/scripts/legal-modal.js"></script>
   <script src="/scripts/workspace-controls.js"></script>
   <script src="/scripts/auth-manager.js"></script>
+  <script type="module" src="/src/rental-embed.tsx"></script>
 </body>
 </html>

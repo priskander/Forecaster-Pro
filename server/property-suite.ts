@@ -156,6 +156,9 @@ export interface PropertyReceiptRecord {
   notesAR: string;
   customFieldValues: Record<string, string>;
   dispatchHistory: ReceiptDispatchLog[];
+  accountId?: string;
+  contractId?: string | null;
+  linkedTransactionId?: string;
   createdAt: string;
   createdBy: string;
   updatedAt: string;
@@ -691,14 +694,17 @@ function mirrorContractToVault(db: any, vaultId: string, contract: LeaseContract
   vault.updatedAt = new Date().toISOString();
 }
 
-function mirrorReceiptTransactionToVault(db: any, vaultId: string, receipt: PropertyReceiptRecord, removeOnly: boolean = false): void {
+export function mirrorReceiptTransactionToVault(db: any, vaultId: string, receipt: PropertyReceiptRecord, removeOnly: boolean = false): void {
   const cleanVaultId = (vaultId || 'shared-main-vault').trim().toLowerCase();
   const vault = db.vaults?.[cleanVaultId];
   if (!vault) return;
   if (!Array.isArray(vault.transactions)) vault.transactions = [];
 
   const linkedTxId = `tx_${receipt.id}`;
-  const existingIdx = vault.transactions.findIndex((t: any) => String(t?.id) === linkedTxId);
+  const existingIdx = vault.transactions.findIndex((t: any) => {
+    const tid = String(t?.id || '');
+    return tid === linkedTxId || (receipt.linkedTransactionId && tid === receipt.linkedTransactionId) || t?.receiptId === receipt.id;
+  });
 
   if (removeOnly || receipt.status !== 'Paid') {
     if (existingIdx >= 0) {
@@ -718,6 +724,9 @@ function mirrorReceiptTransactionToVault(db: any, vaultId: string, receipt: Prop
     type: 'income',
     amount: receipt.totalAmount,
     currency: receipt.currency,
+    accountId: receipt.accountId || '',
+    contractId: receipt.contractId || null,
+    linkedTransactionId: linkedTxId,
     source: 'property-suite',
     receiptId: receipt.id
   };
@@ -1108,8 +1117,16 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         }
       }
 
+      const rawClientId = typeof body.id === 'string' ? body.id.trim() : '';
+      const isValidClientReceiptId = /^rcp_[a-zA-Z0-9_-]{4,64}$/.test(rawClientId);
+      const idAlreadyExists = isValidClientReceiptId && workspace.receipts.some(r => r.id === rawClientId);
+      const resolvedId = isValidClientReceiptId && !idAlreadyExists
+        ? rawClientId
+        : 'rcp_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex');
+      const linkedTransactionId = `tx_${resolvedId}`;
+
       const receipt: PropertyReceiptRecord = {
-        id: 'rcp_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex'),
+        id: resolvedId,
         receiptNumber: sanitizeSafeText(body.receiptNumber || `PI-${new Date().getFullYear()}-${seqNum}`, 40),
         propertyId: matchedProperty ? matchedProperty.id : sanitizeSafeText(body.propertyId || 'custom', 60),
         propertyNameEN: matchedProperty ? matchedProperty.nameEN : sanitizeSafeText(body.propertyNameEN || 'Custom Property', 140),
@@ -1138,6 +1155,9 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         notesAR: sanitizeSafeText(body.notesAR, 500),
         customFieldValues,
         dispatchHistory: [],
+        accountId: body.accountId ? sanitizeSafeText(body.accountId, 60) : '',
+        contractId: body.contractId ? sanitizeSafeText(body.contractId, 60) : null,
+        linkedTransactionId,
         createdAt: now,
         createdBy: String(ctx.user.name || ctx.user.email),
         updatedAt: now
@@ -1159,13 +1179,14 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
           propertyNameEN: receipt.propertyNameEN,
           totalAmount: receipt.totalAmount,
           currency: receipt.currency,
-          status: receipt.status
+          status: receipt.status,
+          linkedTransactionId
         },
         saveDatabase,
         logAdminAction
       );
 
-      res.status(201).json({ ok: true, receipt, auditEvent });
+      res.status(201).json({ ok: true, receipt, linkedTransactionId, auditEvent });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || 'Failed to create receipt.' });
     }
