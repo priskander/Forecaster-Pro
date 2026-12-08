@@ -25,12 +25,11 @@ export class ReceiptErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: unknown): ReceiptErrorBoundaryState {
-    const message =
-      error instanceof Error
-        ? error.message
-        : typeof error === 'string'
-        ? error
-        : 'Unexpected receipt rendering error.';
+    let message = 'Unexpected receipt rendering error.';
+    try {
+      if (error instanceof Error) message = String(error.message || error.name || message);
+      else if (typeof error === 'string') message = error;
+    } catch {}
     return {
       hasError: true,
       errorMessage: message
@@ -43,8 +42,11 @@ export class ReceiptErrorBoundary extends React.Component<
     }
   }
 
-  componentDidCatch(_error: unknown) {
+  componentDidCatch(error: unknown) {
     // Handled gracefully by fallback UI without crashing the workspace
+    try {
+      console.error('[ReceiptErrorBoundary]', error);
+    } catch {}
   }
 
   render() {
