@@ -24,6 +24,7 @@ import { MaskedValue, PrivacyProvider, usePrivacy } from './components/MaskedVal
 import { OnboardingPresetModal } from './components/OnboardingPresetModal';
 import { PortfolioOverview } from './components/PortfolioOverview';
 import { ReceiptErrorBoundary } from './components/ReceiptErrorBoundary';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { ReceiptWorkspace } from './components/ReceiptWorkspace';
 import { SettingsAccordionMenu, type ThemeModePref } from './components/SettingsAccordionMenu';
 import { TemplateCustomizer } from './components/TemplateCustomizer';
@@ -556,13 +557,13 @@ function AppShell() {
   const activeNavLabel = navItems.find(n => n.id === activeTab)?.label || 'Overview';
 
   const handlePropertyAdded = (unit: PropertyUnit) => {
-    setWorkspace(prev => (prev ? { ...prev, properties: [unit, ...prev.properties] } : prev));
+    setWorkspace(prev => (prev ? { ...prev, properties: [unit, ...(prev.properties || [])] } : prev));
   };
 
   const handlePropertyUpdated = (unit: PropertyUnit) => {
     setWorkspace(prev =>
       prev
-        ? { ...prev, properties: prev.properties.map(p => (p.id === unit.id ? unit : p)) }
+        ? { ...prev, properties: (prev.properties || []).map(p => (p.id === unit.id ? unit : p)) }
         : prev
     );
   };
@@ -1168,8 +1169,10 @@ function AppShell() {
 
 export default function App() {
   return (
-    <PrivacyProvider>
-      <AppShell />
-    </PrivacyProvider>
+    <AppErrorBoundary>
+      <PrivacyProvider>
+        <AppShell />
+      </PrivacyProvider>
+    </AppErrorBoundary>
   );
 }
