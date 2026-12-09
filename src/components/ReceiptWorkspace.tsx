@@ -415,10 +415,17 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       onReceiptUpdated(res.receipt);
       const prevTitle = document.title;
       document.title = `${receipt.receiptNumber}-${receipt.tenantName}`;
+      document.body.dataset.printTarget = 'receipt';
+      const cleanupPrint = () => {
+        delete document.body.dataset.printTarget;
+        window.removeEventListener('afterprint', cleanupPrint);
+      };
+      window.addEventListener('afterprint', cleanupPrint);
       window.print();
       window.setTimeout(() => {
         document.title = prevTitle;
-      }, 400);
+        cleanupPrint();
+      }, 1500);
       onNotify('success', `${channel} dispatch recorded for ${receipt.receiptNumber}.`);
     } catch (err: any) {
       onNotify('error', err?.message || `Failed to log ${channel} dispatch.`);

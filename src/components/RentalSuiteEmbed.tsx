@@ -161,6 +161,12 @@ function RentalSuiteEmbedInner() {
   const [loadingWorkspace, setLoadingWorkspace] = useState<boolean>(false);
 
   const [activeTab, setActiveTab] = useState<EmbeddedRentalTab>(() => readInitialEmbedTabFromUrl());
+  const activeTabRef = useRef<EmbeddedRentalTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const resolveInFlightRef = useRef<Promise<void> | null>(null);
+  const initialCheckDoneRef = useRef<boolean>(false);
+
+  const [workspaceLoadError, setWorkspaceLoadError] = useState<string>('');
   const [preselectedProperty, setPreselectedProperty] = useState<PropertyUnit | null>(null);
   const [createReceiptNonce, setCreateReceiptNonce] = useState(0);
   const [createContractNonce, setCreateContractNonce] = useState(0);
@@ -199,12 +205,15 @@ function RentalSuiteEmbedInner() {
     async (activeToken: string) => {
       if (!activeToken) return;
       setLoadingWorkspace(true);
+      setWorkspaceLoadError('');
       try {
         const res = await propertyApi.fetchWorkspace(activeToken);
         setWorkspace(normalizePropertyWorkspace(res.workspace));
         auditLogger.flushOfflineQueue().catch(() => {});
       } catch (err: any) {
-        notify('error', err?.message || 'Unable to load landlord workspace.');
+        const msg = err?.message || 'Unable to load landlord workspace.';
+        setWorkspaceLoadError(msg);
+        notify('error', msg);
       } finally {
         setLoadingWorkspace(false);
       }
@@ -213,82 +222,96 @@ function RentalSuiteEmbedInner() {
   );
 
   const resolveSessionAndWorkspace = useCallback(async () => {
-    setCheckingSession(true);
-    try {
-      if (typeof window !== 'undefined' && window.__forecasterClientDemoMode === true) {
-        const demoUser = createSyntheticDemoSession();
-        tokenRef.current = DEMO_MEMORY_TOKEN;
-        setToken(DEMO_MEMORY_TOKEN);
-        setUser(demoUser);
-        const demoWs = normalizePropertyWorkspace(getDemoMemoryWorkspace());
-        setWorkspace(demoWs);
-        return;
+    if (resolveInFlightRef.current) {
+      return resolveInFlightRef.current;
+    }
+
+    const task = (async () => {
+      if (!initialCheckDoneRef.current) {
+        setCheckingSession(true);
       }
-
-      let explicitLogout = false;
-      let storedToken = '';
+      setWorkspaceLoadError('');
       try {
-        explicitLogout = window.localStorage.getItem('forecaster_explicit_logout') === 'true';
-        storedToken = window.localStorage.getItem('forecaster_auth_token') || '';
-      } catch {}
+        if (typeof window !== 'undefined' && window.__forecasterClientDemoMode === true) {
+          const demoUser = createSyntheticDemoSession();
+          tokenRef.current = DEMO_MEMORY_TOKEN;
+          setToken(DEMO_MEMORY_TOKEN);
+          setUser(demoUser);
+          const demoWs = normalizePropertyWorkspace(getDemoMemoryWorkspace());
+          setWorkspace(demoWs);
+          return;
+        }
 
-      if (explicitLogout) {
+        let explicitLogout = false;
+        let storedToken = '';
+        try {
+          explicitLogout = window.localStorage.getItem('forecaster_explicit_logout') === 'true';
+          storedToken = window.localStorage.getItem('forecaster_auth_token') || '';
+        } catch {}
+
+        if (explicitLogout) {
+          tokenRef.current = '';
+          setToken('');
+          setUser(null);
+          setWorkspace(null);
+          return;
+        }
+
+        const { data: sessData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+        const sbSession = sessData?.session;
+
+        if (sbSession?.access_token && sbSession?.user) {
+          const activeTok = sbSession.access_token;
+          let resolvedUser: UserSession | null = null;
+          try {
+            const me = await propertyApi.fetchCurrentUser(activeTok);
+            if (me?.ok && me.user) {
+              resolvedUser = me.user;
+            }
+          } catch {}
+          if (!resolvedUser) {
+            const verified = await verifySupabaseAccessFromServer(sbSession.user);
+            resolvedUser = mapSupabaseUser(sbSession.user, verified);
+          }
+          tokenRef.current = activeTok;
+          setToken(activeTok);
+          setUser(resolvedUser);
+          await loadWorkspace(activeTok);
+          return;
+        }
+
+        // Fallback to cookie / stored token session if backend session exists
+        const fallbackTok = storedToken || '__cookie__';
+        try {
+          const res = await propertyApi.fetchCurrentUser(fallbackTok);
+          if (res?.ok && res.user && !res.user.isDemo) {
+            tokenRef.current = fallbackTok;
+            setToken(fallbackTok);
+            setUser(res.user);
+            await loadWorkspace(fallbackTok);
+            return;
+          }
+        } catch {}
+
         tokenRef.current = '';
         setToken('');
         setUser(null);
         setWorkspace(null);
-        return;
+      } finally {
+        initialCheckDoneRef.current = true;
+        setCheckingSession(false);
+        resolveInFlightRef.current = null;
       }
+    })();
 
-      const { data: sessData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-      const sbSession = sessData?.session;
-
-      if (sbSession?.access_token && sbSession?.user) {
-        const activeTok = sbSession.access_token;
-        let resolvedUser: UserSession | null = null;
-        try {
-          const me = await propertyApi.fetchCurrentUser(activeTok);
-          if (me?.ok && me.user) {
-            resolvedUser = me.user;
-          }
-        } catch {}
-        if (!resolvedUser) {
-          const verified = await verifySupabaseAccessFromServer(sbSession.user);
-          resolvedUser = mapSupabaseUser(sbSession.user, verified);
-        }
-        tokenRef.current = activeTok;
-        setToken(activeTok);
-        setUser(resolvedUser);
-        await loadWorkspace(activeTok);
-        return;
-      }
-
-      // Fallback to cookie / stored token session if backend session exists
-      const fallbackTok = storedToken || '__cookie__';
-      try {
-        const res = await propertyApi.fetchCurrentUser(fallbackTok);
-        if (res?.ok && res.user && !res.user.isDemo) {
-          tokenRef.current = fallbackTok;
-          setToken(fallbackTok);
-          setUser(res.user);
-          await loadWorkspace(fallbackTok);
-          return;
-        }
-      } catch {}
-
-      tokenRef.current = '';
-      setToken('');
-      setUser(null);
-      setWorkspace(null);
-    } finally {
-      setCheckingSession(false);
-    }
+    resolveInFlightRef.current = task;
+    return task;
   }, [loadWorkspace]);
 
   const applyNavigateDetail = useCallback((detail?: RentalEmbedNavigateDetail | null) => {
     if (!detail) return;
     const nonce = Date.now();
-    const targetTab = normalizeEmbedTab(detail.tab || activeTab);
+    const targetTab = normalizeEmbedTab(detail.tab || activeTabRef.current);
     setActiveTab(targetTab);
 
     if (targetTab === 'contracts' || targetTab === 'parties' || targetTab === 'terms') {
@@ -322,10 +345,15 @@ function RentalSuiteEmbedInner() {
     if (detail.createContract) {
       setCreateContractNonce(n => n + 1);
     }
-  }, [activeTab]);
+  }, []);
+
+  const resolveRef = useRef(resolveSessionAndWorkspace);
+  resolveRef.current = resolveSessionAndWorkspace;
+  const loadWorkspaceRef = useRef(loadWorkspace);
+  loadWorkspaceRef.current = loadWorkspace;
 
   useEffect(() => {
-    resolveSessionAndWorkspace();
+    void resolveRef.current();
 
     if (typeof window !== 'undefined' && window.__forecasterPendingRentalEmbed) {
       const pending = window.__forecasterPendingRentalEmbed;
@@ -341,22 +369,23 @@ function RentalSuiteEmbedInner() {
           setToken('');
           setUser(null);
           setWorkspace(null);
+          setWorkspaceLoadError('');
           setActiveTab('overview');
         } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
-          resolveSessionAndWorkspace();
+          void resolveRef.current();
         }
       }) || {};
 
     const onAuthChanged = () => {
-      resolveSessionAndWorkspace();
+      void resolveRef.current();
     };
     const onWorkspaceRefresh = () => {
       if (typeof window !== 'undefined' && window.__forecasterClientDemoMode === true) {
         setWorkspace(normalizePropertyWorkspace(getDemoMemoryWorkspace()));
       } else if (tokenRef.current) {
-        loadWorkspace(tokenRef.current);
+        void loadWorkspaceRef.current(tokenRef.current);
       } else {
-        resolveSessionAndWorkspace();
+        void resolveRef.current();
       }
     };
     const onEmbedNavigate = (ev: Event) => {
@@ -369,6 +398,7 @@ function RentalSuiteEmbedInner() {
       setToken('');
       setUser(null);
       setWorkspace(null);
+      setWorkspaceLoadError('');
     };
 
     window.addEventListener('forecaster:auth-changed', onAuthChanged);
@@ -383,7 +413,7 @@ function RentalSuiteEmbedInner() {
       window.removeEventListener('forecaster:rental-embed-navigate', onEmbedNavigate as EventListener);
       window.removeEventListener('forecaster:logout', onLogout);
     };
-  }, [applyNavigateDetail, loadWorkspace, resolveSessionAndWorkspace]);
+  }, [applyNavigateDetail]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -392,7 +422,7 @@ function RentalSuiteEmbedInner() {
         applyNavigateDetail({ ...(detail || {}), tab });
       },
       async refresh() {
-        await resolveSessionAndWorkspace();
+        await resolveRef.current();
       },
       addDemoReceipt(receiptInput) {
         const ws = getDemoMemoryWorkspace();
@@ -434,7 +464,7 @@ function RentalSuiteEmbedInner() {
       },
       notify
     };
-  }, [applyNavigateDetail, notify, resolveSessionAndWorkspace]);
+  }, [applyNavigateDetail, notify]);
 
   const canCreateReceipt = hasPrivilege(user, 'receipt:create');
   const canCustomizeTemplate = hasPrivilege(user, 'template:customize');
@@ -792,10 +822,28 @@ function RentalSuiteEmbedInner() {
       )}
 
       {/* Active Workspace Pane */}
-      {loadingWorkspace || !workspace ? (
+      {loadingWorkspace ? (
         <div className="space-y-4">
           <div className="h-28 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
           <div className="h-64 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
+        </div>
+      ) : workspaceLoadError || !workspace ? (
+        <div className="rounded-2xl border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 p-6 text-center space-y-3">
+          <p className="text-sm font-bold text-slate-900 dark:text-white">
+            Unable to load Property &amp; Bilingual Receipt workspace
+          </p>
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            {workspaceLoadError || 'No active workspace data could be retrieved.'}
+          </p>
+          <div className="flex items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => void resolveRef.current()}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
         </div>
       ) : activeTab === 'overview' ? (
         <PortfolioOverview

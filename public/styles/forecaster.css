@@ -245,4 +245,61 @@ html[dir="rtl"] .settings-chevron-collapsed {
   transform: rotate(180deg);
 }
 
+/* ==========================================================================
+   SCOPED BILINGUAL RECEIPT & CONTRACT PRINT UTILITIES
+   ========================================================================== */
+.font-arabic {
+  font-family: 'IBM Plex Sans Arabic', 'Inter', system-ui, sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media print {
+  body[data-print-target="receipt"] * {
+    visibility: hidden;
+  }
+
+  body[data-print-target="receipt"] #printable-receipt-sheet,
+  body[data-print-target="receipt"] #printable-receipt-sheet * {
+    visibility: visible;
+  }
+
+  body[data-print-target="receipt"] #printable-receipt-sheet {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    padding: 20mm;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+
+  body[data-print-target="contract"] {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  body[data-print-target="contract"] .no-print {
+    display: none !important;
+  }
+
+  body[data-print-target="contract"] #printable-contract-sheet {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .contract-clause-block {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
 

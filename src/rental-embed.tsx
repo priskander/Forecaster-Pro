@@ -1,6 +1,5 @@
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import './index.css';
 import { AppErrorFallback } from './components/AppErrorBoundary';
 
 let mountedRoot: Root | null = null;
@@ -27,6 +26,18 @@ export function isEmbedSupabaseConfigured(env?: Record<string, unknown>): boolea
   return Boolean(url && isPublicSupabaseKeyShape(anon));
 }
 
+function hasRuntimeSupabaseOrDemo(): boolean {
+  if (isEmbedSupabaseConfigured()) return true;
+  if (typeof window === 'undefined') return false;
+  const w = window as any;
+  if (w.__forecasterClientDemoMode === true) return true;
+  const bridge = w.ForecasterSupabase;
+  if (bridge && typeof bridge.isConfigured === 'function' && bridge.isConfigured()) {
+    return true;
+  }
+  return Boolean(bridge && bridge.URL && isPublicSupabaseKeyShape(bridge.ANON_KEY));
+}
+
 function renderEmbedFallback(root: Root, error: unknown, targetEl: HTMLElement) {
   root.render(
     <AppErrorFallback
@@ -49,11 +60,11 @@ export async function mountRentalSuiteEmbed(target?: HTMLElement | null): Promis
     mountedElement = el;
   }
 
-  if (!isEmbedSupabaseConfigured()) {
+  if (!hasRuntimeSupabaseOrDemo()) {
     renderEmbedFallback(
       mountedRoot,
       new Error(
-        'Property & Bilingual Receipt Suite could not initialize because VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY is not configured.'
+        'Property & Bilingual Receipt Suite could not initialize because Supabase configuration is unavailable.'
       ),
       el
     );
@@ -61,7 +72,6 @@ export async function mountRentalSuiteEmbed(target?: HTMLElement | null): Promis
   }
 
   try {
-    // Dynamic import prevents static evaluation of supabaseClient.ts when env vars are missing.
     const { RentalSuiteEmbed } = await import('./components/RentalSuiteEmbed');
     mountedRoot.render(<RentalSuiteEmbed />);
     return true;
@@ -72,16 +82,32 @@ export async function mountRentalSuiteEmbed(target?: HTMLElement | null): Promis
   }
 }
 
+if (typeof window !== 'undefined') {
+  (window as any).__mountForecasterRentalEmbed = mountRentalSuiteEmbed;
+}
+
 if (typeof document !== 'undefined') {
-  const autoMount = () => {
-    const el = document.getElementById('rental-suite-embed-root');
-    if (el) {
-      void mountRentalSuiteEmbed(el);
+  const shouldAutoMountFromUrl = () => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const v = (params.get('view') || '').trim().toLowerCase();
+      const tab = (params.get('tab') || '').trim().toLowerCase();
+      return v === 'rentals' && Boolean(tab) && tab !== 'register';
+    } catch {
+      return false;
     }
   };
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', autoMount, { once: true });
-  } else {
-    autoMount();
+  if (shouldAutoMountFromUrl()) {
+    const autoMount = () => {
+      const el = document.getElementById('rental-suite-embed-root');
+      if (el) {
+        void mountRentalSuiteEmbed(el);
+      }
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', autoMount, { once: true });
+    } else {
+      autoMount();
+    }
   }
 }

@@ -1232,12 +1232,18 @@
     if (normalized !== 'register') {
       const navDetail = Object.assign({}, detail || {}, { tab: normalized });
       window.__forecasterPendingRentalEmbed = navDetail;
+      if (typeof window.__mountForecasterRentalEmbed === 'function') {
+        try {
+          window.__mountForecasterRentalEmbed(document.getElementById('rental-suite-embed-root'));
+        } catch (_) {}
+      }
       if (window.__forecasterRentalEmbed && typeof window.__forecasterRentalEmbed.openTab === 'function') {
         window.__forecasterRentalEmbed.openTab(normalized, navDetail);
+      } else {
+        try {
+          window.dispatchEvent(new CustomEvent('forecaster:rental-embed-navigate', { detail: navDetail }));
+        } catch (_) {}
       }
-      try {
-        window.dispatchEvent(new CustomEvent('forecaster:rental-embed-navigate', { detail: navDetail }));
-      } catch (_) {}
     }
   };
 

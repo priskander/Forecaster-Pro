@@ -1762,23 +1762,14 @@
 
     <!-- =================== RENTAL MANAGEMENT TAB =================== -->
     <div class="view-section hidden space-y-6" id="view-rentals" style="display: none;">
-      <div class="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p class="text-sm font-bold text-slate-900 dark:text-white">Forecaster Pro — Rental Register, Portfolio &amp; Bilingual Receipt Suite</p>
-            <p class="text-xs text-slate-500 dark:text-slate-400">Manage contracts, log rent payments, issue EN/AR receipts, maintain Tenant &amp; ID records, and customize templates inside one tab.</p>
-            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1 italic">Administrative record only — does not replace stamped legal leases or official ETA electronic receipts.</p>
-          </div>
-          <div class="flex flex-wrap items-center gap-1.5" id="rental-subtab-bar" role="tablist" aria-label="Rental Workspace Sections">
-            <button type="button" data-rental-subtab="register" onclick="window.openRentalSubTab('register')" class="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold whitespace-nowrap cursor-pointer">Contracts Register</button>
-            <button type="button" data-rental-subtab="overview" onclick="window.openRentalSubTab('overview')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Portfolio &amp; Units</button>
-            <button type="button" data-rental-subtab="receipts" onclick="window.openRentalSubTab('receipts')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Bilingual Receipts</button>
-            <button type="button" data-rental-subtab="contracts" onclick="window.openRentalSubTab('contracts')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Bilingual Contracts</button>
-            <button type="button" data-rental-subtab="parties" onclick="window.openRentalSubTab('parties')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Tenant &amp; ID</button>
-            <button type="button" data-rental-subtab="terms" onclick="window.openRentalSubTab('terms')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Terms</button>
-            <button type="button" data-rental-subtab="template" onclick="window.openRentalSubTab('template')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Template</button>
-          </div>
-        </div>
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1" id="rental-subtab-bar" role="tablist" aria-label="Rental Workspace Sections">
+        <button type="button" data-rental-subtab="register" onclick="window.openRentalSubTab('register')" class="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold whitespace-nowrap cursor-pointer">Contracts Register</button>
+        <button type="button" data-rental-subtab="overview" onclick="window.openRentalSubTab('overview')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Portfolio &amp; Units</button>
+        <button type="button" data-rental-subtab="receipts" onclick="window.openRentalSubTab('receipts')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Bilingual Receipts</button>
+        <button type="button" data-rental-subtab="contracts" onclick="window.openRentalSubTab('contracts')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Bilingual Contracts</button>
+        <button type="button" data-rental-subtab="parties" onclick="window.openRentalSubTab('parties')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Tenant &amp; ID</button>
+        <button type="button" data-rental-subtab="terms" onclick="window.openRentalSubTab('terms')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Terms</button>
+        <button type="button" data-rental-subtab="template" onclick="window.openRentalSubTab('template')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Template</button>
       </div>
       <div id="rental-register-panel" class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm h-fit space-y-4">
@@ -5043,6 +5034,35 @@
   <script src="/scripts/legal-modal.js"></script>
   <script src="/scripts/workspace-controls.js"></script>
   <script src="/scripts/auth-manager.js"></script>
-  <script type="module" src="/src/rental-embed.tsx"></script>
+  <script type="module">
+    (function () {
+      var mountPromise = null;
+      window.__mountForecasterRentalEmbed = function (target) {
+        if (!mountPromise) {
+          mountPromise = import('/src/rental-embed.tsx')
+            .then(function (mod) {
+              if (mod && typeof mod.mountRentalSuiteEmbed === 'function') {
+                return mod.mountRentalSuiteEmbed(target || document.getElementById('rental-suite-embed-root'));
+              }
+              return false;
+            })
+            .catch(function (err) {
+              mountPromise = null;
+              console.error('[rental-embed] Lazy load failed:', err);
+              return false;
+            });
+        }
+        return mountPromise;
+      };
+      try {
+        var params = new URLSearchParams(window.location.search);
+        var view = (params.get('view') || '').toLowerCase();
+        var tab = (params.get('tab') || '').toLowerCase();
+        if (view === 'rentals' && tab && tab !== 'register') {
+          window.__mountForecasterRentalEmbed();
+        }
+      } catch (_) {}
+    })();
+  </script>
 </body>
 </html>

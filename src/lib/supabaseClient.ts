@@ -1,12 +1,8 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { purgeAllClientUserData } from '../utils/storageSecurity';
 
-// Public browser configuration only. No fallbacks: a missing value must fail loudly.
-export const SUPABASE_URL: string = String((import.meta as any).env.VITE_SUPABASE_URL || '').trim();
-
-export const SUPABASE_ANON_KEY: string = String((import.meta as any).env.VITE_SUPABASE_ANON_KEY || '').trim();
-
 function isPublicSupabaseKey(key: string): boolean {
+  if (!key) return false;
   if (key.startsWith('sb_publishable_')) return true;
   try {
     // Legacy JWT keys: accept only the "anon" role
@@ -17,7 +13,35 @@ function isPublicSupabaseKey(key: string): boolean {
   }
 }
 
-if (!SUPABASE_URL || !isPublicSupabaseKey(SUPABASE_ANON_KEY)) {
+function getRuntimeBridge(): { client: SupabaseClient | null; url: string; anonKey: string } {
+  if (typeof window === 'undefined') {
+    return { client: null, url: '', anonKey: '' };
+  }
+  const bridge = (window as any).ForecasterSupabase;
+  if (!bridge) {
+    return { client: null, url: '', anonKey: '' };
+  }
+  const bridgeClient = typeof bridge.getClient === 'function' ? bridge.getClient() : bridge.client;
+  return {
+    client:
+      bridgeClient && typeof bridgeClient.from === 'function' && bridgeClient.auth
+        ? (bridgeClient as SupabaseClient)
+        : null,
+    url: String(bridge.URL || '').trim(),
+    anonKey: String(bridge.ANON_KEY || '').trim()
+  };
+}
+
+const _envSupabaseUrl: string = String((import.meta as any).env?.VITE_SUPABASE_URL || '').trim();
+const _envSupabaseAnonKey: string = String((import.meta as any).env?.VITE_SUPABASE_ANON_KEY || '').trim();
+const _initialBridge = getRuntimeBridge();
+
+// Public browser configuration only. Fail loudly when neither Vite env vars nor runtime bridge are present.
+export const SUPABASE_URL: string = _envSupabaseUrl || _initialBridge.url;
+
+export const SUPABASE_ANON_KEY: string = _envSupabaseAnonKey || _initialBridge.anonKey;
+
+if (!_initialBridge.client && (!SUPABASE_URL || !isPublicSupabaseKey(SUPABASE_ANON_KEY))) {
   throw new Error('Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY (anon or sb_publishable_ key only).');
 }
 
@@ -59,8 +83,14 @@ let _authListenerBound = false;
 let _authSubscription: { unsubscribe?: () => void } | null = null;
 
 export function getSupabaseClient(): SupabaseClient {
+  const bridge = getRuntimeBridge();
+  if (bridge.client) {
+    return bridge.client;
+  }
   if (!_client) {
-    _client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    const url = SUPABASE_URL || bridge.url;
+    const key = SUPABASE_ANON_KEY || bridge.anonKey;
+    _client = createClient(url, key, {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
