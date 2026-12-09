@@ -1,28 +1,28 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Eye,
   EyeOff,
-  FileText,
-  IdCard,
-  LayoutDashboard,
   Plus,
   RefreshCw,
-  ScrollText,
-  Settings2,
   ShieldCheck,
   Users,
   X
 } from 'lucide-react';
-import { AdminControlPanel } from './AdminControlPanel';
 import { AppErrorBoundary } from './AppErrorBoundary';
-import { ContractsTermsWorkspace } from './ContractsTermsWorkspace';
 import { PrivacyProvider, usePrivacy } from './MaskedValue';
-import { PortfolioOverview } from './PortfolioOverview';
 import { ReceiptErrorBoundary } from './ReceiptErrorBoundary';
-import { ReceiptWorkspace } from './ReceiptWorkspace';
-import { TemplateCustomizer } from './TemplateCustomizer';
-import { WorkspaceAccessControls } from './WorkspaceAccessControls';
+
+const AdminControlPanel = lazy(() => import('./AdminControlPanel').then(m => ({ default: m.AdminControlPanel })));
+const ContractsTermsWorkspace = lazy(() =>
+  import('./ContractsTermsWorkspace').then(m => ({ default: m.ContractsTermsWorkspace }))
+);
+const PortfolioOverview = lazy(() => import('./PortfolioOverview').then(m => ({ default: m.PortfolioOverview })));
+const ReceiptWorkspace = lazy(() => import('./ReceiptWorkspace').then(m => ({ default: m.ReceiptWorkspace })));
+const TemplateCustomizer = lazy(() => import('./TemplateCustomizer').then(m => ({ default: m.TemplateCustomizer })));
+const WorkspaceAccessControls = lazy(() =>
+  import('./WorkspaceAccessControls').then(m => ({ default: m.WorkspaceAccessControls }))
+);
 import {
   supabase,
   verifySupabaseAccessFromServer
@@ -114,6 +114,9 @@ declare global {
       addDemoReceipt: (receipt: Partial<PropertyReceipt>) => PropertyReceipt;
       notify: (type: 'success' | 'error', message: string) => void;
     };
+    openRentalSubTab?: (tab: string, detail?: Record<string, unknown>) => void;
+    openRentalPaymentModalForUnit?: (unitId: string) => void;
+    openRentalPaymentModalFromSuite?: (payload: Record<string, unknown>) => void;
     ForecasterAuth?: {
       openAuthModal?: (mode?: string) => void;
       enterDemoMode?: () => void;
@@ -651,7 +654,7 @@ function RentalSuiteEmbedInner() {
 
   if (!user || !token) {
     return (
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 text-center space-y-4">
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm p-6 sm:p-8 text-center space-y-4">
         <div className="w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
           <Building2 className="w-5 h-5" />
         </div>
@@ -683,31 +686,40 @@ function RentalSuiteEmbedInner() {
     );
   }
 
-  const embedTabs: { id: EmbeddedRentalTab; label: string; icon: React.ReactNode; visible: boolean }[] = [
-    { id: 'overview', label: 'Portfolio & Units', icon: <LayoutDashboard className="w-3.5 h-3.5" />, visible: true },
-    { id: 'receipts', label: 'Receipts & Ledger', icon: <FileText className="w-3.5 h-3.5" />, visible: true },
-    { id: 'contracts', label: 'Contracts', icon: <ScrollText className="w-3.5 h-3.5" />, visible: true },
-    { id: 'parties', label: 'Tenant & ID', icon: <IdCard className="w-3.5 h-3.5" />, visible: true },
-    { id: 'terms', label: 'Terms & Clauses', icon: <Settings2 className="w-3.5 h-3.5" />, visible: true },
-    {
-      id: 'template',
-      label: 'Template',
-      icon: <Settings2 className="w-3.5 h-3.5" />,
-      visible: canCustomizeTemplate
+  const activeSectionMeta: Record<EmbeddedRentalTab, { title: string; subtitle: string }> = {
+    overview: {
+      title: 'Portfolio & Units Overview',
+      subtitle: 'Unit occupancy, rent metrics, and quick receipt or contract drafting'
     },
-    {
-      id: 'workspace',
-      label: 'Workspace & RBAC',
-      icon: <Users className="w-3.5 h-3.5" />,
-      visible: !user.isDemo
+    receipts: {
+      title: 'Bilingual Receipts & Ledger',
+      subtitle: 'Issue, preview, print, or dispatch EN/AR payment receipts'
     },
-    {
-      id: 'admin',
-      label: 'Admin Panel',
-      icon: <ShieldCheck className="w-3.5 h-3.5" />,
-      visible: canAccessAdmin
+    contracts: {
+      title: 'Bilingual Lease Contracts',
+      subtitle: 'Auto-filled Egyptian EN/AR lease agreements linked to registered units'
+    },
+    parties: {
+      title: 'Tenant & Landlord National ID Registry',
+      subtitle: 'Manage first and second party identity records for automated contract fill'
+    },
+    terms: {
+      title: 'Standard Contract Terms & Clauses',
+      subtitle: 'Customize standard bilingual clauses included across generated leases'
+    },
+    template: {
+      title: 'Bilingual Receipt Template',
+      subtitle: 'Configure landlord header branding, logo, and visible receipt modules'
+    },
+    workspace: {
+      title: 'Workspace Access & RBAC Controls',
+      subtitle: 'Manage workspace members, roles, and viewer change requests'
+    },
+    admin: {
+      title: 'Platform Super Admin Controls',
+      subtitle: 'Organization governance, tier controls, and audit administration'
     }
-  ];
+  };
 
   const selectSubTab = (tabId: EmbeddedRentalTab) => {
     setActiveTab(tabId);
@@ -716,32 +728,47 @@ function RentalSuiteEmbedInner() {
     }
   };
 
+  const currentMeta = activeSectionMeta[activeTab] || activeSectionMeta.receipts;
+
   return (
     <div className="space-y-4 text-slate-900 dark:text-slate-100">
-      {/* Compact Embedded Toolbar */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {embedTabs
-            .filter(item => item.visible)
-            .map(item => {
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-rental-embed-tab={item.id}
-                  onClick={() => selectSubTab(item.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-slate-900 dark:bg-blue-600 text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
+      {/* Compact Embedded Utility Bar (matches Forecaster Pro card styling without duplicating sub-tabs) */}
+      <div className="no-print flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-3.5 shadow-sm">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div>
+            <p className="text-xs font-bold text-slate-900 dark:text-white">{currentMeta.title}</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">{currentMeta.subtitle}</p>
+          </div>
+          {!user.isDemo && (
+            <button
+              type="button"
+              data-rental-embed-tab="workspace"
+              onClick={() => selectSubTab(activeTab === 'workspace' ? 'receipts' : 'workspace')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                activeTab === 'workspace'
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Workspace &amp; RBAC</span>
+            </button>
+          )}
+          {canAccessAdmin && (
+            <button
+              type="button"
+              data-rental-embed-tab="admin"
+              onClick={() => selectSubTab(activeTab === 'admin' ? 'receipts' : 'admin')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                activeTab === 'admin'
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Admin Panel</span>
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -768,7 +795,7 @@ function RentalSuiteEmbedInner() {
             className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1 cursor-pointer ${
               isPrivacyMasked
                 ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300'
-                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
             }`}
           >
             {isPrivacyMasked ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -779,7 +806,7 @@ function RentalSuiteEmbedInner() {
             type="button"
             onClick={() => resolveSessionAndWorkspace()}
             title="Refresh workspace data"
-            className="p-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="p-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
@@ -792,7 +819,7 @@ function RentalSuiteEmbedInner() {
                 setActiveTab('receipts');
                 setCreateReceiptNonce(n => n + 1);
               }}
-              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>New Receipt</span>
@@ -822,116 +849,126 @@ function RentalSuiteEmbedInner() {
       )}
 
       {/* Active Workspace Pane */}
-      {loadingWorkspace ? (
-        <div className="space-y-4">
-          <div className="h-28 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
-          <div className="h-64 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
-        </div>
-      ) : workspaceLoadError || !workspace ? (
-        <div className="rounded-2xl border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 p-6 text-center space-y-3">
-          <p className="text-sm font-bold text-slate-900 dark:text-white">
-            Unable to load Property &amp; Bilingual Receipt workspace
-          </p>
-          <p className="text-xs text-slate-600 dark:text-slate-400">
-            {workspaceLoadError || 'No active workspace data could be retrieved.'}
-          </p>
-          <div className="flex items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={() => void resolveRef.current()}
-              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
-            >
-              Retry
-            </button>
+      <Suspense
+        fallback={
+          <div className="space-y-4">
+            <div className="h-28 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
+            <div className="h-64 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
           </div>
-        </div>
-      ) : activeTab === 'overview' ? (
-        <PortfolioOverview
-          token={token}
-          user={user}
-          properties={workspace.properties}
-          tenants={workspace.tenants || []}
-          receipts={workspace.receipts}
-          onPropertyAdded={handlePropertyAdded}
-          onPropertyUpdated={handlePropertyUpdated}
-          onCreateReceiptForProperty={handleQuickIssueFromProperty}
-          onCreateContractForProperty={handleQuickDraftContractFromProperty}
-          onNotify={notify}
-        />
-      ) : activeTab === 'receipts' ? (
-        <ReceiptErrorBoundary
-          resetKey={`${activeTab}:${workspace.vaultId}:${workspace.receipts?.length ?? 0}`}
-          title="Bilingual Receipt Preview"
-        >
-          <ReceiptWorkspace
+        }
+      >
+        {loadingWorkspace ? (
+          <div className="space-y-4">
+            <div className="h-28 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
+            <div className="h-64 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
+          </div>
+        ) : workspaceLoadError || !workspace ? (
+          <div className="rounded-2xl border border-red-200 dark:border-red-900 bg-white dark:bg-slate-800 shadow-sm p-6 text-center space-y-3">
+            <p className="text-sm font-bold text-slate-900 dark:text-white">
+              Unable to load Property &amp; Bilingual Receipt workspace
+            </p>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              {workspaceLoadError || 'No active workspace data could be retrieved.'}
+            </p>
+            <div className="flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => void resolveRef.current()}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          </div>
+        ) : activeTab === 'overview' ? (
+          <PortfolioOverview
             token={token}
             user={user}
-            properties={workspace.properties || []}
-            receipts={workspace.receipts || []}
-            template={workspace.template}
+            properties={workspace.properties}
+            tenants={workspace.tenants || []}
+            receipts={workspace.receipts}
+            onPropertyAdded={handlePropertyAdded}
+            onPropertyUpdated={handlePropertyUpdated}
+            onCreateReceiptForProperty={handleQuickIssueFromProperty}
+            onCreateContractForProperty={handleQuickDraftContractFromProperty}
+            onNotify={notify}
+          />
+        ) : activeTab === 'receipts' ? (
+          <ReceiptErrorBoundary
+            resetKey={`${activeTab}:${workspace.vaultId}:${workspace.receipts?.length ?? 0}`}
+            title="Bilingual Receipt Preview"
+          >
+            <ReceiptWorkspace
+              token={token}
+              user={user}
+              properties={workspace.properties || []}
+              receipts={workspace.receipts || []}
+              template={workspace.template}
+              preselectedProperty={preselectedProperty}
+              triggerCreateNonce={createReceiptNonce}
+              filterContext={receiptFilterContext}
+              onReceiptCreated={handleReceiptCreated}
+              onReceiptUpdated={handleReceiptUpdated}
+              onReceiptDeleted={handleReceiptDeleted}
+              onNotify={notify}
+            />
+          </ReceiptErrorBoundary>
+        ) : activeTab === 'contracts' || activeTab === 'parties' || activeTab === 'terms' ? (
+          <ContractsTermsWorkspace
+            token={token}
+            user={user}
+            landlord={workspace.landlord}
+            tenants={workspace.tenants || []}
+            properties={workspace.properties}
+            contractTemplate={workspace.contractTemplate || createDefaultContractTemplate()}
+            contracts={workspace.contracts || []}
             preselectedProperty={preselectedProperty}
-            triggerCreateNonce={createReceiptNonce}
-            filterContext={receiptFilterContext}
-            onReceiptCreated={handleReceiptCreated}
-            onReceiptUpdated={handleReceiptUpdated}
-            onReceiptDeleted={handleReceiptDeleted}
+            triggerCreateNonce={createContractNonce}
+            requestedSubTab={requestedContractSubTab}
+            focusContractId={focusContractContext}
+            draftFromMainContract={draftContractContext}
+            embeddedInRentals={true}
+            onLandlordUpdated={handleLandlordUpdated}
+            onTenantAdded={handleTenantAdded}
+            onTenantUpdated={handleTenantUpdated}
+            onTenantDeleted={handleTenantDeleted}
+            onContractTemplateSaved={handleContractTemplateSaved}
+            onContractCreated={handleContractCreated}
+            onContractUpdated={handleContractUpdated}
+            onContractDeleted={handleContractDeleted}
             onNotify={notify}
           />
-        </ReceiptErrorBoundary>
-      ) : activeTab === 'contracts' || activeTab === 'parties' || activeTab === 'terms' ? (
-        <ContractsTermsWorkspace
-          token={token}
-          user={user}
-          landlord={workspace.landlord}
-          tenants={workspace.tenants || []}
-          properties={workspace.properties}
-          contractTemplate={workspace.contractTemplate || createDefaultContractTemplate()}
-          contracts={workspace.contracts || []}
-          preselectedProperty={preselectedProperty}
-          triggerCreateNonce={createContractNonce}
-          requestedSubTab={requestedContractSubTab}
-          focusContractId={focusContractContext}
-          draftFromMainContract={draftContractContext}
-          onLandlordUpdated={handleLandlordUpdated}
-          onTenantAdded={handleTenantAdded}
-          onTenantUpdated={handleTenantUpdated}
-          onTenantDeleted={handleTenantDeleted}
-          onContractTemplateSaved={handleContractTemplateSaved}
-          onContractCreated={handleContractCreated}
-          onContractUpdated={handleContractUpdated}
-          onContractDeleted={handleContractDeleted}
-          onNotify={notify}
-        />
-      ) : activeTab === 'template' && canCustomizeTemplate ? (
-        <ReceiptErrorBoundary
-          resetKey={`${activeTab}:${workspace.vaultId}`}
-          title="Bilingual Template Customizer"
-        >
-          <TemplateCustomizer
+        ) : activeTab === 'template' && canCustomizeTemplate ? (
+          <ReceiptErrorBoundary
+            resetKey={`${activeTab}:${workspace.vaultId}`}
+            title="Bilingual Template Customizer"
+          >
+            <TemplateCustomizer
+              token={token}
+              user={user}
+              template={workspace.template}
+              sampleReceipt={workspace.receipts?.[0]}
+              onTemplateSaved={handleTemplateSaved}
+              onNotify={notify}
+            />
+          </ReceiptErrorBoundary>
+        ) : activeTab === 'workspace' && !user.isDemo ? (
+          <WorkspaceAccessControls
+            user={user}
+            onSessionVerified={handleSessionVerified}
+            onClearStaleWorkspace={handleClearStaleWorkspace}
+            onNotify={notify}
+          />
+        ) : activeTab === 'admin' && canAccessAdmin ? (
+          <AdminControlPanel
             token={token}
             user={user}
-            template={workspace.template}
-            sampleReceipt={workspace.receipts?.[0]}
-            onTemplateSaved={handleTemplateSaved}
+            auditLogger={auditLogger}
+            onCurrentUserUpdated={handleCurrentUserUpdated}
             onNotify={notify}
           />
-        </ReceiptErrorBoundary>
-      ) : activeTab === 'workspace' && !user.isDemo ? (
-        <WorkspaceAccessControls
-          user={user}
-          onSessionVerified={handleSessionVerified}
-          onClearStaleWorkspace={handleClearStaleWorkspace}
-          onNotify={notify}
-        />
-      ) : activeTab === 'admin' && canAccessAdmin ? (
-        <AdminControlPanel
-          token={token}
-          user={user}
-          auditLogger={auditLogger}
-          onCurrentUserUpdated={handleCurrentUserUpdated}
-          onNotify={notify}
-        />
-      ) : null}
+        ) : null}
+      </Suspense>
     </div>
   );
 }

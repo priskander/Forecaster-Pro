@@ -2,10 +2,12 @@ import type { User } from '@supabase/supabase-js';
 import {
   disableOfflineMode,
   evaluateAdminFlags,
+  formatFriendlySupabaseError,
   resolveSubscriptionTier,
   supabase,
   supabaseSignInWithPassword,
-  supabaseSignUp
+  supabaseSignUp,
+  verifySupabaseAccessFromServer
 } from '../lib/supabaseClient';
 import type {
   AuditEventPayload,
@@ -152,7 +154,6 @@ async function requestJson<T>(
       headers
     });
   } catch (err) {
-    const { formatFriendlySupabaseError } = await import('../lib/supabaseClient');
     throw new Error(formatFriendlySupabaseError(err, 'Unable to reach workspace server.'));
   }
   const data = await res.json().catch(() => ({}));
@@ -187,7 +188,6 @@ export const propertyApi = {
     } catch {
       // Fallback to verified client RPCs if backend route unavailable
     }
-    const { verifySupabaseAccessFromServer } = await import('../lib/supabaseClient');
     const verified = await verifySupabaseAccessFromServer(data.user);
     return {
       ok: true,
@@ -219,7 +219,6 @@ export const propertyApi = {
         return { ok: true, requiresEmailConfirmation: false, token: accessToken, user: me.user };
       }
     } catch {}
-    const { verifySupabaseAccessFromServer } = await import('../lib/supabaseClient');
     const verified = await verifySupabaseAccessFromServer(data.user!);
     return {
       ok: true,
@@ -254,7 +253,6 @@ export const propertyApi = {
             return me;
           }
         } catch {
-          const { verifySupabaseAccessFromServer } = await import('../lib/supabaseClient');
           const verified = await verifySupabaseAccessFromServer(data.session.user);
           return {
             ok: true,
@@ -307,7 +305,6 @@ export const propertyApi = {
       const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
       if (data?.session?.user) {
         disableOfflineMode();
-        const { verifySupabaseAccessFromServer } = await import('../lib/supabaseClient');
         const verified = await verifySupabaseAccessFromServer(data.session.user);
         const u = mapSupabaseUser(data.session.user, verified);
         const now = new Date().toISOString();

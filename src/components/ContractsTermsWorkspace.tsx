@@ -63,6 +63,7 @@ interface ContractsTermsWorkspaceProps {
     securityDeposit?: number;
     nonce: number;
   } | null;
+  embeddedInRentals?: boolean;
   onLandlordUpdated: (landlord: LandlordProfile) => void;
   onTenantAdded: (tenant: TenantProfile) => void;
   onTenantUpdated: (tenant: TenantProfile) => void;
@@ -98,6 +99,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   contractTemplate,
   contracts,
   preselectedProperty,
+  embeddedInRentals = false,
   triggerCreateNonce,
   requestedSubTab,
   focusContractId,
@@ -776,67 +778,102 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
 
   return (
     <div className="space-y-6">
-      {/* Sub-navigation bar */}
-      <div className="no-print bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setSubTab('contracts')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-              subTab === 'contracts'
-                ? 'bg-slate-900 dark:bg-blue-600 text-white'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <FileSignature className="w-3.5 h-3.5" />
-            <span>Lease Contracts ({contracts.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('parties')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-              subTab === 'parties'
-                ? 'bg-slate-900 dark:bg-blue-600 text-white'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <IdCard className="w-3.5 h-3.5" />
-            <span>National ID Registry ({tenants.length + 1})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('terms')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-              subTab === 'terms'
-                ? 'bg-slate-900 dark:bg-blue-600 text-white'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <ScrollText className="w-3.5 h-3.5" />
-            <span>Terms &amp; Conditions ({tplDraft.clauses.length} Clauses)</span>
-          </button>
+      {/* Sub-navigation / contextual action bar */}
+      {embeddedInRentals ? (
+        <div className="no-print bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+            {subTab === 'contracts' && (
+              <>
+                <FileSignature className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <span>Registered Bilingual Lease Contracts ({contracts.length})</span>
+              </>
+            )}
+            {subTab === 'parties' && (
+              <>
+                <IdCard className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <span>Landlord &amp; Tenant National ID Registry ({tenants.length + 1})</span>
+              </>
+            )}
+            {subTab === 'terms' && (
+              <>
+                <ScrollText className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <span>Standard Lease Terms &amp; Conditions ({tplDraft.clauses.length} Clauses)</span>
+              </>
+            )}
+          </div>
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => openNewContractBuilder(null)}
+              className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Auto-Filled Contract</span>
+            </button>
+          )}
         </div>
+      ) : (
+        <div className="no-print bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSubTab('contracts')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                subTab === 'contracts'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              <FileSignature className="w-3.5 h-3.5" />
+              <span>Lease Contracts ({contracts.length})</span>
+            </button>
 
-        {canCreate && (
-          <button
-            type="button"
-            onClick={() => openNewContractBuilder(null)}
-            className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Auto-Filled Contract</span>
-          </button>
-        )}
-      </div>
+            <button
+              type="button"
+              onClick={() => setSubTab('parties')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                subTab === 'parties'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              <IdCard className="w-3.5 h-3.5" />
+              <span>National ID Registry ({tenants.length + 1})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSubTab('terms')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                subTab === 'terms'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              <ScrollText className="w-3.5 h-3.5" />
+              <span>Terms &amp; Conditions ({tplDraft.clauses.length} Clauses)</span>
+            </button>
+          </div>
+
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => openNewContractBuilder(null)}
+              className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Auto-Filled Contract</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* SUB-TAB 1: SAVED CONTRACTS & DOCUMENT VIEW */}
       {subTab === 'contracts' && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* Contracts List */}
-          <div className="no-print xl:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
-            <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <div className="no-print xl:col-span-4 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-sm overflow-hidden">
+            <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">Registered Lease Contracts</h3>
                 <p className="text-[11px] text-slate-500">Auto-filled from Landlord, Tenant ID &amp; Apartment data</p>
@@ -946,7 +983,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
           <div className="xl:col-span-8 space-y-4">
             {selectedContract ? (
               <>
-                <div className="no-print bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="no-print bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                   <div className="text-xs">
                     <p className="font-bold text-slate-900 dark:text-white">
                       {selectedContract.contractNumber} — {selectedContract.unitSnapshot.unitCode}
@@ -956,7 +993,29 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                       <span className="font-mono"><MaskedValue value={selectedContract.tenantSnapshot.nationalId || '—'} maskText="••••••••••••••" /></span>
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canWrite && typeof window !== 'undefined' && typeof (window as any).openRentalPaymentModalFromSuite === 'function' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const linkedUnit = properties.find(p => p.id === selectedContract.propertyId);
+                          (window as any).openRentalPaymentModalFromSuite?.({
+                            contractId: selectedContract.id,
+                            propertyId: selectedContract.propertyId,
+                            unitCode: selectedContract.unitSnapshot.unitCode,
+                            property: linkedUnit?.nameEN || selectedContract.unitSnapshot.addressAR || selectedContract.unitSnapshot.unitCode,
+                            tenantName: selectedContract.tenantSnapshot.nameAR,
+                            phone: selectedContract.tenantSnapshot.phone,
+                            email: selectedContract.tenantSnapshot.email,
+                            monthlyRent: selectedContract.unitSnapshot.monthlyRent,
+                            securityDeposit: selectedContract.unitSnapshot.securityDeposit
+                          });
+                        }}
+                        className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <span>💳 Record Rent / Deposit</span>
+                      </button>
+                    )}
                     {canEdit && (
                       <button
                         type="button"
@@ -970,7 +1029,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                     <button
                       type="button"
                       onClick={handlePrintContract}
-                      className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-blue-600 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                      className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                     >
                       <Printer className="w-3.5 h-3.5" />
                       <span>Print / Save PDF</span>
@@ -981,7 +1040,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                 <ContractDocumentSheet contract={selectedContract} />
               </>
             ) : (
-              <div className="no-print bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center space-y-3">
+              <div className="no-print bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-sm p-10 text-center space-y-3">
                 <ScrollText className="w-9 h-9 text-slate-400 mx-auto" />
                 <p className="text-sm font-bold text-slate-900 dark:text-white">
                   Official Egyptian Lease Contract Engine Ready
@@ -1002,7 +1061,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
           {/* First Party: Landlord National ID Card */}
           <form
             onSubmit={handleSaveLandlordProfile}
-            className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4 text-xs"
+            className="lg:col-span-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 space-y-4 text-xs"
           >
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <div>
@@ -1150,7 +1209,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
           </form>
 
           {/* Second Party: Registered Tenants Directory */}
-          <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+          <div className="lg:col-span-7 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -1275,7 +1334,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           <form
             onSubmit={handleSaveMasterTemplate}
-            className="xl:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-5 text-xs"
+            className="xl:col-span-7 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 space-y-5 text-xs"
           >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
               <div>
@@ -1544,7 +1603,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
 
           {/* Live Auto-Filled Sample Preview */}
           <div className="xl:col-span-5 space-y-3">
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex items-center justify-between text-xs">
+            <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 flex items-center justify-between text-xs">
               <div>
                 <p className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
@@ -1569,7 +1628,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
           onClick={() => setShowBuilder(false)}
         >
           <div
-            className="w-full max-w-4xl max-h-[92vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5"
+            className="w-full max-w-4xl max-h-[92vh] overflow-y-auto bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-6 space-y-5"
             onClick={e => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -2023,7 +2082,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
           onClick={() => setShowTenantForm(false)}
         >
           <div
-            className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 text-xs"
+            className="w-full max-w-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-6 space-y-4 text-xs"
             onClick={e => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">

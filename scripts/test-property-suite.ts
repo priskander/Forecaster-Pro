@@ -1243,6 +1243,51 @@ async function main() {
       'Demo Mode Isolation: Pay with bilingual receipt and row actions execute in memory with 0 localStorage writes'
     );
 
+    // 8e. Security Deposit payment + Unit Pay + Merged Portfolio & Contracts tab
+    extSandbox.rpmSeedDemo();
+    const demoUnit = extSandbox.rpmGetProperties()[0];
+    const demoCtrBeforeDep = extSandbox.getRentalContracts().find((c: any) => c.propertyId === demoUnit.id);
+    const prevDueDate = demoCtrBeforeDep.nextPaymentDate;
+    const prevTxCount = extSandbox.transactions.length;
+    extStorageWrites = 0;
+
+    extSandbox.openRentalPaymentModalForUnit(demoUnit.id);
+    extSandbox.setRentalPaySubcategory('Security Deposit');
+    makeExtEl('rental-pay-subcategory').value = 'Security Deposit';
+    makeExtEl('rental-pay-amount').value = '24000';
+    makeExtEl('rental-pay-date').value = '2026-12-05';
+    makeExtEl('rental-pay-desc').value = '';
+    makeExtEl('rental-pay-next-due').value = '';
+    makeExtEl('rental-pay-issue-receipt').checked = true;
+    extSandbox.handleRentalPaymentSubmit({ preventDefault() {} });
+
+    const depTx = extSandbox.transactions.find((t: any) => t.subcategory === 'Security Deposit');
+    const depReceipt = demoReceiptsAdded.find((r: any) => r.category === 'Security Deposit');
+    const demoCtrAfterDep = extSandbox.getRentalContracts().find((c: any) => c.propertyId === demoUnit.id);
+    assert(
+      extSandbox.transactions.length === prevTxCount + 1 &&
+        Boolean(depTx) &&
+        depTx.category === 'Rental Income' &&
+        depTx.subcategory === 'Security Deposit' &&
+        depTx.propertyId === demoUnit.id &&
+        demoCtrAfterDep.nextPaymentDate === prevDueDate &&
+        demoCtrAfterDep.lastDepositPaidAmount === 24000 &&
+        Boolean(depReceipt) &&
+        depReceipt.securityDepositAmount === 24000 &&
+        depReceipt.baseRent === 0 &&
+        extStorageWrites === 0,
+      'Security Deposit & Unit Pay: records Security Deposit transaction + linked receipt without advancing next rent due date (0 localStorage writes in Demo Mode)'
+    );
+
+    extSandbox.openRentalSubTab('overview');
+    const portfolioHtml = makeExtEl('rental-portfolio-directory-body').innerHTML;
+    assert(
+      portfolioHtml.includes(demoUnit.name) &&
+        portfolioHtml.includes(`openRentalPaymentModalForUnit('${demoUnit.id}')`) &&
+        makeExtEl('rental-register-panel').classList.contains('hidden') === false,
+      'Merged Portfolio & Contracts: overview routes into register panel and renders unit rows with Pay action'
+    );
+
     console.log('\nALL PROPERTY SUITE & RBAC TESTS PASSED');
   } finally {
     srv.kill('SIGTERM');

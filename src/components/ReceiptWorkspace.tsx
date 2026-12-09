@@ -498,7 +498,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   return (
     <div className="space-y-6">
       {/* Toolbar */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex flex-1 flex-wrap items-center gap-2.5">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -544,7 +544,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       {/* Main Split View: Ledger Table + Live Bilingual Receipt */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Receipts Ledger */}
-        <div className="xl:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+        <div className="xl:col-span-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Saved Receipts ({filteredReceipts.length})
@@ -656,7 +656,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
         <div className="xl:col-span-7 space-y-4">
           {selectedReceipt ? (
             <>
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-bold text-slate-900 dark:text-white">
                     Official Preview — {selectedReceipt.receiptNumber}
@@ -716,7 +716,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
               </ReceiptErrorBoundary>
             </>
           ) : (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center text-xs text-slate-500">
+            <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-10 text-center text-xs text-slate-500">
               Select a receipt from the ledger to inspect or dispatch it.
             </div>
           )}
@@ -730,7 +730,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
           onClick={() => setFormOpen(false)}
         >
           <div
-            className="w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 my-auto"
+            className="w-full max-w-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-6 space-y-4 my-auto"
             onClick={e => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -1034,7 +1034,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
           onClick={() => setDispatchReceipt(null)}
         >
           <div
-            className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4"
+            className="w-full max-w-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-6 space-y-4"
             onClick={e => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -1121,7 +1121,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
           onClick={() => setConfirmDeleteTarget(null)}
         >
           <div
-            className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4"
+            className="w-full max-w-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-6 space-y-4"
             onClick={e => e.stopPropagation()}
           >
             <h4 className="text-base font-bold text-slate-900 dark:text-white">

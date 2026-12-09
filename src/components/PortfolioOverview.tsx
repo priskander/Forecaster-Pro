@@ -216,7 +216,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   return (
     <div className="space-y-6">
       {/* Structured Metric Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border border-slate-200 dark:border-slate-700 rounded-2xl bg-white dark:bg-slate-800 shadow-sm divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-700">
         <div className="p-5">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Collected Revenue</p>
           <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1.5">
@@ -260,7 +260,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
       </div>
 
       {/* Gemini Executive Brief Panel */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+      <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
         <div className="space-y-1.5 flex-1">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400" />
@@ -289,7 +289,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
       </div>
 
       {/* Property Directory Table */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+      <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-bold text-slate-900 dark:text-white">Property &amp; Unit Portfolio</h3>
@@ -376,6 +376,25 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                       <MaskedValue value={Number(unit.monthlyRent || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} maskText="••••••" /> {unit.currency || 'EGP'}
                     </td>
                     <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
+                      {canCreate && typeof window !== 'undefined' && typeof (window as any).openRentalPaymentModalFromSuite === 'function' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            (window as any).openRentalPaymentModalFromSuite({
+                              propertyId: unit.id,
+                              unitCode: unit.code,
+                              property: unit.nameEN || unit.code,
+                              tenantName: unit.tenantName,
+                              phone: unit.tenantPhone,
+                              email: unit.tenantEmail,
+                              monthlyRent: unit.monthlyRent
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[11px] cursor-pointer"
+                        >
+                          💳 Pay
+                        </button>
+                      )}
                       {canCreate && (
                         <button
                           type="button"
@@ -419,7 +438,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           onClick={() => setShowModal(false)}
         >
           <div
-            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4"
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-6 space-y-4"
             onClick={e => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
