@@ -1715,6 +1715,8 @@
       if (tipEl) tipEl.classList.add('hidden');
       if (utilityWrap) utilityWrap.classList.add('hidden');
       if (utilityDueDateWrap) utilityDueDateWrap.classList.add('hidden');
+      if (typeof window.populateAccountBankAndProviderOptions === 'function') window.populateAccountBankAndProviderOptions();
+      if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
     } else {
       if (categoryWrap) categoryWrap.classList.remove('hidden');
       const subcatWrap = document.getElementById('form-txn-subcategory-wrap');
@@ -1801,9 +1803,19 @@
     if (typeof window.toggleExpenseInstaPayFeeVisibility === 'function') {
       window.toggleExpenseInstaPayFeeVisibility();
     }
+    if (typeof window.toggleTransferInstaPayFeeVisibility === 'function') {
+      window.toggleTransferInstaPayFeeVisibility();
+    }
     if (typeof window.toggleUnifiedInstallmentFields === 'function') {
       window.toggleUnifiedInstallmentFields();
     }
+  };
+
+  window.calculateInstaPayFee = function(amount) {
+    const amt = parseFloat(amount);
+    if (!Number.isFinite(amt) || amt <= 0) return 0;
+    const rawFee = amt * 0.001; // 0.1%
+    return Number(Math.min(20, Math.max(0.50, rawFee)).toFixed(2));
   };
 
   window.isInstaPayLinkedAccount = function(accOrId) {
@@ -1823,56 +1835,201 @@
     return /instapay|\bipn\b/i.test(text);
   };
 
-  window.toggleExpenseInstaPayFeeVisibility = function() {
+  window.isInstaPayTransferActive = function(fromId, method) {
+    if (/instapay|\bipn\b/i.test(String(method || ''))) return true;
+    if (fromId && window.isInstaPayLinkedAccount(fromId)) return true;
+    return false;
+  };
+
+  window.syncAutoInstaPayFeeInput = function(feeEl, amountEl, isInstaPayActive) {
+    if (!feeEl) return;
+    if (!isInstaPayActive) {
+      feeEl.value = '';
+      delete feeEl.dataset.userEdited;
+      return;
+    }
+    if (feeEl.dataset.userEdited === '1') return;
+    const amt = parseFloat(amountEl?.value || '0') || 0;
+    const calc = window.calculateInstaPayFee(amt);
+    feeEl.value = calc > 0 ? calc.toFixed(2) : '';
+  };
+
+  window.resolveSubmittedInstaPayFee = function(wrapEl, feeEl, amount, isActiveOverride) {
+    const isVisible = wrapEl ? !wrapEl.classList.contains('hidden') : Boolean(isActiveOverride);
+    if (!isVisible) return 0;
+    if (feeEl) {
+      if (feeEl.dataset.userEdited === '1') {
+        return Math.max(0, parseFloat(feeEl.value || '0') || 0);
+      }
+      if (feeEl.value !== '') {
+        return Math.max(0, parseFloat(feeEl.value) || 0);
+      }
+    }
+    return window.calculateInstaPayFee(amount);
+  };
+
+  window.toggleExpenseInstaPayFeeVisibility = function(fromAccountChange = false) {
     const wrap = document.getElementById('form-txn-instapay-fee-wrap');
-    if (!wrap) return;
+    const cb = document.getElementById('form-txn-use-instapay');
+    const cbLabel = document.getElementById('form-txn-use-instapay-label');
+    const feeEl = document.getElementById('form-txn-instapay-fee');
+    const amountEl = document.getElementById('form-txn-amount');
     const type = document.getElementById('form-txn-type')?.value || 'expense';
     const accId = document.getElementById('form-txn-account')?.value || '';
-    const show = (type === 'expense') && window.isInstaPayLinkedAccount(accId);
+    const isExpense = type === 'expense';
+    if (cbLabel) cbLabel.classList.toggle('hidden', !isExpense);
+    if (cb) {
+      if (!isExpense) {
+        cb.checked = false;
+        delete cb.dataset.userToggled;
+      } else if (fromAccountChange || cb.dataset.userToggled !== '1') {
+        cb.checked = window.isInstaPayLinkedAccount(accId);
+        if (fromAccountChange) delete cb.dataset.userToggled;
+      }
+    }
+    const show = isExpense && Boolean(cb ? cb.checked : window.isInstaPayLinkedAccount(accId));
+    if (wrap) wrap.classList.toggle('hidden', !show);
+    window.syncAutoInstaPayFeeInput(feeEl, amountEl, show);
+  };
+
+  window.onUnifiedAccountChange = function() {
+    const feeEl = document.getElementById('form-txn-instapay-fee');
+    if (feeEl) delete feeEl.dataset.userEdited;
+    window.toggleExpenseInstaPayFeeVisibility(true);
+  };
+
+  window.toggleTransferInstaPayFeeVisibility = function() {
+    const wrap = document.getElementById('form-transfer-instapay-fee-wrap');
+    if (!wrap) return;
+    const type = document.getElementById('form-txn-type')?.value || 'expense';
+    const fromId = document.getElementById('form-transfer-from')?.value || '';
+    const method = document.getElementById('form-transfer-method')?.value || '';
+    const feeEl = document.getElementById('form-transfer-instapay-fee');
+    const amountEl = document.getElementById('form-txn-amount');
+    const show = (type === 'transfer') && window.isInstaPayTransferActive(fromId, method);
     wrap.classList.toggle('hidden', !show);
-    if (!show) {
-      const feeEl = document.getElementById('form-txn-instapay-fee');
-      if (feeEl) feeEl.value = '';
+    window.syncAutoInstaPayFeeInput(feeEl, amountEl, show);
+  };
+
+  window.handleUnifiedAmountInstaPaySync = function() {
+    const type = document.getElementById('form-txn-type')?.value || 'expense';
+    if (type === 'transfer') {
+      window.toggleTransferInstaPayFeeVisibility();
+    } else if (type === 'expense') {
+      window.toggleExpenseInstaPayFeeVisibility(false);
     }
   };
 
-  window.toggleQuickAddInstaPayFeeVisibility = function() {
+  window.toggleQuickAddInstaPayFeeVisibility = function(fromAccountChange = false) {
     const wrap = document.getElementById('modal-txn-instapay-fee-wrap');
-    if (!wrap) return;
+    const cb = document.getElementById('input-use-instapay');
+    const cbLabel = document.getElementById('input-use-instapay-label');
+    const feeEl = document.getElementById('input-instapay-fee');
+    const amountEl = document.getElementById('input-amount');
     const type = document.querySelector('input[name="entry-type"]:checked')?.value || 'expense';
     const accId = document.getElementById('input-account')?.value || '';
-    const show = (type === 'expense') && window.isInstaPayLinkedAccount(accId);
+    const isExpense = type === 'expense';
+    if (cbLabel) cbLabel.classList.toggle('hidden', !isExpense);
+    if (cb) {
+      if (!isExpense) {
+        cb.checked = false;
+        delete cb.dataset.userToggled;
+      } else if (fromAccountChange || cb.dataset.userToggled !== '1') {
+        cb.checked = window.isInstaPayLinkedAccount(accId);
+        if (fromAccountChange) delete cb.dataset.userToggled;
+      }
+    }
+    const show = isExpense && Boolean(cb ? cb.checked : window.isInstaPayLinkedAccount(accId));
+    if (wrap) wrap.classList.toggle('hidden', !show);
+    window.syncAutoInstaPayFeeInput(feeEl, amountEl, show);
+  };
+
+  window.onQuickAddAccountChange = function() {
+    const feeEl = document.getElementById('input-instapay-fee');
+    if (feeEl) delete feeEl.dataset.userEdited;
+    window.toggleQuickAddInstaPayFeeVisibility(true);
+  };
+
+  window.toggleQuickAddTransferInstaPayFeeVisibility = function() {
+    const wrap = document.getElementById('modal-transfer-instapay-fee-wrap');
+    if (!wrap) return;
+    const type = document.querySelector('input[name="entry-type"]:checked')?.value || 'expense';
+    const fromId = document.getElementById('modal-transfer-from')?.value || '';
+    const method = document.getElementById('modal-transfer-method')?.value || '';
+    const feeEl = document.getElementById('input-transfer-instapay-fee');
+    const amountEl = document.getElementById('input-amount');
+    const show = (type === 'transfer') && window.isInstaPayTransferActive(fromId, method);
     wrap.classList.toggle('hidden', !show);
-    if (!show) {
-      const feeEl = document.getElementById('input-instapay-fee');
-      if (feeEl) feeEl.value = '';
+    window.syncAutoInstaPayFeeInput(feeEl, amountEl, show);
+  };
+
+  window.handleQuickAddAmountInstaPaySync = function() {
+    const type = document.querySelector('input[name="entry-type"]:checked')?.value || 'expense';
+    if (type === 'transfer') {
+      window.toggleQuickAddTransferInstaPayFeeVisibility();
+    } else if (type === 'expense') {
+      window.toggleQuickAddInstaPayFeeVisibility(false);
     }
   };
 
-  window.togglePayInstallmentInstaPayFeeVisibility = function() {
+  window.togglePayInstallmentInstaPayFeeVisibility = function(fromAccountChange = false) {
     const wrap = document.getElementById('pay-inst-instapay-fee-wrap');
-    if (!wrap) return;
+    const cb = document.getElementById('pay-inst-use-instapay');
+    const feeEl = document.getElementById('pay-inst-instapay-fee');
+    const amountEl = document.getElementById('pay-inst-amount');
     const accId = document.getElementById('pay-inst-account')?.value || '';
-    const show = window.isInstaPayLinkedAccount(accId);
-    wrap.classList.toggle('hidden', !show);
-    if (!show) {
-      const feeEl = document.getElementById('pay-inst-instapay-fee');
-      if (feeEl) feeEl.value = '';
+    if (cb && (fromAccountChange || cb.dataset.userToggled !== '1')) {
+      cb.checked = window.isInstaPayLinkedAccount(accId);
+      if (fromAccountChange) delete cb.dataset.userToggled;
     }
+    const show = Boolean(cb ? cb.checked : window.isInstaPayLinkedAccount(accId));
+    if (wrap) wrap.classList.toggle('hidden', !show);
+    window.syncAutoInstaPayFeeInput(feeEl, amountEl, show);
   };
 
-  window.toggleEditExpenseInstaPayFeeVisibility = function(existingTxn) {
+  window.onPayInstallmentAccountChange = function() {
+    const feeEl = document.getElementById('pay-inst-instapay-fee');
+    if (feeEl) delete feeEl.dataset.userEdited;
+    window.togglePayInstallmentInstaPayFeeVisibility(true);
+  };
+
+  window.handlePayInstallmentAmountInstaPaySync = function() {
+    window.togglePayInstallmentInstaPayFeeVisibility(false);
+  };
+
+  window.toggleEditExpenseInstaPayFeeVisibility = function(existingTxn, fromAccountChange = false) {
     const wrap = document.getElementById('edit-expense-instapay-fee-wrap');
-    if (!wrap) return;
+    const cb = document.getElementById('edit-expense-use-instapay');
+    const cbLabel = document.getElementById('edit-expense-use-instapay-label');
+    const feeEl = document.getElementById('edit-expense-instapay-fee');
+    const amountEl = document.getElementById('edit-expense-amount');
+    const txnObj = existingTxn || (window.transactions || []).find(t => t && t.id === document.getElementById('edit-expense-id')?.value) || null;
     const accId = document.getElementById('edit-expense-account')?.value || '';
-    const isFeeItself = Boolean(existingTxn && existingTxn.isInstaPayFee);
-    const hasPairedGroup = Boolean(existingTxn && existingTxn.transferGroupId && !isFeeItself);
-    const show = !isFeeItself && (window.isInstaPayLinkedAccount(accId) || hasPairedGroup);
-    wrap.classList.toggle('hidden', !show);
-    if (!show) {
-      const feeEl = document.getElementById('edit-expense-instapay-fee');
-      if (feeEl) feeEl.value = '';
+    const isFeeItself = Boolean(txnObj && txnObj.isInstaPayFee);
+    const hasPairedGroup = Boolean(txnObj && txnObj.transferGroupId && !isFeeItself);
+    if (cbLabel) cbLabel.classList.toggle('hidden', isFeeItself);
+    if (cb) {
+      if (isFeeItself) {
+        cb.checked = false;
+        delete cb.dataset.userToggled;
+      } else if (fromAccountChange || cb.dataset.userToggled !== '1') {
+        cb.checked = window.isInstaPayLinkedAccount(accId) || hasPairedGroup;
+        if (fromAccountChange) delete cb.dataset.userToggled;
+      }
     }
+    const show = !isFeeItself && Boolean(cb ? cb.checked : (window.isInstaPayLinkedAccount(accId) || hasPairedGroup));
+    if (wrap) wrap.classList.toggle('hidden', !show);
+    window.syncAutoInstaPayFeeInput(feeEl, amountEl, show);
+  };
+
+  window.onEditExpenseAccountChange = function() {
+    const feeEl = document.getElementById('edit-expense-instapay-fee');
+    if (feeEl) delete feeEl.dataset.userEdited;
+    window.toggleEditExpenseInstaPayFeeVisibility(null, true);
+  };
+
+  window.handleEditExpenseAmountInstaPaySync = function() {
+    window.toggleEditExpenseInstaPayFeeVisibility(null, false);
   };
 
   window.recordExpenseWithOptionalInstaPayFee = function(txnData, feeAmount) {
@@ -1927,6 +2084,90 @@
     }
 
     return { mainTxn, feeTxn };
+  };
+
+  window.recordTransferWithOptionalInstaPayFee = function(transferData) {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
+      }
+      return null;
+    }
+
+    const fromId = transferData.fromId || '';
+    const toId = transferData.toId || '';
+    const amount = parseFloat(transferData.amount) || 0;
+    const fee = Math.max(0, parseFloat(transferData.fee) || 0);
+    const method = transferData.method || 'Instapay (EBC / Meeza)';
+    const date = transferData.date || new Date().toISOString().split('T')[0];
+
+    if (!fromId || !toId) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Please select both Origin and Destination accounts.', 'error');
+      return null;
+    }
+    if (fromId === toId) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Origin and Destination accounts cannot be the same.', 'error');
+      return null;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a valid transfer amount greater than zero.', 'error');
+      return null;
+    }
+
+    const fromAcc = (window.accounts || []).find(a => a && a.id === fromId);
+    const toAcc = (window.accounts || []).find(a => a && a.id === toId);
+    const fromLabel = fromAcc ? fromAcc.label : fromId;
+    const toLabel = toAcc ? toAcc.label : toId;
+    const transferId = 'tr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    const groupId = fee > 0 ? ('ipg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)) : undefined;
+
+    let feeTxn = null;
+    if (fee > 0) {
+      if (!Array.isArray(window.transactions)) window.transactions = [];
+      feeTxn = window.normalizeTransactionPaymentAccount({
+        id: 'tx_fee_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        date: date,
+        category: 'Bank & Transfer Fees',
+        subcategory: 'InstaPay Fee',
+        icon: window.getCategoryIcon ? window.getCategoryIcon('Bank & Transfer Fees') : '💸',
+        amount: Number(fee.toFixed(2)),
+        description: `InstaPay Fee — Transfer (${fromLabel} ➜ ${toLabel})`,
+        type: 'expense',
+        accountId: fromId,
+        paymentMethodId: fromId,
+        transferGroupId: groupId,
+        linkedTransferId: transferId,
+        isInstaPayFee: true
+      });
+      window._lastAddedTxnId = feeTxn.id;
+      window.transactions.push(feeTxn);
+      window.saveTransactionsDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+        window.ForecasterSupabase.upsertTransaction(feeTxn);
+      }
+    }
+
+    const transferEntry = {
+      id: transferId,
+      date: date,
+      fromId: fromId,
+      toId: toId,
+      fromLabel: fromLabel,
+      toLabel: toLabel,
+      amount: Number(amount.toFixed(2)),
+      fee: Number(fee.toFixed(2)),
+      method: method,
+      notes: (transferData.notes || '').trim() || `Transfer from ${fromLabel} to ${toLabel}`,
+      transferGroupId: groupId,
+      linkedFeeTxnId: feeTxn ? feeTxn.id : undefined,
+      createdAt: new Date().toISOString()
+    };
+
+    if (!Array.isArray(window.accountTransfers)) window.accountTransfers = [];
+    window.accountTransfers.unshift(transferEntry);
+    window.saveAccountsDatabase();
+
+    return { transferEntry, feeTxn };
   };
 
   window.advanceIsoMonth = function(dateStr, monthsToAdd = 1) {
@@ -2083,9 +2324,14 @@
     if (amtEl) amtEl.value = suggested > 0 ? suggested.toFixed(2) : '';
     if (dateEl) dateEl.value = new Date().toISOString().split('T')[0];
     if (accEl && (plan.paymentMethodId || plan.accountId)) accEl.value = plan.paymentMethodId || plan.accountId;
-    if (feeEl) feeEl.value = '';
+    if (feeEl) {
+      feeEl.value = '';
+      delete feeEl.dataset.userEdited;
+    }
+    const instCb = document.getElementById('pay-inst-use-instapay');
+    if (instCb) delete instCb.dataset.userToggled;
 
-    window.togglePayInstallmentInstaPayFeeVisibility();
+    window.togglePayInstallmentInstaPayFeeVisibility(true);
   };
 
   window.handlePayInstallmentSubmit = function(e) {
@@ -2101,7 +2347,12 @@
     const amount = parseFloat(document.getElementById('pay-inst-amount')?.value || '0') || 0;
     const date = document.getElementById('pay-inst-date')?.value || new Date().toISOString().split('T')[0];
     const accountId = document.getElementById('pay-inst-account')?.value || '';
-    const fee = Math.max(0, parseFloat(document.getElementById('pay-inst-instapay-fee')?.value || '0') || 0);
+    const fee = window.resolveSubmittedInstaPayFee(
+      document.getElementById('pay-inst-instapay-fee-wrap'),
+      document.getElementById('pay-inst-instapay-fee'),
+      amount,
+      Boolean(document.getElementById('pay-inst-use-instapay')?.checked || window.isInstaPayLinkedAccount(accountId))
+    );
 
     if (amount <= 0) {
       if (typeof window.triggerToast === 'function') window.triggerToast('Enter an installment payment greater than zero.', 'error');
@@ -2261,51 +2512,36 @@
     const desc = (document.getElementById('form-txn-desc')?.value || '').trim();
 
     if (type === 'transfer') {
-      const fromId = document.getElementById('form-transfer-from')?.value;
-      const toId = document.getElementById('form-transfer-to')?.value;
-      const method = document.getElementById('form-transfer-method')?.value || 'Instapay';
-      const fee = parseFloat(document.getElementById('form-transfer-instapay-fee')?.value || '0') || 0;
+      const fromId = document.getElementById('form-transfer-from')?.value || '';
+      const toId = document.getElementById('form-transfer-to')?.value || '';
+      const method = document.getElementById('form-transfer-method')?.value || 'Instapay (EBC / Meeza)';
+      const feeInputEl = document.getElementById('form-transfer-instapay-fee');
+      const feeWrapEl = document.getElementById('form-transfer-instapay-fee-wrap');
+      const isInstaPayActive = window.isInstaPayTransferActive(fromId, method);
+      const fee = window.resolveSubmittedInstaPayFee(feeWrapEl, feeInputEl, amount, isInstaPayActive);
 
-      if (!fromId || !toId) {
-        if (typeof window.triggerToast === 'function') {
-          window.triggerToast('Please select both Origin and Destination accounts.', 'error');
-        }
-        return;
-      }
-
-      if (fromId === toId) {
-        if (typeof window.triggerToast === 'function') {
-          window.triggerToast('Origin and Destination accounts cannot be the same.', 'error');
-        }
-        return;
-      }
-
-      const fromAcc = (window.accounts || []).find(a => a.id === fromId);
-      const toAcc = (window.accounts || []).find(a => a.id === toId);
-
-      const transferEntry = {
-        id: 'tr_' + Date.now(),
-        date: date,
-        fromId: fromId,
-        toId: toId,
-        fromLabel: fromAcc ? fromAcc.label : fromId,
-        toLabel: toAcc ? toAcc.label : toId,
-        amount: amount,
-        fee: fee,
-        method: method,
-        notes: desc || `Transfer from ${fromAcc ? fromAcc.label : fromId} to ${toAcc ? toAcc.label : toId}`,
-        createdAt: new Date().toISOString()
-      };
-
-      if (!Array.isArray(window.accountTransfers)) window.accountTransfers = [];
-      window.accountTransfers.unshift(transferEntry);
-      window.saveAccountsDatabase();
+      const res = window.recordTransferWithOptionalInstaPayFee({
+        date,
+        fromId,
+        toId,
+        method,
+        amount,
+        fee,
+        notes: desc
+      });
+      if (!res) return;
 
       if (typeof window.triggerToast === 'function') {
-        window.triggerToast(`Transfer of EGP ${amount.toFixed(2)} recorded successfully!`, 'success');
+        const feeNote = res.feeTxn ? ` + EGP ${res.feeTxn.amount.toFixed(2)} InstaPay fee split to Bank & Transfer Fees` : '';
+        window.triggerToast(`Transfer of EGP ${amount.toFixed(2)}${feeNote} recorded successfully!`, 'success');
       }
 
       e.target.reset();
+      if (feeInputEl) delete feeInputEl.dataset.userEdited;
+      const useIpCb = document.getElementById('form-txn-use-instapay');
+      if (useIpCb) delete useIpCb.dataset.userToggled;
+      const expFeeEl = document.getElementById('form-txn-instapay-fee');
+      if (expFeeEl) delete expFeeEl.dataset.userEdited;
       window.setFormType('expense');
       const today = new Date().toISOString().split('T')[0];
       const dateInput = document.getElementById('form-txn-date');
@@ -2360,7 +2596,14 @@
       if (customSubcatInput) customSubcatInput.value = '';
     }
 
-    const instaPayFee = (type === 'expense') ? Math.max(0, parseFloat(document.getElementById('form-txn-instapay-fee')?.value || '0') || 0) : 0;
+    const instaPayFee = (type === 'expense')
+      ? window.resolveSubmittedInstaPayFee(
+          document.getElementById('form-txn-instapay-fee-wrap'),
+          document.getElementById('form-txn-instapay-fee'),
+          amount,
+          Boolean(document.getElementById('form-txn-use-instapay')?.checked || window.isInstaPayLinkedAccount(accountId))
+        )
+      : 0;
     const instWrap = document.getElementById('form-txn-installment-wrap');
     const instActive = (type === 'expense') && instWrap && !instWrap.classList.contains('hidden');
     const instMode = instActive ? (document.getElementById('form-txn-inst-mode')?.value || 'none') : 'none';
@@ -2496,6 +2739,12 @@
     e.target.reset();
     const linkCb = document.getElementById('form-txn-link-installment');
     if (linkCb) linkCb.checked = false;
+    const useIpCb = document.getElementById('form-txn-use-instapay');
+    if (useIpCb) delete useIpCb.dataset.userToggled;
+    const expFeeEl = document.getElementById('form-txn-instapay-fee');
+    if (expFeeEl) delete expFeeEl.dataset.userEdited;
+    const trFeeEl = document.getElementById('form-transfer-instapay-fee');
+    if (trFeeEl) delete trFeeEl.dataset.userEdited;
     window.toggleCustomCategoryCreator(false);
     window.setFormType('expense');
     const today = new Date().toISOString().split('T')[0];
@@ -2894,14 +3143,35 @@
       if (expAccSel && txnAccId) expAccSel.value = txnAccId;
 
       const feeInput = document.getElementById('edit-expense-instapay-fee');
+      const editIpCb = document.getElementById('edit-expense-use-instapay');
       const pairedFee = (txn.transferGroupId && !txn.isInstaPayFee)
         ? (window.transactions || []).find(t => t.id !== txn.id && (t.transferGroupId === txn.transferGroupId || t.linkedMainTxnId === txn.id) && t.isInstaPayFee)
         : null;
+      if (editIpCb) {
+        if (pairedFee) {
+          editIpCb.checked = true;
+          editIpCb.dataset.userToggled = '1';
+        } else {
+          delete editIpCb.dataset.userToggled;
+        }
+      }
       if (feeInput) {
-        feeInput.value = pairedFee ? String(parseFloat(pairedFee.amount) || 0) : '';
+        if (pairedFee) {
+          const existingFeeVal = parseFloat(pairedFee.amount) || 0;
+          feeInput.value = existingFeeVal.toFixed(2);
+          const autoExpected = window.calculateInstaPayFee(txn.amount);
+          if (Math.abs(existingFeeVal - autoExpected) > 0.005) {
+            feeInput.dataset.userEdited = '1';
+          } else {
+            delete feeInput.dataset.userEdited;
+          }
+        } else {
+          feeInput.value = '';
+          delete feeInput.dataset.userEdited;
+        }
       }
       if (typeof window.toggleEditExpenseInstaPayFeeVisibility === 'function') {
-        window.toggleEditExpenseInstaPayFeeVisibility(txn);
+        window.toggleEditExpenseInstaPayFeeVisibility(txn, !pairedFee);
       }
     } else {
       document.getElementById('edit-income-modal').classList.remove('hidden');
@@ -3009,6 +3279,12 @@
             window.ForecasterSupabase.deleteTransaction(removedFee.id);
           }
         }
+      } else if (txn.isInstaPayFee && txn.linkedTransferId && Array.isArray(window.accountTransfers)) {
+        const linkedTr = window.accountTransfers.find(tr => tr && tr.id === txn.linkedTransferId);
+        if (linkedTr) {
+          linkedTr.fee = Number((parseFloat(amount) || 0).toFixed(2));
+          window.saveAccountsDatabase();
+        }
       }
 
       window.saveTransactionsDatabase();
@@ -3090,6 +3366,14 @@
         if (mainTxn) {
           mainTxn.instaPayFeeAmount = 0;
           delete mainTxn.transferGroupId;
+        }
+      } else if (targetTxn.isInstaPayFee && targetTxn.linkedTransferId && Array.isArray(window.accountTransfers)) {
+        const linkedTr = window.accountTransfers.find(tr => tr && tr.id === targetTxn.linkedTransferId);
+        if (linkedTr) {
+          linkedTr.fee = 0;
+          delete linkedTr.linkedFeeTxnId;
+          delete linkedTr.transferGroupId;
+          window.saveAccountsDatabase();
         }
       }
     }
@@ -7832,9 +8116,19 @@
     }
     const addTxnModalEl = document.getElementById('add-txn-modal');
     if (addTxnModalEl) addTxnModalEl.classList.remove('hidden');
+    if (typeof window.populateAccountBankAndProviderOptions === 'function') window.populateAccountBankAndProviderOptions();
+    if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
     const today = new Date().toISOString().split('T')[0];
     const dateInput = document.getElementById('input-date');
     if (dateInput) dateInput.value = today;
+    const feeEl = document.getElementById('input-instapay-fee');
+    if (feeEl) { feeEl.value = ''; delete feeEl.dataset.userEdited; }
+    const trFeeEl = document.getElementById('input-transfer-instapay-fee');
+    if (trFeeEl) { trFeeEl.value = ''; delete trFeeEl.dataset.userEdited; }
+    const cb = document.getElementById('input-use-instapay');
+    if (cb) delete cb.dataset.userToggled;
+    const expRadio = document.querySelector('input[name="entry-type"][value="expense"]');
+    if (expRadio) expRadio.checked = true;
     window.toggleFormType('expense');
   };
 
@@ -7848,47 +8142,72 @@
     }
     const form = document.getElementById('modal-form');
     if (form) form.reset();
+    const feeEl = document.getElementById('input-instapay-fee');
+    if (feeEl) delete feeEl.dataset.userEdited;
+    const trFeeEl = document.getElementById('input-transfer-instapay-fee');
+    if (trFeeEl) delete trFeeEl.dataset.userEdited;
+    const cb = document.getElementById('input-use-instapay');
+    if (cb) delete cb.dataset.userToggled;
   };
 
   window.toggleFormType = function(type) {
     const expenseLabel = document.getElementById('label-type-expense');
     const incomeLabel = document.getElementById('label-type-income');
+    const transferLabel = document.getElementById('label-type-transfer');
     const selectEl = document.getElementById('input-category');
-    if (!selectEl) return;
+    const catWrap = document.getElementById('wrapper-category');
+    const accWrap = document.getElementById('wrapper-account');
+    const transferFields = document.getElementById('modal-transfer-fields');
+    const descInput = document.getElementById('input-desc');
 
-    selectEl.innerHTML = '';
     const activeClass = "cursor-pointer border-2 border-blue-500 bg-blue-50 text-blue-700 p-3 rounded-xl flex items-center justify-center space-x-2 font-bold text-xs transition-all duration-150";
-    const inactiveClass = "cursor-pointer border-2 border-slate-200 text-slate-600 p-3 rounded-xl flex items-center justify-center space-x-2 font-bold text-xs transition-all duration-150";
+    const inactiveClass = "cursor-pointer border-2 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 p-3 rounded-xl flex items-center justify-center space-x-2 font-bold text-xs transition-all duration-150";
 
-    if (type === 'expense') {
-      if (expenseLabel) expenseLabel.className = activeClass;
-      if (incomeLabel) incomeLabel.className = inactiveClass;
+    if (expenseLabel) expenseLabel.className = (type === 'expense') ? activeClass : inactiveClass;
+    if (incomeLabel) incomeLabel.className = (type === 'income') ? activeClass : inactiveClass;
+    if (transferLabel) transferLabel.className = (type === 'transfer') ? activeClass : inactiveClass;
 
-      const expCats = window.expenseCategoriesForPropertyRole();
-      const customExp = (window.customCategories || []).filter(c => !c.type || c.type === 'expense').map(c => c.name);
-      [...new Set([...expCats, ...customExp])].forEach(cat => {
-        const opt = document.createElement('option');
-        opt.value = cat;
-        const icon = window.getCategoryIcon ? window.getCategoryIcon(cat) : '🏷️';
-        opt.textContent = `${icon} ${cat}`;
-        selectEl.appendChild(opt);
-      });
-    } else {
-      if (incomeLabel) incomeLabel.className = activeClass;
-      if (expenseLabel) expenseLabel.className = inactiveClass;
+    if (type === 'transfer') {
+      if (catWrap) catWrap.classList.add('hidden');
+      if (accWrap) accWrap.classList.add('hidden');
+      if (transferFields) transferFields.classList.remove('hidden');
+      if (descInput) descInput.required = false;
+      if (typeof window.populateAccountBankAndProviderOptions === 'function') window.populateAccountBankAndProviderOptions();
+      if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+    } else if (selectEl) {
+      if (catWrap) catWrap.classList.remove('hidden');
+      if (accWrap) accWrap.classList.remove('hidden');
+      if (transferFields) transferFields.classList.add('hidden');
+      if (descInput) descInput.required = true;
+      selectEl.innerHTML = '';
 
-      const incCats = window.incomeCategoriesForPropertyRole();
-      const customInc = (window.customCategories || []).filter(c => c.type === 'income').map(c => c.name);
-      [...new Set([...incCats, ...customInc])].forEach(cat => {
-        const opt = document.createElement('option');
-        opt.value = cat;
-        const icon = window.getCategoryIcon ? window.getCategoryIcon(cat) : '🏷️';
-        opt.textContent = `${icon} ${cat}`;
-        selectEl.appendChild(opt);
-      });
+      if (type === 'expense') {
+        const expCats = window.expenseCategoriesForPropertyRole();
+        const customExp = (window.customCategories || []).filter(c => !c.type || c.type === 'expense').map(c => c.name);
+        [...new Set([...expCats, ...customExp])].forEach(cat => {
+          const opt = document.createElement('option');
+          opt.value = cat;
+          const icon = window.getCategoryIcon ? window.getCategoryIcon(cat) : '🏷️';
+          opt.textContent = `${icon} ${cat}`;
+          selectEl.appendChild(opt);
+        });
+      } else {
+        const incCats = window.incomeCategoriesForPropertyRole();
+        const customInc = (window.customCategories || []).filter(c => c.type === 'income').map(c => c.name);
+        [...new Set([...incCats, ...customInc])].forEach(cat => {
+          const opt = document.createElement('option');
+          opt.value = cat;
+          const icon = window.getCategoryIcon ? window.getCategoryIcon(cat) : '🏷️';
+          opt.textContent = `${icon} ${cat}`;
+          selectEl.appendChild(opt);
+        });
+      }
     }
     if (typeof window.toggleQuickAddInstaPayFeeVisibility === 'function') {
       window.toggleQuickAddInstaPayFeeVisibility();
+    }
+    if (typeof window.toggleQuickAddTransferInstaPayFeeVisibility === 'function') {
+      window.toggleQuickAddTransferInstaPayFeeVisibility();
     }
   };
 
@@ -7901,12 +8220,47 @@
     const type = document.querySelector('input[name="entry-type"]:checked')?.value || 'expense';
     const description = document.getElementById('input-desc').value.trim();
     const amount = parseFloat(document.getElementById('input-amount').value) || 0;
+    const date = document.getElementById('input-date').value;
+
+    if (type === 'transfer') {
+      const fromId = document.getElementById('modal-transfer-from')?.value || '';
+      const toId = document.getElementById('modal-transfer-to')?.value || '';
+      const method = document.getElementById('modal-transfer-method')?.value || 'Instapay (EBC / Meeza)';
+      const fee = window.resolveSubmittedInstaPayFee(
+        document.getElementById('modal-transfer-instapay-fee-wrap'),
+        document.getElementById('input-transfer-instapay-fee'),
+        amount,
+        window.isInstaPayTransferActive(fromId, method)
+      );
+      const res = window.recordTransferWithOptionalInstaPayFee({
+        date,
+        fromId,
+        toId,
+        method,
+        amount,
+        fee,
+        notes: description
+      });
+      if (!res) return;
+      window.closeAddTransactionModal();
+      const feeNote = res.feeTxn ? ` + EGP ${res.feeTxn.amount.toFixed(2)} InstaPay fee split to Bank & Transfer Fees` : '';
+      window.triggerToast(`Transfer of EGP ${amount.toFixed(2)}${feeNote} posted to audit ledger!`, 'success');
+      window.renderAllViews();
+      return;
+    }
+
     const rawCategory = document.getElementById('input-category').value;
     const category = window.cleanCategoryLabel ? window.cleanCategoryLabel(rawCategory) : rawCategory;
     const icon = window.getCategoryIcon ? window.getCategoryIcon(category) : '🏷️';
-    const date = document.getElementById('input-date').value;
     const accountId = document.getElementById('input-account')?.value || '';
-    const instaPayFee = (type === 'expense') ? Math.max(0, parseFloat(document.getElementById('input-instapay-fee')?.value || '0') || 0) : 0;
+    const instaPayFee = (type === 'expense')
+      ? window.resolveSubmittedInstaPayFee(
+          document.getElementById('modal-txn-instapay-fee-wrap'),
+          document.getElementById('input-instapay-fee'),
+          amount,
+          Boolean(document.getElementById('input-use-instapay')?.checked || window.isInstaPayLinkedAccount(accountId))
+        )
+      : 0;
 
     if (amount <= 0 || !description || !date) return;
 

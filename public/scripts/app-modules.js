@@ -663,12 +663,18 @@
     const canvas = document.getElementById('dashboardAccountsChart');
     if (!tbody) return;
 
+    const hasPairedFeeTxn = (tr) => Boolean(
+      tr && (
+        tr.linkedFeeTxnId ||
+        (tr.transferGroupId && (window.transactions || []).some(t => t && t.transferGroupId === tr.transferGroupId && t.isInstaPayFee))
+      )
+    );
     const data = (window.accounts || []).map(acc => {
       const matchAcc = (t) => (t.paymentMethodId || t.accountId || '') === acc.id;
       const income = (window.transactions || []).filter(t => t.type === 'income' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
       const expense = (window.transactions || []).filter(t => t.type === 'expense' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
       const transfersIn = (window.accountTransfers || []).filter(tr => tr.toId === acc.id).reduce((s, tr) => s + parseFloat(tr.amount || 0), 0);
-      const transfersOut = (window.accountTransfers || []).filter(tr => tr.fromId === acc.id).reduce((s, tr) => s + parseFloat(tr.amount || 0), 0);
+      const transfersOut = (window.accountTransfers || []).filter(tr => tr.fromId === acc.id).reduce((s, tr) => s + parseFloat(tr.amount || 0) + (!hasPairedFeeTxn(tr) ? (parseFloat(tr.fee) || 0) : 0), 0);
       const netBalance = (parseFloat(acc.initialBalance) || 0) + income - expense + transfersIn - transfersOut;
       return { acc, income, expense, transfersIn, transfersOut, netBalance };
     });
@@ -1202,13 +1208,29 @@
       }
     }
 
-    const transferMethodSelect = document.getElementById('form-transfer-method');
-    if (transferMethodSelect && transferMethodSelect.options.length === 0) {
-      transferMethodSelect.innerHTML = TRANSFER_METHODS.map(m => `<option value="${escHtml(m)}">${escHtml(m)}</option>`).join('');
-      transferMethodSelect.addEventListener('change', () => {
-        const feeWrap = document.getElementById('form-transfer-instapay-fee-wrap');
-        if (feeWrap) feeWrap.classList.toggle('hidden', !transferMethodSelect.value.includes('Instapay'));
-      });
+    const transferMethodSelects = document.querySelectorAll('.transfer-method-select');
+    const methodOptsHtml = TRANSFER_METHODS.map(m => `<option value="${escHtml(m)}">${escHtml(m)}</option>`).join('');
+    transferMethodSelects.forEach(sel => {
+      if (sel.options.length === 0) {
+        sel.innerHTML = methodOptsHtml;
+        if (!sel.value && TRANSFER_METHODS.length > 0) sel.value = TRANSFER_METHODS[0];
+      }
+      if (!sel.dataset.instapayMethodBound) {
+        sel.dataset.instapayMethodBound = '1';
+        sel.addEventListener('change', () => {
+          if (sel.id === 'modal-transfer-method' && typeof window.toggleQuickAddTransferInstaPayFeeVisibility === 'function') {
+            window.toggleQuickAddTransferInstaPayFeeVisibility();
+          } else if (typeof window.toggleTransferInstaPayFeeVisibility === 'function') {
+            window.toggleTransferInstaPayFeeVisibility();
+          }
+        });
+      }
+    });
+    if (typeof window.toggleTransferInstaPayFeeVisibility === 'function') {
+      window.toggleTransferInstaPayFeeVisibility();
+    }
+    if (typeof window.toggleQuickAddTransferInstaPayFeeVisibility === 'function') {
+      window.toggleQuickAddTransferInstaPayFeeVisibility();
     }
   };
 
@@ -1623,9 +1645,28 @@
     const sure = confirm(`Delete transfer of EGP ${parseFloat(tr.amount || 0).toFixed(2)} from ${tr.fromLabel || tr.fromId} to ${tr.toLabel || tr.toId}?`);
     if (!sure) return;
 
+    const pairedFeeIds = (window.transactions || []).filter(t =>
+      t && (
+        t.linkedTransferId === id ||
+        (tr.linkedFeeTxnId && t.id === tr.linkedFeeTxnId) ||
+        (tr.transferGroupId && t.transferGroupId === tr.transferGroupId && t.isInstaPayFee)
+      )
+    ).map(t => t.id);
+
+    if (pairedFeeIds.length > 0) {
+      const feeSet = new Set(pairedFeeIds);
+      window.transactions = (window.transactions || []).filter(t => t && !feeSet.has(t.id));
+      if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+        feeSet.forEach(fid => window.ForecasterSupabase.deleteTransaction(fid));
+      }
+    }
+
     window.accountTransfers = (window.accountTransfers || []).filter(t => t.id !== id);
     window.saveAccountsDatabase();
-    if (typeof window.triggerToast === 'function') window.triggerToast('Transfer entry deleted.', 'info');
+    if (typeof window.triggerToast === 'function') {
+      window.triggerToast(pairedFeeIds.length > 0 ? 'Transfer and linked InstaPay fee deleted.' : 'Transfer entry deleted.', 'info');
+    }
 
     window.renderAccountsView();
     window.renderDashboardAccountsAnalysis();
@@ -1653,10 +1694,38 @@
     if (fromSelect) fromSelect.value = tr.fromId || '';
     if (toSelect) toSelect.value = tr.toId || '';
     if (methodSelect && tr.method) methodSelect.value = tr.method;
-    if (feeInput) feeInput.value = tr.fee || 0;
     if (descInput) descInput.value = tr.notes || '';
+    if (feeInput) {
+      const existingFee = parseFloat(tr.fee) || 0;
+      const expectedAuto = typeof window.calculateInstaPayFee === 'function' ? window.calculateInstaPayFee(tr.amount) : existingFee;
+      feeInput.value = existingFee > 0 ? existingFee.toFixed(2) : '';
+      if (Math.abs(existingFee - expectedAuto) > 0.005) {
+        feeInput.dataset.userEdited = '1';
+      } else {
+        delete feeInput.dataset.userEdited;
+      }
+    }
+    if (typeof window.toggleTransferInstaPayFeeVisibility === 'function') {
+      window.toggleTransferInstaPayFeeVisibility();
+    }
 
-    // Remove the previous record so when submitted, the updated entry replaces it
+    // Remove the previous record and any paired InstaPay fee so resubmitting replaces cleanly
+    const pairedFeeIds = (window.transactions || []).filter(t =>
+      t && (
+        t.linkedTransferId === id ||
+        (tr.linkedFeeTxnId && t.id === tr.linkedFeeTxnId) ||
+        (tr.transferGroupId && t.transferGroupId === tr.transferGroupId && t.isInstaPayFee)
+      )
+    ).map(t => t.id);
+    if (pairedFeeIds.length > 0) {
+      const feeSet = new Set(pairedFeeIds);
+      window.transactions = (window.transactions || []).filter(t => t && !feeSet.has(t.id));
+      if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+        feeSet.forEach(fid => window.ForecasterSupabase.deleteTransaction(fid));
+      }
+    }
+
     window.accountTransfers = (window.accountTransfers || []).filter(t => t.id !== id);
     window.saveAccountsDatabase();
 
@@ -1686,12 +1755,18 @@
         </div>
       `;
     } else {
+      const hasPairedFeeTxn = (tr) => Boolean(
+        tr && (
+          tr.linkedFeeTxnId ||
+          (tr.transferGroupId && (window.transactions || []).some(t => t && t.transferGroupId === tr.transferGroupId && t.isInstaPayFee))
+        )
+      );
       cardsContainer.innerHTML = accounts.map(acc => {
         const matchAcc = (t) => (t.paymentMethodId || t.accountId || '') === acc.id;
         const income = (window.transactions || []).filter(t => t.type === 'income' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
         const expense = (window.transactions || []).filter(t => t.type === 'expense' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
         const transfersIn = (window.accountTransfers || []).filter(tr => tr.toId === acc.id).reduce((s, tr) => s + parseFloat(tr.amount || 0), 0);
-        const transfersOut = (window.accountTransfers || []).filter(tr => tr.fromId === acc.id).reduce((s, tr) => s + parseFloat(tr.amount || 0), 0);
+        const transfersOut = (window.accountTransfers || []).filter(tr => tr.fromId === acc.id).reduce((s, tr) => s + parseFloat(tr.amount || 0) + (!hasPairedFeeTxn(tr) ? (parseFloat(tr.fee) || 0) : 0), 0);
         const netBalance = (parseFloat(acc.initialBalance) || 0) + income - expense + transfersIn - transfersOut;
 
         const dirEntry = EGYPT_BANKING_DIRECTORY.find(b => b.name === acc.bank);
@@ -1818,7 +1893,7 @@
         sel.innerHTML = baseOptionsHTML;
         if (currentVal && accounts.some(a => a.id === currentVal)) {
           sel.value = currentVal;
-        } else if (sel.id === 'form-transfer-to' && accounts.length > 1) {
+        } else if ((sel.id === 'form-transfer-to' || sel.id === 'modal-transfer-to') && accounts.length > 1) {
           sel.value = accounts[1].id;
         } else if (accounts.length > 0) {
           sel.value = accounts[0].id;
@@ -1828,7 +1903,9 @@
       }
     });
     if (typeof window.toggleExpenseInstaPayFeeVisibility === 'function') window.toggleExpenseInstaPayFeeVisibility();
+    if (typeof window.toggleTransferInstaPayFeeVisibility === 'function') window.toggleTransferInstaPayFeeVisibility();
     if (typeof window.toggleQuickAddInstaPayFeeVisibility === 'function') window.toggleQuickAddInstaPayFeeVisibility();
+    if (typeof window.toggleQuickAddTransferInstaPayFeeVisibility === 'function') window.toggleQuickAddTransferInstaPayFeeVisibility();
     if (typeof window.togglePayInstallmentInstaPayFeeVisibility === 'function') window.togglePayInstallmentInstaPayFeeVisibility();
   };
 
