@@ -664,11 +664,12 @@
     if (!tbody) return;
 
     const data = (window.accounts || []).map(acc => {
-      const income = (window.transactions || []).filter(t => t.type === 'income' && t.accountId === acc.id).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
-      const expense = (window.transactions || []).filter(t => t.type === 'expense' && t.accountId === acc.id).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
+      const matchAcc = (t) => (t.paymentMethodId || t.accountId || '') === acc.id;
+      const income = (window.transactions || []).filter(t => t.type === 'income' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
+      const expense = (window.transactions || []).filter(t => t.type === 'expense' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
       const transfersIn = (window.accountTransfers || []).filter(tr => tr.toId === acc.id).reduce((s, tr) => s + parseFloat(tr.amount || 0), 0);
       const transfersOut = (window.accountTransfers || []).filter(tr => tr.fromId === acc.id).reduce((s, tr) => s + parseFloat(tr.amount || 0), 0);
-      const netBalance = income - expense + transfersIn - transfersOut;
+      const netBalance = (parseFloat(acc.initialBalance) || 0) + income - expense + transfersIn - transfersOut;
       return { acc, income, expense, transfersIn, transfersOut, netBalance };
     });
 
@@ -1190,6 +1191,15 @@
       });
       wHtml += '<option value="Other">Other Wallet Provider</option>';
       walletSelect.innerHTML = wHtml;
+      if (!walletSelect.dataset.instapayBound) {
+        walletSelect.dataset.instapayBound = '1';
+        walletSelect.addEventListener('change', () => {
+          const ipCb = document.getElementById('account-instapay-linked');
+          if (ipCb && /instapay|\bipn\b/i.test(walletSelect.value || '')) {
+            ipCb.checked = true;
+          }
+        });
+      }
     }
 
     const transferMethodSelect = document.getElementById('form-transfer-method');
@@ -1285,6 +1295,7 @@
 
     const label = nickname || autoLabel;
     const nowIso = new Date().toISOString();
+    const instapayLinked = Boolean(document.getElementById('account-instapay-linked')?.checked) || /instapay|\bipn\b/i.test(`${provider} ${label}`);
 
     let candidateRecord;
     const wasEditing = Boolean(editingAccountId);
@@ -1307,6 +1318,7 @@
         provider,
         kind,
         last4: rawLast4,
+        instapayLinked,
         updatedAt: nowIso
       };
     } else {
@@ -1323,6 +1335,7 @@
         provider,
         kind,
         last4: rawLast4,
+        instapayLinked,
         initialBalance: 0,
         createdAt: nowIso,
         updatedAt: nowIso
@@ -1371,6 +1384,8 @@
     }
 
     document.getElementById('account-form')?.reset();
+    const ipCbReset = document.getElementById('account-instapay-linked');
+    if (ipCbReset) ipCbReset.checked = false;
     if (typeSelect) typeSelect.value = 'general';
     const subtypeSelect = document.getElementById('account-bank-subtype');
     if (subtypeSelect) subtypeSelect.value = 'Current';
@@ -1477,6 +1492,9 @@
     const nick = document.getElementById('account-nickname');
     if (nick) nick.value = acc.nickname || '';
 
+    const ipCbEdit = document.getElementById('account-instapay-linked');
+    if (ipCbEdit) ipCbEdit.checked = typeof window.isInstaPayLinkedAccount === 'function' ? window.isInstaPayLinkedAccount(acc) : Boolean(acc.instapayLinked);
+
     const submitBtn = document.querySelector('#account-form button[type="submit"]');
     if (submitBtn) submitBtn.textContent = 'Save Changes';
 
@@ -1492,6 +1510,8 @@
   window.cancelAccountEdit = function() {
     editingAccountId = null;
     document.getElementById('account-form')?.reset();
+    const ipCbCancel = document.getElementById('account-instapay-linked');
+    if (ipCbCancel) ipCbCancel.checked = false;
     const typeSelect = document.getElementById('account-type');
     if (typeSelect) typeSelect.value = 'general';
     const subtypeSelect = document.getElementById('account-bank-subtype');
@@ -1522,7 +1542,7 @@
     const acc = (window.accounts || []).find(a => a.id === id);
     if (!acc) return;
 
-    const txnCount = (window.transactions || []).filter(t => t.accountId === id).length;
+    const txnCount = (window.transactions || []).filter(t => (t.paymentMethodId || t.accountId || '') === id).length;
     const transferCount = (window.accountTransfers || []).filter(tr => tr.fromId === id || tr.toId === id).length;
 
     let confirmMsg = `Delete payment account "${acc.label}"?`;
@@ -1537,7 +1557,10 @@
 
     if (Array.isArray(window.transactions)) {
       window.transactions.forEach(t => {
-        if (t.accountId === id) t.accountId = '';
+        if ((t.paymentMethodId || t.accountId || '') === id) {
+          t.accountId = '';
+          t.paymentMethodId = '';
+        }
       });
       window.saveTransactionsDatabase();
     }
@@ -1664,11 +1687,12 @@
       `;
     } else {
       cardsContainer.innerHTML = accounts.map(acc => {
-        const income = (window.transactions || []).filter(t => t.type === 'income' && t.accountId === acc.id).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
-        const expense = (window.transactions || []).filter(t => t.type === 'expense' && t.accountId === acc.id).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
+        const matchAcc = (t) => (t.paymentMethodId || t.accountId || '') === acc.id;
+        const income = (window.transactions || []).filter(t => t.type === 'income' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
+        const expense = (window.transactions || []).filter(t => t.type === 'expense' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
         const transfersIn = (window.accountTransfers || []).filter(tr => tr.toId === acc.id).reduce((s, tr) => s + parseFloat(tr.amount || 0), 0);
         const transfersOut = (window.accountTransfers || []).filter(tr => tr.fromId === acc.id).reduce((s, tr) => s + parseFloat(tr.amount || 0), 0);
-        const netBalance = (acc.initialBalance || 0) + income - expense + transfersIn - transfersOut;
+        const netBalance = (parseFloat(acc.initialBalance) || 0) + income - expense + transfersIn - transfersOut;
 
         const dirEntry = EGYPT_BANKING_DIRECTORY.find(b => b.name === acc.bank);
         const isCBE = dirEntry && dirEntry.regulator.includes('Central Bank');
@@ -1677,6 +1701,12 @@
         const hasValidLast4 = acc.last4 && /^\d{4}$/.test(String(acc.last4));
         const pciBadge = (acc.type === 'card' || hasValidLast4 || acc.pciCompliant)
           ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-black shrink-0 bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900" title="PCI-DSS v4.0 Compliant Masked Metadata">🔒 PCI</span>`
+          : '';
+        const isInstaPayAcc = (typeof window.isInstaPayLinkedAccount === 'function')
+          ? window.isInstaPayLinkedAccount(acc)
+          : Boolean(acc.instapayLinked);
+        const instapayBadge = isInstaPayAcc
+          ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-black shrink-0 bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-200 dark:border-amber-900" title="InstaPay-Linked Account">⚡ InstaPay</span>`
           : '';
         const maskedLast4Chip = hasValidLast4
           ? `<span data-privacy-field="pii" class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono text-[10px] font-bold tracking-wider">•••• ${escHtml(acc.last4)}</span>`
@@ -1701,6 +1731,7 @@
                     ${maskedLast4Chip}
                     ${regulatorBadge}
                     ${pciBadge}
+                    ${instapayBadge}
                   </div>
                   <p class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider truncate">${escHtml(subdetail)}</p>
                 </div>
@@ -1796,6 +1827,9 @@
         sel.value = accounts[0].id;
       }
     });
+    if (typeof window.toggleExpenseInstaPayFeeVisibility === 'function') window.toggleExpenseInstaPayFeeVisibility();
+    if (typeof window.toggleQuickAddInstaPayFeeVisibility === 'function') window.toggleQuickAddInstaPayFeeVisibility();
+    if (typeof window.togglePayInstallmentInstaPayFeeVisibility === 'function') window.togglePayInstallmentInstaPayFeeVisibility();
   };
 
   window.populateAccountFilterSelect = function() {

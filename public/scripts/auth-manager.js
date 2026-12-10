@@ -1426,7 +1426,7 @@
           'forecaster_tester_feedback_v1', 'forecaster_offline_mode', 'pro_offline_mode',
           'pro_transactions', 'pro_expenses', 'pro_income', 'pro_accounts', 'pro_account_transfers',
           'pro_budget_limits', 'pro_allocations_mode', 'pro_allocations_month',
-          'pro_custom_categories', 'pro_custom_subcategories', 'pro_stock', 'pro_pharmacy',
+          'pro_custom_categories', 'pro_custom_subcategories', 'pro_installment_plans_v1', 'pro_category_icon_overrides_v1', 'pro_stock', 'pro_pharmacy',
           'pro_spare_parts', 'pro_hidden_items', 'pro_vehicles', 'pro_vehicle_fuel', 'pro_vehicle_maintenance',
           'pro_rental_properties_v1', 'pro_rental_contracts_v1', 'pro_rental_tenants_v1',
           'pro_rental_receipts_v1', 'pro_rental_deposit_deductions_v1', 'pro_rental_notifications_v1',
@@ -1468,6 +1468,8 @@
         window.transactions = [];
         window.accounts = [];
         window.accountTransfers = [];
+        window.installmentPlans = [];
+        window.categoryIconOverrides = {};
         window.budgetLimits = { income: 0, expense: 0 };
         window.stockData = [];
         window.pharmacyData = [];

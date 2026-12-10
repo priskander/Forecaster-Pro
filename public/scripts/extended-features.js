@@ -1080,11 +1080,15 @@
         description: desc,
         type: classified.type,
         accountId: accountId,
+        paymentMethodId: accountId,
         contractId: contractId || null,
         ...(ctx && ctx.propertyId ? { propertyId: ctx.propertyId } : {}),
         ...(receiptId ? { receiptId: receiptId, linkedTransactionId: txId } : {})
       };
 
+      if (typeof window.normalizeTransactionPaymentAccount === 'function') {
+        window.normalizeTransactionPaymentAccount(entry);
+      }
       upsertRentalTransactionInLedger(entry);
 
       if (typeof window.saveTransactionsDatabase === 'function') {
@@ -1121,6 +1125,7 @@
           notesEN: desc,
           notesAR: '',
           accountId: accountId || '',
+          paymentMethodId: accountId || '',
           contractId: contractId || null,
           linkedTransactionId: txId
         };
@@ -1160,6 +1165,7 @@
           subcategory: finalSubcategory,
           paymentKind: isSecurityDeposit ? 'security_deposit' : 'rent',
           accountId: accountId,
+          paymentMethodId: accountId,
           description: desc,
           createdAt: new Date().toISOString()
         };

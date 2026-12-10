@@ -51,6 +51,8 @@
     'pro_allocations_month',
     'pro_custom_categories',
     'pro_custom_subcategories',
+    'pro_installment_plans_v1',
+    'pro_category_icon_overrides_v1',
     'pro_stock',
     'pro_pharmacy',
     'pro_spare_parts',
@@ -770,6 +772,14 @@
             if (Array.isArray(remote.customSubcategories)) {
               localStorage.setItem('pro_custom_subcategories', JSON.stringify(remote.customSubcategories));
             }
+            if (Array.isArray(remote.installmentPlans)) {
+              window.installmentPlans = remote.installmentPlans;
+              localStorage.setItem('pro_installment_plans_v1', JSON.stringify(remote.installmentPlans));
+            }
+            if (remote.categoryIconOverrides && typeof remote.categoryIconOverrides === 'object') {
+              window.categoryIconOverrides = remote.categoryIconOverrides;
+              localStorage.setItem('pro_category_icon_overrides_v1', JSON.stringify(remote.categoryIconOverrides));
+            }
 
             window.stockData = Array.isArray(remote.stockData) ? remote.stockData : [];
             localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
@@ -887,12 +897,14 @@
         transactions: Array.isArray(window.transactions) ? window.transactions : A('pro_transactions'),
         accounts: Array.isArray(window.accounts) ? window.accounts : A('pro_accounts'),
         accountTransfers: Array.isArray(window.accountTransfers) ? window.accountTransfers : A('pro_account_transfers'),
+        installmentPlans: Array.isArray(window.installmentPlans) ? window.installmentPlans : A('pro_installment_plans_v1'),
         // 2. Budgets
         budgetLimits: (window.budgetLimits && typeof window.budgetLimits === 'object') ? window.budgetLimits : O('pro_budget_limits', { income: 0, expense: 0 }),
         allocationsMode: localStorage.getItem('pro_allocations_mode') || 'envelope',
         allocationsMonth: localStorage.getItem('pro_allocations_month') || '',
         customCategories: A('pro_custom_categories'),
         customSubcategories: A('pro_custom_subcategories'),
+        categoryIconOverrides: (window.categoryIconOverrides && typeof window.categoryIconOverrides === 'object') ? window.categoryIconOverrides : O('pro_category_icon_overrides_v1', {}),
         // 3 & 4. Inventory, Stock, Spare Parts & Hidden Items
         stockData: stockItems,
         pharmacyData: pharmacyItems,
@@ -1064,6 +1076,24 @@
         try { curSub = JSON.parse(localStorage.getItem('pro_custom_subcategories') || '[]'); } catch(e){}
         if (isDiff(curSub, remoteVault.customSubcategories)) {
           localStorage.setItem('pro_custom_subcategories', JSON.stringify(remoteVault.customSubcategories));
+          changed = true;
+        }
+      }
+      if (Array.isArray(remoteVault.installmentPlans)) {
+        const curPlans = Array.isArray(window.installmentPlans) ? window.installmentPlans : [];
+        const targetPlans = mergePendingArray(curPlans, remoteVault.installmentPlans);
+        if (isDiff(window.installmentPlans, targetPlans)) {
+          window.installmentPlans = targetPlans;
+          localStorage.setItem('pro_installment_plans_v1', JSON.stringify(window.installmentPlans));
+          changed = true;
+        }
+      }
+      if (remoteVault.categoryIconOverrides && typeof remoteVault.categoryIconOverrides === 'object' && !hasPendingLocal) {
+        let curOverrides = {};
+        try { curOverrides = JSON.parse(localStorage.getItem('pro_category_icon_overrides_v1') || '{}'); } catch(e){}
+        if (isDiff(curOverrides, remoteVault.categoryIconOverrides)) {
+          window.categoryIconOverrides = remoteVault.categoryIconOverrides;
+          localStorage.setItem('pro_category_icon_overrides_v1', JSON.stringify(remoteVault.categoryIconOverrides));
           changed = true;
         }
       }

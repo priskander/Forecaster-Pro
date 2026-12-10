@@ -201,11 +201,13 @@ interface VaultData {
   transactions: any[];
   accounts: any[];
   accountTransfers: any[];
+  installmentPlans?: any[];
   budgetLimits?: any;
   allocationsMode?: string;
   allocationsMonth?: string;
   customCategories?: any[];
   customSubcategories?: any[];
+  categoryIconOverrides?: Record<string, string>;
   stockData?: any[];
   pharmacyData?: any[];
   spareParts?: any[];
@@ -239,6 +241,7 @@ export interface ForecasterBackupEnvelope {
     transactionsCount: number;
     accountsCount: number;
     transfersCount: number;
+    installmentPlansCount: number;
     budgetLimitsSet: boolean;
     customCategoriesCount: number;
     stockItemsCount: number;
@@ -262,6 +265,7 @@ export interface ForecasterBackupEnvelope {
       transactions: any[];
       accounts: any[];
       transfers: any[];
+      installmentPlans?: any[];
     };
     budgets: {
       limits: any;
@@ -269,6 +273,7 @@ export interface ForecasterBackupEnvelope {
       allocationsMonth?: string | null;
       customCategories?: any[];
       customSubcategories?: any[];
+      categoryIconOverrides?: Record<string, string>;
     };
     inventory: {
       stockData: any[];
@@ -3810,6 +3815,8 @@ async function startServer() {
         Array.isArray(propWs?.receipts) ? propWs.receipts : []
       ),
       rentalDepositDeductions: Array.isArray(baseVault.rentalDepositDeductions) ? baseVault.rentalDepositDeductions : [],
+      installmentPlans: Array.isArray(baseVault.installmentPlans) ? baseVault.installmentPlans : [],
+      categoryIconOverrides: isPlainObject(baseVault.categoryIconOverrides) ? baseVault.categoryIconOverrides : {},
       rentalSuiteConfig: baseVault.rentalSuiteConfig || (propWs ? {
         landlord: propWs.landlord,
         template: propWs.template,
@@ -3944,6 +3951,9 @@ async function startServer() {
       if (Array.isArray(incoming.customSubcategories) && !stableEqual(incoming.customSubcategories, current.customSubcategories || [])) {
         return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify organization subcategories.' });
       }
+      if (isPlainObject(incoming.categoryIconOverrides) && !stableEqual(incoming.categoryIconOverrides, current.categoryIconOverrides || {})) {
+        return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify organization category icons.' });
+      }
       if (Array.isArray(incoming.rentalProperties) && !stableEqual(incoming.rentalProperties, current.rentalProperties || [])) {
         return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify rental properties.' });
       }
@@ -3979,6 +3989,7 @@ async function startServer() {
       const memberProtectedLists: Array<[string, any[], any[]]> = [
         ['transactions', incoming.transactions, current.transactions || []],
         ['accountTransfers', incoming.accountTransfers, current.accountTransfers || []],
+        ['installmentPlans', incoming.installmentPlans, current.installmentPlans || []],
         ['vehicles', incoming.vehicles, current.vehicles || []],
         ['fuels', incoming.fuels, current.fuels || []],
         ['maint', incoming.maint, current.maint || []],
@@ -4046,12 +4057,20 @@ async function startServer() {
         : incoming.accountTransfers;
     }
 
+    if (Array.isArray(incoming.installmentPlans)) {
+      const cleaned = sanitizeNonDemo(incoming.installmentPlans);
+      nextVault.installmentPlans = isMember
+        ? mergeNonDestructive(nextVault.installmentPlans || [], cleaned, false)
+        : cleaned;
+    }
+
     if (!isMember) {
       if (incoming.budgetLimits) nextVault.budgetLimits = incoming.budgetLimits;
       if (incoming.allocationsMode !== undefined) nextVault.allocationsMode = incoming.allocationsMode;
       if (incoming.allocationsMonth !== undefined) nextVault.allocationsMonth = incoming.allocationsMonth;
       if (Array.isArray(incoming.customCategories)) nextVault.customCategories = incoming.customCategories;
       if (Array.isArray(incoming.customSubcategories)) nextVault.customSubcategories = incoming.customSubcategories;
+      if (isPlainObject(incoming.categoryIconOverrides)) nextVault.categoryIconOverrides = incoming.categoryIconOverrides;
       if (Array.isArray(incoming.rentalProperties)) nextVault.rentalProperties = incoming.rentalProperties;
       if (Array.isArray(incoming.rentalContracts)) nextVault.rentalContracts = incoming.rentalContracts;
       if (Array.isArray(incoming.rentalTenants)) nextVault.rentalTenants = incoming.rentalTenants;
@@ -4395,11 +4414,13 @@ async function startServer() {
     'transactions', 'pro_transactions',
     'accounts', 'pro_accounts',
     'accountTransfers', 'pro_account_transfers',
+    'installmentPlans', 'pro_installment_plans_v1',
     'budgetLimits', 'pro_budget_limits',
     'allocationsMode', 'pro_allocations_mode',
     'allocationsMonth', 'pro_allocations_month',
     'customCategories', 'pro_custom_categories',
     'customSubcategories', 'pro_custom_subcategories',
+    'categoryIconOverrides', 'pro_category_icon_overrides_v1',
     'stockData', 'pro_stock',
     'pharmacyData', 'pro_pharmacy',
     'spareParts', 'pro_spare_parts',
@@ -4531,6 +4552,16 @@ async function startServer() {
         if (!item.fromAccountId || !item.toAccountId) return { valid: false, reason: 'Transfer requires fromAccountId and toAccountId' };
         if (item.amount === undefined || item.amount === null || typeof item.amount === 'boolean' || !Number.isFinite(Number(item.amount)) || Number(item.amount) < 0) {
           return { valid: false, reason: 'Transfer amount must be a finite non-negative number' };
+        }
+        return { valid: true };
+
+      case 'installmentPlans':
+        if (!item.id || typeof item.id !== 'string' || !item.id.trim()) return { valid: false, reason: 'Missing or invalid installment plan ID' };
+        if ((!item.title || typeof item.title !== 'string' || !item.title.trim()) && (!item.providerCategoryId || typeof item.providerCategoryId !== 'string' || !item.providerCategoryId.trim())) {
+          return { valid: false, reason: 'Installment plan requires a title or provider category' };
+        }
+        if (item.totalAmount === undefined || item.totalAmount === null || typeof item.totalAmount === 'boolean' || !Number.isFinite(Number(item.totalAmount)) || Number(item.totalAmount) < 0) {
+          return { valid: false, reason: 'Installment plan totalAmount must be a finite non-negative number' };
         }
         return { valid: true };
 
@@ -4699,12 +4730,14 @@ async function startServer() {
       ? {
           transactions: Array.isArray(raw.transactions) ? raw.transactions : (Array.isArray(raw.pro_transactions) ? raw.pro_transactions : []),
           accounts: Array.isArray(raw.accounts) ? raw.accounts : (Array.isArray(raw.pro_accounts) ? raw.pro_accounts : []),
-          transfers: Array.isArray(raw.accountTransfers) ? raw.accountTransfers : (Array.isArray(raw.pro_account_transfers) ? raw.pro_account_transfers : [])
+          transfers: Array.isArray(raw.accountTransfers) ? raw.accountTransfers : (Array.isArray(raw.pro_account_transfers) ? raw.pro_account_transfers : []),
+          installmentPlans: Array.isArray(raw.installmentPlans) ? raw.installmentPlans : (Array.isArray(raw.pro_installment_plans_v1) ? raw.pro_installment_plans_v1 : [])
         }
       : {
           transactions: Array.isArray(m.financial?.transactions) ? m.financial.transactions : [],
           accounts: Array.isArray(m.financial?.accounts) ? m.financial.accounts : [],
-          transfers: Array.isArray(m.financial?.transfers) ? m.financial.transfers : []
+          transfers: Array.isArray(m.financial?.transfers) ? m.financial.transfers : [],
+          installmentPlans: Array.isArray(m.financial?.installmentPlans) ? m.financial.installmentPlans : []
         };
 
     const budgets = isGenuineLegacyV1
@@ -4713,14 +4746,16 @@ async function startServer() {
           allocationsMode: raw.allocationsMode || raw.pro_allocations_mode || null,
           allocationsMonth: raw.allocationsMonth || raw.pro_allocations_month || null,
           customCategories: Array.isArray(raw.customCategories) ? raw.customCategories : (Array.isArray(raw.pro_custom_categories) ? raw.pro_custom_categories : []),
-          customSubcategories: Array.isArray(raw.customSubcategories) ? raw.customSubcategories : (Array.isArray(raw.pro_custom_subcategories) ? raw.pro_custom_subcategories : [])
+          customSubcategories: Array.isArray(raw.customSubcategories) ? raw.customSubcategories : (Array.isArray(raw.pro_custom_subcategories) ? raw.pro_custom_subcategories : []),
+          categoryIconOverrides: isPlainObject(raw.categoryIconOverrides) ? raw.categoryIconOverrides : (isPlainObject(raw.pro_category_icon_overrides_v1) ? raw.pro_category_icon_overrides_v1 : {})
         }
       : {
           limits: m.budgets?.limits ?? null,
           allocationsMode: m.budgets?.allocationsMode ?? null,
           allocationsMonth: m.budgets?.allocationsMonth ?? null,
           customCategories: Array.isArray(m.budgets?.customCategories) ? m.budgets.customCategories : [],
-          customSubcategories: Array.isArray(m.budgets?.customSubcategories) ? m.budgets.customSubcategories : []
+          customSubcategories: Array.isArray(m.budgets?.customSubcategories) ? m.budgets.customSubcategories : [],
+          categoryIconOverrides: isPlainObject(m.budgets?.categoryIconOverrides) ? m.budgets.categoryIconOverrides : {}
         };
 
     const inventory = isGenuineLegacyV1
@@ -4846,14 +4881,16 @@ async function startServer() {
       financial: {
         transactions: isFin ? (Array.isArray(vault.transactions) ? vault.transactions : []) : [],
         accounts: isFin ? (Array.isArray(vault.accounts) ? vault.accounts : []) : [],
-        transfers: isFin ? (Array.isArray(vault.accountTransfers) ? vault.accountTransfers : []) : []
+        transfers: isFin ? (Array.isArray(vault.accountTransfers) ? vault.accountTransfers : []) : [],
+        installmentPlans: isFin ? (Array.isArray(vault.installmentPlans) ? vault.installmentPlans : []) : []
       },
       budgets: {
         limits: isBud ? (vault.budgetLimits || null) : null,
         allocationsMode: isBud ? (vault.allocationsMode || null) : null,
         allocationsMonth: isBud ? (vault.allocationsMonth || null) : null,
         customCategories: isBud ? (Array.isArray(vault.customCategories) ? vault.customCategories : []) : [],
-        customSubcategories: isBud ? (Array.isArray(vault.customSubcategories) ? vault.customSubcategories : []) : []
+        customSubcategories: isBud ? (Array.isArray(vault.customSubcategories) ? vault.customSubcategories : []) : [],
+        categoryIconOverrides: isBud && isPlainObject(vault.categoryIconOverrides) ? vault.categoryIconOverrides : {}
       },
       inventory: {
         stockData: (isInv || isPrt) ? stockItems : [],
@@ -4888,6 +4925,7 @@ async function startServer() {
       envelopeModules.financial.transactions.length +
       envelopeModules.financial.accounts.length +
       envelopeModules.financial.transfers.length +
+      envelopeModules.financial.installmentPlans.length +
       envelopeModules.budgets.customCategories.length +
       envelopeModules.inventory.stockData.length +
       envelopeModules.inventory.pharmacyData.length +
@@ -4907,6 +4945,7 @@ async function startServer() {
       transactionsCount: envelopeModules.financial.transactions.length,
       accountsCount: envelopeModules.financial.accounts.length,
       transfersCount: envelopeModules.financial.transfers.length,
+      installmentPlansCount: envelopeModules.financial.installmentPlans.length,
       budgetLimitsSet: !!envelopeModules.budgets.limits,
       customCategoriesCount: envelopeModules.budgets.customCategories.length,
       stockItemsCount: envelopeModules.inventory.stockData.length,
@@ -4965,6 +5004,7 @@ async function startServer() {
         ['transactions', 'pro_transactions'],
         ['accounts', 'pro_accounts'],
         ['accountTransfers', 'pro_account_transfers'],
+        ['installmentPlans', 'pro_installment_plans_v1'],
         ['customCategories', 'pro_custom_categories'],
         ['customSubcategories', 'pro_custom_subcategories'],
         ['stockData', 'pro_stock'],
@@ -5050,12 +5090,20 @@ async function startServer() {
           }
         }
 
+        if (isPlainObject(m.financial)) {
+          if (m.financial.installmentPlans !== undefined && !Array.isArray(m.financial.installmentPlans)) {
+            integrityErrors.push({ module: 'modules.financial', id: 'installmentPlans', code: 'MALFORMED_COLLECTION', reason: 'Expected array for "modules.financial.installmentPlans".' });
+          }
+        }
         if (isPlainObject(m.budgets)) {
           if (m.budgets.customCategories !== undefined && !Array.isArray(m.budgets.customCategories)) {
             integrityErrors.push({ module: 'modules.budgets', id: 'customCategories', code: 'MALFORMED_COLLECTION', reason: 'Expected array for "modules.budgets.customCategories".' });
           }
           if (m.budgets.customSubcategories !== undefined && !Array.isArray(m.budgets.customSubcategories)) {
             integrityErrors.push({ module: 'modules.budgets', id: 'customSubcategories', code: 'MALFORMED_COLLECTION', reason: 'Expected array for "modules.budgets.customSubcategories".' });
+          }
+          if (m.budgets.categoryIconOverrides !== undefined && !isPlainObject(m.budgets.categoryIconOverrides)) {
+            integrityErrors.push({ module: 'modules.budgets', id: 'categoryIconOverrides', code: 'MALFORMED_OBJECT', reason: 'Expected object for "modules.budgets.categoryIconOverrides".' });
           }
         }
         if (isPlainObject(m.inventory)) {
@@ -5115,11 +5163,13 @@ async function startServer() {
           { section: 'financial', field: 'transactions', aliases: ['transactions', 'pro_transactions'] },
           { section: 'financial', field: 'accounts', aliases: ['accounts', 'pro_accounts'] },
           { section: 'financial', field: 'transfers', aliases: ['accountTransfers', 'pro_account_transfers'] },
+          { section: 'financial', field: 'installmentPlans', aliases: ['installmentPlans', 'pro_installment_plans_v1'] },
           { section: 'budgets', field: 'limits', aliases: ['budgetLimits', 'pro_budget_limits'] },
           { section: 'budgets', field: 'allocationsMode', aliases: ['allocationsMode', 'pro_allocations_mode'] },
           { section: 'budgets', field: 'allocationsMonth', aliases: ['allocationsMonth', 'pro_allocations_month'] },
           { section: 'budgets', field: 'customCategories', aliases: ['customCategories', 'pro_custom_categories'] },
           { section: 'budgets', field: 'customSubcategories', aliases: ['customSubcategories', 'pro_custom_subcategories'] },
+          { section: 'budgets', field: 'categoryIconOverrides', aliases: ['categoryIconOverrides', 'pro_category_icon_overrides_v1'] },
           { section: 'inventory', field: 'stockData', aliases: ['stockData', 'pro_stock'] },
           { section: 'inventory', field: 'pharmacyData', aliases: ['pharmacyData', 'pro_pharmacy'] },
           { section: 'inventory', field: 'spareParts', aliases: ['spareParts', 'pro_spare_parts'] },
@@ -5173,10 +5223,12 @@ async function startServer() {
         } else {
           const s = rawPayload.summary;
           const customCatLen = Array.isArray(modules.budgets.customCategories) ? modules.budgets.customCategories.length : 0;
+          const installmentPlansLen = Array.isArray(modules.financial.installmentPlans) ? modules.financial.installmentPlans.length : 0;
           const computedEnvelopeTotal =
             modules.financial.transactions.length +
             modules.financial.accounts.length +
             modules.financial.transfers.length +
+            installmentPlansLen +
             customCatLen +
             modules.inventory.stockData.length +
             modules.inventory.pharmacyData.length +
@@ -5196,6 +5248,7 @@ async function startServer() {
             ['transactionsCount', modules.financial.transactions.length],
             ['accountsCount', modules.financial.accounts.length],
             ['transfersCount', modules.financial.transfers.length],
+            ['installmentPlansCount', installmentPlansLen],
             ['customCategoriesCount', customCatLen],
             ['stockItemsCount', modules.inventory.stockData.length],
             ['pharmacyItemsCount', modules.inventory.pharmacyData.length],
@@ -5284,6 +5337,7 @@ async function startServer() {
     auditCollection('financial', 'transactions', modules.financial.transactions, targetVault.transactions);
     auditCollection('financial', 'accounts', modules.financial.accounts, targetVault.accounts);
     auditCollection('financial', 'transfers', modules.financial.transfers, targetVault.accountTransfers);
+    auditCollection('financial', 'installmentPlans', modules.financial.installmentPlans || [], targetVault.installmentPlans || []);
     auditCollection('inventory', 'stockData', modules.inventory.stockData, targetVault.stockData || []);
     auditCollection('inventory', 'pharmacyData', modules.inventory.pharmacyData, targetVault.pharmacyData || []);
     auditCollection('inventory', 'spareParts', modules.inventory.spareParts, existingSpareParts);
@@ -5462,6 +5516,7 @@ async function startServer() {
     applyCollection('transactions', 'transactions', modules.financial.transactions, 'financial');
     applyCollection('accounts', 'accounts', modules.financial.accounts, 'financial');
     applyCollection('accountTransfers', 'transfers', modules.financial.transfers, 'financial');
+    applyCollection('installmentPlans', 'installmentPlans', modules.financial.installmentPlans || [], 'financial');
 
     // 2. Budgets & Allocations
     if (shouldProcess('budgets')) {
@@ -5517,6 +5572,14 @@ async function startServer() {
         }
       } else if (mode === 'replace') {
         stagedVault.customSubcategories = [];
+      }
+
+      if (isPlainObject(modules.budgets.categoryIconOverrides) && Object.keys(modules.budgets.categoryIconOverrides).length > 0) {
+        stagedVault.categoryIconOverrides = mode === 'replace' || !isPlainObject(stagedVault.categoryIconOverrides)
+          ? { ...modules.budgets.categoryIconOverrides }
+          : { ...stagedVault.categoryIconOverrides, ...modules.budgets.categoryIconOverrides };
+      } else if (mode === 'replace') {
+        stagedVault.categoryIconOverrides = {};
       }
     }
 

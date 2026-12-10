@@ -60,6 +60,8 @@
   window.transactions = [];
   window.stockData = [];
   window.pharmacyData = [];
+  window.installmentPlans = [];
+  window.categoryIconOverrides = {};
 
   // Filter drawer state
   window.drawers = { transaction: false, accounts: false };
@@ -108,7 +110,13 @@
     "Subscriptions": { pct: 3, color: "#d946ef" },
     "Education": { pct: 5, color: "#eab308" },
     "Savings / Investments": { pct: 6, color: "#0ea5e9" },
-    "Fast Food / Work Meals": { pct: 4, color: "#f97316" }
+    "Fast Food / Work Meals": { pct: 4, color: "#f97316" },
+    "Halan Installment": { pct: 0, color: "#0ea5e9" },
+    "Fawry Installment": { pct: 0, color: "#f59e0b" },
+    "ValU Installment": { pct: 0, color: "#6366f1" },
+    "Bank / Credit Card Installment": { pct: 0, color: "#14b8a6" },
+    "Other Installments": { pct: 0, color: "#64748b" },
+    "Bank & Transfer Fees": { pct: 0, color: "#ef4444" }
   };
 
   const DEFAULT_MASTER_STOCK = [
@@ -274,6 +282,10 @@
       window.budgetLimits = { income: 0, expense: 0 };
       window.accounts = [];
       window.accountTransfers = [];
+      window.installmentPlans = [];
+      window.categoryIconOverrides = {};
+      window.customCategories = [];
+      window.customSubcategories = {};
       return;
     }
 
@@ -288,14 +300,24 @@
       if (!Array.isArray(window.transactions) || window.transactions.length === 0) {
         window.transactions = JSON.parse(JSON.stringify(DEFAULT_MASTER_TRANSACTIONS));
       }
+      window.transactions = (window.transactions || []).map(t => window.normalizeTransactionPaymentAccount ? window.normalizeTransactionPaymentAccount(t) : t);
       if (!Array.isArray(window.accounts) || window.accounts.length === 0) {
         window.accounts = JSON.parse(JSON.stringify(DEFAULT_MASTER_ACCOUNTS));
       }
       if (!Array.isArray(window.accountTransfers)) {
         window.accountTransfers = [];
       }
+      if (!Array.isArray(window.installmentPlans)) {
+        window.installmentPlans = [];
+      }
+      if (!window.categoryIconOverrides || typeof window.categoryIconOverrides !== 'object' || Array.isArray(window.categoryIconOverrides)) {
+        window.categoryIconOverrides = {};
+      }
       if (!window.budgetLimits || (!window.budgetLimits.income && !window.budgetLimits.expense)) {
         window.budgetLimits = { income: 4500, expense: 2500 };
+      }
+      if (typeof window.recalculateAllInstallmentPlans === 'function') {
+        window.recalculateAllInstallmentPlans({ silent: true });
       }
       return;
     }
@@ -418,14 +440,83 @@
     } else {
       window.accountTransfers = [];
     }
+
+    // Load Category Overrides, Custom Categories & Subcategories (authenticated session)
+    try {
+      const rawCustomCats = localStorage.getItem('pro_custom_categories');
+      window.customCategories = rawCustomCats ? (JSON.parse(rawCustomCats) || []) : [];
+    } catch (_) { window.customCategories = []; }
+    if (!Array.isArray(window.customCategories)) window.customCategories = [];
+
+    try {
+      const rawCustomSubs = localStorage.getItem('pro_custom_subcategories');
+      window.customSubcategories = rawCustomSubs ? (JSON.parse(rawCustomSubs) || {}) : {};
+    } catch (_) { window.customSubcategories = {}; }
+    if (!window.customSubcategories || typeof window.customSubcategories !== 'object' || Array.isArray(window.customSubcategories)) {
+      window.customSubcategories = {};
+    }
+
+    try {
+      const rawOverrides = localStorage.getItem('pro_category_icon_overrides_v1');
+      const parsedOverrides = rawOverrides ? JSON.parse(rawOverrides) : {};
+      window.categoryIconOverrides = (parsedOverrides && typeof parsedOverrides === 'object' && !Array.isArray(parsedOverrides)) ? parsedOverrides : {};
+    } catch (_) {
+      window.categoryIconOverrides = {};
+    }
+
+    // Load Installment Plans
+    try {
+      const rawPlans = localStorage.getItem('pro_installment_plans_v1');
+      const parsedPlans = rawPlans ? JSON.parse(rawPlans) : [];
+      window.installmentPlans = Array.isArray(parsedPlans) ? parsedPlans : [];
+    } catch (_) {
+      window.installmentPlans = [];
+    }
+
+    // Normalize paymentMethodId & accountId on all loaded transactions and recalculate installment balances
+    window.transactions = (window.transactions || []).map(t => window.normalizeTransactionPaymentAccount ? window.normalizeTransactionPaymentAccount(t) : t);
+    if (typeof window.recalculateAllInstallmentPlans === 'function') {
+      window.recalculateAllInstallmentPlans({ silent: true });
+    }
+  };
+
+  window.normalizeTransactionPaymentAccount = function(t) {
+    if (!t || typeof t !== 'object') return t;
+    const accId = String(t.paymentMethodId || t.accountId || '').trim();
+    t.accountId = accId;
+    t.paymentMethodId = accId;
+    return t;
   };
 
   window.saveTransactionsDatabase = function() {
+    window.transactions = (window.transactions || []).map(t => window.normalizeTransactionPaymentAccount ? window.normalizeTransactionPaymentAccount(t) : t);
     if (typeof window.isDemoUser === 'function' && window.isDemoUser()) return;
     safePersistLocalKey('pro_transactions', JSON.stringify(window.transactions));
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
+  };
+
+  window.saveInstallmentPlansDatabase = function() {
+    if (!Array.isArray(window.installmentPlans)) window.installmentPlans = [];
+    if (typeof window.isDemoUser === 'function' && window.isDemoUser()) return true;
+    const ok = safePersistLocalKey('pro_installment_plans_v1', JSON.stringify(window.installmentPlans));
+    if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
+      window.ForecasterCloudSync.notifyDataChanged();
+    }
+    return ok;
+  };
+
+  window.saveCategoryIconOverrides = function() {
+    if (!window.categoryIconOverrides || typeof window.categoryIconOverrides !== 'object') {
+      window.categoryIconOverrides = {};
+    }
+    if (typeof window.isDemoUser === 'function' && window.isDemoUser()) return true;
+    const ok = safePersistLocalKey('pro_category_icon_overrides_v1', JSON.stringify(window.categoryIconOverrides));
+    if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
+      window.ForecasterCloudSync.notifyDataChanged();
+    }
+    return ok;
   };
 
   window.sanitizeAccountRecordPci = function(acc) {
@@ -834,7 +925,7 @@
     if (!targetAccountId && Array.isArray(window.accounts) && window.accounts.length > 0) {
       targetAccountId = window.accounts[0].id;
     }
-    const autoExpense = {
+    const autoExpense = window.normalizeTransactionPaymentAccount({
       id: 'exp_auto_' + Date.now() + Math.random().toString(36).substr(2, 4),
       date: today,
       category: category,
@@ -844,8 +935,9 @@
       description: `Purchase: ${name}`,
       type: 'expense',
       accountId: targetAccountId || '',
+      paymentMethodId: targetAccountId || '',
       batchId: batchId || null
-    };
+    });
     window._lastAddedTxnId = autoExpense.id;
     if (!Array.isArray(window.transactions)) window.transactions = [];
     window.transactions.push(autoExpense);
@@ -1120,6 +1212,12 @@
     "Education": "📚",
     "Savings / Investments": "💰",
     "Fast Food / Work Meals": "🍔",
+    "Halan Installment": "💳",
+    "Fawry Installment": "🧾",
+    "ValU Installment": "💠",
+    "Bank / Credit Card Installment": "🏦",
+    "Other Installments": "📆",
+    "Bank & Transfer Fees": "💸",
     "Others": "🏷️",
     "Salary": "💼",
     "Freelance": "💻",
@@ -1127,6 +1225,19 @@
     "Gifts": "🎁",
     "Spare Parts": "🧰",
     "General": "🏷️"
+  };
+
+  window.INSTALLMENT_CATEGORIES = [
+    "Halan Installment",
+    "Fawry Installment",
+    "ValU Installment",
+    "Bank / Credit Card Installment",
+    "Other Installments"
+  ];
+
+  window.isInstallmentCategory = function(categoryName) {
+    const clean = window.cleanCategoryLabel ? window.cleanCategoryLabel(categoryName) : String(categoryName || '').trim();
+    return (window.INSTALLMENT_CATEGORIES || []).some(c => c.toLowerCase() === clean.toLowerCase());
   };
 
   const DEFAULT_CATEGORY_SUBCATEGORIES = {
@@ -1144,6 +1255,12 @@
     "Education": ["Tuition Fees", "Books & Study Supplies", "Courses & Certifications"],
     "Savings / Investments": ["Emergency Reserve", "Stocks & Index Funds", "Gold & Metals", "Retirement Pool"],
     "Fast Food / Work Meals": ["Work Lunches", "Takeaway & Delivery", "Coffee & Drinks"],
+    "Halan Installment": ["Monthly Installment", "Down Payment", "Early Settlement", "Admin Fee"],
+    "Fawry Installment": ["Monthly Installment", "Down Payment", "Taqseet Fee"],
+    "ValU Installment": ["Monthly Installment", "Down Payment", "Early Settlement"],
+    "Bank / Credit Card Installment": ["Credit Card EPP", "Personal Loan Installment", "Auto Loan Installment"],
+    "Other Installments": ["Monthly Installment", "Down Payment", "BNPL Plan"],
+    "Bank & Transfer Fees": ["InstaPay Fee", "Wire / ACH Fee", "ATM / Card Fee", "Wallet Transfer Fee"],
     "Spare Parts": ["Vehicle Parts", "Residential Maintenance", "Hardware & Tools"],
     "Others": ["General Miscellaneous", "Gifts & Shopping", "Household Sundries"],
     "Salary": ["Base Salary", "Performance Bonus", "Overtime Pay", "Allowance"],
@@ -1155,6 +1272,8 @@
 
   function loadCustomCategories() {
     try {
+      if (typeof window.isDemoUser === 'function' && window.isDemoUser()) return [];
+      if (!hasActiveClientSession()) return [];
       const raw = localStorage.getItem('pro_custom_categories');
       return raw ? JSON.parse(raw) : [];
     } catch (e) {
@@ -1164,6 +1283,8 @@
 
   function loadCustomSubcategories() {
     try {
+      if (typeof window.isDemoUser === 'function' && window.isDemoUser()) return {};
+      if (!hasActiveClientSession()) return {};
       const raw = localStorage.getItem('pro_custom_subcategories');
       return raw ? JSON.parse(raw) : {};
     } catch (e) {
@@ -1259,31 +1380,66 @@
   };
 
   window.getCategoryIcon = function(categoryName, txnIcon) {
-    if (txnIcon && txnIcon.trim()) return txnIcon.trim();
-    if (!categoryName) return '🏷️';
+    if (categoryName) {
+      const clean = window.cleanCategoryLabel(categoryName);
+      const lowerClean = clean.toLowerCase();
 
-    // If category name starts with an emoji, extract it
-    const emojiMatch = categoryName.match(/^(\p{Emoji_Presentation}|\p{Extended_Pictographic}|\uD83C[\uDF00-\uDFFF]|\uD83D[\uDC00-\uDE4F]|\uD83D[\uDE80-\uDEFF])/u);
-    if (emojiMatch) return emojiMatch[0];
-
-    const clean = window.cleanCategoryLabel(categoryName);
-
-    // Check customCategories
-    const custom = (window.customCategories || []).find(c => c.name.toLowerCase() === clean.toLowerCase());
-    if (custom && custom.icon) return custom.icon;
-
-    // Check default mapping
-    if (DEFAULT_CATEGORY_ICONS[clean]) return DEFAULT_CATEGORY_ICONS[clean];
-
-    // Fuzzy check
-    const lower = clean.toLowerCase();
-    for (const [key, icon] of Object.entries(DEFAULT_CATEGORY_ICONS)) {
-      if (lower.includes(key.toLowerCase()) || key.toLowerCase().includes(lower)) {
-        return icon;
+      // 1. User icon overrides (supports editing icon on any default or custom category)
+      const overrides = window.categoryIconOverrides || {};
+      if (overrides[clean] && String(overrides[clean]).trim()) return String(overrides[clean]).trim();
+      for (const [k, v] of Object.entries(overrides)) {
+        if (k.toLowerCase() === lowerClean && v && String(v).trim()) return String(v).trim();
       }
+
+      // 2. Custom categories
+      const custom = (window.customCategories || []).find(c => c && c.name && c.name.toLowerCase() === lowerClean);
+      if (custom && custom.icon) return custom.icon;
+
+      // 3. Explicit transaction icon fallback
+      if (txnIcon && txnIcon.trim()) return txnIcon.trim();
+
+      // 4. Leading emoji in categoryName
+      const emojiMatch = String(categoryName).match(/^(\p{Emoji_Presentation}|\p{Extended_Pictographic}|\uD83C[\uDF00-\uDFFF]|\uD83D[\uDC00-\uDE4F]|\uD83D[\uDE80-\uDEFF])/u);
+      if (emojiMatch) return emojiMatch[0];
+
+      // 5. Default mapping (exact or case-insensitive)
+      if (DEFAULT_CATEGORY_ICONS[clean]) return DEFAULT_CATEGORY_ICONS[clean];
+      for (const [key, icon] of Object.entries(DEFAULT_CATEGORY_ICONS)) {
+        if (key.toLowerCase() === lowerClean) return icon;
+      }
+
+      // 6. Fuzzy check
+      for (const [key, icon] of Object.entries(DEFAULT_CATEGORY_ICONS)) {
+        if (lowerClean.includes(key.toLowerCase()) || key.toLowerCase().includes(lowerClean)) {
+          return icon;
+        }
+      }
+      return '🏷️';
     }
 
+    if (txnIcon && txnIcon.trim()) return txnIcon.trim();
     return '🏷️';
+  };
+
+  window.openEditCategoryIcon = function() {
+    const selectEl = document.getElementById('form-txn-category');
+    let currentCat = selectEl?.value || '';
+    if (currentCat === '__new_custom__' || !currentCat) {
+      const firstOpt = selectEl && Array.from(selectEl.options || []).find(o => o.value && o.value !== '__new_custom__');
+      currentCat = firstOpt ? firstOpt.value : '';
+    }
+    const clean = window.cleanCategoryLabel(currentCat);
+    const currentIcon = window.getCategoryIcon(clean);
+    window.toggleCustomCategoryCreator(true);
+    const nameInput = document.getElementById('custom-cat-name-input');
+    if (nameInput && clean && clean !== 'Others') {
+      nameInput.value = clean;
+      nameInput.dataset.editingCategory = clean;
+    } else if (nameInput && clean === 'Others' && currentCat === 'Others') {
+      nameInput.value = 'Others';
+      nameInput.dataset.editingCategory = 'Others';
+    }
+    window.selectCustomIcon(currentIcon);
   };
 
   window.toggleCustomCategoryCreator = function(forceOpen) {
@@ -1306,8 +1462,12 @@
 
   window.handleCategorySelectChange = function(val) {
     if (val === '__new_custom__') {
-      window.toggleCustomCategoryCreator(true);
       const nameInput = document.getElementById('custom-cat-name-input');
+      if (nameInput) {
+        nameInput.value = '';
+        delete nameInput.dataset.editingCategory;
+      }
+      window.toggleCustomCategoryCreator(true);
       if (nameInput) {
         nameInput.focus();
         nameInput.select();
@@ -1315,6 +1475,9 @@
     } else {
       window.toggleCustomCategoryCreator(false);
       window.updateSubcategoryOptions(val);
+      if (typeof window.toggleUnifiedInstallmentFields === 'function') {
+        window.toggleUnifiedInstallmentFields();
+      }
     }
   };
 
@@ -1392,23 +1555,60 @@
 
     const icon = window._selectedCustomIcon || '🏷️';
     const type = document.getElementById('form-txn-type')?.value || 'expense';
+    const cleanName = window.cleanCategoryLabel(name);
 
-    window.addCustomCategory(name, icon, type);
+    const stdCategories = [
+      ...Object.keys(DEFAULT_CATEGORY_ICONS),
+      ...(window.expenseCategoriesForPropertyRole ? window.expenseCategoriesForPropertyRole() : []),
+      ...(window.incomeCategoriesForPropertyRole ? window.incomeCategoriesForPropertyRole() : [])
+    ];
+    const matchedStd = stdCategories.find(c => c.toLowerCase() === cleanName.toLowerCase());
 
-    // Refresh select dropdown and select this new custom category
+    if (matchedStd) {
+      if (!window.categoryIconOverrides || typeof window.categoryIconOverrides !== 'object') {
+        window.categoryIconOverrides = {};
+      }
+      window.categoryIconOverrides[matchedStd] = icon;
+      window.saveCategoryIconOverrides();
+      // Sync existing transactions for that category so inline icons update immediately
+      (window.transactions || []).forEach(t => {
+        if (window.cleanCategoryLabel(t.category).toLowerCase() === matchedStd.toLowerCase()) {
+          t.icon = icon;
+        }
+      });
+      window.saveTransactionsDatabase();
+    } else {
+      window.addCustomCategory(cleanName, icon, type);
+      (window.transactions || []).forEach(t => {
+        if (window.cleanCategoryLabel(t.category).toLowerCase() === cleanName.toLowerCase()) {
+          t.icon = icon;
+        }
+      });
+      window.saveTransactionsDatabase();
+    }
+
+    // Refresh select dropdown and select this category
     window.setFormType(type);
     const selectEl = document.getElementById('form-txn-category');
+    const targetVal = matchedStd || cleanName;
     if (selectEl) {
-      selectEl.value = name;
-      window.updateSubcategoryOptions(name);
+      selectEl.value = targetVal;
+      window.updateSubcategoryOptions(targetVal);
+      if (typeof window.toggleUnifiedInstallmentFields === 'function') {
+        window.toggleUnifiedInstallmentFields();
+      }
     }
 
     // Clear inputs and close panel
-    if (nameInput) nameInput.value = '';
+    if (nameInput) {
+      nameInput.value = '';
+      delete nameInput.dataset.editingCategory;
+    }
     window.toggleCustomCategoryCreator(false);
+    if (typeof window.renderAllViews === 'function') window.renderAllViews();
 
     if (typeof window.triggerToast === 'function') {
-      window.triggerToast(`Category "${icon} ${name}" added and selected!`, 'success');
+      window.triggerToast(`Category "${icon} ${targetVal}" updated and selected!`, 'success');
     }
   };
 
@@ -1434,12 +1634,27 @@
       });
     }
 
+    if (icon) {
+      if (!window.categoryIconOverrides || typeof window.categoryIconOverrides !== 'object') {
+        window.categoryIconOverrides = {};
+      }
+      window.categoryIconOverrides[cleanName] = icon;
+      window.saveCategoryIconOverrides();
+    }
+
     window.saveCustomCategories();
     window.populateCategoryFilters();
   };
 
   window.expenseCategoriesForPropertyRole = function() {
-    const base = ["Groceries", "Utilities", "Rent", "Entertainment", "God Savings", "Tobacco", "Pet Supplies", "Medical", "Transportation", "Subscriptions", "Education", "Savings / Investments", "Fast Food / Work Meals", "Others"];
+    const base = [
+      "Groceries", "Utilities", "Rent", "Entertainment", "God Savings",
+      "Tobacco", "Pet Supplies", "Medical", "Transportation", "Subscriptions",
+      "Education", "Savings / Investments", "Fast Food / Work Meals",
+      "Halan Installment", "Fawry Installment", "ValU Installment",
+      "Bank / Credit Card Installment", "Other Installments", "Bank & Transfer Fees",
+      "Others"
+    ];
     const role = window.getPropertyRole();
     if (role === 'landlord') return base.filter(cat => cat !== 'Rent');
     return base;
@@ -1530,7 +1745,8 @@
             customCats.forEach(c => {
               const opt = document.createElement('option');
               opt.value = c.name;
-              opt.textContent = `${c.icon || '🏷️'} ${c.name}`;
+              const icon = window.getCategoryIcon(c.name, c.icon);
+              opt.textContent = `${icon} ${c.name}`;
               custGroup.appendChild(opt);
             });
             selectEl.appendChild(custGroup);
@@ -1563,7 +1779,8 @@
             customCats.forEach(c => {
               const opt = document.createElement('option');
               opt.value = c.name;
-              opt.textContent = `${c.icon || '🏷️'} ${c.name}`;
+              const icon = window.getCategoryIcon(c.name, c.icon);
+              opt.textContent = `${icon} ${c.name}`;
               custGroup.appendChild(opt);
             });
             selectEl.appendChild(custGroup);
@@ -1580,6 +1797,455 @@
         }
       }
     }
+
+    if (typeof window.toggleExpenseInstaPayFeeVisibility === 'function') {
+      window.toggleExpenseInstaPayFeeVisibility();
+    }
+    if (typeof window.toggleUnifiedInstallmentFields === 'function') {
+      window.toggleUnifiedInstallmentFields();
+    }
+  };
+
+  window.isInstaPayLinkedAccount = function(accOrId) {
+    if (!accOrId) return false;
+    let acc = null;
+    if (typeof accOrId === 'string') {
+      acc = (window.accounts || []).find(a => a && a.id === accOrId) || null;
+      if (!acc) return /instapay|\bipn\b/i.test(accOrId);
+    } else if (typeof accOrId === 'object') {
+      acc = accOrId;
+    }
+    if (!acc) return false;
+    if (acc.instapayLinked === true) return true;
+    const text = [acc.label, acc.name, acc.nickname, acc.provider, acc.bank, acc.kind, acc.accountSubtype, acc.network]
+      .filter(Boolean)
+      .join(' ');
+    return /instapay|\bipn\b/i.test(text);
+  };
+
+  window.toggleExpenseInstaPayFeeVisibility = function() {
+    const wrap = document.getElementById('form-txn-instapay-fee-wrap');
+    if (!wrap) return;
+    const type = document.getElementById('form-txn-type')?.value || 'expense';
+    const accId = document.getElementById('form-txn-account')?.value || '';
+    const show = (type === 'expense') && window.isInstaPayLinkedAccount(accId);
+    wrap.classList.toggle('hidden', !show);
+    if (!show) {
+      const feeEl = document.getElementById('form-txn-instapay-fee');
+      if (feeEl) feeEl.value = '';
+    }
+  };
+
+  window.toggleQuickAddInstaPayFeeVisibility = function() {
+    const wrap = document.getElementById('modal-txn-instapay-fee-wrap');
+    if (!wrap) return;
+    const type = document.querySelector('input[name="entry-type"]:checked')?.value || 'expense';
+    const accId = document.getElementById('input-account')?.value || '';
+    const show = (type === 'expense') && window.isInstaPayLinkedAccount(accId);
+    wrap.classList.toggle('hidden', !show);
+    if (!show) {
+      const feeEl = document.getElementById('input-instapay-fee');
+      if (feeEl) feeEl.value = '';
+    }
+  };
+
+  window.togglePayInstallmentInstaPayFeeVisibility = function() {
+    const wrap = document.getElementById('pay-inst-instapay-fee-wrap');
+    if (!wrap) return;
+    const accId = document.getElementById('pay-inst-account')?.value || '';
+    const show = window.isInstaPayLinkedAccount(accId);
+    wrap.classList.toggle('hidden', !show);
+    if (!show) {
+      const feeEl = document.getElementById('pay-inst-instapay-fee');
+      if (feeEl) feeEl.value = '';
+    }
+  };
+
+  window.toggleEditExpenseInstaPayFeeVisibility = function(existingTxn) {
+    const wrap = document.getElementById('edit-expense-instapay-fee-wrap');
+    if (!wrap) return;
+    const accId = document.getElementById('edit-expense-account')?.value || '';
+    const isFeeItself = Boolean(existingTxn && existingTxn.isInstaPayFee);
+    const hasPairedGroup = Boolean(existingTxn && existingTxn.transferGroupId && !isFeeItself);
+    const show = !isFeeItself && (window.isInstaPayLinkedAccount(accId) || hasPairedGroup);
+    wrap.classList.toggle('hidden', !show);
+    if (!show) {
+      const feeEl = document.getElementById('edit-expense-instapay-fee');
+      if (feeEl) feeEl.value = '';
+    }
+  };
+
+  window.recordExpenseWithOptionalInstaPayFee = function(txnData, feeAmount) {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
+      }
+      return null;
+    }
+    if (!Array.isArray(window.transactions)) window.transactions = [];
+    const mainTxn = window.normalizeTransactionPaymentAccount({
+      ...txnData,
+      id: txnData.id || ('tx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
+      type: txnData.type || 'expense'
+    });
+    const fee = Math.max(0, parseFloat(feeAmount) || 0);
+    let feeTxn = null;
+
+    if (mainTxn.type === 'expense' && fee > 0) {
+      const groupId = mainTxn.transferGroupId || ('ipg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+      mainTxn.transferGroupId = groupId;
+      mainTxn.isInstaPayFee = false;
+      mainTxn.instaPayFeeAmount = Number(fee.toFixed(2));
+
+      const labelRef = mainTxn.description || mainTxn.category || 'InstaPay Payment';
+      feeTxn = window.normalizeTransactionPaymentAccount({
+        id: 'tx_fee_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        date: mainTxn.date,
+        category: 'Bank & Transfer Fees',
+        subcategory: 'InstaPay Fee',
+        icon: window.getCategoryIcon ? window.getCategoryIcon('Bank & Transfer Fees') : '💸',
+        amount: Number(fee.toFixed(2)),
+        description: `InstaPay Fee — ${labelRef}`,
+        type: 'expense',
+        accountId: mainTxn.accountId || '',
+        paymentMethodId: mainTxn.paymentMethodId || mainTxn.accountId || '',
+        transferGroupId: groupId,
+        isInstaPayFee: true,
+        linkedMainTxnId: mainTxn.id,
+        installmentPlanId: mainTxn.installmentPlanId || undefined
+      });
+    }
+
+    window._lastAddedTxnId = mainTxn.id;
+    window.transactions.push(mainTxn);
+    if (feeTxn) window.transactions.push(feeTxn);
+    window.saveTransactionsDatabase();
+
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+      window.ForecasterSupabase.upsertTransaction(mainTxn);
+      if (feeTxn) window.ForecasterSupabase.upsertTransaction(feeTxn);
+    }
+
+    return { mainTxn, feeTxn };
+  };
+
+  window.advanceIsoMonth = function(dateStr, monthsToAdd = 1) {
+    try {
+      const base = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? new Date(dateStr + 'T00:00:00Z') : new Date();
+      const day = base.getUTCDate();
+      const target = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + monthsToAdd, 1));
+      const maxDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+      target.setUTCDate(Math.min(day, maxDay));
+      return target.toISOString().slice(0, 10);
+    } catch (_) {
+      return new Date().toISOString().slice(0, 10);
+    }
+  };
+
+  window.recalculateInstallmentPlan = function(plan) {
+    if (!plan || typeof plan !== 'object') return plan;
+    const allTxns = Array.isArray(window.transactions) ? window.transactions : [];
+    const linkedTxns = allTxns.filter(t =>
+      t &&
+      !t.isInstaPayFee &&
+      (t.installmentPlanId === plan.id || (Array.isArray(plan.linkedTransactionIds) && plan.linkedTransactionIds.includes(t.id) && !t.installmentPlanId))
+    );
+    const paidSum = linkedTxns.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0);
+    const total = Math.max(0, parseFloat(plan.totalAmount) || 0);
+    plan.totalAmount = Number(total.toFixed(2));
+    plan.paidAmount = Number(Math.max(0, paidSum).toFixed(2));
+    plan.remainingAmount = Number(Math.max(0, plan.totalAmount - plan.paidAmount).toFixed(2));
+    plan.linkedTransactionIds = linkedTxns.map(t => t.id);
+    plan.status = (plan.totalAmount > 0 && plan.remainingAmount <= 0.005) ? 'completed' : 'active';
+    plan.updatedAt = new Date().toISOString();
+    return plan;
+  };
+
+  window.recalculateAllInstallmentPlans = function(opts = {}) {
+    if (!Array.isArray(window.installmentPlans)) {
+      window.installmentPlans = [];
+      return;
+    }
+    if (window.installmentPlans.length === 0) return;
+    window.installmentPlans.forEach(p => window.recalculateInstallmentPlan(p));
+    if (!opts.silent) {
+      window.saveInstallmentPlansDatabase();
+    }
+  };
+
+  window.toggleUnifiedInstallmentFields = function() {
+    const wrap = document.getElementById('form-txn-installment-wrap');
+    const toggleWrap = document.getElementById('form-txn-installment-toggle-wrap');
+    const linkCb = document.getElementById('form-txn-link-installment');
+    const modeSelect = document.getElementById('form-txn-inst-mode');
+    const newFields = document.getElementById('form-txn-inst-new-fields');
+    const existingWrap = document.getElementById('form-txn-inst-existing-wrap');
+    const planSelect = document.getElementById('form-txn-inst-plan-select');
+    const amountInput = document.getElementById('form-txn-amount');
+    const amountLbl = document.getElementById('lbl-form-txn-amount');
+    const type = document.getElementById('form-txn-type')?.value || 'expense';
+    const rawCat = document.getElementById('form-txn-category')?.value || '';
+    const isInstCat = window.isInstallmentCategory(rawCat);
+
+    if (toggleWrap) {
+      toggleWrap.classList.toggle('hidden', type !== 'expense');
+    }
+    if (isInstCat && linkCb && !linkCb.checked && type === 'expense') {
+      linkCb.checked = true;
+    }
+
+    const showSection = (type === 'expense') && (isInstCat || Boolean(linkCb && linkCb.checked));
+    if (wrap) {
+      wrap.classList.toggle('hidden', !showSection);
+    }
+
+    if (planSelect) {
+      const prevVal = planSelect.value;
+      const activePlans = (window.installmentPlans || []).filter(p => p && p.status !== 'completed' && (parseFloat(p.remainingAmount) || 0) > 0);
+      planSelect.innerHTML = '';
+      if (activePlans.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = 'No active installment plans yet';
+        planSelect.appendChild(opt);
+      } else {
+        activePlans.forEach(p => {
+          const opt = document.createElement('option');
+          opt.value = p.id;
+          const icon = window.getCategoryIcon(p.providerCategoryId);
+          opt.textContent = `${icon} ${p.title} (Rem: EGP ${(parseFloat(p.remainingAmount) || 0).toFixed(2)})`;
+          planSelect.appendChild(opt);
+        });
+        if (prevVal && activePlans.some(p => p.id === prevVal)) {
+          planSelect.value = prevVal;
+        }
+      }
+    }
+
+    const mode = showSection ? (modeSelect?.value || 'new') : 'none';
+    if (newFields) newFields.classList.toggle('hidden', mode !== 'new');
+    if (existingWrap) existingWrap.classList.toggle('hidden', mode !== 'pay');
+
+    if (amountInput && amountLbl) {
+      if (mode === 'new') {
+        amountInput.min = '0';
+        amountLbl.textContent = 'Down Payment Paid Today (EGP)';
+        if (!amountInput.value) amountInput.value = '0';
+      } else if (mode === 'pay') {
+        amountInput.min = '0.01';
+        amountLbl.textContent = 'Installment Payment Amount (EGP)';
+      } else {
+        amountInput.min = '0.01';
+        amountLbl.textContent = 'Amount (EGP)';
+      }
+    }
+  };
+
+  window.openPayInstallmentModal = function(planId) {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot record installment payments.', 'error');
+      return;
+    }
+    const plan = (window.installmentPlans || []).find(p => p && p.id === planId);
+    if (!plan) return;
+    window.recalculateInstallmentPlan(plan);
+
+    const customModalEl = document.getElementById('custom-modal');
+    if (customModalEl) {
+      customModalEl.classList.remove('hidden');
+      if (customModalEl.style) customModalEl.style.display = 'flex';
+    }
+    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal'].forEach(mid => {
+      const mEl = document.getElementById(mid);
+      if (mEl) mEl.classList.add('hidden');
+    });
+
+    const modal = document.getElementById('pay-installment-modal');
+    if (!modal) return;
+    modal.classList.remove('hidden');
+
+    if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+
+    const idEl = document.getElementById('pay-inst-plan-id');
+    const titleEl = document.getElementById('pay-inst-title');
+    const remEl = document.getElementById('pay-inst-remaining');
+    const amtEl = document.getElementById('pay-inst-amount');
+    const dateEl = document.getElementById('pay-inst-date');
+    const accEl = document.getElementById('pay-inst-account');
+    const feeEl = document.getElementById('pay-inst-instapay-fee');
+
+    const rem = Math.max(0, parseFloat(plan.remainingAmount) || 0);
+    const suggested = (parseFloat(plan.monthlyAmount) || 0) > 0 ? Math.min(rem, parseFloat(plan.monthlyAmount)) : rem;
+
+    if (idEl) idEl.value = plan.id;
+    if (titleEl) titleEl.textContent = `${window.getCategoryIcon(plan.providerCategoryId)} ${plan.title} (${plan.providerCategoryId})`;
+    if (remEl) remEl.textContent = `Remaining: EGP ${rem.toFixed(2)}`;
+    if (amtEl) amtEl.value = suggested > 0 ? suggested.toFixed(2) : '';
+    if (dateEl) dateEl.value = new Date().toISOString().split('T')[0];
+    if (accEl && (plan.paymentMethodId || plan.accountId)) accEl.value = plan.paymentMethodId || plan.accountId;
+    if (feeEl) feeEl.value = '';
+
+    window.togglePayInstallmentInstaPayFeeVisibility();
+  };
+
+  window.handlePayInstallmentSubmit = function(e) {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot record installment payments.', 'error');
+      return;
+    }
+    const planId = document.getElementById('pay-inst-plan-id')?.value || '';
+    const plan = (window.installmentPlans || []).find(p => p && p.id === planId);
+    if (!plan) return;
+
+    const amount = parseFloat(document.getElementById('pay-inst-amount')?.value || '0') || 0;
+    const date = document.getElementById('pay-inst-date')?.value || new Date().toISOString().split('T')[0];
+    const accountId = document.getElementById('pay-inst-account')?.value || '';
+    const fee = Math.max(0, parseFloat(document.getElementById('pay-inst-instapay-fee')?.value || '0') || 0);
+
+    if (amount <= 0) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Enter an installment payment greater than zero.', 'error');
+      return;
+    }
+
+    const cat = plan.providerCategoryId || 'Other Installments';
+    window.recordExpenseWithOptionalInstaPayFee({
+      date,
+      category: cat,
+      subcategory: 'Monthly Installment',
+      icon: window.getCategoryIcon(cat),
+      amount: Number(amount.toFixed(2)),
+      description: `Installment Payment — ${plan.title}`,
+      type: 'expense',
+      accountId,
+      paymentMethodId: accountId,
+      installmentPlanId: plan.id
+    }, fee);
+
+    window.recalculateInstallmentPlan(plan);
+    if (plan.status === 'active') {
+      plan.nextDueDate = window.advanceIsoMonth(plan.nextDueDate || date, 1);
+    }
+    window.saveInstallmentPlansDatabase();
+
+    window.closeModal();
+    if (typeof window.triggerToast === 'function') {
+      const feeMsg = fee > 0 ? ` + EGP ${fee.toFixed(2)} InstaPay fee` : '';
+      window.triggerToast(`Paid EGP ${amount.toFixed(2)}${feeMsg} toward "${plan.title}"! Remaining: EGP ${plan.remainingAmount.toFixed(2)}`, 'success');
+    }
+    if (typeof window.renderAllViews === 'function') window.renderAllViews();
+  };
+
+  window.deleteInstallmentPlan = function(planId, evt) {
+    if (evt) {
+      if (typeof evt.preventDefault === 'function') evt.preventDefault();
+      if (typeof evt.stopPropagation === 'function') evt.stopPropagation();
+    }
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canDeleteOrRestore === 'function' && !window.ForecasterAuth.canDeleteOrRestore()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Restricted: Owner or Manager role required to delete installment plans.', 'error');
+      return;
+    }
+    window.installmentPlans = (window.installmentPlans || []).filter(p => p && p.id !== planId);
+    window.saveInstallmentPlansDatabase();
+    if (typeof window.triggerToast === 'function') window.triggerToast('Installment plan removed from ledger.', 'info');
+    if (typeof window.renderAllViews === 'function') window.renderAllViews();
+  };
+
+  window.renderInstallmentPlansLedger = function() {
+    const card = document.getElementById('installment-plans-ledger-card');
+    const listEl = document.getElementById('installment-plans-list');
+    const totalRemEl = document.getElementById('inst-total-remaining');
+    const activeCountEl = document.getElementById('inst-active-count');
+    const breakdownEl = document.getElementById('inst-provider-breakdown');
+    if (!card || !listEl) return;
+
+    const plans = Array.isArray(window.installmentPlans) ? window.installmentPlans : [];
+    plans.forEach(p => window.recalculateInstallmentPlan(p));
+
+    const activePlans = plans.filter(p => p.status !== 'completed' && (parseFloat(p.remainingAmount) || 0) > 0);
+    const totalRemaining = activePlans.reduce((sum, p) => sum + (parseFloat(p.remainingAmount) || 0), 0);
+
+    if (totalRemEl) {
+      const txt = `EGP ${totalRemaining.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      if (window.ForecasterPrivacy?.setElementText) window.ForecasterPrivacy.setElementText(totalRemEl, txt, '••••••');
+      else totalRemEl.textContent = txt;
+    }
+    if (activeCountEl) {
+      activeCountEl.textContent = `${activePlans.length} Active / ${plans.length} Total`;
+    }
+
+    if (breakdownEl) {
+      const byProvider = {};
+      activePlans.forEach(p => {
+        const prov = p.providerCategoryId || 'Other Installments';
+        byProvider[prov] = (byProvider[prov] || 0) + (parseFloat(p.remainingAmount) || 0);
+      });
+      const provEntries = Object.entries(byProvider).sort((a, b) => b[1] - a[1]);
+      if (provEntries.length === 0) {
+        breakdownEl.innerHTML = '<span class="text-xs text-slate-400">No active remaining installments by provider.</span>';
+      } else {
+        breakdownEl.innerHTML = provEntries.map(([prov, rem]) => `
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200">
+            <span>${window.getCategoryIcon(prov)}</span>
+            <span>${window.escapeHtml(prov)}:</span>
+            <span data-privacy-field="money" class="text-amber-600 dark:text-amber-400 font-black">EGP ${rem.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+          </span>
+        `).join('');
+      }
+    }
+
+    if (plans.length === 0) {
+      listEl.innerHTML = `
+        <div class="p-4 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-900/40 rounded-xl font-medium">
+          No installment plans yet. Select an installment category (e.g. ValU, Halan, Fawry, Bank) in the form above to track total plan, down payment, and remaining balance.
+        </div>
+      `;
+      return;
+    }
+
+    const canEdit = !(window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit());
+    const canDelete = !(window.ForecasterAuth && typeof window.ForecasterAuth.canDeleteOrRestore === 'function' && !window.ForecasterAuth.canDeleteOrRestore());
+
+    listEl.innerHTML = plans.map(p => {
+      const total = Math.max(0, parseFloat(p.totalAmount) || 0);
+      const paid = Math.max(0, parseFloat(p.paidAmount) || 0);
+      const rem = Math.max(0, parseFloat(p.remainingAmount) || 0);
+      const pct = total > 0 ? Math.min(100, (paid / total) * 100) : 0;
+      const isDone = p.status === 'completed' || rem <= 0.005;
+      const icon = window.getCategoryIcon(p.providerCategoryId || 'Other Installments');
+      const acc = (window.accounts || []).find(a => a.id === (p.paymentMethodId || p.accountId));
+      const accBadge = acc ? `${window.accountIcon ? window.accountIcon(acc.type) : '💳'} ${window.escapeHtml(acc.label)}` : '';
+
+      return `
+        <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="text-lg leading-none select-none">${icon}</span>
+              <div class="min-w-0">
+                <p class="text-sm font-black text-slate-900 dark:text-white truncate">${window.escapeHtml(p.title)}</p>
+                <p class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  ${window.escapeHtml(p.providerCategoryId || 'Installment')}${p.installmentCount ? ` • ${p.installmentCount} mos (EGP ${(parseFloat(p.monthlyAmount) || 0).toFixed(2)}/mo)` : ''}${p.nextDueDate && !isDone ? ` • Next: ${window.escapeHtml(p.nextDueDate)}` : ''}${accBadge ? ` • ${accBadge}` : ''}
+                </p>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${isDone ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'}">${isDone ? 'Completed' : 'Active'}</span>
+              ${(!isDone && canEdit) ? `<button type="button" onclick="window.openPayInstallmentModal('${p.id}')" class="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition cursor-pointer">Pay</button>` : ''}
+              ${canDelete ? `<button type="button" onclick="window.deleteInstallmentPlan('${p.id}', event)" class="p-1 text-slate-400 hover:text-rose-600 transition cursor-pointer" title="Delete Installment Plan">🗑️</button>` : ''}
+            </div>
+          </div>
+          <div class="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+            <div class="h-full rounded-full ${isDone ? 'bg-emerald-500' : 'bg-blue-600'}" style="width: ${pct.toFixed(1)}%"></div>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+            <span class="text-slate-500 dark:text-slate-400">Paid: <strong data-privacy-field="money" class="text-emerald-600 dark:text-emerald-400">EGP ${paid.toFixed(2)}</strong> / <strong data-privacy-field="money" class="text-slate-700 dark:text-slate-200">EGP ${total.toFixed(2)}</strong></span>
+            <span class="text-slate-500 dark:text-slate-400">Remaining: <strong data-privacy-field="money" class="text-rose-600 dark:text-rose-400">EGP ${rem.toFixed(2)}</strong> (${pct.toFixed(0)}%)</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    window.ForecasterPrivacy?.applyMasking?.();
   };
 
   window.handleUnifiedTxnSubmit = function(e) {
@@ -1590,7 +2256,8 @@
     }
     const type = document.getElementById('form-txn-type').value;
     const date = document.getElementById('form-txn-date').value;
-    const amount = parseFloat(document.getElementById('form-txn-amount').value);
+    const rawAmtVal = document.getElementById('form-txn-amount').value;
+    const amount = rawAmtVal === '' ? 0 : parseFloat(rawAmtVal);
     const desc = (document.getElementById('form-txn-desc')?.value || '').trim();
 
     if (type === 'transfer') {
@@ -1661,12 +2328,21 @@
     let icon = '';
 
     if (customPanel && !customPanel.classList.contains('hidden') && customNameInput && customNameInput.value.trim()) {
-      const customName = customNameInput.value.trim();
+      const customName = window.cleanCategoryLabel(customNameInput.value.trim());
       const customIcon = window._selectedCustomIcon || '🏷️';
-      window.addCustomCategory(customName, customIcon, type);
-      category = customName;
+      const stdMatch = Object.keys(DEFAULT_CATEGORY_ICONS).find(k => k.toLowerCase() === customName.toLowerCase());
+      if (stdMatch) {
+        if (!window.categoryIconOverrides) window.categoryIconOverrides = {};
+        window.categoryIconOverrides[stdMatch] = customIcon;
+        window.saveCategoryIconOverrides();
+        category = stdMatch;
+      } else {
+        window.addCustomCategory(customName, customIcon, type);
+        category = customName;
+      }
       icon = customIcon;
       customNameInput.value = '';
+      delete customNameInput.dataset.editingCategory;
       window.toggleCustomCategoryCreator(false);
     } else {
       category = window.cleanCategoryLabel(rawCategory);
@@ -1684,27 +2360,142 @@
       if (customSubcatInput) customSubcatInput.value = '';
     }
 
-    const entry = {
-      id: 'tx_' + Date.now(),
-      date: date,
-      category: category,
-      subcategory: subcategory,
-      icon: icon,
-      amount: amount,
-      description: desc || `${type.charAt(0).toUpperCase() + type.slice(1)} Entry`,
-      type: type,
-      accountId: accountId
-    };
+    const instaPayFee = (type === 'expense') ? Math.max(0, parseFloat(document.getElementById('form-txn-instapay-fee')?.value || '0') || 0) : 0;
+    const instWrap = document.getElementById('form-txn-installment-wrap');
+    const instActive = (type === 'expense') && instWrap && !instWrap.classList.contains('hidden');
+    const instMode = instActive ? (document.getElementById('form-txn-inst-mode')?.value || 'none') : 'none';
 
-    window._lastAddedTxnId = entry.id;
-    window.transactions.push(entry);
-    window.saveTransactionsDatabase();
-    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
-      window.ForecasterSupabase.upsertTransaction(entry);
+    if (instActive && instMode === 'new') {
+      const totalAmount = parseFloat(document.getElementById('form-txn-inst-total')?.value || '0') || 0;
+      const installmentCount = Math.max(1, parseInt(document.getElementById('form-txn-inst-count')?.value || '1', 10) || 1);
+      const downPayment = Number.isFinite(amount) && amount > 0 ? amount : 0;
+      const nextDueDate = document.getElementById('form-txn-inst-due-date')?.value || window.advanceIsoMonth(date, 1);
+
+      if (totalAmount <= 0) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a Total Installment Amount greater than zero.', 'error');
+        return;
+      }
+      if (downPayment > totalAmount) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Down payment cannot exceed Total Installment Amount.', 'error');
+        return;
+      }
+
+      const plan = {
+        id: 'inst_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        title: desc || `${category} Plan`,
+        providerCategoryId: category,
+        totalAmount: Number(totalAmount.toFixed(2)),
+        downPayment: Number(downPayment.toFixed(2)),
+        paidAmount: 0,
+        remainingAmount: Number(totalAmount.toFixed(2)),
+        installmentCount,
+        monthlyAmount: Number(((totalAmount - downPayment) / installmentCount).toFixed(2)),
+        startDate: date,
+        nextDueDate,
+        status: 'active',
+        linkedTransactionIds: [],
+        accountId,
+        paymentMethodId: accountId,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+
+      if (!Array.isArray(window.installmentPlans)) window.installmentPlans = [];
+      window.installmentPlans.unshift(plan);
+
+      if (downPayment > 0) {
+        window.recordExpenseWithOptionalInstaPayFee({
+          date,
+          category,
+          subcategory: subcategory || 'Down Payment',
+          icon,
+          amount: Number(downPayment.toFixed(2)),
+          description: `${plan.title} — Down Payment`,
+          type: 'expense',
+          accountId,
+          paymentMethodId: accountId,
+          installmentPlanId: plan.id
+        }, instaPayFee);
+      }
+
+      window.recalculateInstallmentPlan(plan);
+      window.saveInstallmentPlansDatabase();
+
+      if (typeof window.triggerToast === 'function') {
+        const dpText = downPayment > 0 ? `Down payment EGP ${downPayment.toFixed(2)} paid; ` : '';
+        window.triggerToast(`Installment plan "${plan.title}" created! ${dpText}Remaining balance: EGP ${plan.remainingAmount.toFixed(2)}`, 'success');
+      }
+    } else if (instActive && instMode === 'pay') {
+      const planId = document.getElementById('form-txn-inst-plan-select')?.value || '';
+      const plan = (window.installmentPlans || []).find(p => p && p.id === planId);
+      if (!plan) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Please select an active installment plan to pay.', 'error');
+        return;
+      }
+      if (!Number.isFinite(amount) || amount <= 0) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a valid payment amount greater than zero.', 'error');
+        return;
+      }
+      window.recordExpenseWithOptionalInstaPayFee({
+        date,
+        category: category || plan.providerCategoryId,
+        subcategory: subcategory || 'Monthly Installment',
+        icon: icon || window.getCategoryIcon(plan.providerCategoryId),
+        amount: Number(amount.toFixed(2)),
+        description: desc || `Installment Payment — ${plan.title}`,
+        type: 'expense',
+        accountId,
+        paymentMethodId: accountId,
+        installmentPlanId: plan.id
+      }, instaPayFee);
+
+      window.recalculateInstallmentPlan(plan);
+      if (plan.status === 'active') {
+        plan.nextDueDate = window.advanceIsoMonth(plan.nextDueDate || date, 1);
+      }
+      window.saveInstallmentPlansDatabase();
+      window.triggerToast(`Installment payment recorded! Remaining: EGP ${plan.remainingAmount.toFixed(2)}`, 'success');
+    } else {
+      if (!Number.isFinite(amount) || amount <= 0) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a valid amount greater than zero.', 'error');
+        return;
+      }
+      const entryData = {
+        date: date,
+        category: category,
+        subcategory: subcategory,
+        icon: icon,
+        amount: amount,
+        description: desc || `${type.charAt(0).toUpperCase() + type.slice(1)} Entry`,
+        type: type,
+        accountId: accountId,
+        paymentMethodId: accountId
+      };
+      if (type === 'expense') {
+        const res = window.recordExpenseWithOptionalInstaPayFee(entryData, instaPayFee);
+        if (res && res.feeTxn) {
+          window.triggerToast(`Expense + InstaPay fee (EGP ${res.feeTxn.amount.toFixed(2)}) recorded as linked entries!`, 'success');
+        } else {
+          window.triggerToast('Expense captured successfully!', 'success');
+        }
+      } else {
+        const incEntry = window.normalizeTransactionPaymentAccount({
+          id: 'tx_' + Date.now(),
+          ...entryData
+        });
+        window._lastAddedTxnId = incEntry.id;
+        window.transactions.push(incEntry);
+        window.saveTransactionsDatabase();
+        if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+          window.ForecasterSupabase.upsertTransaction(incEntry);
+        }
+        window.triggerToast(`${type.charAt(0).toUpperCase() + type.slice(1)} captured successfully!`, "success");
+      }
     }
-    window.triggerToast(`${type.charAt(0).toUpperCase() + type.slice(1)} captured successfully!`, "success");
 
     e.target.reset();
+    const linkCb = document.getElementById('form-txn-link-installment');
+    if (linkCb) linkCb.checked = false;
     window.toggleCustomCategoryCreator(false);
     window.setFormType('expense');
     const today = new Date().toISOString().split('T')[0];
@@ -2027,7 +2818,7 @@
       modal.classList.add('hidden');
       if (modal.style) modal.style.display = 'none';
     }
-    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal'].forEach(id => {
+    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'pay-installment-modal'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('hidden');
     });
@@ -2039,7 +2830,8 @@
     if (shouldHaveRent && !existing) {
       const opt = document.createElement('option');
       opt.value = catValue;
-      opt.textContent = catValue;
+      const icon = window.getCategoryIcon ? window.getCategoryIcon(catValue) : '🏠';
+      opt.textContent = `${icon} ${catValue}`;
       selectEl.insertBefore(opt, selectEl.firstChild);
     } else if (!shouldHaveRent && existing) {
       existing.remove();
@@ -2054,6 +2846,24 @@
     }
   };
 
+  window.populateEditCategorySelect = function(selectEl, type, currentCategory) {
+    if (!selectEl) return;
+    selectEl.innerHTML = '';
+    const cats = type === 'expense' ? window.expenseCategoriesForPropertyRole() : window.incomeCategoriesForPropertyRole();
+    const custom = (window.customCategories || []).filter(c => !c.type || c.type === type).map(c => c.name);
+    const allCats = [...new Set([...cats, ...custom])];
+    if (currentCategory && !allCats.includes(currentCategory)) {
+      allCats.push(currentCategory);
+    }
+    allCats.forEach(cat => {
+      const opt = document.createElement('option');
+      opt.value = cat;
+      const icon = window.getCategoryIcon ? window.getCategoryIcon(cat) : '🏷️';
+      opt.textContent = `${icon} ${cat}`;
+      selectEl.appendChild(opt);
+    });
+  };
+
   window.editTransaction = function(id) {
     const txn = window.transactions.find(t => t.id === id);
     if (!txn) return;
@@ -2064,20 +2874,15 @@
       if (customModalEl.style) customModalEl.style.display = 'flex';
     }
     const role = window.getPropertyRole();
+    const txnAccId = txn.paymentMethodId || txn.accountId || '';
 
     if (txn.type === 'expense') {
       document.getElementById('edit-expense-modal').classList.remove('hidden');
       document.getElementById('edit-income-modal').classList.add('hidden');
 
       const expCategorySelect = document.getElementById('edit-expense-category');
+      window.populateEditCategorySelect(expCategorySelect, 'expense', txn.category);
       window.syncRentOptionForEdit(expCategorySelect, role !== 'landlord' || txn.category === 'Rent', 'Rent');
-      if (expCategorySelect && txn.category && !expCategorySelect.querySelector(`option[value="${txn.category}"]`)) {
-        const opt = document.createElement('option');
-        opt.value = txn.category;
-        const icon = txn.icon || (window.getCategoryIcon ? window.getCategoryIcon(txn.category) : '🏷️');
-        opt.textContent = `${icon} ${txn.category}`;
-        expCategorySelect.appendChild(opt);
-      }
       document.getElementById('edit-expense-id').value = txn.id;
       document.getElementById('edit-expense-date').value = txn.date;
       document.getElementById('edit-expense-category').value = txn.category;
@@ -2086,20 +2891,25 @@
       document.getElementById('edit-expense-desc').value = txn.description;
       if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
       const expAccSel = document.getElementById('edit-expense-account');
-      if (expAccSel && txn.accountId) expAccSel.value = txn.accountId;
+      if (expAccSel && txnAccId) expAccSel.value = txnAccId;
+
+      const feeInput = document.getElementById('edit-expense-instapay-fee');
+      const pairedFee = (txn.transferGroupId && !txn.isInstaPayFee)
+        ? (window.transactions || []).find(t => t.id !== txn.id && (t.transferGroupId === txn.transferGroupId || t.linkedMainTxnId === txn.id) && t.isInstaPayFee)
+        : null;
+      if (feeInput) {
+        feeInput.value = pairedFee ? String(parseFloat(pairedFee.amount) || 0) : '';
+      }
+      if (typeof window.toggleEditExpenseInstaPayFeeVisibility === 'function') {
+        window.toggleEditExpenseInstaPayFeeVisibility(txn);
+      }
     } else {
       document.getElementById('edit-income-modal').classList.remove('hidden');
       document.getElementById('edit-expense-modal').classList.add('hidden');
 
       const incCategorySelect = document.getElementById('edit-income-category');
+      window.populateEditCategorySelect(incCategorySelect, 'income', txn.category);
       window.syncRentOptionForEdit(incCategorySelect, role === 'landlord' || role === 'both' || txn.category === 'Rental Income', 'Rental Income');
-      if (incCategorySelect && txn.category && !incCategorySelect.querySelector(`option[value="${txn.category}"]`)) {
-        const opt = document.createElement('option');
-        opt.value = txn.category;
-        const icon = txn.icon || (window.getCategoryIcon ? window.getCategoryIcon(txn.category) : '🏷️');
-        opt.textContent = `${icon} ${txn.category}`;
-        incCategorySelect.appendChild(opt);
-      }
       document.getElementById('edit-income-id').value = txn.id;
       document.getElementById('edit-income-date').value = txn.date;
       document.getElementById('edit-income-category').value = txn.category;
@@ -2108,12 +2918,16 @@
       document.getElementById('edit-income-desc').value = txn.description;
       if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
       const incAccSel = document.getElementById('edit-income-account');
-      if (incAccSel && txn.accountId) incAccSel.value = txn.accountId;
+      if (incAccSel && txnAccId) incAccSel.value = txnAccId;
     }
   };
 
   window.handleEditExpenseSubmit = function(e) {
     e.preventDefault();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
+      return;
+    }
     const id = document.getElementById('edit-expense-id').value;
     const date = document.getElementById('edit-expense-date').value;
     const category = document.getElementById('edit-expense-category').value;
@@ -2124,16 +2938,85 @@
 
     const index = window.transactions.findIndex(t => t.id === id);
     if (index !== -1) {
-      window.transactions[index].date = date;
-      window.transactions[index].category = window.cleanCategoryLabel ? window.cleanCategoryLabel(category) : category;
-      window.transactions[index].subcategory = subcategory;
-      window.transactions[index].icon = window.getCategoryIcon ? window.getCategoryIcon(category, window.transactions[index].icon) : '🏷️';
-      window.transactions[index].amount = amount;
-      window.transactions[index].description = desc;
-      window.transactions[index].accountId = accountId;
+      const txn = window.transactions[index];
+      const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(category) : category;
+      txn.date = date;
+      txn.category = cleanCat;
+      txn.subcategory = subcategory;
+      txn.icon = window.getCategoryIcon ? window.getCategoryIcon(cleanCat, txn.icon) : '🏷️';
+      txn.amount = amount;
+      txn.description = desc;
+      txn.accountId = accountId;
+      txn.paymentMethodId = accountId;
+
+      // Sync paired InstaPay fee transaction if applicable
+      const feeWrap = document.getElementById('edit-expense-instapay-fee-wrap');
+      const feeInput = document.getElementById('edit-expense-instapay-fee');
+      if (!txn.isInstaPayFee && feeInput) {
+        const feeVisible = !feeWrap || !feeWrap.classList.contains('hidden');
+        const newFee = feeVisible ? Math.max(0, parseFloat(feeInput.value || '0') || 0) : 0;
+        const pairedIdx = window.transactions.findIndex(t =>
+          t.id !== txn.id &&
+          ((txn.transferGroupId && t.transferGroupId === txn.transferGroupId) || t.linkedMainTxnId === txn.id) &&
+          t.isInstaPayFee
+        );
+
+        if (newFee > 0) {
+          const groupId = txn.transferGroupId || ('ipg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+          txn.transferGroupId = groupId;
+          txn.isInstaPayFee = false;
+          txn.instaPayFeeAmount = Number(newFee.toFixed(2));
+          const feeDesc = `InstaPay Fee — ${desc || cleanCat}`;
+
+          if (pairedIdx !== -1) {
+            const pTxn = window.transactions[pairedIdx];
+            pTxn.date = date;
+            pTxn.amount = Number(newFee.toFixed(2));
+            pTxn.accountId = accountId;
+            pTxn.paymentMethodId = accountId;
+            pTxn.description = feeDesc;
+            pTxn.transferGroupId = groupId;
+            if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+              window.ForecasterSupabase.upsertTransaction(pTxn);
+            }
+          } else {
+            const feeTxn = window.normalizeTransactionPaymentAccount({
+              id: 'tx_fee_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+              date: date,
+              category: 'Bank & Transfer Fees',
+              subcategory: 'InstaPay Fee',
+              icon: window.getCategoryIcon ? window.getCategoryIcon('Bank & Transfer Fees') : '💸',
+              amount: Number(newFee.toFixed(2)),
+              description: feeDesc,
+              type: 'expense',
+              accountId: accountId,
+              paymentMethodId: accountId,
+              transferGroupId: groupId,
+              isInstaPayFee: true,
+              linkedMainTxnId: txn.id,
+              installmentPlanId: txn.installmentPlanId || undefined
+            });
+            window.transactions.push(feeTxn);
+            if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+              window.ForecasterSupabase.upsertTransaction(feeTxn);
+            }
+          }
+        } else if (pairedIdx !== -1) {
+          const removedFee = window.transactions.splice(pairedIdx, 1)[0];
+          txn.instaPayFeeAmount = 0;
+          delete txn.transferGroupId;
+          if (removedFee && window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+            window.ForecasterSupabase.deleteTransaction(removedFee.id);
+          }
+        }
+      }
+
       window.saveTransactionsDatabase();
       if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
-        window.ForecasterSupabase.upsertTransaction(window.transactions[index]);
+        window.ForecasterSupabase.upsertTransaction(txn);
+      }
+      if (txn.installmentPlanId && typeof window.recalculateAllInstallmentPlans === 'function') {
+        window.recalculateAllInstallmentPlans();
       }
       window.triggerToast("Expense modified successfully!", "success");
     }
@@ -2143,6 +3026,10 @@
 
   window.handleEditIncomeSubmit = function(e) {
     e.preventDefault();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
+      return;
+    }
     const id = document.getElementById('edit-income-id').value;
     const date = document.getElementById('edit-income-date').value;
     const category = document.getElementById('edit-income-category').value;
@@ -2153,13 +3040,15 @@
 
     const index = window.transactions.findIndex(t => t.id === id);
     if (index !== -1) {
+      const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(category) : category;
       window.transactions[index].date = date;
-      window.transactions[index].category = window.cleanCategoryLabel ? window.cleanCategoryLabel(category) : category;
+      window.transactions[index].category = cleanCat;
       window.transactions[index].subcategory = subcategory;
-      window.transactions[index].icon = window.getCategoryIcon ? window.getCategoryIcon(category, window.transactions[index].icon) : '🏷️';
+      window.transactions[index].icon = window.getCategoryIcon ? window.getCategoryIcon(cleanCat, window.transactions[index].icon) : '🏷️';
       window.transactions[index].amount = amount;
       window.transactions[index].description = desc;
       window.transactions[index].accountId = accountId;
+      window.transactions[index].paymentMethodId = accountId;
       window.saveTransactionsDatabase();
       if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
         window.ForecasterSupabase.upsertTransaction(window.transactions[index]);
@@ -2186,8 +3075,31 @@
       return;
     }
 
-    window.transactions = (window.transactions || []).filter(t => t.id !== id);
+    const targetTxn = (window.transactions || []).find(t => t && t.id === id);
+    const idsToDelete = new Set([id]);
+
+    if (targetTxn) {
+      if (targetTxn.transferGroupId && !targetTxn.isInstaPayFee) {
+        (window.transactions || []).forEach(t => {
+          if (t && (t.transferGroupId === targetTxn.transferGroupId || t.linkedMainTxnId === targetTxn.id)) {
+            idsToDelete.add(t.id);
+          }
+        });
+      } else if (targetTxn.isInstaPayFee && targetTxn.linkedMainTxnId) {
+        const mainTxn = (window.transactions || []).find(t => t && t.id === targetTxn.linkedMainTxnId);
+        if (mainTxn) {
+          mainTxn.instaPayFeeAmount = 0;
+          delete mainTxn.transferGroupId;
+        }
+      }
+    }
+
+    window.transactions = (window.transactions || []).filter(t => t && !idsToDelete.has(t.id));
     window.saveTransactionsDatabase();
+
+    if (typeof window.recalculateAllInstallmentPlans === 'function') {
+      window.recalculateAllInstallmentPlans();
+    }
 
     const isSupabaseActive = Boolean(
       window.ForecasterSupabase &&
@@ -2195,39 +3107,40 @@
       window.ForecasterSupabase.isConnected()
     );
 
-    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
-      window.ForecasterSupabase.deleteTransaction(id);
-    }
+    const vaultId = (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.getVaultId === 'function')
+      ? window.ForecasterCloudSync.getVaultId()
+      : 'shared-main-vault';
+    const token = (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function')
+      ? window.ForecasterAuth.getToken()
+      : (localStorage.getItem('forecaster_auth_token') || '');
 
-    if (!isSupabaseActive) {
-      const vaultId = (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.getVaultId === 'function')
-        ? window.ForecasterCloudSync.getVaultId()
-        : 'shared-main-vault';
+    idsToDelete.forEach((delId) => {
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+        window.ForecasterSupabase.deleteTransaction(delId);
+      }
 
-      const token = (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function')
-        ? window.ForecasterAuth.getToken()
-        : (localStorage.getItem('forecaster_auth_token') || '');
-
-      fetch(`/api/cloud-sync/transactions/${encodeURIComponent(id)}?vaultId=${encodeURIComponent(vaultId)}`, {
-        method: 'DELETE',
-        headers: {
-          'Accept': 'application/json',
-          'Authorization': token ? `Bearer ${token}` : ''
-        }
-      }).then(async (res) => {
-        if (!res.ok) {
-          const errBody = await res.json().catch(() => ({}));
-          console.warn('[Delete Transaction Cloud Notice]', errBody.error || `HTTP ${res.status}`);
-          if (res.status === 403 && typeof window.triggerToast === 'function') {
-            window.triggerToast(errBody.error || 'Deleted locally; cloud deletion restricted for this role.', 'warning');
+      if (!isSupabaseActive) {
+        fetch(`/api/cloud-sync/transactions/${encodeURIComponent(delId)}?vaultId=${encodeURIComponent(vaultId)}`, {
+          method: 'DELETE',
+          headers: {
+            'Accept': 'application/json',
+            'Authorization': token ? `Bearer ${token}` : ''
           }
-        }
-      }).catch((err) => {
-        console.warn('[Delete Transaction Offline Notice]', err?.message || err);
-      });
-    }
+        }).then(async (res) => {
+          if (!res.ok) {
+            const errBody = await res.json().catch(() => ({}));
+            console.warn('[Delete Transaction Cloud Notice]', errBody.error || `HTTP ${res.status}`);
+            if (res.status === 403 && typeof window.triggerToast === 'function') {
+              window.triggerToast(errBody.error || 'Deleted locally; cloud deletion restricted for this role.', 'warning');
+            }
+          }
+        }).catch((err) => {
+          console.warn('[Delete Transaction Offline Notice]', err?.message || err);
+        });
+      }
+    });
 
-    window.triggerToast("Transaction deleted safely.", "info");
+    window.triggerToast(idsToDelete.size > 1 ? "Transaction and linked InstaPay fee deleted safely." : "Transaction deleted safely.", "info");
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
   };
 
@@ -2967,22 +3880,23 @@
       }
       if (txn) {
         if (!txn.batchId) { txn.batchId = med.id; updated = true; }
-        if (!txn.accountId && med.accountId) { txn.accountId = med.accountId; updated = true; }
+        if (!txn.accountId && med.accountId) { txn.accountId = med.accountId; txn.paymentMethodId = med.accountId; updated = true; }
       } else if (med.accountId || defaultAccId) {
         const accId = med.accountId || defaultAccId;
         const total = (parseFloat(med.quantity) || 1) * (parseFloat(med.price) || 0);
-        const autoTxn = {
+        const autoTxn = window.normalizeTransactionPaymentAccount({
           id: 'exp_auto_' + Date.now() + Math.random().toString(36).substr(2, 4),
           date: med.prodDate || new Date().toISOString().split('T')[0],
           category: 'Medical',
           subcategory: 'Prescription Drugs',
-          icon: '💊',
+          icon: window.getCategoryIcon ? window.getCategoryIcon('Medical') : '💊',
           amount: total,
           description: `Purchase: ${med.name}`,
           type: 'expense',
           accountId: accId,
+          paymentMethodId: accId,
           batchId: med.id
-        };
+        });
         window.transactions.push(autoTxn);
         updated = true;
       }
@@ -3000,7 +3914,7 @@
       }
       if (txn) {
         if (!txn.batchId) { txn.batchId = item.id; updated = true; }
-        if (!txn.accountId && item.accountId) { txn.accountId = item.accountId; updated = true; }
+        if (!txn.accountId && item.accountId) { txn.accountId = item.accountId; txn.paymentMethodId = item.accountId; updated = true; }
       }
     });
 
@@ -3019,6 +3933,7 @@
     try { window.calculateOverallDashboardAggregates(); } catch(e) { console.warn('calculateOverallDashboardAggregates error:', e); }
     try { window.renderDashboardBlueprintItems(); } catch(e) { console.warn('renderDashboardBlueprintItems error:', e); }
     try { window.renderHouseholdFinancialFootprint(); } catch(e) { console.warn('renderHouseholdFinancialFootprint error:', e); }
+    try { window.renderInstallmentPlansLedger(); } catch(e) { console.warn('renderInstallmentPlansLedger error:', e); }
     try { window.renderConsolidatedTableRegistry(); } catch(e) { console.warn('renderConsolidatedTableRegistry error:', e); }
     try { window.renderStockInventoryLedger(); } catch(e) { console.warn('renderStockInventoryLedger error:', e); }
     try { window.renderPharmacyLedger(); } catch(e) { console.warn('renderPharmacyLedger error:', e); }
@@ -3377,7 +4292,8 @@
           <div class="flex items-center justify-between text-xs">
             <div class="flex items-center gap-1.5 min-w-0">
               <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${data.color}"></span>
-              <span class="font-bold text-slate-800 dark:text-slate-200 truncate">${name}</span>
+              <span class="text-xs leading-none select-none shrink-0">${window.getCategoryIcon ? window.getCategoryIcon(name) : '🏷️'}</span>
+              <span class="font-bold text-slate-800 dark:text-slate-200 truncate">${window.escapeHtml(name)}</span>
               <span class="text-[10px] text-slate-400 shrink-0 font-medium" title="${forecastSource}">(${forecastSource})</span>
             </div>
             <span class="text-[11px] font-bold ${pct >= 100 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'} font-mono shrink-0">
@@ -3475,7 +4391,8 @@
           <div class="flex items-center justify-between text-xs">
             <div class="flex items-center gap-1.5 min-w-0">
               <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${data.color}"></span>
-              <span class="font-bold text-slate-800 dark:text-slate-200 truncate">${name}</span>
+              <span class="text-xs leading-none select-none shrink-0">${window.getCategoryIcon ? window.getCategoryIcon(name) : '🏷️'}</span>
+              <span class="font-bold text-slate-800 dark:text-slate-200 truncate">${window.escapeHtml(name)}</span>
               <span class="text-[10px] text-slate-400 shrink-0 font-medium" title="${forecastSource}">(${forecastSource})</span>
             </div>
             <span class="text-[11px] font-bold ${isOver ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'} font-mono shrink-0">
@@ -3675,7 +4592,8 @@
               <div class="flex items-center justify-between text-xs">
                 <span class="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                   <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${color}"></span>
-                  <span>${category}</span>
+                  <span class="text-xs leading-none select-none shrink-0">${window.getCategoryIcon ? window.getCategoryIcon(category) : '🏷️'}</span>
+                  <span>${window.escapeHtml(category)}</span>
                 </span>
                 <div class="flex items-center gap-2">
                   <span class="text-slate-500 dark:text-slate-400 font-mono text-[11px] font-bold">${pct.toFixed(1)}%</span>
@@ -3710,7 +4628,8 @@
               <div class="flex items-center justify-between text-xs">
                 <span class="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                   <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${color}"></span>
-                  <span>${category}</span>
+                  <span class="text-xs leading-none select-none shrink-0">${window.getCategoryIcon ? window.getCategoryIcon(category) : '🏷️'}</span>
+                  <span>${window.escapeHtml(category)}</span>
                 </span>
                 <div class="flex items-center gap-2">
                   <span class="text-slate-500 dark:text-slate-400 font-mono text-[11px] font-bold">${pct.toFixed(1)}%</span>
@@ -3780,7 +4699,7 @@
         if (r.isTransfer) {
           return r.fromId === filterAccount || r.toId === filterAccount;
         }
-        return r.accountId === filterAccount;
+        return (r.paymentMethodId || r.accountId || '') === filterAccount;
       });
     }
     if (searchVal) {
@@ -3844,9 +4763,9 @@
         const colorTag = r.type === 'income' ? 'text-emerald-600 bg-emerald-50' : 'text-rose-600 bg-rose-50';
         const icon = window.getCategoryIcon ? window.getCategoryIcon(r.category, r.icon) : '🏷️';
         const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(r.category) : r.category;
-        
-        const acc = (window.accounts || []).find(a => a.id === r.accountId);
-        const accLabel = acc ? `${window.accountIcon ? window.accountIcon(acc.type) : '💳'} ${acc.label}` : (r.accountId ? `💳 ${r.accountId}` : '<span class="text-slate-400 font-normal">—</span>');
+        const rAccId = r.paymentMethodId || r.accountId || '';
+        const acc = (window.accounts || []).find(a => a.id === rAccId);
+        const accLabel = acc ? `${window.accountIcon ? window.accountIcon(acc.type) : '💳'} ${acc.label}` : (rAccId ? `💳 ${rAccId}` : '<span class="text-slate-400 font-normal">—</span>');
 
         tbody.innerHTML += `
           <tr class="hover:bg-slate-50 dark:hover:bg-slate-800 transition border-b border-slate-100 dark:border-slate-800 font-medium">
@@ -5290,7 +6209,7 @@
             <div class="flex items-center gap-2.5">
               <span class="w-3.5 h-3.5 rounded-md flex-shrink-0" style="background-color: ${config.color}"></span>
               <div>
-                <h5 class="text-sm font-bold text-slate-900 dark:text-white">${source}</h5>
+                <h5 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5"><span>${window.getCategoryIcon ? window.getCategoryIcon(source) : '🏷️'}</span><span>${window.escapeHtml(source)}</span></h5>
                 <span class="text-[10px] uppercase font-semibold text-slate-400">${config.isDynamic ? 'Recorded Extra Category' : `Projection Split: ${config.pct}%`}</span>
               </div>
             </div>
@@ -5365,7 +6284,7 @@
             <div class="flex items-center gap-2.5">
               <span class="w-3.5 h-3.5 rounded-md flex-shrink-0" style="background-color: ${config.color}"></span>
               <div>
-                <h5 class="text-sm font-bold text-slate-900 dark:text-white">${category}</h5>
+                <h5 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5"><span>${window.getCategoryIcon ? window.getCategoryIcon(category) : '🏷️'}</span><span>${window.escapeHtml(category)}</span></h5>
                 <span class="text-[10px] uppercase font-semibold text-slate-400">${config.isDynamic ? 'Recorded Extra Category' : `Dynamic Priority Weight: ${config.pct}%`}</span>
               </div>
             </div>
@@ -5830,7 +6749,7 @@
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div class="p-3.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-100 dark:border-slate-700 rounded-2xl">
               <span class="text-[10px] text-slate-400 block uppercase font-bold mb-0.5">Top Spending Category</span>
-              <span class="text-base font-extrabold text-slate-900 dark:text-white">${topCat[0]}</span>
+              <span class="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5"><span>${window.getCategoryIcon ? window.getCategoryIcon(topCat[0]) : '🏷️'}</span><span>${window.escapeHtml(topCat[0])}</span></span>
               <span class="text-xs font-black text-purple-600 block mt-0.5">EGP ${topCat[1].toFixed(2)}</span>
             </div>
             <div class="p-3.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-100 dark:border-slate-700 rounded-2xl">
@@ -5851,7 +6770,8 @@
                     <div class="flex items-center justify-between text-xs">
                       <div class="flex items-center gap-2">
                         <span class="w-3 h-3 rounded-full shrink-0" style="background-color: ${cfg.color}"></span>
-                        <span class="font-extrabold text-slate-800 dark:text-slate-200">${cat}</span>
+                        <span class="text-xs leading-none select-none shrink-0">${window.getCategoryIcon ? window.getCategoryIcon(cat) : '🏷️'}</span>
+                        <span class="font-extrabold text-slate-800 dark:text-slate-200">${window.escapeHtml(cat)}</span>
                       </div>
                       <div class="text-right">
                         <span class="font-black text-slate-900 dark:text-white">EGP ${amt.toFixed(2)}</span>
@@ -6342,14 +7262,16 @@
           financial: {
             transactions: isFin ? (local.transactions || A('pro_transactions')) : [],
             accounts: isFin ? (local.accounts || A('pro_accounts')) : [],
-            transfers: isFin ? (local.accountTransfers || A('pro_account_transfers')) : []
+            transfers: isFin ? (local.accountTransfers || A('pro_account_transfers')) : [],
+            installmentPlans: isFin ? (local.installmentPlans || A('pro_installment_plans_v1')) : []
           },
           budgets: {
             limits: isBud ? (local.budgetLimits || O('pro_budget_limits', { income: 0, expense: 0 })) : null,
             allocationsMode: isBud ? (local.allocationsMode || localStorage.getItem('pro_allocations_mode') || 'envelope') : null,
             allocationsMonth: isBud ? (local.allocationsMonth || localStorage.getItem('pro_allocations_month') || '') : null,
             customCategories: isBud ? (local.customCategories || A('pro_custom_categories')) : [],
-            customSubcategories: isBud ? (local.customSubcategories || A('pro_custom_subcategories')) : []
+            customSubcategories: isBud ? (local.customSubcategories || A('pro_custom_subcategories')) : [],
+            categoryIconOverrides: isBud ? (local.categoryIconOverrides || O('pro_category_icon_overrides_v1', {})) : {}
           },
           inventory: {
             stockData: (isInv || isPrt) ? stockItems : [],
@@ -6384,6 +7306,7 @@
           envelopeModules.financial.transactions.length +
           envelopeModules.financial.accounts.length +
           envelopeModules.financial.transfers.length +
+          envelopeModules.financial.installmentPlans.length +
           envelopeModules.budgets.customCategories.length +
           envelopeModules.inventory.stockData.length +
           envelopeModules.inventory.pharmacyData.length +
@@ -6421,6 +7344,7 @@
             transactionsCount: envelopeModules.financial.transactions.length,
             accountsCount: envelopeModules.financial.accounts.length,
             transfersCount: envelopeModules.financial.transfers.length,
+            installmentPlansCount: envelopeModules.financial.installmentPlans.length,
             budgetLimitsSet: !!envelopeModules.budgets.limits,
             customCategoriesCount: envelopeModules.budgets.customCategories.length,
             stockItemsCount: envelopeModules.inventory.stockData.length,
@@ -6609,7 +7533,7 @@
         if (tbody) {
           tbody.innerHTML = '';
           const modulesConfig = [
-            { key: 'financial', label: '💵 Financial (Ledger & Accounts)', subKeys: ['transactions', 'accounts', 'transfers'] },
+            { key: 'financial', label: '💵 Financial (Ledger, Accounts & Installments)', subKeys: ['transactions', 'accounts', 'transfers', 'installmentPlans'] },
             { key: 'budgets', label: '📊 Budgets & Allocations', subKeys: ['limits', 'customCategories'] },
             { key: 'inventory', label: '💊 Inventory, Pharmacy & Spare Parts', subKeys: ['stockData', 'pharmacyData', 'spareParts', 'hiddenItems'] },
             { key: 'fleet', label: '🚗 Vehicle Fleet & Maintenance', subKeys: ['vehicles', 'fuels', 'maint'] },
@@ -6941,10 +7865,12 @@
       if (incomeLabel) incomeLabel.className = inactiveClass;
 
       const expCats = window.expenseCategoriesForPropertyRole();
-      expCats.forEach(cat => {
+      const customExp = (window.customCategories || []).filter(c => !c.type || c.type === 'expense').map(c => c.name);
+      [...new Set([...expCats, ...customExp])].forEach(cat => {
         const opt = document.createElement('option');
         opt.value = cat;
-        opt.textContent = cat;
+        const icon = window.getCategoryIcon ? window.getCategoryIcon(cat) : '🏷️';
+        opt.textContent = `${icon} ${cat}`;
         selectEl.appendChild(opt);
       });
     } else {
@@ -6952,43 +7878,72 @@
       if (expenseLabel) expenseLabel.className = inactiveClass;
 
       const incCats = window.incomeCategoriesForPropertyRole();
-      incCats.forEach(cat => {
+      const customInc = (window.customCategories || []).filter(c => c.type === 'income').map(c => c.name);
+      [...new Set([...incCats, ...customInc])].forEach(cat => {
         const opt = document.createElement('option');
         opt.value = cat;
-        opt.textContent = cat;
+        const icon = window.getCategoryIcon ? window.getCategoryIcon(cat) : '🏷️';
+        opt.textContent = `${icon} ${cat}`;
         selectEl.appendChild(opt);
       });
+    }
+    if (typeof window.toggleQuickAddInstaPayFeeVisibility === 'function') {
+      window.toggleQuickAddInstaPayFeeVisibility();
     }
   };
 
   window.handleFormSubmission = function(event) {
     event.preventDefault();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
+      return;
+    }
     const type = document.querySelector('input[name="entry-type"]:checked')?.value || 'expense';
     const description = document.getElementById('input-desc').value.trim();
     const amount = parseFloat(document.getElementById('input-amount').value) || 0;
-    const category = document.getElementById('input-category').value;
+    const rawCategory = document.getElementById('input-category').value;
+    const category = window.cleanCategoryLabel ? window.cleanCategoryLabel(rawCategory) : rawCategory;
+    const icon = window.getCategoryIcon ? window.getCategoryIcon(category) : '🏷️';
     const date = document.getElementById('input-date').value;
+    const accountId = document.getElementById('input-account')?.value || '';
+    const instaPayFee = (type === 'expense') ? Math.max(0, parseFloat(document.getElementById('input-instapay-fee')?.value || '0') || 0) : 0;
 
     if (amount <= 0 || !description || !date) return;
 
-    const entry = {
-      id: 'tx_' + Date.now(),
-      date,
-      description,
-      category,
-      type,
-      amount,
-      accountId: document.getElementById('input-account')?.value || ''
-    };
-
-    window._lastAddedTxnId = entry.id;
-    window.transactions.push(entry);
-    window.saveTransactionsDatabase();
-    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
-      window.ForecasterSupabase.upsertTransaction(entry);
+    if (type === 'expense') {
+      const res = window.recordExpenseWithOptionalInstaPayFee({
+        date,
+        description,
+        category,
+        icon,
+        type,
+        amount,
+        accountId,
+        paymentMethodId: accountId
+      }, instaPayFee);
+      window.closeAddTransactionModal();
+      window.triggerToast(res && res.feeTxn ? `Expense + InstaPay fee (EGP ${res.feeTxn.amount.toFixed(2)}) posted to ledger!` : "Transaction entry posted to audit ledger!", "success");
+    } else {
+      const entry = window.normalizeTransactionPaymentAccount({
+        id: 'tx_' + Date.now(),
+        date,
+        description,
+        category,
+        icon,
+        type,
+        amount,
+        accountId,
+        paymentMethodId: accountId
+      });
+      window._lastAddedTxnId = entry.id;
+      window.transactions.push(entry);
+      window.saveTransactionsDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+        window.ForecasterSupabase.upsertTransaction(entry);
+      }
+      window.closeAddTransactionModal();
+      window.triggerToast("Transaction entry posted to audit ledger!", "success");
     }
-    window.closeAddTransactionModal();
-    window.triggerToast("Transaction entry posted to audit ledger!", "success");
     window.renderAllViews();
   };
 

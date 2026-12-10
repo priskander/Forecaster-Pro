@@ -196,6 +196,8 @@
       'pro_allocations_month',
       'pro_custom_categories',
       'pro_custom_subcategories',
+      'pro_installment_plans_v1',
+      'pro_category_icon_overrides_v1',
       'pro_stock',
       'pro_pharmacy',
       'pro_spare_parts',
@@ -254,6 +256,8 @@
       window.transactions = [];
       window.accounts = [];
       window.accountTransfers = [];
+      window.installmentPlans = [];
+      window.categoryIconOverrides = {};
       window.budgetLimits = { income: 0, expense: 0 };
       window.stockData = [];
       window.pharmacyData = [];
