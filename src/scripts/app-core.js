@@ -701,6 +701,9 @@
           : null;
     if (requestedStockModule) viewId = 'stock';
 
+    const requestedInsightsReport = (normalizedInput === 'insights' || normalizedInput === 'view-insights') ? 'insights' : null;
+    if (requestedInsightsReport) viewId = 'reports';
+
     const cleanId = String(viewId || 'dashboard').replace(/^view-/, '');
 
     // 1. Hide every single view section cleanly (isolated panel architecture)
@@ -786,6 +789,14 @@
         window.setStockPharmacyModule(requestedStockModule);
       } catch(err) {
         console.error('[Forecaster] setStockPharmacyModule error during switchView:', err);
+      }
+    }
+
+    if (requestedInsightsReport && typeof window.selectInsight === 'function') {
+      try {
+        window.selectInsight(requestedInsightsReport);
+      } catch(err) {
+        console.error('[Forecaster] selectInsight error during switchView:', err);
       }
     }
 
@@ -8748,18 +8759,28 @@
     `;
   };
 
-  window.renderInsightsTab = function() {
-    const incomeList = document.getElementById('insights-income-list');
-    const expenseList = document.getElementById('insights-expense-list');
-    const alertsContainer = document.getElementById('alerts-container');
-    
-    if (!incomeList || !expenseList) return;
+  window.focusDefineAllocations = function() {
+    if (typeof window.switchView === 'function') {
+      window.switchView('dashboard', document.querySelector("[onclick*='dashboard']"));
+    }
+    setTimeout(() => {
+      const card = document.getElementById('define-allocations-card') || document.getElementById('define-allocations-section');
+      if (card && typeof card.scrollIntoView === 'function') {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      const incInput = document.getElementById('budget-income-input');
+      if (incInput && typeof incInput.focus === 'function') {
+        try { incInput.focus({ preventScroll: true }); } catch(_) {}
+      }
+    }, 60);
+  };
 
-    incomeList.innerHTML = '';
-    expenseList.innerHTML = '';
-    if (alertsContainer) alertsContainer.innerHTML = '';
-
-    let alerts = [];
+  window.computeFinancialInsightsData = function() {
+    const alerts = [];
+    const incomeRows = [];
+    const expenseRows = [];
+    let incomeCardsHtml = '';
+    let expenseCardsHtml = '';
 
     const incActualsMap = {};
     const expActualsMap = {};
@@ -8778,11 +8799,20 @@
     });
 
     for (const [source, config] of insightIncEntries) {
-      const calculatedBudget = window.budgetLimits.income * (config.pct / 100);
+      const calculatedBudget = (window.budgetLimits?.income || 0) * (config.pct / 100);
       const actual = incActualsMap[source] || 0;
       const percentAchieved = calculatedBudget > 0 ? ((actual / calculatedBudget) * 100).toFixed(0) : (actual > 0 ? 100 : 0);
-      
-      incomeList.innerHTML += `
+
+      incomeRows.push({
+        category: source,
+        pct: config.pct || 0,
+        calculatedTarget: calculatedBudget,
+        actual,
+        percentAchieved: Number(percentAchieved),
+        status: calculatedBudget > 0 ? `Achieved: ${percentAchieved}%` : 'Recorded'
+      });
+
+      incomeCardsHtml += `
         <div class="space-y-2 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-100 dark:border-slate-700 font-medium">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2.5">
@@ -8819,7 +8849,7 @@
       if (actual < (calculatedBudget * 0.8) && calculatedBudget > 0) {
         alerts.push({
           type: 'warning',
-          title: `Income Deficiency: ${source}`,
+          title: `Income Deficiency: ${window.escapeHtml(source)}`,
           desc: `Actual inflows of EGP ${actual.toFixed(2)} lag below 80% of your calculated benchmark threshold of EGP ${calculatedBudget.toFixed(2)}.`
         });
       }
@@ -8844,20 +8874,33 @@
       } else if (hasInsightsHist && insightsHistForecast.totalHistoricalAvgExpense > 0) {
         calculatedBudgetLimit = insightsHistForecast.totalHistoricalAvgExpense * (config.pct / 100);
       } else {
-        calculatedBudgetLimit = window.budgetLimits.expense * (config.pct / 100);
+        calculatedBudgetLimit = (window.budgetLimits?.expense || 0) * (config.pct / 100);
       }
 
       const actualSpent = expActualsMap[category] || 0;
       const percentSpent = calculatedBudgetLimit > 0 ? ((actualSpent / calculatedBudgetLimit) * 100).toFixed(0) : (actualSpent > 0 ? 100 : 0);
-      
-      let statusBadge = `<span class="px-2 py-0.5 text-[10px] font-bold rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">${calculatedBudgetLimit > 0 ? 'On Track' : 'Recorded'}</span>`;
+
+      let statusLabel = calculatedBudgetLimit > 0 ? 'On Track' : 'Recorded';
+      let statusBadge = `<span class="px-2 py-0.5 text-[10px] font-bold rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">${statusLabel}</span>`;
       if (calculatedBudgetLimit > 0 && parseFloat(percentSpent) >= 100) {
+        statusLabel = 'Over Quota';
         statusBadge = `<span class="px-2 py-0.5 text-[10px] font-bold rounded-md bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300">Over Quota</span>`;
       } else if (calculatedBudgetLimit > 0 && parseFloat(percentSpent) >= 80) {
+        statusLabel = 'Approaching Limit';
         statusBadge = `<span class="px-2 py-0.5 text-[10px] font-bold rounded-md bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300">Approaching Limit</span>`;
       }
 
-      expenseList.innerHTML += `
+      expenseRows.push({
+        category,
+        pct: config.pct || 0,
+        calculatedLimit: calculatedBudgetLimit,
+        actualSpent,
+        percentSpent: Number(percentSpent),
+        remaining: Math.max(0, calculatedBudgetLimit - actualSpent),
+        status: statusLabel
+      });
+
+      expenseCardsHtml += `
         <div class="space-y-2 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-100 dark:border-slate-700 font-medium">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2.5">
@@ -8896,38 +8939,59 @@
       if (actualSpent > calculatedBudgetLimit && calculatedBudgetLimit > 0) {
         alerts.push({
           type: 'danger',
-          title: `Budget Ceiling Exceeded: ${category}`,
+          title: `Budget Ceiling Exceeded: ${window.escapeHtml(category)}`,
           desc: `Over-allocation flagged! Spent EGP ${actualSpent.toFixed(2)} exceeds the dynamic calculation model limit of EGP ${calculatedBudgetLimit.toFixed(2)}.`
         });
       }
     }
 
-    if (alertsContainer) {
-      if (alerts.length === 0) {
-        alertsContainer.innerHTML = `
-          <div class="flex items-center gap-3 p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-800 rounded-xl text-emerald-800 dark:text-emerald-200 font-medium">
-            <span class="text-lg">🛡️</span>
-            <div>
-              <h5 class="text-sm font-bold">All calculations on track</h5>
-              <p class="text-xs text-emerald-700 dark:text-emerald-300 font-semibold">Financial flows currently balance without anomalies. Outstanding performance!</p>
-            </div>
+    const alertCards = alerts.map(al => {
+      const isDanger = al.type === 'danger';
+      return `
+        <div class="flex items-start gap-3 p-4 rounded-xl border font-medium ${isDanger ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-100 dark:border-rose-900 text-rose-800 dark:text-rose-200' : 'bg-amber-50 dark:bg-amber-950/40 border-amber-100 dark:border-amber-900 text-amber-800 dark:text-amber-200'}">
+          <span class="text-lg mt-0.5">${isDanger ? '🚨' : '⚠️'}</span>
+          <div>
+            <h5 class="text-sm font-extrabold">${al.title}</h5>
+            <p class="text-xs opacity-90">${al.desc}</p>
           </div>
-        `;
-      } else {
-        alerts.forEach(al => {
-          const isDanger = al.type === 'danger';
-          alertsContainer.innerHTML += `
-            <div class="flex items-start gap-3 p-4 rounded-xl border font-medium ${isDanger ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-100 dark:border-rose-900 text-rose-800 dark:text-rose-200' : 'bg-amber-50 dark:bg-amber-950/40 border-amber-100 dark:border-amber-900 text-amber-800 dark:text-amber-200'}">
-              <span class="text-lg mt-0.5">${isDanger ? '🚨' : '⚠️'}</span>
-              <div>
-                <h5 class="text-sm font-extrabold">${al.title}</h5>
-                <p class="text-xs opacity-90">${al.desc}</p>
-              </div>
-            </div>
-          `;
-        });
-      }
+        </div>
+      `;
+    });
+
+    const alertsHtml = alertCards.length === 0
+      ? `
+        <div class="flex items-center gap-3 p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-800 rounded-xl text-emerald-800 dark:text-emerald-200 font-medium">
+          <span class="text-lg">🛡️</span>
+          <div>
+            <h5 class="text-sm font-bold">All calculations on track</h5>
+            <p class="text-xs text-emerald-700 dark:text-emerald-300 font-semibold">Financial flows currently balance without anomalies. Outstanding performance!</p>
+          </div>
+        </div>
+      `
+      : alertCards.join('');
+
+    window._lastFinancialAlertsHtml = alertCards;
+    return { alerts, alertCards, alertsHtml, incomeRows, expenseRows, incomeCardsHtml, expenseCardsHtml };
+  };
+
+  window.getFinancialAllocationAlertsHtml = function() {
+    try {
+      const data = window.computeFinancialInsightsData();
+      return Array.isArray(data.alertCards) ? data.alertCards : [];
+    } catch (_) {
+      return [];
     }
+  };
+
+  window.renderInsightsTab = function() {
+    const data = window.computeFinancialInsightsData();
+    const incomeList = document.getElementById('insights-income-list');
+    const expenseList = document.getElementById('insights-expense-list');
+    const alertsContainer = document.getElementById('alerts-container');
+
+    if (incomeList) incomeList.innerHTML = data.incomeCardsHtml;
+    if (expenseList) expenseList.innerHTML = data.expenseCardsHtml;
+    if (alertsContainer) alertsContainer.innerHTML = data.alertsHtml;
   };
 
   /* CHARTS AND VISUALS */
@@ -9176,7 +9240,7 @@
   /* REPORTS INSPECTOR */
   window.selectInsight = function(insightId) {
     window.activeInsightId = insightId;
-    const listIds = ['spending', 'fueling-history', 'categories', 'income-vs-expense', 'living-costs', 'subscriptions'];
+    const listIds = ['insights', 'spending', 'fueling-history', 'categories', 'income-vs-expense', 'living-costs', 'subscriptions'];
     listIds.forEach(id => {
       const button = document.getElementById(`btn-insight-${id}`);
       if (button) {
@@ -9201,6 +9265,65 @@
     const totalIncome = incomeTxns.reduce((sum, t) => sum + parseFloat(t.amount || 0), 0);
 
     const activeId = window.activeInsightId || 'spending';
+
+    if (activeId === 'insights') {
+      const data = window.computeFinancialInsightsData();
+      const alertCount = data.alerts.length;
+      container.innerHTML = `
+        <div class="space-y-5 font-medium animate-in fade-in duration-200">
+          <div class="flex items-center justify-between">
+            <div>
+              <span class="px-2.5 py-0.5 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 text-[10px] font-extrabold uppercase rounded-full">Allocation Insights &amp; Alerts</span>
+              <h4 class="text-lg font-black text-slate-900 dark:text-white mt-1">Insights</h4>
+            </div>
+            <span class="px-2.5 py-1 rounded-xl text-xs font-bold ${alertCount === 0 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'}">
+              ${alertCount === 0 ? '🛡️ On Track' : `⚠️ ${alertCount} Alert${alertCount === 1 ? '' : 's'}`}
+            </span>
+          </div>
+
+          <div class="space-y-3" id="alerts-container">${data.alertsHtml}</div>
+
+          <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <div class="bg-white dark:bg-slate-900/40 p-4 rounded-2xl border border-slate-100 dark:border-slate-700 space-y-4">
+              <div>
+                <span class="px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold rounded-full uppercase tracking-wider">Targets vs actual</span>
+                <h5 class="text-base font-bold text-slate-900 dark:text-white mt-2">Income Sources Breakdown</h5>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400">Track how each stream matches up with projected calculations</p>
+              </div>
+              <div class="space-y-3 max-h-[420px] overflow-y-auto custom-scrollbar pr-1" id="insights-income-list">${data.incomeCardsHtml}</div>
+            </div>
+
+            <div class="bg-white dark:bg-slate-900/40 p-4 rounded-2xl border border-slate-100 dark:border-slate-700 space-y-4">
+              <div>
+                <span class="px-2.5 py-1 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-[10px] font-semibold rounded-full uppercase tracking-wider">Quota Limiters</span>
+                <h5 class="text-base font-bold text-slate-900 dark:text-white mt-2">Expense Ratios by Category</h5>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400">Keep eye on actual consumption of resources against calculated limits</p>
+              </div>
+              <div class="space-y-3 max-h-[420px] overflow-y-auto custom-scrollbar pr-1" id="insights-expense-list">${data.expenseCardsHtml}</div>
+            </div>
+          </div>
+
+          <div class="bg-gradient-to-r from-slate-900 to-slate-800 text-white p-5 rounded-2xl shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="space-y-1.5">
+              <h5 class="text-base font-bold flex items-center gap-2">
+                <i class="text-blue-500 w-5 h-5" data-lucide="shield-check"></i>
+                Automated Portfolio Assessment
+              </h5>
+              <p class="text-slate-300 text-xs leading-relaxed max-w-xl">
+                Keep total expense footprints under <span class="font-semibold text-white">80%</span> of active budget allocations to guarantee a sustainable financial safety margin.
+              </p>
+            </div>
+            <button type="button" id="btn-insights-adjust-ratios" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition shrink-0 cursor-pointer" onclick="window.focusDefineAllocations()">
+              Adjust Ratios
+            </button>
+          </div>
+        </div>
+      `;
+      try {
+        if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
+      } catch (_) {}
+      return;
+    }
 
     if (activeId === 'spending') {
       const txCount = expenseTxns.length;
@@ -9619,7 +9742,29 @@
       const activeId = window.activeInsightId || 'spending';
       let dataRows = [];
 
-      if (activeId === 'income-vs-expense') {
+      if (activeId === 'insights') {
+        const insightsData = window.computeFinancialInsightsData();
+        dataRows = [
+          ...insightsData.incomeRows.map(r => ({
+            "Section": "Income Target",
+            "Category": r.category,
+            "Weight (%)": r.pct,
+            "Target / Limit (EGP)": Number(r.calculatedTarget.toFixed(2)),
+            "Actual (EGP)": Number(r.actual.toFixed(2)),
+            "Utilization / Achieved (%)": r.percentAchieved,
+            "Status": r.status
+          })),
+          ...insightsData.expenseRows.map(r => ({
+            "Section": "Expense Quota",
+            "Category": r.category,
+            "Weight (%)": r.pct,
+            "Target / Limit (EGP)": Number(r.calculatedLimit.toFixed(2)),
+            "Actual (EGP)": Number(r.actualSpent.toFixed(2)),
+            "Utilization / Achieved (%)": r.percentSpent,
+            "Status": r.status
+          }))
+        ];
+      } else if (activeId === 'income-vs-expense') {
         dataRows = window.transactions.map(t => ({
           "Date": t.date,
           "Type": (t.type || '').toUpperCase(),
@@ -9670,16 +9815,45 @@
       doc.setFontSize(9);
       doc.text(`Generated: ${new Date().toLocaleString()}`, 14, 26);
 
-      const txns = activeId === 'income-vs-expense' ? window.transactions : window.transactions.filter(t => t.type === 'expense');
-      const tableRows = txns.slice(0, 40).map(t => [t.date, (t.type || 'expense').toUpperCase(), t.category || '', t.description || '', `EGP ${(parseFloat(t.amount) || 0).toFixed(2)}`]);
+      if (activeId === 'insights') {
+        const insightsData = window.computeFinancialInsightsData();
+        const tableRows = [
+          ...insightsData.incomeRows.map(r => [
+            'Income',
+            r.category,
+            `EGP ${r.calculatedTarget.toFixed(2)}`,
+            `EGP ${r.actual.toFixed(2)}`,
+            `${r.percentAchieved}%`,
+            r.status
+          ]),
+          ...insightsData.expenseRows.map(r => [
+            'Expense',
+            r.category,
+            `EGP ${r.calculatedLimit.toFixed(2)}`,
+            `EGP ${r.actualSpent.toFixed(2)}`,
+            `${r.percentSpent}%`,
+            r.status
+          ])
+        ];
+        doc.autoTable({
+          head: [['Type', 'Category', 'Target / Limit', 'Actual', 'Ratio', 'Status']],
+          body: tableRows,
+          startY: 34,
+          theme: 'striped',
+          styles: { fontSize: 8.5 }
+        });
+      } else {
+        const txns = activeId === 'income-vs-expense' ? window.transactions : window.transactions.filter(t => t.type === 'expense');
+        const tableRows = txns.slice(0, 40).map(t => [t.date, (t.type || 'expense').toUpperCase(), t.category || '', t.description || '', `EGP ${(parseFloat(t.amount) || 0).toFixed(2)}`]);
 
-      doc.autoTable({
-        head: [['Date', 'Type', 'Category', 'Description', 'Amount']],
-        body: tableRows,
-        startY: 34,
-        theme: 'striped',
-        styles: { fontSize: 8.5 }
-      });
+        doc.autoTable({
+          head: [['Date', 'Type', 'Category', 'Description', 'Amount']],
+          body: tableRows,
+          startY: 34,
+          theme: 'striped',
+          styles: { fontSize: 8.5 }
+        });
+      }
 
       doc.save(`Forecaster_Pro_${activeId}_${new Date().toISOString().split('T')[0]}.pdf`);
       window.triggerToast("Dynamic PDF report compiled and saved!", "success");

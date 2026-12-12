@@ -48,7 +48,7 @@
       shortAr: 'شخصي',
       audience: 'For individuals & families',
       description: 'Focuses on household budgets, expense tracking, grocery inventory, and personal medication safety alerts.',
-      modules: ['dashboard', 'insights', 'transactions', 'stock', 'accounts', 'reports'],
+      modules: ['dashboard', 'transactions', 'stock', 'accounts', 'reports'],
       defaultView: 'dashboard',
       propertyRole: 'tenant'
     },
@@ -60,7 +60,7 @@
       shortAr: 'عقارات',
       audience: 'For rental owners & agents',
       description: 'Prioritizes rental leases, tenant payment collection, income tracking, and bilingual property ledgers.',
-      modules: ['dashboard', 'insights', 'transactions', 'rentals', 'stock', 'accounts', 'reports'],
+      modules: ['dashboard', 'transactions', 'rentals', 'stock', 'accounts', 'reports'],
       defaultView: 'rentals',
       propertyRole: 'landlord'
     },
@@ -72,7 +72,7 @@
       shortAr: 'أسطول',
       audience: 'For drivers & fleet managers',
       description: 'Highlights vehicle odometer schedules, fuel logs, maintenance history, and spare parts inventory.',
-      modules: ['dashboard', 'insights', 'transactions', 'vehicles', 'stock', 'accounts', 'reports'],
+      modules: ['dashboard', 'transactions', 'vehicles', 'stock', 'accounts', 'reports'],
       defaultView: 'vehicles',
       propertyRole: 'tenant'
     },
@@ -84,7 +84,7 @@
       shortAr: 'الكل',
       audience: 'Full integrated suite',
       description: 'Unlocks every module across financial ledger, rentals, fleet operations, inventory, and analytics.',
-      modules: ['dashboard', 'insights', 'transactions', 'rentals', 'vehicles', 'stock', 'accounts', 'reports'],
+      modules: ['dashboard', 'transactions', 'rentals', 'vehicles', 'stock', 'accounts', 'reports'],
       defaultView: 'dashboard',
       propertyRole: 'both'
     }

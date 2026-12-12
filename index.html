@@ -44,6 +44,9 @@
       const requestedStockModule = (viewId === 'pharmacy' || viewId === 'inventory' || viewId === 'spareparts') ? viewId : null;
       if (requestedStockModule) viewId = 'stock';
 
+      const requestedInsightsReport = (viewId === 'insights' || viewId === 'view-insights') ? 'insights' : null;
+      if (requestedInsightsReport) viewId = 'reports';
+
       const cleanId = String(viewId || 'dashboard').replace(/^view-/, '');
 
       // 1. Hide every single view section
@@ -115,6 +118,12 @@
       if (requestedStockModule && typeof window.setStockPharmacyModule === 'function') {
         try {
           window.setStockPharmacyModule(requestedStockModule);
+        } catch(err) {}
+      }
+
+      if (requestedInsightsReport && typeof window.selectInsight === 'function') {
+        try {
+          window.selectInsight(requestedInsightsReport);
         } catch(err) {}
       }
 
@@ -562,7 +571,6 @@
   <!-- NAVIGATION BAR (Shown only when authenticated or in Demo Mode) -->
   <nav id="app-primary-nav" class="hidden bg-white dark:bg-slate-900 px-4 md:px-8 py-2.5 sm:py-3 flex items-center gap-2 md:gap-3 border-b border-slate-200 dark:border-slate-800 overflow-x-auto custom-scrollbar flex-nowrap lg:flex-wrap touch-pan-x">
     <a class="nav-link flex items-center gap-2 bg-blue-600 text-white px-3.5 py-2 rounded-lg font-semibold shadow-sm transition-all flex-shrink-0" href="javascript:void(0)" onclick="switchView('dashboard', this)"><span>📊</span> Dashboard</a>
-    <a class="nav-link flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0" href="javascript:void(0)" onclick="switchView('insights', this)"><span>👁️</span> Insights &amp; Alerts</a>
     <a class="nav-link flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0" href="javascript:void(0)" onclick="switchView('transactions', this)"><span>📝</span> Transactions</a>
     <a class="nav-link flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0" href="javascript:void(0)" onclick="switchView('rentals', this)"><span>🏠</span> Rentals</a>
     <a class="nav-link flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0 cursor-pointer" href="javascript:void(0)" onclick="switchView('vehicles', this)" data-view="vehicles" data-tab="vehicles" id="nav-tab-vehicles"><span>🚗</span> Vehicles</a>
@@ -895,8 +903,8 @@
       </div>
 
       <!-- Allocator Blueprint Segment -->
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm lg:col-span-1 space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6" id="define-allocations-section">
+        <div id="define-allocations-card" class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm lg:col-span-1 space-y-5">
           <div>
             <div class="flex items-center justify-between">
               <h4 class="text-base font-extrabold text-slate-900 dark:text-white">Define Allocations</h4>
@@ -996,45 +1004,6 @@
             <div class="space-y-2 max-h-48 overflow-y-auto custom-scrollbar" id="blueprint-transfers-items"></div>
           </div>
         </div>
-      </div>
-    </div>
-
-    <!-- =================== INSIGHTS & ALERTS TAB =================== -->
-    <div class="view-section hidden space-y-6" id="view-insights" style="display: none;">
-      <div class="space-y-3" id="alerts-container"></div>
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-6">
-          <div>
-            <span class="px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-xs font-semibold rounded-full uppercase tracking-wider">Targets vs actual</span>
-            <h4 class="text-xl font-bold text-slate-900 dark:text-white mt-2">Income Sources Breakdown</h4>
-            <p class="text-xs text-slate-500 dark:text-slate-400">Track how each stream matches up with projected calculations</p>
-          </div>
-          <div class="space-y-5" id="insights-income-list"></div>
-        </div>
-
-        <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-6">
-          <div>
-            <span class="px-2.5 py-1 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-xs font-semibold rounded-full uppercase tracking-wider">Quota Limiters</span>
-            <h4 class="text-xl font-bold text-slate-900 dark:text-white mt-2">Expense Ratios by Category</h4>
-            <p class="text-xs text-slate-500 dark:text-slate-400">Keep eye on actual consumption of resources against calculated limits</p>
-          </div>
-          <div class="space-y-5" id="insights-expense-list"></div>
-        </div>
-      </div>
-
-      <div class="bg-gradient-to-r from-slate-900 to-slate-800 text-white p-6 rounded-2xl shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div class="space-y-2">
-          <h5 class="text-lg font-bold flex items-center gap-2">
-            <i class="text-blue-500 w-5 h-5" data-lucide="shield-check"></i>
-            Automated Portfolio Assessment
-          </h5>
-          <p class="text-slate-300 text-xs leading-relaxed max-w-2xl">
-            Keep total expense footprints under <span class="font-semibold text-white">80%</span> of active budget allocations to guarantee a sustainable financial safety margin.
-          </p>
-        </div>
-        <button class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition" onclick="switchView('dashboard', document.querySelector('[onclick*=\'dashboard\']'))">
-          Adjust Ratios
-        </button>
       </div>
     </div>
 
@@ -2596,6 +2565,13 @@
             <p class="text-xs text-slate-400">Select an analyzer to review online or compile standalone PDF/Excel reports</p>
           </div>
           <div class="flex flex-col gap-1.5">
+            <button class="w-full text-left py-3 px-3.5 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-700/50 rounded-2xl transition border border-transparent" id="btn-insight-insights" onclick="selectInsight('insights')">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-2xl bg-sky-50 dark:bg-sky-950/40 flex items-center justify-center text-sky-600 shrink-0"><i class="w-4 h-4" data-lucide="eye"></i></div>
+                <div><h4 class="text-xs font-extrabold text-slate-800 dark:text-slate-100">Insights</h4><p class="text-[10px] text-slate-400 font-semibold">Allocation targets, alerts &amp; budget limits</p></div>
+              </div>
+              <i class="w-4 h-4 text-slate-400" data-lucide="chevron-right"></i>
+            </button>
             <button class="w-full text-left py-3 px-3.5 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-700/50 rounded-2xl transition border border-transparent" id="btn-insight-spending" onclick="selectInsight('spending')">
               <div class="flex items-center gap-3">
                 <div class="w-10 h-10 rounded-2xl bg-amber-50 dark:bg-amber-950/40 flex items-center justify-center text-amber-500 shrink-0"><i class="w-4 h-4" data-lucide="wallet"></i></div>
@@ -2698,7 +2674,6 @@
           <h2 class="text-xs font-bold tracking-wide text-slate-900 dark:text-slate-100">Workspaces</h2>
           <nav aria-label="Footer workspaces navigation" class="grid grid-cols-2 gap-x-6 gap-y-2.5 text-xs font-medium">
             <button type="button" onclick="switchView('dashboard')" class="text-left text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-blue-600 rounded-sm">Dashboard</button>
-            <button type="button" onclick="switchView('insights')" class="text-left text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-blue-600 rounded-sm">Insights &amp; Alerts</button>
             <button type="button" onclick="switchView('transactions')" class="text-left text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-blue-600 rounded-sm">Transactions</button>
             <button type="button" onclick="switchView('rentals')" class="text-left text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-blue-600 rounded-sm">Rentals &amp; Units</button>
             <button type="button" onclick="switchView('vehicles')" class="text-left text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-blue-600 rounded-sm">Vehicles Fleet</button>
@@ -2828,9 +2803,6 @@
         </button>
         <button type="button" class="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl text-left flex items-center gap-2.5 border border-slate-100 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" onclick="switchView('accounts'); window.toggleMobileDrawer(false)">
           <span>💳</span> Payment Accounts
-        </button>
-        <button type="button" class="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl text-left flex items-center gap-2.5 border border-slate-100 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" onclick="switchView('insights'); window.toggleMobileDrawer(false)">
-          <span>👁️</span> Insights &amp; Alerts
         </button>
         <button type="button" class="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl text-left flex items-center gap-2.5 border border-slate-100 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" onclick="switchView('reports'); window.toggleMobileDrawer(false)">
           <span>📄</span> Reports

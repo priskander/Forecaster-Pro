@@ -1825,6 +1825,82 @@ async function runTests() {
   );
 
   // ============================================================================
+  // Test Category 15: Insights Report Integration & Define Allocations Linkage
+  // ============================================================================
+  console.log('\n--- Test Category 15: Insights Report Integration & Define Allocations Linkage ---');
+
+  const insightsIndexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+  const hasNoStandaloneInsightsView = !insightsIndexHtml.includes('id="view-insights"') && !insightsIndexHtml.includes("switchView('insights'");
+  const hasInsightsReportButton = insightsIndexHtml.includes('id="btn-insight-insights"') && insightsIndexHtml.includes("selectInsight('insights')") && insightsIndexHtml.includes('>Insights</h4>');
+  assert(
+    hasNoStandaloneInsightsView && hasInsightsReportButton,
+    'Insights Standalone Tab Removed & Report Type Added',
+    'Standalone Insights & Alerts tab is removed from navigation/views and "Insights" exists as a report type in Reports tab'
+  );
+
+  const reportDom: Record<string, any> = {
+    'insight-report-content': { innerHTML: '' },
+    'btn-insight-insights': { className: '' },
+    'btn-insight-spending': { className: '' },
+    'view-reports': { classList: { add: () => {}, remove: () => {}, toggle: () => {} }, style: {} },
+    'view-dashboard': { classList: { add: () => {}, remove: () => {}, toggle: () => {} }, style: {} },
+    'budget-income-input': { value: '10000' },
+    'budget-expense-input': { value: '2000' }
+  };
+  const reportSandbox: any = {
+    console, Math, Number, parseFloat, parseInt, isNaN, isFinite,
+    Date, JSON, Array, Object, Set, Map, String, RegExp, Error, Promise,
+    encodeURIComponent, decodeURIComponent,
+    setTimeout: () => 0, clearTimeout: () => {},
+    scrollTo: () => {},
+    localStorage: {
+      getItem: (k: string) => orphanStore.has(k) ? orphanStore.get(k)! : null,
+      setItem: (k: string, v: string) => { orphanStore.set(k, String(v)); },
+      removeItem: (k: string) => { orphanStore.delete(k); }
+    },
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    document: {
+      getElementById: (id: string) => reportDom[id] || null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => ({ id: '', className: '', innerHTML: '', dataset: {}, appendChild: () => {}, remove: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} }, style: {} }),
+      body: { appendChild: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} } },
+      addEventListener: () => {}
+    },
+    addEventListener: () => {},
+    triggerToast: () => {}
+  };
+  reportSandbox.window = reportSandbox;
+  reportSandbox.globalThis = reportSandbox;
+  vm.runInNewContext(appCoreCode, reportSandbox);
+  reportSandbox.budgetLimits = { income: 10000, expense: 2000 };
+  reportSandbox.transactions = [
+    { id: 't_inc_1', date: '2026-12-01', type: 'income', category: 'Salary', amount: 3000, description: 'Partial salary' },
+    { id: 't_exp_0', date: '2026-10-02', type: 'expense', category: 'Groceries', amount: 200, description: 'Prior groceries' },
+    { id: 't_exp_1', date: '2026-12-02', type: 'expense', category: 'Groceries', amount: 1800, description: 'Groceries spike' }
+  ];
+  reportSandbox.updateMainBudgets();
+  reportSandbox.selectInsight('insights');
+  const renderedInsightsHtml = reportDom['insight-report-content'].innerHTML;
+  const liveAlertsEvenWhenSpending = (() => {
+    reportSandbox.selectInsight('spending');
+    return reportSandbox.getFinancialAllocationAlertsHtml();
+  })();
+  reportSandbox.switchView('insights');
+
+  assert(
+    renderedInsightsHtml.includes('id="alerts-container"') &&
+    renderedInsightsHtml.includes('id="insights-income-list"') &&
+    renderedInsightsHtml.includes('id="insights-expense-list"') &&
+    renderedInsightsHtml.includes('focusDefineAllocations()') &&
+    renderedInsightsHtml.includes('Budget Ceiling Exceeded:') &&
+    liveAlertsEvenWhenSpending.length > 0 &&
+    reportSandbox.activeInsightId === 'insights',
+    'Insights Report Preserves Define Allocations & Alert Functionality',
+    'Insights report reflects budgetLimits from Define Allocations, links back via Adjust Ratios, preserves Notification Center alerts, and redirects legacy switchView("insights") to Reports'
+  );
+
+  // ============================================================================
   // Summary & Evaluation
   // ============================================================================
   const passed = results.filter(r => r.passed).length;

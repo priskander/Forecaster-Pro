@@ -1962,12 +1962,16 @@ async function runSecurityTestSuite() {
       );
       const htmlRes = await fetch(`${hmrServer.baseUrl}/`);
       const htmlBody = await htmlRes.text();
-      for (const tabId of ['dashboard', 'insights', 'transactions', 'rentals', 'vehicles', 'stock', 'accounts', 'reports']) {
+      for (const tabId of ['dashboard', 'transactions', 'rentals', 'vehicles', 'stock', 'accounts', 'reports']) {
         assert(
           htmlBody.includes(`switchView('${tabId}'`),
           `Compat-Dev 11.4c: Navigation tab "${tabId}" preserved in dashboard HTML`
         );
       }
+      assert(
+        !htmlBody.includes(`id="view-insights"`) && htmlBody.includes(`selectInsight('insights')`),
+        'Compat-Dev 11.4c2: Insights moved into Reports as a report type without standalone view-insights tab'
+      );
       assert(
         htmlBody.includes('auth-manager.js') && htmlBody.includes('manifest.webmanifest'),
         'Compat-Dev 11.4d: Auth/profile scripts and PWA manifest links present in HTML'

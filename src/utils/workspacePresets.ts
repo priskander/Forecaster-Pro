@@ -19,7 +19,7 @@ export const WORKSPACE_PRESETS: WorkspacePresetDefinition[] = [
     name: 'Personal & Household',
     audience: 'For individuals & families',
     description: 'Focuses on household budgets, expense tracking, grocery inventory, and personal medication safety alerts.',
-    modules: ['dashboard', 'insights', 'transactions', 'stock', 'accounts', 'reports'],
+    modules: ['dashboard', 'transactions', 'stock', 'accounts', 'reports'],
     defaultMainView: 'dashboard',
     defaultPropertyTab: 'overview'
   },
@@ -28,7 +28,7 @@ export const WORKSPACE_PRESETS: WorkspacePresetDefinition[] = [
     name: 'Landlord & Property Manager',
     audience: 'For rental owners & agents',
     description: 'Prioritizes bilingual receipts, Egyptian furnished lease contracts, National ID registry, and rent collection.',
-    modules: ['dashboard', 'insights', 'transactions', 'rentals', 'accounts', 'reports'],
+    modules: ['dashboard', 'transactions', 'rentals', 'accounts', 'reports'],
     defaultMainView: 'rentals',
     defaultPropertyTab: 'receipts'
   },
@@ -37,7 +37,7 @@ export const WORKSPACE_PRESETS: WorkspacePresetDefinition[] = [
     name: 'Vehicle & Fleet Operator',
     audience: 'For drivers & fleet managers',
     description: 'Highlights vehicle odometer schedules, fuel logs, maintenance history, and spare parts inventory.',
-    modules: ['dashboard', 'insights', 'transactions', 'vehicles', 'stock', 'accounts', 'reports'],
+    modules: ['dashboard', 'transactions', 'vehicles', 'stock', 'accounts', 'reports'],
     defaultMainView: 'vehicles',
     defaultPropertyTab: 'overview'
   },
@@ -46,7 +46,7 @@ export const WORKSPACE_PRESETS: WorkspacePresetDefinition[] = [
     name: 'All-in-One Power User',
     audience: 'Full integrated suite',
     description: 'Unlocks every module across financial ledger, rentals, fleet operations, inventory, and analytics.',
-    modules: ['dashboard', 'insights', 'transactions', 'rentals', 'vehicles', 'stock', 'accounts', 'reports'],
+    modules: ['dashboard', 'transactions', 'rentals', 'vehicles', 'stock', 'accounts', 'reports'],
     defaultMainView: 'dashboard',
     defaultPropertyTab: 'overview'
   }

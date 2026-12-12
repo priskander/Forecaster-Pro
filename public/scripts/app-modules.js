@@ -1967,12 +1967,19 @@
       // Merge financial alerts, immediate reorders & predictive alerts into notification center
       try {
         let combinedAlerts = [];
-        const alertsSource = document.getElementById('alerts-container');
-        if (alertsSource && alertsSource.children) {
-          const financialAlerts = Array.from(alertsSource.children)
-            .filter(child => child && (child.querySelector('h5')?.innerText || '').trim() !== 'All calculations on track')
-            .map(child => child.outerHTML);
-          combinedAlerts = combinedAlerts.concat(financialAlerts);
+        if (typeof window.getFinancialAllocationAlertsHtml === 'function') {
+          const financialAlerts = window.getFinancialAllocationAlertsHtml();
+          if (Array.isArray(financialAlerts) && financialAlerts.length > 0) {
+            combinedAlerts = combinedAlerts.concat(financialAlerts);
+          }
+        } else {
+          const alertsSource = document.getElementById('alerts-container');
+          if (alertsSource && alertsSource.children) {
+            const financialAlerts = Array.from(alertsSource.children)
+              .filter(child => child && (child.querySelector('h5')?.innerText || '').trim() !== 'All calculations on track')
+              .map(child => child.outerHTML);
+            combinedAlerts = combinedAlerts.concat(financialAlerts);
+          }
         }
 
         if (typeof window.getImmediateReordersAndPredictiveAlerts === 'function') {
