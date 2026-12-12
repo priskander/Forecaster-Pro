@@ -1448,6 +1448,28 @@
 
     <!-- =================== PHARMACY MODULE =================== -->
     <div class="hidden" id="pharmacy-module-panel">
+      <!-- PHARMACY & MEDICAL FILE WORKSPACE SUB-TABS -->
+      <div class="mb-5 bg-white dark:bg-slate-800 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3" id="pharmacy-workspace-tabs">
+        <div class="flex flex-wrap items-center gap-2">
+          <button class="px-3.5 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 bg-blue-600 text-white shadow-sm cursor-pointer" id="pharm-subtab-btn-stock" onclick="if (typeof window.setPharmacySubTab === 'function') window.setPharmacySubTab('stock')" type="button">
+            <span>💊</span>
+            <span data-med-i18n="tabStock">Pharmacy Stock</span>
+          </button>
+          <button class="px-3.5 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer" id="pharm-subtab-btn-medical" onclick="if (typeof window.setPharmacySubTab === 'function') window.setPharmacySubTab('medical')" type="button">
+            <span>🩺</span>
+            <span data-med-i18n="tabMedical">Medical File</span>
+            <span class="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300" id="medfile-tab-count">0</span>
+          </button>
+          <button class="px-3.5 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer" id="pharm-subtab-btn-history" onclick="if (typeof window.setPharmacySubTab === 'function') window.setPharmacySubTab('history')" type="button">
+            <span>📜</span>
+            <span data-med-i18n="tabHistory">Stock Deduction History</span>
+            <span class="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200" id="medhistory-tab-count">0</span>
+          </button>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-[11px] font-bold text-slate-500 dark:text-slate-400" id="medical-file-header-stats"></div>
+      </div>
+
+      <div id="pharmacy-stock-subpanel">
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm h-fit space-y-4">
           <h2 class="text-base font-bold text-slate-900 dark:text-white mb-4 flex items-center gap-2"><span>💊</span> Log New Medication</h2>
@@ -1660,6 +1682,131 @@
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4" id="pharmacy-clinical-rows"></div>
           </div>
+        </div>
+      </div>
+      </div>
+
+      <!-- MEDICAL FILE SUB-PANEL (BILINGUAL EN/AR + RTL) -->
+      <div class="hidden" id="pharmacy-medical-subpanel">
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm h-fit space-y-4" id="medical-case-form-card">
+            <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-700">
+              <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2" id="medfile-form-heading">
+                <span>🩺</span>
+                <span data-med-i18n="newCaseTitle">New Medical Case</span>
+              </h2>
+              <button class="hidden text-[11px] font-bold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700" id="btn-medcase-cancel-edit" onclick="if (typeof window.resetMedicalCaseForm === 'function') window.resetMedicalCaseForm()" type="button">
+                <span data-med-i18n="cancelEdit">Cancel Edit</span>
+              </button>
+            </div>
+            <form class="space-y-3.5" id="medical-case-form" onsubmit="if (typeof window.handleMedicalCaseSubmit === 'function') window.handleMedicalCaseSubmit(event)">
+              <input id="medcase-edit-id" type="hidden" value=""/>
+              <div>
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" data-med-i18n="caseTitleLabel" for="medcase-title">Case Title / Symptoms</label>
+                <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="medcase-title" placeholder="E.g., Seasonal Flu, Migraine" required="" type="text"/>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" data-med-i18n="patientLabel" for="medcase-patient">Patient / Family Member</label>
+                  <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="medcase-patient" placeholder="E.g., Self, Child, Parent" required="" type="text"/>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" data-med-i18n="visitDateLabel" for="medcase-date">Visit / Onset Date</label>
+                  <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="medcase-date" required="" type="date"/>
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" data-med-i18n="statusLabel" for="medcase-status">Status</label>
+                <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="medcase-status">
+                  <option data-med-i18n="statusActive" value="active">Active</option>
+                  <option data-med-i18n="statusOngoing" value="ongoing">Ongoing / Follow-up</option>
+                  <option data-med-i18n="statusResolved" value="resolved">Resolved</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" data-med-i18n="notesLabel" for="medcase-notes">Doctor / Clinic / Notes</label>
+                <textarea class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-xs font-medium min-h-[72px]" id="medcase-notes" placeholder="Doctor name, clinic diagnosis, dosage follow-up..."></textarea>
+              </div>
+              <div class="pt-2 border-t border-slate-100 dark:border-slate-700 space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <label class="text-xs font-black text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <span>💊</span>
+                    <span data-med-i18n="dispensedMedsLabel">Dispensed Medications</span>
+                  </label>
+                  <button class="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-extrabold hover:bg-emerald-100 transition cursor-pointer" id="btn-medcase-add-row" onclick="if (typeof window.addMedicalCaseMedRow === 'function') window.addMedicalCaseMedRow()" type="button">
+                    + <span data-med-i18n="addMedicationRow">Add Medication</span>
+                  </button>
+                </div>
+                <p class="text-[11px] text-slate-400" data-med-i18n="dispensedMedsHint">Select medicines from your active Pharmacy Stock to deduct automatically when saving.</p>
+                <div class="space-y-2" id="medcase-meds-builder"></div>
+              </div>
+              <button class="w-full bg-blue-600 text-white font-bold p-3 rounded-xl hover:bg-blue-700 transition shadow-sm cursor-pointer" id="btn-medcase-submit" type="submit">
+                <span data-med-i18n="saveCaseBtn">Save Medical Case</span>
+              </button>
+            </form>
+          </div>
+
+          <div class="lg:col-span-2 space-y-4">
+            <!-- MEDICAL FILE SUMMARY KPIS -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3" id="medical-file-kpis"></div>
+
+            <!-- MEDICAL CASES FILTERS & REGISTRY -->
+            <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
+              <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700 pb-3">
+                <h3 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <span>📋</span>
+                  <span data-med-i18n="medicalFileHeading">Medical File</span>
+                </h3>
+                <button class="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline self-start md:self-auto cursor-pointer" id="btn-medcase-reset-filters" onclick="if (typeof window.resetMedicalCaseFilters === 'function') window.resetMedicalCaseFilters()" type="button">
+                  <span data-med-i18n="resetFilters">Reset Filters</span>
+                </button>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <input class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="medcase-search" oninput="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()" placeholder="Search cases, notes, meds..." type="text"/>
+                <select class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="medcase-filter-status" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()">
+                  <option data-med-i18n="allStatuses" value="all">All Statuses</option>
+                  <option data-med-i18n="statusActive" value="active">Active</option>
+                  <option data-med-i18n="statusOngoing" value="ongoing">Ongoing / Follow-up</option>
+                  <option data-med-i18n="statusResolved" value="resolved">Resolved</option>
+                </select>
+                <select class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="medcase-filter-patient" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()">
+                  <option data-med-i18n="allPatients" value="all">All Patients</option>
+                </select>
+                <div class="grid grid-cols-2 gap-1.5">
+                  <input class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-[11px] font-semibold" id="medcase-filter-from" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()" title="From Date" type="date"/>
+                  <input class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-[11px] font-semibold" id="medcase-filter-to" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()" title="To Date" type="date"/>
+                </div>
+              </div>
+              <div class="space-y-3" id="medical-cases-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- LINKED STOCK DEDUCTION HISTORY SUB-PANEL -->
+      <div class="hidden" id="pharmacy-history-subpanel">
+        <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700 pb-3">
+            <div>
+              <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <span>📜</span>
+                <span data-med-i18n="deductionHistoryHeading">Stock Deduction History</span>
+              </h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5" data-med-i18n="deductionHistorySubtitle">Full audit trail linking medical cases and pharmacy stock deductions or restorations.</p>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full md:w-auto">
+              <input class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-semibold" id="medhistory-search" oninput="if (typeof window.renderMedicalDeductionHistory === 'function') window.renderMedicalDeductionHistory()" placeholder="Search medicine or case..." type="text"/>
+              <select class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-semibold" id="medhistory-filter-status" onchange="if (typeof window.renderMedicalDeductionHistory === 'function') window.renderMedicalDeductionHistory()">
+                <option data-med-i18n="allLogStatuses" value="all">All Movements</option>
+                <option data-med-i18n="logStatusDeducted" value="deducted">Deducted</option>
+                <option data-med-i18n="logStatusRestored" value="restored">Restored</option>
+              </select>
+              <select class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-semibold" id="medhistory-filter-case" onchange="if (typeof window.renderMedicalDeductionHistory === 'function') window.renderMedicalDeductionHistory()">
+                <option data-med-i18n="allCasesFilter" value="all">All Medical Cases</option>
+              </select>
+            </div>
+          </div>
+          <div class="space-y-2.5" id="medical-deduction-history-rows"></div>
         </div>
       </div>
     </div>
@@ -3233,6 +3380,65 @@
           <button class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-xs font-bold transition shadow-sm" type="submit">Record Payment</button>
         </div>
       </form>
+    </div>
+
+    <!-- QUICK DISPENSE MEDICATION ONTO MEDICAL CASE MODAL -->
+    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl relative text-slate-900 dark:text-white" id="medical-dispense-modal">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
+        <div>
+          <span class="text-[10px] uppercase font-black tracking-wider text-emerald-600 dark:text-emerald-400" data-med-i18n="quickDispenseBadge">Medical Case Dispensing</span>
+          <h4 class="text-base font-black flex items-center gap-2"><span>💊</span> <span data-med-i18n="quickDispenseTitle">Dispense Medication</span></h4>
+        </div>
+        <button class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xl leading-none" onclick="window.closeModal()" type="button">&times;</button>
+      </div>
+      <div class="mt-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-700 text-xs space-y-1">
+        <div class="font-extrabold text-slate-900 dark:text-white" id="med-dispense-case-title">—</div>
+        <div class="text-[11px] text-slate-500 dark:text-slate-400" id="med-dispense-case-meta">—</div>
+      </div>
+      <form class="space-y-3.5 pt-3" id="medical-dispense-form" onsubmit="if (typeof window.submitMedicalDispenseModal === 'function') window.submitMedicalDispenseModal(event)">
+        <input id="med-dispense-case-id" type="hidden" value=""/>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" data-med-i18n="selectMedicineLabel" for="med-dispense-item-id">Medication (Pharmacy Stock)</label>
+          <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="med-dispense-item-id" onchange="if (typeof window.updateMedicalDispenseStockHint === 'function') window.updateMedicalDispenseStockHint()" required=""></select>
+        </div>
+        <div class="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900 text-xs font-bold text-blue-700 dark:text-blue-300 flex items-center justify-between" id="med-dispense-stock-hint">
+          <span data-med-i18n="availableStockLabel">Available Stock:</span>
+          <span id="med-dispense-stock-val">0</span>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" data-med-i18n="qtyToDeductLabel" for="med-dispense-qty">Quantity to Deduct</label>
+          <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="med-dispense-qty" min="0.1" oninput="if (typeof window.updateMedicalDispenseStockHint === 'function') window.updateMedicalDispenseStockHint()" required="" step="0.5" type="number" value="1"/>
+        </div>
+        <div class="hidden p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-bold text-rose-700 dark:text-rose-300" id="med-dispense-insufficient-warn"></div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" data-med-i18n="dispenseNoteLabel" for="med-dispense-note">Dispensing Note (Optional)</label>
+          <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-medium" id="med-dispense-note" placeholder="E.g., Evening dose / Doctor adjustment" type="text"/>
+        </div>
+        <div class="flex gap-2 justify-end pt-2 border-t border-slate-100 dark:border-slate-700">
+          <button class="bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-600 transition" onclick="window.closeModal()" type="button">
+            <span data-med-i18n="cancelBtn">Cancel</span>
+          </button>
+          <button class="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 rounded-xl text-xs font-bold transition shadow-sm" id="btn-med-dispense-submit" type="submit">
+            <span data-med-i18n="confirmDispenseBtn">Dispense &amp; Deduct</span>
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- MEDICAL STOCK RECONCILIATION / INSUFFICIENT STOCK DIALOG MODAL -->
+    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl relative text-slate-900 dark:text-white" id="medical-reconcile-modal">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
+        <h4 class="text-base font-black flex items-center gap-2" id="med-reconcile-title">
+          <span>⚠️</span>
+          <span>Stock Reconciliation</span>
+        </h4>
+        <button class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xl leading-none" onclick="if (typeof window.resolveMedicalReconcileModal === 'function') window.resolveMedicalReconcileModal('cancel')" type="button">&times;</button>
+      </div>
+      <div class="pt-3 space-y-3">
+        <p class="text-xs font-semibold text-slate-700 dark:text-slate-200 leading-relaxed" id="med-reconcile-message"></p>
+        <div class="space-y-1.5 text-xs bg-slate-50 dark:bg-slate-900/60 p-3 rounded-xl border border-slate-200 dark:border-slate-700" id="med-reconcile-details"></div>
+        <div class="flex flex-wrap gap-2 justify-end pt-3 border-t border-slate-100 dark:border-slate-700" id="med-reconcile-actions"></div>
+      </div>
     </div>
   </div>
 

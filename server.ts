@@ -210,6 +210,8 @@ interface VaultData {
   categoryIconOverrides?: Record<string, string>;
   stockData?: any[];
   pharmacyData?: any[];
+  medicalCases?: any[];
+  medicalDeductionLogs?: any[];
   spareParts?: any[];
   hiddenItems?: any[];
   vehicles?: any[];
@@ -246,6 +248,8 @@ export interface ForecasterBackupEnvelope {
     customCategoriesCount: number;
     stockItemsCount: number;
     pharmacyItemsCount: number;
+    medicalCasesCount?: number;
+    medicalDeductionLogsCount?: number;
     sparePartsCount: number;
     hiddenItemsCount: number;
     vehiclesCount: number;
@@ -278,6 +282,8 @@ export interface ForecasterBackupEnvelope {
     inventory: {
       stockData: any[];
       pharmacyData: any[];
+      medicalCases?: any[];
+      medicalDeductionLogs?: any[];
       spareParts: any[];
       hiddenItems: any[];
     };
@@ -1602,6 +1608,8 @@ Object.values(db.users).forEach(u => {
       accountTransfers: [],
       stockData: [],
       pharmacyData: [],
+      medicalCases: [],
+      medicalDeductionLogs: [],
       vehicles: [],
       fuels: [],
       maint: [],
@@ -1889,6 +1897,48 @@ if (isDemoModeEnabled()) {
         status: 'Active'
       }
     ],
+    medicalCases: [
+      {
+        id: 'medcase_demo_1',
+        createdAt: '2026-10-12T09:00:00.000Z',
+        updatedAt: '2026-10-12T09:00:00.000Z',
+        title: 'Seasonal Tension Headache (Demo)',
+        patientName: 'Demo Family Member',
+        date: '2026-10-12',
+        status: 'ongoing',
+        notes: 'Demo clinic follow-up; 1 tablet after breakfast as needed.',
+        medications: [
+          {
+            deductionId: 'medded_demo_1',
+            pharmacyItemId: 'phm_demo_panadol',
+            itemNameSnapshot: 'Panadol Extra 500mg',
+            quantityDeducted: 2,
+            unit: 'tablets',
+            deductedAt: '2026-10-12T09:05:00.000Z',
+            note: 'Initial relief dose',
+            stockBefore: 26,
+            stockAfter: 24
+          }
+        ]
+      }
+    ],
+    medicalDeductionLogs: [
+      {
+        id: 'medded_demo_1',
+        createdAt: '2026-10-12T09:05:00.000Z',
+        medicalCaseId: 'medcase_demo_1',
+        medicalCaseTitle: 'Seasonal Tension Headache (Demo)',
+        patientName: 'Demo Family Member',
+        pharmacyItemId: 'phm_demo_panadol',
+        itemNameSnapshot: 'Panadol Extra 500mg',
+        quantityDeducted: 2,
+        stockBefore: 26,
+        stockAfter: 24,
+        unit: 'tablets',
+        note: 'Initial relief dose',
+        status: 'deducted'
+      }
+    ],
     budgetLimits: { income: 3500, expense: 2000 }
   };
 }
@@ -1902,6 +1952,7 @@ const DEMO_SEED_IDS = new Set([
   'mnt_sample_40k',
   'part_engine_oil', 'part_oil_filter', 'part_brake_pads', 'stk_demo_1',
   'phm_med_omega', 'phm_med_panadol', 'phm_med_magnesium', 'phm_med_catafast', 'phm_med_neurobion', 'phm_med_dolfen', 'stk_panadol',
+  'medcase_demo_1', 'medded_demo_1',
   'tx_init_1', 'tx_init_2', 'tx_init_3', 'tx_init_4', 'tx_init_5', 'tx_init_6', 'tx_init_7', 'tx_init_8',
   'tx_demo_1', 'tx_demo_2', 'tx_demo_3', 'tx_demo_4',
   'exp_mnt_mnt_sample_40k', 'exp_fuel_fuel_sample_1', 'exp_fuel_fuel_sample_2', 'exp_fuel_fuel_sample_3',
@@ -1919,6 +1970,8 @@ if (!db.vaults[DEFAULT_VAULT_ID]) {
     accountTransfers: [],
     stockData: [],
     pharmacyData: [],
+    medicalCases: [],
+    medicalDeductionLogs: [],
     vehicles: [],
     fuels: [],
     maint: [],
@@ -1940,6 +1993,8 @@ if (!db.vaults[DEFAULT_VAULT_ID]) {
   v.maint = filterNonDemo(v.maint);
   v.stockData = filterNonDemo(v.stockData);
   v.pharmacyData = filterNonDemo(v.pharmacyData);
+  v.medicalCases = filterNonDemo(v.medicalCases);
+  v.medicalDeductionLogs = filterNonDemo(v.medicalDeductionLogs);
 }
 
 // Safely prune ONLY malformed or already-expired tokens on startup with pre-cleanup snapshot & atomic update
@@ -3795,6 +3850,8 @@ async function startServer() {
     const vault = {
       ...baseVault,
       revision: Number(baseVault.revision || 0),
+      medicalCases: Array.isArray(baseVault.medicalCases) ? baseVault.medicalCases : [],
+      medicalDeductionLogs: Array.isArray(baseVault.medicalDeductionLogs) ? baseVault.medicalDeductionLogs : [],
       spareParts: mergeBackupCollections(
         Array.isArray(baseVault.spareParts) ? baseVault.spareParts : [],
         (Array.isArray(baseVault.stockData) ? baseVault.stockData : []).filter(isSparePartRecord)
@@ -3995,6 +4052,8 @@ async function startServer() {
         ['maint', incoming.maint, current.maint || []],
         ['stockData', incoming.stockData, current.stockData || []],
         ['pharmacyData', incoming.pharmacyData, current.pharmacyData || []],
+        ['medicalCases', incoming.medicalCases, current.medicalCases || []],
+        ['medicalDeductionLogs', incoming.medicalDeductionLogs, current.medicalDeductionLogs || []],
         ['spareParts', incoming.spareParts, current.spareParts || []],
         ['hiddenItems', incoming.hiddenItems, current.hiddenItems || []]
       ];
@@ -4088,6 +4147,14 @@ async function startServer() {
     if (Array.isArray(incoming.pharmacyData)) {
       const cleaned = sanitizeNonDemo(incoming.pharmacyData);
       nextVault.pharmacyData = isMember ? mergeNonDestructive(nextVault.pharmacyData || [], cleaned, false) : cleaned;
+    }
+    if (Array.isArray(incoming.medicalCases)) {
+      const cleaned = sanitizeNonDemo(incoming.medicalCases);
+      nextVault.medicalCases = isMember ? mergeNonDestructive(nextVault.medicalCases || [], cleaned, false) : cleaned;
+    }
+    if (Array.isArray(incoming.medicalDeductionLogs)) {
+      const cleaned = sanitizeNonDemo(incoming.medicalDeductionLogs);
+      nextVault.medicalDeductionLogs = isMember ? mergeNonDestructive(nextVault.medicalDeductionLogs || [], cleaned, false) : cleaned;
     }
     if (Array.isArray(incoming.spareParts)) {
       const cleaned = sanitizeNonDemo(incoming.spareParts);
@@ -4423,6 +4490,8 @@ async function startServer() {
     'categoryIconOverrides', 'pro_category_icon_overrides_v1',
     'stockData', 'pro_stock',
     'pharmacyData', 'pro_pharmacy',
+    'medicalCases', 'pro_medical_cases_v1',
+    'medicalDeductionLogs', 'pro_medical_deduction_logs_v1',
     'spareParts', 'pro_spare_parts',
     'hiddenItems', 'pro_hidden_items',
     'vehicles', 'pro_vehicles',
@@ -4578,6 +4647,29 @@ async function startServer() {
         if (!item.name || typeof item.name !== 'string' || !item.name.trim()) return { valid: false, reason: 'Medication requires a name' };
         if (item.currentStock !== undefined && item.currentStock !== null && (typeof item.currentStock === 'boolean' || !Number.isFinite(Number(item.currentStock)) || Number(item.currentStock) < 0)) {
           return { valid: false, reason: 'Medication stock must be a finite non-negative number' };
+        }
+        return { valid: true };
+
+      case 'medicalCases':
+        if (!item.id || typeof item.id !== 'string' || !item.id.trim()) return { valid: false, reason: 'Missing or invalid medical case ID' };
+        if ((!item.title || typeof item.title !== 'string' || !item.title.trim()) && (!item.patientName || typeof item.patientName !== 'string' || !item.patientName.trim())) {
+          return { valid: false, reason: 'Medical case requires a title or patientName' };
+        }
+        if (item.status !== undefined && !['active', 'ongoing', 'resolved'].includes(String(item.status).toLowerCase())) {
+          return { valid: false, reason: 'Medical case status must be active, ongoing, or resolved' };
+        }
+        if (item.medications !== undefined && !Array.isArray(item.medications)) {
+          return { valid: false, reason: 'Medical case medications must be an array' };
+        }
+        return { valid: true };
+
+      case 'medicalDeductionLogs':
+        if (!item.id || typeof item.id !== 'string' || !item.id.trim()) return { valid: false, reason: 'Missing or invalid medical deduction log ID' };
+        if (!item.pharmacyItemId && !item.itemNameSnapshot) {
+          return { valid: false, reason: 'Medical deduction log requires pharmacyItemId or itemNameSnapshot' };
+        }
+        if (item.quantityDeducted !== undefined && item.quantityDeducted !== null && (typeof item.quantityDeducted === 'boolean' || !Number.isFinite(Number(item.quantityDeducted)) || Number(item.quantityDeducted) < 0)) {
+          return { valid: false, reason: 'Medical deduction quantityDeducted must be a finite non-negative number' };
         }
         return { valid: true };
 
@@ -4762,12 +4854,16 @@ async function startServer() {
       ? {
           stockData: Array.isArray(raw.stockData) ? raw.stockData : (Array.isArray(raw.pro_stock) ? raw.pro_stock : []),
           pharmacyData: Array.isArray(raw.pharmacyData) ? raw.pharmacyData : (Array.isArray(raw.pro_pharmacy) ? raw.pro_pharmacy : []),
+          medicalCases: Array.isArray(raw.medicalCases) ? raw.medicalCases : (Array.isArray(raw.pro_medical_cases_v1) ? raw.pro_medical_cases_v1 : []),
+          medicalDeductionLogs: Array.isArray(raw.medicalDeductionLogs) ? raw.medicalDeductionLogs : (Array.isArray(raw.pro_medical_deduction_logs_v1) ? raw.pro_medical_deduction_logs_v1 : []),
           spareParts: Array.isArray(raw.spareParts) ? raw.spareParts : (Array.isArray(raw.pro_spare_parts) ? raw.pro_spare_parts : []),
           hiddenItems: Array.isArray(raw.hiddenItems) ? raw.hiddenItems : (Array.isArray(raw.pro_hidden_items) ? raw.pro_hidden_items : [])
         }
       : {
           stockData: Array.isArray(m.inventory?.stockData) ? m.inventory.stockData : [],
           pharmacyData: Array.isArray(m.inventory?.pharmacyData) ? m.inventory.pharmacyData : [],
+          medicalCases: Array.isArray(m.inventory?.medicalCases) ? m.inventory.medicalCases : [],
+          medicalDeductionLogs: Array.isArray(m.inventory?.medicalDeductionLogs) ? m.inventory.medicalDeductionLogs : [],
           spareParts: Array.isArray(m.inventory?.spareParts) ? m.inventory.spareParts : [],
           hiddenItems: Array.isArray(m.inventory?.hiddenItems) ? m.inventory.hiddenItems : []
         };
@@ -4895,6 +4991,8 @@ async function startServer() {
       inventory: {
         stockData: (isInv || isPrt) ? stockItems : [],
         pharmacyData: isInv ? rawPharmacyData : [],
+        medicalCases: isInv ? (Array.isArray(vault.medicalCases) ? vault.medicalCases : []) : [],
+        medicalDeductionLogs: isInv ? (Array.isArray(vault.medicalDeductionLogs) ? vault.medicalDeductionLogs : []) : [],
         spareParts: (isInv || isPrt) ? rawSpareParts : [],
         hiddenItems: (isInv || isPrt) ? rawHiddenItems : []
       },
@@ -4929,6 +5027,8 @@ async function startServer() {
       envelopeModules.budgets.customCategories.length +
       envelopeModules.inventory.stockData.length +
       envelopeModules.inventory.pharmacyData.length +
+      envelopeModules.inventory.medicalCases.length +
+      envelopeModules.inventory.medicalDeductionLogs.length +
       envelopeModules.inventory.spareParts.length +
       envelopeModules.inventory.hiddenItems.length +
       envelopeModules.fleet.vehicles.length +
@@ -4950,6 +5050,8 @@ async function startServer() {
       customCategoriesCount: envelopeModules.budgets.customCategories.length,
       stockItemsCount: envelopeModules.inventory.stockData.length,
       pharmacyItemsCount: envelopeModules.inventory.pharmacyData.length,
+      medicalCasesCount: envelopeModules.inventory.medicalCases.length,
+      medicalDeductionLogsCount: envelopeModules.inventory.medicalDeductionLogs.length,
       sparePartsCount: envelopeModules.inventory.spareParts.length,
       hiddenItemsCount: envelopeModules.inventory.hiddenItems.length,
       vehiclesCount: envelopeModules.fleet.vehicles.length,
@@ -5009,6 +5111,8 @@ async function startServer() {
         ['customSubcategories', 'pro_custom_subcategories'],
         ['stockData', 'pro_stock'],
         ['pharmacyData', 'pro_pharmacy'],
+        ['medicalCases', 'pro_medical_cases_v1'],
+        ['medicalDeductionLogs', 'pro_medical_deduction_logs_v1'],
         ['spareParts', 'pro_spare_parts'],
         ['hiddenItems', 'pro_hidden_items'],
         ['vehicles', 'pro_vehicles'],
@@ -5107,6 +5211,12 @@ async function startServer() {
           }
         }
         if (isPlainObject(m.inventory)) {
+          if (m.inventory.medicalCases !== undefined && !Array.isArray(m.inventory.medicalCases)) {
+            integrityErrors.push({ module: 'modules.inventory', id: 'medicalCases', code: 'MALFORMED_COLLECTION', reason: 'Expected array for "modules.inventory.medicalCases".' });
+          }
+          if (m.inventory.medicalDeductionLogs !== undefined && !Array.isArray(m.inventory.medicalDeductionLogs)) {
+            integrityErrors.push({ module: 'modules.inventory', id: 'medicalDeductionLogs', code: 'MALFORMED_COLLECTION', reason: 'Expected array for "modules.inventory.medicalDeductionLogs".' });
+          }
           if (m.inventory.spareParts !== undefined && !Array.isArray(m.inventory.spareParts)) {
             integrityErrors.push({ module: 'modules.inventory', id: 'spareParts', code: 'MALFORMED_COLLECTION', reason: 'Expected array for "modules.inventory.spareParts".' });
           }
@@ -5172,6 +5282,8 @@ async function startServer() {
           { section: 'budgets', field: 'categoryIconOverrides', aliases: ['categoryIconOverrides', 'pro_category_icon_overrides_v1'] },
           { section: 'inventory', field: 'stockData', aliases: ['stockData', 'pro_stock'] },
           { section: 'inventory', field: 'pharmacyData', aliases: ['pharmacyData', 'pro_pharmacy'] },
+          { section: 'inventory', field: 'medicalCases', aliases: ['medicalCases', 'pro_medical_cases_v1'] },
+          { section: 'inventory', field: 'medicalDeductionLogs', aliases: ['medicalDeductionLogs', 'pro_medical_deduction_logs_v1'] },
           { section: 'inventory', field: 'spareParts', aliases: ['spareParts', 'pro_spare_parts'] },
           { section: 'inventory', field: 'hiddenItems', aliases: ['hiddenItems', 'pro_hidden_items'] },
           { section: 'fleet', field: 'vehicles', aliases: ['vehicles', 'pro_vehicles'] },
@@ -5224,6 +5336,8 @@ async function startServer() {
           const s = rawPayload.summary;
           const customCatLen = Array.isArray(modules.budgets.customCategories) ? modules.budgets.customCategories.length : 0;
           const installmentPlansLen = Array.isArray(modules.financial.installmentPlans) ? modules.financial.installmentPlans.length : 0;
+          const medCasesLen = Array.isArray(modules.inventory.medicalCases) ? modules.inventory.medicalCases.length : 0;
+          const medLogsLen = Array.isArray(modules.inventory.medicalDeductionLogs) ? modules.inventory.medicalDeductionLogs.length : 0;
           const computedEnvelopeTotal =
             modules.financial.transactions.length +
             modules.financial.accounts.length +
@@ -5232,6 +5346,8 @@ async function startServer() {
             customCatLen +
             modules.inventory.stockData.length +
             modules.inventory.pharmacyData.length +
+            medCasesLen +
+            medLogsLen +
             modules.inventory.spareParts.length +
             modules.inventory.hiddenItems.length +
             modules.fleet.vehicles.length +
@@ -5252,6 +5368,8 @@ async function startServer() {
             ['customCategoriesCount', customCatLen],
             ['stockItemsCount', modules.inventory.stockData.length],
             ['pharmacyItemsCount', modules.inventory.pharmacyData.length],
+            ['medicalCasesCount', medCasesLen],
+            ['medicalDeductionLogsCount', medLogsLen],
             ['sparePartsCount', modules.inventory.spareParts.length],
             ['hiddenItemsCount', modules.inventory.hiddenItems.length],
             ['vehiclesCount', modules.fleet.vehicles.length],
@@ -5340,6 +5458,8 @@ async function startServer() {
     auditCollection('financial', 'installmentPlans', modules.financial.installmentPlans || [], targetVault.installmentPlans || []);
     auditCollection('inventory', 'stockData', modules.inventory.stockData, targetVault.stockData || []);
     auditCollection('inventory', 'pharmacyData', modules.inventory.pharmacyData, targetVault.pharmacyData || []);
+    auditCollection('inventory', 'medicalCases', modules.inventory.medicalCases || [], targetVault.medicalCases || []);
+    auditCollection('inventory', 'medicalDeductionLogs', modules.inventory.medicalDeductionLogs || [], targetVault.medicalDeductionLogs || []);
     auditCollection('inventory', 'spareParts', modules.inventory.spareParts, existingSpareParts);
     auditCollection('inventory', 'hiddenItems', modules.inventory.hiddenItems, existingHiddenItems);
     auditCollection('fleet', 'vehicles', modules.fleet.vehicles, targetVault.vehicles || []);
@@ -5583,9 +5703,11 @@ async function startServer() {
       }
     }
 
-    // 3. Inventory, Pharmacy Stock, Spare Parts & Hidden Items
+    // 3. Inventory, Pharmacy Stock, Medical File, Spare Parts & Hidden Items
     applyCollection('stockData', 'stockData', modules.inventory.stockData, 'inventory');
     applyCollection('pharmacyData', 'pharmacyData', modules.inventory.pharmacyData, 'inventory');
+    applyCollection('medicalCases', 'medicalCases', modules.inventory.medicalCases || [], 'inventory');
+    applyCollection('medicalDeductionLogs', 'medicalDeductionLogs', modules.inventory.medicalDeductionLogs || [], 'inventory');
     if (shouldProcess('inventory') || shouldProcess('parts')) {
       applyCollection('spareParts', 'spareParts', modules.inventory.spareParts || [], shouldProcess('parts') && !shouldProcess('inventory') ? 'parts' : 'inventory');
       applyCollection('hiddenItems', 'hiddenItems', modules.inventory.hiddenItems || [], shouldProcess('parts') && !shouldProcess('inventory') ? 'parts' : 'inventory');

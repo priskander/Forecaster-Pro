@@ -60,6 +60,8 @@
   window.transactions = [];
   window.stockData = [];
   window.pharmacyData = [];
+  window.medicalCases = [];
+  window.medicalDeductionLogs = [];
   window.installmentPlans = [];
   window.categoryIconOverrides = {};
 
@@ -270,6 +272,50 @@
     { id: 'acc_wallet_default', type: 'wallet', label: '📱 Sample Mobile Wallet', kind: 'Digital', provider: 'Sample Pay', initialBalance: 4200, createdAt: new Date().toISOString() }
   ];
 
+  const DEFAULT_MASTER_MEDICAL_CASES = [
+    {
+      id: 'medcase_demo_1',
+      createdAt: '2026-10-12T09:00:00.000Z',
+      updatedAt: '2026-10-12T09:00:00.000Z',
+      title: 'Seasonal Tension Headache (Demo)',
+      patientName: 'Demo Family Member',
+      date: '2026-10-12',
+      status: 'ongoing',
+      notes: 'Demo clinic follow-up; 1 tablet after breakfast as needed.',
+      medications: [
+        {
+          deductionId: 'medded_demo_1',
+          pharmacyItemId: 'phm_med_panadol',
+          itemNameSnapshot: 'Panadol Extra 500mg',
+          quantityDeducted: 2,
+          unit: 'tablets',
+          deductedAt: '2026-10-12T09:05:00.000Z',
+          note: 'Initial relief dose',
+          stockBefore: 26,
+          stockAfter: 24
+        }
+      ]
+    }
+  ];
+
+  const DEFAULT_MASTER_MEDICAL_DEDUCTION_LOGS = [
+    {
+      id: 'medded_demo_1',
+      createdAt: '2026-10-12T09:05:00.000Z',
+      medicalCaseId: 'medcase_demo_1',
+      medicalCaseTitle: 'Seasonal Tension Headache (Demo)',
+      patientName: 'Demo Family Member',
+      pharmacyItemId: 'phm_med_panadol',
+      itemNameSnapshot: 'Panadol Extra 500mg',
+      quantityDeducted: 2,
+      stockBefore: 26,
+      stockAfter: 24,
+      unit: 'tablets',
+      note: 'Initial relief dose',
+      status: 'deducted'
+    }
+  ];
+
   /* DATABASE LOADING */
   window.loadIntegratedDatabases = function() {
     const isDemo = (typeof window.isDemoUser === 'function' ? window.isDemoUser() : false);
@@ -278,6 +324,8 @@
     if (!isDemo && !hasActiveClientSession()) {
       window.stockData = [];
       window.pharmacyData = [];
+      window.medicalCases = [];
+      window.medicalDeductionLogs = [];
       window.transactions = [];
       window.budgetLimits = { income: 0, expense: 0 };
       window.accounts = [];
@@ -296,6 +344,12 @@
       }
       if (!Array.isArray(window.pharmacyData) || window.pharmacyData.length === 0) {
         window.pharmacyData = JSON.parse(JSON.stringify(DEFAULT_MASTER_PHARMACY));
+      }
+      if (!Array.isArray(window.medicalCases) || window.medicalCases.length === 0) {
+        window.medicalCases = JSON.parse(JSON.stringify(DEFAULT_MASTER_MEDICAL_CASES));
+      }
+      if (!Array.isArray(window.medicalDeductionLogs) || window.medicalDeductionLogs.length === 0) {
+        window.medicalDeductionLogs = JSON.parse(JSON.stringify(DEFAULT_MASTER_MEDICAL_DEDUCTION_LOGS));
       }
       if (!Array.isArray(window.transactions) || window.transactions.length === 0) {
         window.transactions = JSON.parse(JSON.stringify(DEFAULT_MASTER_TRANSACTIONS));
@@ -324,6 +378,18 @@
 
     window.stockData = JSON.parse(localStorage.getItem('pro_stock') || '[]');
     window.pharmacyData = JSON.parse(localStorage.getItem('pro_pharmacy') || '[]');
+    try {
+      const parsedCases = JSON.parse(localStorage.getItem('pro_medical_cases_v1') || '[]');
+      window.medicalCases = Array.isArray(parsedCases) ? parsedCases : [];
+    } catch (_) {
+      window.medicalCases = [];
+    }
+    try {
+      const parsedMedLogs = JSON.parse(localStorage.getItem('pro_medical_deduction_logs_v1') || '[]');
+      window.medicalDeductionLogs = Array.isArray(parsedMedLogs) ? parsedMedLogs : [];
+    } catch (_) {
+      window.medicalDeductionLogs = [];
+    }
     
     const savedTxns = localStorage.getItem('pro_transactions');
     if (savedTxns) {
@@ -364,6 +430,8 @@
     if (!Array.isArray(window.transactions)) window.transactions = [];
     if (!Array.isArray(window.stockData)) window.stockData = [];
     if (!Array.isArray(window.pharmacyData)) window.pharmacyData = [];
+    if (!Array.isArray(window.medicalCases)) window.medicalCases = [];
+    if (!Array.isArray(window.medicalDeductionLogs)) window.medicalDeductionLogs = [];
 
     // Automatically purge any demo data that might have leaked into non-demo localStorage
     if (typeof window.cleanDemoDataIfNonDemo === 'function') {
@@ -775,8 +843,10 @@
       if (typeof window.populateSparePartTargets === 'function') window.populateSparePartTargets();
       if (typeof window.renderSparePartsLedger === 'function') window.renderSparePartsLedger();
     } else if (module === 'pharmacy') {
+      if (typeof window.applyMedicalFileI18n === 'function') window.applyMedicalFileI18n();
       if (typeof window.renderPharmacyLedger === 'function') window.renderPharmacyLedger();
       if (typeof window.renderPharmacyScheduleManager === 'function') window.renderPharmacyScheduleManager();
+      if (typeof window.renderMedicalFileViews === 'function') window.renderMedicalFileViews();
     } else {
       if (typeof window.renderStockInventoryLedger === 'function') window.renderStockInventoryLedger();
     }
@@ -2296,7 +2366,7 @@
       customModalEl.classList.remove('hidden');
       if (customModalEl.style) customModalEl.style.display = 'flex';
     }
-    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal'].forEach(mid => {
+    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'medical-dispense-modal', 'medical-reconcile-modal'].forEach(mid => {
       const mEl = document.getElementById(mid);
       if (mEl) mEl.classList.add('hidden');
     });
@@ -2858,7 +2928,7 @@
     const batchId = 'med_' + Date.now();
     const med = {
       id: batchId,
-      name, quantity, unit, price, threshold, alertMethod, prodDate, expDate, dosage,
+      name, quantity, currentStock: quantity, unit, price, threshold, alertMethod, prodDate, expDate, dosage,
       doseQty: doseQty,
       schedules: schedules,
       reason, prescription, packSize, buyStyle: style,
@@ -3067,7 +3137,7 @@
       modal.classList.add('hidden');
       if (modal.style) modal.style.display = 'none';
     }
-    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'pay-installment-modal'].forEach(id => {
+    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'pay-installment-modal', 'medical-dispense-modal', 'medical-reconcile-modal'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('hidden');
     });
@@ -3709,6 +3779,7 @@
     const oldName = med.name;
     med.name = name;
     med.quantity = qty;
+    med.currentStock = qty;
     med.unit = unit;
     med.price = price;
     med.threshold = threshold;
@@ -4222,6 +4293,12 @@
     try { window.renderStockInventoryLedger(); } catch(e) { console.warn('renderStockInventoryLedger error:', e); }
     try { window.renderPharmacyLedger(); } catch(e) { console.warn('renderPharmacyLedger error:', e); }
     try { window.renderPharmacyScheduleManager(); } catch(e) { console.warn('renderPharmacyScheduleManager error:', e); }
+    if (typeof window.applyMedicalFileI18n === 'function') {
+      try { window.applyMedicalFileI18n(); } catch(e) { console.warn('applyMedicalFileI18n error:', e); }
+    }
+    if (typeof window.renderMedicalFileViews === 'function') {
+      try { window.renderMedicalFileViews(); } catch(e) { console.warn('renderMedicalFileViews error:', e); }
+    }
     if (typeof window.renderSparePartsLedger === 'function') {
       try { window.renderSparePartsLedger(); } catch(e) { console.warn('renderSparePartsLedger error:', e); }
     }
@@ -5934,33 +6011,38 @@
       const scheds = (Array.isArray(sample.schedules) && sample.schedules.length > 0)
         ? sample.schedules
         : window.parseMedicineSchedules(sample);
+      const linkedCases = (typeof window.getLinkedMedicalCasesForMedication === 'function')
+        ? window.getLinkedMedicalCasesForMedication(batches, name)
+        : [];
+      const medT = (typeof window.getMedicalI18n === 'function') ? window.getMedicalI18n() : null;
+      const safeDomMedId = 'med-card-' + encodeURIComponent(name).replace(/%/g, '_');
 
       let cardHTML = `
-        <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between space-y-4">
+        <div id="${safeDomMedId}" data-med-name="${encodeURIComponent(name)}" class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between space-y-4 transition">
           <div class="flex items-start justify-between font-medium">
             <div>
               <h3 class="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5">
-                <span>💊</span> ${name}
+                <span>💊</span> ${window.escapeHtml(name)}
               </h3>
-              <span class="text-[9px] bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded font-bold uppercase tracking-wider block mt-1 w-fit">${sample.prescription} medication</span>
+              <span class="text-[9px] bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded font-bold uppercase tracking-wider block mt-1 w-fit">${window.escapeHtml(sample.prescription || 'OTC')} medication</span>
             </div>
             <span class="text-xs font-bold border px-3 py-1 rounded-full ${colorBadge}">
-              ${totalInStock.toFixed(0)} ${unit} Remaining
+              ${totalInStock.toFixed(0)} ${window.escapeHtml(unit)} Remaining
             </span>
           </div>
           
           <div class="bg-slate-50 dark:bg-slate-900/50 p-3 rounded-xl text-xs space-y-1.5 font-medium">
             <div class="flex justify-between">
               <span class="text-slate-400">Dosage Instructions</span>
-              <span class="font-extrabold text-slate-900 dark:text-slate-100">${sample.dosage}</span>
+              <span class="font-extrabold text-slate-900 dark:text-slate-100">${window.escapeHtml(sample.dosage || '—')}</span>
             </div>
             <div class="flex justify-between text-slate-500 dark:text-slate-400">
               <span>Standard Dose</span>
-              <span class="font-extrabold text-blue-600 dark:text-blue-400">${window.getMedicineDoseQty(sample)} ${unit}</span>
+              <span class="font-extrabold text-blue-600 dark:text-blue-400">${window.getMedicineDoseQty(sample)} ${window.escapeHtml(unit)}</span>
             </div>
             <div class="flex justify-between">
               <span class="text-slate-400">Clinical Purpose</span>
-              <span class="font-extrabold text-slate-900 dark:text-slate-100">${sample.reason}</span>
+              <span class="font-extrabold text-slate-900 dark:text-slate-100">${window.escapeHtml(sample.reason || '—')}</span>
             </div>
             <div class="flex items-center justify-between pt-1 border-t border-slate-200/60 dark:border-slate-800">
               <span class="text-slate-400">Routine Schedules</span>
@@ -5971,6 +6053,20 @@
                 }).join('') : '<span class="text-[10px] text-slate-400 italic font-normal">Unscheduled</span>'}
               </div>
             </div>
+            ${linkedCases.length > 0 ? `
+              <div class="pt-1.5 border-t border-slate-200/60 dark:border-slate-800 space-y-1">
+                <span class="text-[10px] font-extrabold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                  <span>🩺</span> ${medT ? medT.linkedMedicalCasesLabel : 'Linked Medical Cases'} (${linkedCases.length})
+                </span>
+                <div class="flex flex-wrap gap-1">
+                  ${linkedCases.map(lc => `
+                    <button type="button" onclick="if (typeof window.openMedicalCaseFromPharmacy === 'function') window.openMedicalCaseFromPharmacy('${lc.id}')" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 transition cursor-pointer">
+                      ${window.escapeHtml(lc.title)} (${lc.totalDeducted} ${window.escapeHtml(unit)}) &rarr;
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
           </div>
 
           <div class="flex gap-2 items-center">
@@ -5991,12 +6087,12 @@
           cardHTML += `
             <div class="p-2.5 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-100 dark:border-slate-700 text-[11px] space-y-1 relative font-medium">
               <div class="flex justify-between font-bold">
-                <span>Batch Code: ${b.id.split('_')[1]}</span>
+                <span>Batch Code: ${b.id.split('_')[1] || b.id}</span>
                 <span>${b.quantity} ${unit}</span>
               </div>
               <div class="flex justify-between text-[10px] text-slate-400 font-medium">
                 <span>Exp Date: ${b.expDate || 'N/A'}</span>
-                <span>Price per unit: EGP ${(b.price).toFixed(2)}</span>
+                <span>Price per unit: EGP ${(Number(b.price) || 0).toFixed(2)}</span>
               </div>
               <div class="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 font-medium pt-0.5">
                 <span>Account:</span>
@@ -6041,14 +6137,17 @@
     for (let i = 0; i < matchedBatches.length; i++) {
       if (deficit <= 0) break;
       const batch = matchedBatches[i];
+      if (!Array.isArray(batch.consumptionLogs)) batch.consumptionLogs = [];
       if (batch.quantity >= deficit) {
         batch.quantity -= deficit;
+        batch.currentStock = batch.quantity;
         batch.consumptionLogs.push({ date: new Date().toISOString().split('T')[0], amount: deficit, type: 'consumed' });
         deficit = 0;
       } else {
         deficit -= batch.quantity;
         batch.consumptionLogs.push({ date: new Date().toISOString().split('T')[0], amount: batch.quantity, type: 'consumed' });
         batch.quantity = 0;
+        batch.currentStock = 0;
       }
       modifiedBatches.push(batch);
     }
@@ -6062,6 +6161,1485 @@
     }
     window.triggerToast(`Disbursed ${inputVal} ${unit} of ${name}. Remaining: ${(currentTotal - inputVal).toFixed(1)} ${unit}.`, "success");
     window.renderAllViews();
+  };
+
+  /* ============================================================================
+   * MEDICAL FILE (الملف الطبي) & LINKED PHARMACY DEDUCTION / RECONCILIATION
+   * ============================================================================ */
+  window.activePharmacySubTab = 'stock';
+  window._medicalReconcileCallback = null;
+
+  const MEDICAL_FILE_I18N = {
+    en: {
+      tabStock: 'Pharmacy Stock',
+      tabMedical: 'Medical File',
+      tabHistory: 'Stock Deduction History',
+      newCaseTitle: 'New Medical Case',
+      editCaseTitle: 'Edit Medical Case',
+      cancelEdit: 'Cancel Edit',
+      caseTitleLabel: 'Case Title / Symptoms',
+      caseTitlePlaceholder: 'E.g., Seasonal Flu, Migraine',
+      patientLabel: 'Patient / Family Member',
+      patientPlaceholder: 'E.g., Self, Child, Parent',
+      visitDateLabel: 'Visit / Onset Date',
+      statusLabel: 'Status',
+      statusActive: 'Active',
+      statusOngoing: 'Ongoing / Follow-up',
+      statusResolved: 'Resolved',
+      notesLabel: 'Doctor / Clinic / Notes',
+      notesPlaceholder: 'Doctor name, clinic diagnosis, dosage follow-up...',
+      dispensedMedsLabel: 'Dispensed Medications',
+      addMedicationRow: 'Add Medication',
+      dispensedMedsHint: 'Select medicines from your active Pharmacy Stock to deduct automatically when saving.',
+      saveCaseBtn: 'Save Medical Case',
+      updateCaseBtn: 'Update Medical Case',
+      medicalFileHeading: 'Medical File',
+      resetFilters: 'Reset Filters',
+      searchCasesPlaceholder: 'Search cases, notes, meds...',
+      allStatuses: 'All Statuses',
+      allPatients: 'All Patients',
+      deductionHistoryHeading: 'Stock Deduction History',
+      deductionHistorySubtitle: 'Full audit trail linking medical cases and pharmacy stock deductions or restorations.',
+      searchHistoryPlaceholder: 'Search medicine or case...',
+      allLogStatuses: 'All Movements',
+      logStatusDeducted: 'Deducted',
+      logStatusRestored: 'Restored',
+      allCasesFilter: 'All Medical Cases',
+      quickDispenseBadge: 'Medical Case Dispensing',
+      quickDispenseTitle: 'Dispense Medication',
+      selectMedicineLabel: 'Medication (Pharmacy Stock)',
+      availableStockLabel: 'Available Stock:',
+      qtyToDeductLabel: 'Quantity to Deduct',
+      dispenseNoteLabel: 'Dispensing Note (Optional)',
+      dispenseNotePlaceholder: 'E.g., Evening dose / Doctor adjustment',
+      cancelBtn: 'Cancel',
+      confirmDispenseBtn: 'Dispense & Deduct',
+      linkedMedicalCasesLabel: 'Linked Medical Cases',
+      kpiTotalCases: 'Total Cases',
+      kpiActiveOngoing: 'Active / Follow-up',
+      kpiResolved: 'Resolved',
+      kpiTotalDeductions: 'Stock Deductions',
+      noCasesEmpty: 'No medical cases match your filters. Create a new medical case on the left to track visits and dispense pharmacy stock automatically.',
+      noHistoryEmpty: 'No pharmacy stock deductions or restorations recorded from the Medical File yet.',
+      noMedsInStockOption: 'No medications available in Pharmacy Stock',
+      selectMedicineOption: '-- Select Medicine --',
+      rowStockReadout: 'Avail:',
+      rowQtyPlaceholder: 'Qty',
+      rowNotePlaceholder: 'Dosage note (optional)',
+      editBtn: 'Edit',
+      dispenseBtn: 'Dispense',
+      deleteBtn: 'Delete',
+      viewInStockBtn: 'View in Pharmacy',
+      viewCaseBtn: 'Open Case',
+      removeMedRowBtn: 'Remove',
+      insufficientTitle: 'Insufficient Pharmacy Stock',
+      insufficientMsg: 'The requested deduction exceeds the available Pharmacy Stock balance. Negative stock is blocked to keep your inventory accurate.',
+      adjustQtyBtn: 'Adjust Quantity',
+      clampAvailBtn: 'Clamp & Dispense Available Only',
+      restorePromptTitle: 'Restore Pharmacy Stock?',
+      restoreOnDeleteMsg: 'Do you want to restore the deducted medication units back to Pharmacy Stock, or keep them deducted in inventory?',
+      restoreOnEditMsg: 'You reduced or removed previously dispensed medication(s). Do you want to restore the returned units back to Pharmacy Stock?',
+      restoreYesBtn: 'Restore to Pharmacy Stock',
+      restoreNoBtn: 'Keep Deducted',
+      beforeAfterLabel: 'Stock Before → After',
+      viewerBlockedMsg: 'Read-only access: Viewer role cannot modify Medical File records.',
+      deleteBlockedMsg: 'Restricted: only Owners, Managers, or Admins can delete Medical File cases.',
+      invalidCaseInput: 'Please provide a Case Title, Patient Name, and Visit Date.'
+    },
+    ar: {
+      tabStock: 'مخزون الصيدلية',
+      tabMedical: 'الملف الطبي',
+      tabHistory: 'سجل خصم الصيدلية',
+      newCaseTitle: 'حالة طبية جديدة',
+      editCaseTitle: 'تعديل الحالة الطبية',
+      cancelEdit: 'إلغاء التعديل',
+      caseTitleLabel: 'عنوان الحالة / الأعراض',
+      caseTitlePlaceholder: 'مثال: نزلة برد موسمية، صداع نصفي',
+      patientLabel: 'المريض / فرد الأسرة',
+      patientPlaceholder: 'مثال: أنا، طفل، الوالد',
+      visitDateLabel: 'تاريخ الحالة / الكشف',
+      statusLabel: 'الحالة',
+      statusActive: 'نشطة',
+      statusOngoing: 'متابعة مستمرة',
+      statusResolved: 'تم الشفاء',
+      notesLabel: 'الطبيب / العيادة / ملاحظات',
+      notesPlaceholder: 'اسم الطبيب، التشخيص، تعليمات الجرعة والمتابعة...',
+      dispensedMedsLabel: 'الأدوية المصروفة',
+      addMedicationRow: 'إضافة دواء',
+      dispensedMedsHint: 'اختر الأدوية من مخزون الصيدلية النشط ليتم خصمها تلقائياً عند الحفظ.',
+      saveCaseBtn: 'حفظ الحالة الطبية',
+      updateCaseBtn: 'تحديث الحالة الطبية',
+      medicalFileHeading: 'الملف الطبي',
+      resetFilters: 'إعادة تعيين الفلاتر',
+      searchCasesPlaceholder: 'بحث في الحالات، الملاحظات، الأدوية...',
+      allStatuses: 'كل الحالات',
+      allPatients: 'كل المرضى',
+      deductionHistoryHeading: 'سجل خصم المخزون الدوائي',
+      deductionHistorySubtitle: 'سجل تدقيق كامل يربط الحالات الطبية بحركات خصم أو استرجاع مخزون الصيدلية.',
+      searchHistoryPlaceholder: 'بحث باسم الدواء أو الحالة...',
+      allLogStatuses: 'كل الحركات',
+      logStatusDeducted: 'تم الخصم',
+      logStatusRestored: 'تم الاسترجاع',
+      allCasesFilter: 'كل الحالات الطبية',
+      quickDispenseBadge: 'صرف دواء لحالة طبية',
+      quickDispenseTitle: 'صرف دواء من الصيدلية',
+      selectMedicineLabel: 'الدواء (مخزون الصيدلية)',
+      availableStockLabel: 'الرصيد المتاح:',
+      qtyToDeductLabel: 'الكمية المراد خصمها',
+      dispenseNoteLabel: 'ملاحظة الصرف (اختياري)',
+      dispenseNotePlaceholder: 'مثال: جرعة مسائية / تعديل الطبيب',
+      cancelBtn: 'إلغاء',
+      confirmDispenseBtn: 'صرف وخصم من المخزون',
+      linkedMedicalCasesLabel: 'الحالات الطبية المرتبطة',
+      kpiTotalCases: 'إجمالي الحالات',
+      kpiActiveOngoing: 'نشطة / متابعة',
+      kpiResolved: 'تم الشفاء',
+      kpiTotalDeductions: 'حركات الخصم',
+      noCasesEmpty: 'لا توجد حالات طبية مطابقة للبحث. أضف حالة طبية جديدة لمتابعة الكشف وخصم الأدوية تلقائياً من الصيدلية.',
+      noHistoryEmpty: 'لا توجد حركات خصم أو استرجاع مسجلة من الملف الطبي حتى الآن.',
+      noMedsInStockOption: 'لا توجد أدوية مسجلة في مخزون الصيدلية',
+      selectMedicineOption: '-- اختر الدواء --',
+      rowStockReadout: 'المتاح:',
+      rowQtyPlaceholder: 'الكمية',
+      rowNotePlaceholder: 'ملاحظة (اختياري)',
+      editBtn: 'تعديل',
+      dispenseBtn: 'صرف دواء',
+      deleteBtn: 'حذف',
+      viewInStockBtn: 'عرض في الصيدلية',
+      viewCaseBtn: 'فتح الحالة',
+      removeMedRowBtn: 'إزالة',
+      insufficientTitle: 'الرصيد المتاح في الصيدلية غير كافٍ',
+      insufficientMsg: 'الكمية المطلوب خصمها تتجاوز الرصيد المتاح في مخزون الصيدلية. تم منع الرصيد السالب للحفاظ على دقة المخزون.',
+      adjustQtyBtn: 'تعديل الكمية',
+      clampAvailBtn: 'صرف المتاح فقط',
+      restorePromptTitle: 'استرجاع الكمية لمخزون الصيدلية؟',
+      restoreOnDeleteMsg: 'هل تريد استرجاع وحدات الدواء المخصومة إلى رصيد الصيدلية أم الإبقاء عليها مخصومة؟',
+      restoreOnEditMsg: 'قمت بتقليل أو إزالة أدوية منصرفة مسبقاً. هل تريد استرجاع الوحدات المرتجعة إلى مخزون الصيدلية؟',
+      restoreYesBtn: 'استرجاع لمخزون الصيدلية',
+      restoreNoBtn: 'الإبقاء مخصوماً',
+      beforeAfterLabel: 'الرصيد قبل ← بعد',
+      viewerBlockedMsg: 'وصول للقراءة فقط: دور المشاهد لا يمكنه تعديل سجلات الملف الطبي.',
+      deleteBlockedMsg: 'صلاحية مقيدة: المالك أو المدير فقط يمكنه حذف الحالات الطبية.',
+      invalidCaseInput: 'يرجى إدخال عنوان الحالة واسم المريض وتاريخ الكشف.'
+    }
+  };
+
+  window.getMedicalLang = function() {
+    try {
+      if (window.ForecasterI18n && typeof window.ForecasterI18n.getLang === 'function') {
+        return window.ForecasterI18n.getLang() === 'ar' ? 'ar' : 'en';
+      }
+      return localStorage.getItem('forecaster_lang') === 'ar' ? 'ar' : 'en';
+    } catch (_) {
+      return 'en';
+    }
+  };
+
+  window.getMedicalI18n = function() {
+    const lang = window.getMedicalLang();
+    return MEDICAL_FILE_I18N[lang] || MEDICAL_FILE_I18N.en;
+  };
+
+  window.applyMedicalFileI18n = function() {
+    const t = window.getMedicalI18n();
+    const isEdit = Boolean(document.getElementById('medcase-edit-id')?.value);
+
+    document.querySelectorAll('[data-med-i18n]').forEach(el => {
+      const key = el.getAttribute('data-med-i18n');
+      if (!key) return;
+      if (key === 'newCaseTitle' && isEdit) {
+        el.textContent = t.editCaseTitle;
+        return;
+      }
+      if (key === 'saveCaseBtn' && isEdit) {
+        el.textContent = t.updateCaseBtn;
+        return;
+      }
+      if (t[key] !== undefined) el.textContent = t[key];
+    });
+
+    const phMap = [
+      ['medcase-title', t.caseTitlePlaceholder],
+      ['medcase-patient', t.patientPlaceholder],
+      ['medcase-notes', t.notesPlaceholder],
+      ['medcase-search', t.searchCasesPlaceholder],
+      ['medhistory-search', t.searchHistoryPlaceholder],
+      ['med-dispense-note', t.dispenseNotePlaceholder]
+    ];
+    phMap.forEach(([id, txt]) => {
+      const el = document.getElementById(id);
+      if (el) el.placeholder = txt;
+    });
+  };
+
+  window.getAvailablePharmacyStockForItem = function(item) {
+    if (!item || typeof item !== 'object') return 0;
+    const raw = item.quantity !== undefined ? item.quantity : item.currentStock;
+    const num = parseFloat(raw);
+    return Number.isFinite(num) ? Math.max(0, num) : 0;
+  };
+
+  window.findPharmacyItemForMedicalEntry = function(pharmacyItemId, itemNameSnapshot) {
+    const items = Array.isArray(window.pharmacyData) ? window.pharmacyData : [];
+    if (pharmacyItemId) {
+      const byId = items.find(m => m && m.id === pharmacyItemId);
+      if (byId) return byId;
+    }
+    if (itemNameSnapshot) {
+      const targetName = String(itemNameSnapshot).trim().toLowerCase();
+      const byName = items.find(m => m && !m.isHidden && String(m.name || '').trim().toLowerCase() === targetName)
+        || items.find(m => m && String(m.name || '').trim().toLowerCase() === targetName);
+      if (byName) return byName;
+    }
+    return null;
+  };
+
+  window.getLinkedMedicalCasesForMedication = function(batches, medName) {
+    const cases = Array.isArray(window.medicalCases) ? window.medicalCases : [];
+    const batchIds = new Set((batches || []).map(b => b && b.id).filter(Boolean));
+    const lowerName = String(medName || '').trim().toLowerCase();
+    const matched = [];
+    cases.forEach(c => {
+      if (!c || !Array.isArray(c.medications)) return;
+      let totalDeducted = 0;
+      let hits = 0;
+      c.medications.forEach(m => {
+        if (!m) return;
+        const idHit = m.pharmacyItemId && batchIds.has(m.pharmacyItemId);
+        const nameHit = m.itemNameSnapshot && String(m.itemNameSnapshot).trim().toLowerCase() === lowerName;
+        if (idHit || nameHit) {
+          hits++;
+          totalDeducted += parseFloat(m.quantityDeducted) || 0;
+        }
+      });
+      if (hits > 0) {
+        matched.push({
+          id: c.id,
+          title: c.title,
+          status: c.status || 'active',
+          patientName: c.patientName || '',
+          totalDeducted: Number(totalDeducted.toFixed(2))
+        });
+      }
+    });
+    return matched;
+  };
+
+  window.saveMedicalFileDatabases = function() {
+    if (!Array.isArray(window.medicalCases)) window.medicalCases = [];
+    if (!Array.isArray(window.medicalDeductionLogs)) window.medicalDeductionLogs = [];
+    safePersistLocalKey('pro_medical_cases_v1', JSON.stringify(window.medicalCases));
+    safePersistLocalKey('pro_medical_deduction_logs_v1', JSON.stringify(window.medicalDeductionLogs));
+    if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
+      window.ForecasterCloudSync.notifyDataChanged();
+    }
+  };
+
+  window.syncPharmacyAfterMedicalChange = function(modifiedItems) {
+    safePersistLocalKey('pro_pharmacy', JSON.stringify(window.pharmacyData || []));
+    const uniqueModified = [];
+    const seen = new Set();
+    (modifiedItems || []).forEach(it => {
+      if (it && it.id && !seen.has(it.id)) {
+        seen.add(it.id);
+        uniqueModified.push(it);
+      }
+    });
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItems === 'function' && uniqueModified.length > 0) {
+      window.ForecasterSupabase.upsertStockItems(uniqueModified, 'pharmacy');
+    }
+    window.saveMedicalFileDatabases();
+  };
+
+  window.setPharmacySubTab = function(subTab) {
+    const tab = (subTab === 'medical' || subTab === 'history') ? subTab : 'stock';
+    window.activePharmacySubTab = tab;
+
+    const stockSub = document.getElementById('pharmacy-stock-subpanel');
+    const medSub = document.getElementById('pharmacy-medical-subpanel');
+    const histSub = document.getElementById('pharmacy-history-subpanel');
+
+    if (stockSub) stockSub.classList.toggle('hidden', tab !== 'stock');
+    if (medSub) medSub.classList.toggle('hidden', tab !== 'medical');
+    if (histSub) histSub.classList.toggle('hidden', tab !== 'history');
+
+    const activeCls = 'px-3.5 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 bg-blue-600 text-white shadow-sm cursor-pointer';
+    const inactiveCls = 'px-3.5 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer';
+
+    const btnStock = document.getElementById('pharm-subtab-btn-stock');
+    const btnMed = document.getElementById('pharm-subtab-btn-medical');
+    const btnHist = document.getElementById('pharm-subtab-btn-history');
+    if (btnStock) btnStock.className = tab === 'stock' ? activeCls : inactiveCls;
+    if (btnMed) btnMed.className = tab === 'medical' ? activeCls : inactiveCls;
+    if (btnHist) btnHist.className = tab === 'history' ? activeCls : inactiveCls;
+
+    window.applyMedicalFileI18n();
+    if (tab === 'medical') {
+      const dateInput = document.getElementById('medcase-date');
+      if (dateInput && !dateInput.value) dateInput.value = new Date().toISOString().split('T')[0];
+      if (typeof window.syncMedicalCaseBuilderOptions === 'function') window.syncMedicalCaseBuilderOptions();
+      window.renderMedicalFileViews();
+    } else if (tab === 'history') {
+      window.renderMedicalFileViews();
+    } else {
+      if (typeof window.renderPharmacyLedger === 'function') window.renderPharmacyLedger();
+    }
+  };
+
+  window.openMedicalReconcileModal = function({ title, message, detailsHtml = '', actions = [] }) {
+    const customModal = document.getElementById('custom-modal');
+    const modal = document.getElementById('medical-reconcile-modal');
+    if (!customModal || !modal) return;
+
+    if (typeof window.closeModal === 'function') window.closeModal();
+    customModal.classList.remove('hidden');
+    if (customModal.style) customModal.style.display = 'flex';
+    modal.classList.remove('hidden');
+
+    const titleEl = document.getElementById('med-reconcile-title');
+    const msgEl = document.getElementById('med-reconcile-message');
+    const detailsEl = document.getElementById('med-reconcile-details');
+    const actionsEl = document.getElementById('med-reconcile-actions');
+
+    if (titleEl) titleEl.innerHTML = `<span>⚠️</span> <span>${window.escapeHtml(title || '')}</span>`;
+    if (msgEl) msgEl.textContent = message || '';
+    if (detailsEl) {
+      detailsEl.innerHTML = detailsHtml || '';
+      detailsEl.classList.toggle('hidden', !detailsHtml);
+    }
+    if (actionsEl) {
+      actionsEl.innerHTML = actions.map((a, idx) => `
+        <button type="button" onclick="window.resolveMedicalReconcileModal(${idx})" class="${a.className || 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 transition'} cursor-pointer">
+          ${window.escapeHtml(a.label)}
+        </button>
+      `).join('');
+    }
+    window._medicalReconcileActions = actions;
+  };
+
+  window.resolveMedicalReconcileModal = function(actionIndexOrCode) {
+    const actions = Array.isArray(window._medicalReconcileActions) ? window._medicalReconcileActions : [];
+    const chosen = typeof actionIndexOrCode === 'number' ? actions[actionIndexOrCode] : null;
+    if (typeof window.closeModal === 'function') window.closeModal();
+    window._medicalReconcileActions = [];
+    if (chosen && typeof chosen.onSelect === 'function') {
+      chosen.onSelect();
+    }
+  };
+
+  window.buildPharmacySelectOptionsHtml = function(selectedId = '') {
+    const t = window.getMedicalI18n();
+    const items = (window.pharmacyData || []).filter(m => m && !m.isHidden);
+    if (items.length === 0) {
+      return `<option value="">${window.escapeHtml(t.noMedsInStockOption)}</option>`;
+    }
+    return [
+      `<option value="">${window.escapeHtml(t.selectMedicineOption)}</option>`,
+      ...items.map(m => {
+        const avail = window.getAvailablePharmacyStockForItem(m);
+        const unit = m.unit || 'units';
+        const batchHint = m.id && m.id.includes('_') ? ` [${m.id.split('_').slice(-1)[0]}]` : '';
+        const selected = m.id === selectedId ? 'selected' : '';
+        return `<option value="${window.escapeHtml(m.id)}" ${selected}>${window.escapeHtml(m.name)}${window.escapeHtml(batchHint)} (${avail} ${window.escapeHtml(unit)})</option>`;
+      })
+    ].join('');
+  };
+
+  window.addMedicalCaseMedRow = function(prefill = null) {
+    const builder = document.getElementById('medcase-meds-builder');
+    if (!builder) return;
+    const t = window.getMedicalI18n();
+    const rowId = 'mc-row-' + Date.now() + '-' + Math.floor(Math.random() * 10000);
+    const deductionId = prefill?.deductionId || '';
+    const pharmacyItemId = prefill?.pharmacyItemId || '';
+    const qty = prefill?.quantityDeducted !== undefined ? prefill.quantityDeducted : 1;
+    const note = prefill?.note || '';
+
+    const row = document.createElement('div');
+    row.id = rowId;
+    row.className = 'p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 space-y-2 medcase-med-row';
+    if (deductionId) row.dataset.deductionId = deductionId;
+    if (prefill?.itemNameSnapshot) row.dataset.itemNameSnapshot = prefill.itemNameSnapshot;
+
+    row.innerHTML = `
+      <div class="flex items-center gap-2">
+        <select class="medcase-row-item flex-grow bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold" onchange="window.updateMedicalRowStockHint('${rowId}')">
+          ${window.buildPharmacySelectOptionsHtml(pharmacyItemId)}
+        </select>
+        <button type="button" onclick="document.getElementById('${rowId}')?.remove()" class="px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer">${window.escapeHtml(t.removeMedRowBtn)}</button>
+      </div>
+      <div class="grid grid-cols-3 gap-2 items-center">
+        <input type="number" min="0.1" step="0.5" value="${qty}" placeholder="${window.escapeHtml(t.rowQtyPlaceholder)}" class="medcase-row-qty bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold" oninput="window.updateMedicalRowStockHint('${rowId}')"/>
+        <input type="text" value="${window.escapeHtml(note)}" placeholder="${window.escapeHtml(t.rowNotePlaceholder)}" class="medcase-row-note col-span-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-medium"/>
+      </div>
+      <div class="text-[10px] font-bold text-slate-500 dark:text-slate-400 medcase-row-hint"></div>
+    `;
+    builder.appendChild(row);
+    window.updateMedicalRowStockHint(rowId);
+  };
+
+  window.updateMedicalRowStockHint = function(rowId) {
+    const row = document.getElementById(rowId);
+    if (!row) return;
+    const t = window.getMedicalI18n();
+    const sel = row.querySelector('.medcase-row-item');
+    const qtyEl = row.querySelector('.medcase-row-qty');
+    const hintEl = row.querySelector('.medcase-row-hint');
+    if (!sel || !qtyEl || !hintEl) return;
+
+    const item = window.findPharmacyItemForMedicalEntry(sel.value, row.dataset.itemNameSnapshot || '');
+    if (!item) {
+      hintEl.textContent = '';
+      hintEl.className = 'text-[10px] font-bold text-slate-400 medcase-row-hint';
+      return;
+    }
+
+    const avail = window.getAvailablePharmacyStockForItem(item);
+    const req = parseFloat(qtyEl.value) || 0;
+    const deductionId = row.dataset.deductionId || '';
+    let existingPriorQty = 0;
+    if (deductionId) {
+      const editId = document.getElementById('medcase-edit-id')?.value || '';
+      const existingCase = (window.medicalCases || []).find(c => c && c.id === editId);
+      const prevEntry = existingCase && Array.isArray(existingCase.medications)
+        ? existingCase.medications.find(m => m && m.deductionId === deductionId)
+        : null;
+      if (prevEntry) existingPriorQty = parseFloat(prevEntry.quantityDeducted) || 0;
+    }
+    const additionalNeeded = Math.max(0, req - existingPriorQty);
+
+    if (additionalNeeded > avail) {
+      hintEl.textContent = `⚠️ ${t.insufficientTitle} (${t.rowStockReadout} ${avail} ${item.unit || ''})`;
+      hintEl.className = 'text-[10px] font-extrabold text-rose-600 dark:text-rose-400 medcase-row-hint';
+    } else {
+      hintEl.textContent = `${t.rowStockReadout} ${avail} ${item.unit || ''}`;
+      hintEl.className = 'text-[10px] font-bold text-emerald-600 dark:text-emerald-400 medcase-row-hint';
+    }
+  };
+
+  window.syncMedicalCaseBuilderOptions = function() {
+    const builder = document.getElementById('medcase-meds-builder');
+    if (!builder) return;
+    builder.querySelectorAll('.medcase-med-row').forEach(row => {
+      const sel = row.querySelector('.medcase-row-item');
+      if (!sel) return;
+      const cur = sel.value;
+      sel.innerHTML = window.buildPharmacySelectOptionsHtml(cur);
+      window.updateMedicalRowStockHint(row.id);
+    });
+  };
+
+  window.resetMedicalCaseForm = function() {
+    const form = document.getElementById('medical-case-form');
+    if (form) form.reset();
+    const editIdEl = document.getElementById('medcase-edit-id');
+    if (editIdEl) editIdEl.value = '';
+    const dateEl = document.getElementById('medcase-date');
+    if (dateEl) dateEl.value = new Date().toISOString().split('T')[0];
+    const builder = document.getElementById('medcase-meds-builder');
+    if (builder) builder.innerHTML = '';
+    const cancelBtn = document.getElementById('btn-medcase-cancel-edit');
+    if (cancelBtn) cancelBtn.classList.add('hidden');
+    window.applyMedicalFileI18n();
+  };
+
+  window.editMedicalCase = function(caseId) {
+    const c = (window.medicalCases || []).find(x => x && x.id === caseId);
+    if (!c) return;
+    window.setPharmacySubTab('medical');
+
+    const editIdEl = document.getElementById('medcase-edit-id');
+    const titleEl = document.getElementById('medcase-title');
+    const patientEl = document.getElementById('medcase-patient');
+    const dateEl = document.getElementById('medcase-date');
+    const statusEl = document.getElementById('medcase-status');
+    const notesEl = document.getElementById('medcase-notes');
+    const builder = document.getElementById('medcase-meds-builder');
+    const cancelBtn = document.getElementById('btn-medcase-cancel-edit');
+
+    if (editIdEl) editIdEl.value = c.id;
+    if (titleEl) titleEl.value = c.title || '';
+    if (patientEl) patientEl.value = c.patientName || '';
+    if (dateEl) dateEl.value = c.date || new Date().toISOString().split('T')[0];
+    if (statusEl) statusEl.value = c.status || 'active';
+    if (notesEl) notesEl.value = c.notes || '';
+    if (cancelBtn) cancelBtn.classList.remove('hidden');
+
+    if (builder) {
+      builder.innerHTML = '';
+      (c.medications || []).forEach(m => {
+        const resolved = window.findPharmacyItemForMedicalEntry(m.pharmacyItemId, m.itemNameSnapshot);
+        window.addMedicalCaseMedRow({
+          ...m,
+          pharmacyItemId: resolved ? resolved.id : m.pharmacyItemId
+        });
+      });
+    }
+    window.applyMedicalFileI18n();
+    const card = document.getElementById('medical-case-form-card');
+    if (card && typeof card.scrollIntoView === 'function') card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  window.applyMedicalStockDeduction = function(item, deductQty, caseObj, note = '', deductionId = '') {
+    if (!item || !(deductQty > 0)) return null;
+    const avail = window.getAvailablePharmacyStockForItem(item);
+    const actualDeduct = Math.min(avail, deductQty);
+    if (actualDeduct <= 0) return null;
+
+    const nowIso = new Date().toISOString();
+    const dId = deductionId || ('medded_' + Date.now() + '_' + Math.floor(Math.random() * 10000));
+    const stockBefore = avail;
+    const stockAfter = Math.max(0, Number((avail - actualDeduct).toFixed(3)));
+
+    item.quantity = stockAfter;
+    item.currentStock = stockAfter;
+    item.updatedAt = nowIso;
+    if (!Array.isArray(item.consumptionLogs)) item.consumptionLogs = [];
+    item.consumptionLogs.push({
+      id: dId,
+      date: nowIso.split('T')[0],
+      time: nowIso.split('T')[1].slice(0, 5),
+      amount: actualDeduct,
+      type: 'consumed',
+      reason: `Medical Case: ${caseObj.title}`,
+      medicalCaseId: caseObj.id,
+      deductionId: dId
+    });
+
+    const medEntry = {
+      deductionId: dId,
+      pharmacyItemId: item.id,
+      itemNameSnapshot: item.name || 'Medication',
+      quantityDeducted: actualDeduct,
+      unit: item.unit || 'units',
+      deductedAt: nowIso,
+      note: String(note || '').trim(),
+      stockBefore,
+      stockAfter
+    };
+
+    if (!Array.isArray(window.medicalDeductionLogs)) window.medicalDeductionLogs = [];
+    window.medicalDeductionLogs.unshift({
+      id: dId,
+      createdAt: nowIso,
+      medicalCaseId: caseObj.id,
+      medicalCaseTitle: caseObj.title,
+      patientName: caseObj.patientName,
+      pharmacyItemId: item.id,
+      itemNameSnapshot: item.name || 'Medication',
+      quantityDeducted: actualDeduct,
+      stockBefore,
+      stockAfter,
+      unit: item.unit || 'units',
+      note: String(note || '').trim(),
+      status: 'deducted'
+    });
+
+    return medEntry;
+  };
+
+  window.restoreMedicalStockUnits = function(medEntry, restoreQty, caseObj, note = '') {
+    if (!medEntry || !(restoreQty > 0)) return null;
+    const item = window.findPharmacyItemForMedicalEntry(medEntry.pharmacyItemId, medEntry.itemNameSnapshot);
+    const nowIso = new Date().toISOString();
+    let stockBefore = 0;
+    let stockAfter = 0;
+    let unit = medEntry.unit || 'units';
+
+    if (item) {
+      stockBefore = window.getAvailablePharmacyStockForItem(item);
+      stockAfter = Number((stockBefore + restoreQty).toFixed(3));
+      item.quantity = stockAfter;
+      item.currentStock = stockAfter;
+      item.updatedAt = nowIso;
+      unit = item.unit || unit;
+
+      if (Array.isArray(item.consumptionLogs) && medEntry.deductionId) {
+        const logIdx = item.consumptionLogs.findIndex(l => l && (l.deductionId === medEntry.deductionId || l.id === medEntry.deductionId));
+        if (logIdx !== -1) {
+          const curAmt = parseFloat(item.consumptionLogs[logIdx].amount) || 0;
+          const remAmt = Number((curAmt - restoreQty).toFixed(3));
+          if (remAmt <= 0.0001) {
+            item.consumptionLogs.splice(logIdx, 1);
+          } else {
+            item.consumptionLogs[logIdx].amount = remAmt;
+          }
+        }
+      }
+    }
+
+    if (!Array.isArray(window.medicalDeductionLogs)) window.medicalDeductionLogs = [];
+    const restId = 'medrec_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+    window.medicalDeductionLogs.unshift({
+      id: restId,
+      createdAt: nowIso,
+      medicalCaseId: caseObj?.id || '',
+      medicalCaseTitle: caseObj?.title || '',
+      patientName: caseObj?.patientName || '',
+      pharmacyItemId: item ? item.id : (medEntry.pharmacyItemId || ''),
+      itemNameSnapshot: item ? item.name : (medEntry.itemNameSnapshot || 'Medication'),
+      quantityDeducted: restoreQty,
+      stockBefore,
+      stockAfter,
+      unit,
+      note: String(note || '').trim() || 'Restored to pharmacy stock',
+      status: 'restored',
+      parentDeductionId: medEntry.deductionId || ''
+    });
+
+    return item;
+  };
+
+  window.saveMedicalCaseData = function(payload, options = {}) {
+    const t = window.getMedicalI18n();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      return { ok: false, code: 'FORBIDDEN', error: t.viewerBlockedMsg };
+    }
+    if (!Array.isArray(window.medicalCases)) window.medicalCases = [];
+    if (!Array.isArray(window.medicalDeductionLogs)) window.medicalDeductionLogs = [];
+    if (!Array.isArray(window.pharmacyData)) window.pharmacyData = [];
+
+    const title = String(payload?.title || '').trim();
+    const patientName = String(payload?.patientName || '').trim();
+    const date = String(payload?.date || '').trim() || new Date().toISOString().split('T')[0];
+    const status = ['active', 'ongoing', 'resolved'].includes(payload?.status) ? payload.status : 'active';
+    const notes = String(payload?.notes || '').trim();
+    if (!title || !patientName) {
+      return { ok: false, code: 'VALIDATION', error: t.invalidCaseInput };
+    }
+
+    const editId = String(payload?.id || '').trim();
+    const existingCase = editId ? window.medicalCases.find(c => c && c.id === editId) : null;
+    const prevMeds = existingCase && Array.isArray(existingCase.medications) ? existingCase.medications : [];
+    const submittedMeds = Array.isArray(payload?.medications) ? payload.medications : [];
+
+    // Identify removed and reduced prior deductions
+    const submittedByDeductionId = new Map();
+    submittedMeds.forEach(m => {
+      if (m && m.deductionId) submittedByDeductionId.set(m.deductionId, m);
+    });
+
+    const removedMeds = prevMeds.filter(pm => pm && pm.deductionId && !submittedByDeductionId.has(pm.deductionId));
+    const reducedMeds = [];
+    submittedMeds.forEach(sm => {
+      if (!sm || !sm.deductionId) return;
+      const pm = prevMeds.find(x => x && x.deductionId === sm.deductionId);
+      if (!pm) return;
+      const newQty = parseFloat(sm.quantityDeducted) || 0;
+      const oldQty = parseFloat(pm.quantityDeducted) || 0;
+      if (newQty < oldQty) {
+        reducedMeds.push({ prev: pm, next: sm, restoreQty: Number((oldQty - newQty).toFixed(3)) });
+      }
+    });
+
+    if ((removedMeds.length > 0 || reducedMeds.length > 0) && options.reconcileChoice === undefined) {
+      return {
+        ok: false,
+        code: 'NEEDS_RESTORE_CHOICE',
+        removedMeds,
+        reducedMeds
+      };
+    }
+
+    // Validate cumulative new/additional deductions per pharmacy item before mutating
+    const plannedOps = [];
+    const neededByItemId = new Map();
+    const itemLookup = new Map();
+
+    submittedMeds.forEach((sm, idx) => {
+      if (!sm) return;
+      const reqQty = parseFloat(sm.quantityDeducted) || 0;
+      if (reqQty <= 0) return;
+      const item = window.findPharmacyItemForMedicalEntry(sm.pharmacyItemId, sm.itemNameSnapshot);
+      if (!item) return;
+
+      const pm = sm.deductionId ? prevMeds.find(x => x && x.deductionId === sm.deductionId) : null;
+      const oldQty = pm ? (parseFloat(pm.quantityDeducted) || 0) : 0;
+      const delta = Number((reqQty - oldQty).toFixed(3));
+      itemLookup.set(item.id, item);
+
+      if (delta > 0) {
+        neededByItemId.set(item.id, Number(((neededByItemId.get(item.id) || 0) + delta).toFixed(3)));
+      }
+      plannedOps.push({ idx, sm, pm, item, reqQty, oldQty, delta });
+    });
+
+    const shortages = [];
+    neededByItemId.forEach((totalNeeded, itemId) => {
+      const item = itemLookup.get(itemId);
+      const avail = window.getAvailablePharmacyStockForItem(item);
+      if (totalNeeded > avail) {
+        shortages.push({
+          pharmacyItemId: itemId,
+          itemName: item?.name || itemId,
+          unit: item?.unit || 'units',
+          requested: totalNeeded,
+          available: avail,
+          shortfall: Number((totalNeeded - avail).toFixed(3))
+        });
+      }
+    });
+
+    if (shortages.length > 0 && !options.clampInsufficient) {
+      return { ok: false, code: 'INSUFFICIENT_STOCK', shortages };
+    }
+
+    const nowIso = new Date().toISOString();
+    const caseObj = existingCase || {
+      id: 'medcase_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      title,
+      patientName,
+      date,
+      status,
+      notes,
+      medications: []
+    };
+
+    caseObj.title = title;
+    caseObj.patientName = patientName;
+    caseObj.date = date;
+    caseObj.status = status;
+    caseObj.notes = notes;
+    caseObj.updatedAt = nowIso;
+
+    const modifiedPharmacyItems = [];
+    const restoreOnReduce = options.reconcileChoice === 'restore';
+
+    // Handle removed rows
+    if (restoreOnReduce) {
+      removedMeds.forEach(rm => {
+        const restoredItem = window.restoreMedicalStockUnits(rm, parseFloat(rm.quantityDeducted) || 0, caseObj, `Removed from case: ${caseObj.title}`);
+        if (restoredItem) modifiedPharmacyItems.push(restoredItem);
+      });
+    }
+
+    // Track remaining available per item when clamping
+    const remainingAvailByItem = new Map();
+    itemLookup.forEach((item, id) => {
+      remainingAvailByItem.set(id, window.getAvailablePharmacyStockForItem(item));
+    });
+
+    const finalMeds = [];
+    plannedOps.forEach(({ idx, sm, pm, item, reqQty, oldQty, delta }) => {
+      if (delta > 0) {
+        const curAvail = remainingAvailByItem.get(item.id) || 0;
+        const deductNow = options.clampInsufficient ? Math.min(curAvail, delta) : delta;
+        remainingAvailByItem.set(item.id, Math.max(0, Number((curAvail - deductNow).toFixed(3))));
+        if (pm) {
+          if (deductNow > 0) {
+            const addedEntry = window.applyMedicalStockDeduction(
+              item,
+              deductNow,
+              caseObj,
+              sm.note || pm.note || 'Increased quantity on edit',
+              'medded_' + Date.now() + '_' + idx + '_' + Math.floor(Math.random() * 1000)
+            );
+            modifiedPharmacyItems.push(item);
+            finalMeds.push({
+              ...pm,
+              quantityDeducted: Number((oldQty + deductNow).toFixed(3)),
+              note: String(sm.note !== undefined ? sm.note : (pm.note || '')).trim(),
+              stockAfter: addedEntry ? addedEntry.stockAfter : pm.stockAfter
+            });
+          } else {
+            finalMeds.push({ ...pm, note: String(sm.note !== undefined ? sm.note : (pm.note || '')).trim() });
+          }
+        } else if (deductNow > 0) {
+          const entry = window.applyMedicalStockDeduction(
+            item,
+            deductNow,
+            caseObj,
+            sm.note || '',
+            'medded_' + Date.now() + '_' + idx + '_' + Math.floor(Math.random() * 1000)
+          );
+          if (entry) {
+            modifiedPharmacyItems.push(item);
+            finalMeds.push(entry);
+          }
+        }
+      } else if (delta < 0 && pm) {
+        const restoreQty = Math.abs(delta);
+        if (restoreOnReduce) {
+          const restoredItem = window.restoreMedicalStockUnits(pm, restoreQty, caseObj, `Reduced quantity on edit: ${caseObj.title}`);
+          if (restoredItem) modifiedPharmacyItems.push(restoredItem);
+        }
+        finalMeds.push({
+          ...pm,
+          quantityDeducted: reqQty,
+          note: String(sm.note !== undefined ? sm.note : (pm.note || '')).trim()
+        });
+      } else if (pm) {
+        finalMeds.push({
+          ...pm,
+          note: String(sm.note !== undefined ? sm.note : (pm.note || '')).trim()
+        });
+      }
+    });
+
+    caseObj.medications = finalMeds;
+    if (!existingCase) {
+      window.medicalCases.unshift(caseObj);
+    }
+
+    window.syncPharmacyAfterMedicalChange(modifiedPharmacyItems);
+    return { ok: true, medicalCase: caseObj, modifiedItemsCount: modifiedPharmacyItems.length };
+  };
+
+  window.collectMedicalCaseFormPayload = function() {
+    const id = document.getElementById('medcase-edit-id')?.value || '';
+    const title = document.getElementById('medcase-title')?.value || '';
+    const patientName = document.getElementById('medcase-patient')?.value || '';
+    const date = document.getElementById('medcase-date')?.value || '';
+    const status = document.getElementById('medcase-status')?.value || 'active';
+    const notes = document.getElementById('medcase-notes')?.value || '';
+    const medications = [];
+
+    document.querySelectorAll('#medcase-meds-builder .medcase-med-row').forEach(row => {
+      const sel = row.querySelector('.medcase-row-item');
+      const qtyEl = row.querySelector('.medcase-row-qty');
+      const noteEl = row.querySelector('.medcase-row-note');
+      const itemId = sel?.value || '';
+      const qty = parseFloat(qtyEl?.value || '0') || 0;
+      if (!itemId || qty <= 0) return;
+      const item = window.findPharmacyItemForMedicalEntry(itemId, row.dataset.itemNameSnapshot || '');
+      medications.push({
+        deductionId: row.dataset.deductionId || '',
+        pharmacyItemId: item ? item.id : itemId,
+        itemNameSnapshot: item ? item.name : (row.dataset.itemNameSnapshot || ''),
+        quantityDeducted: qty,
+        note: noteEl?.value || ''
+      });
+    });
+
+    return { id, title, patientName, date, status, notes, medications };
+  };
+
+  window.handleMedicalCaseSubmit = function(e, extraOptions = {}) {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    const t = window.getMedicalI18n();
+    const payload = window.collectMedicalCaseFormPayload();
+    const res = window.saveMedicalCaseData(payload, extraOptions);
+
+    if (!res.ok) {
+      if (res.code === 'NEEDS_RESTORE_CHOICE') {
+        const listHtml = [
+          ...(res.removedMeds || []).map(rm => `<div>• <strong>${window.escapeHtml(rm.itemNameSnapshot)}</strong>: ${rm.quantityDeducted} ${window.escapeHtml(rm.unit || '')}</div>`),
+          ...(res.reducedMeds || []).map(rd => `<div>• <strong>${window.escapeHtml(rd.prev.itemNameSnapshot)}</strong>: -${rd.restoreQty} ${window.escapeHtml(rd.prev.unit || '')}</div>`)
+        ].join('');
+        window.openMedicalReconcileModal({
+          title: t.restorePromptTitle,
+          message: t.restoreOnEditMsg,
+          detailsHtml: listHtml,
+          actions: [
+            { label: t.cancelBtn, className: 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-3.5 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 transition' },
+            {
+              label: t.restoreNoBtn,
+              className: 'bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition',
+              onSelect: () => window.handleMedicalCaseSubmit(null, { ...extraOptions, reconcileChoice: 'keep' })
+            },
+            {
+              label: t.restoreYesBtn,
+              className: 'bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition',
+              onSelect: () => window.handleMedicalCaseSubmit(null, { ...extraOptions, reconcileChoice: 'restore' })
+            }
+          ]
+        });
+        return;
+      }
+
+      if (res.code === 'INSUFFICIENT_STOCK') {
+        const detailsHtml = (res.shortages || []).map(s => `
+          <div class="flex justify-between gap-2 text-rose-700 dark:text-rose-300 font-bold">
+            <span>${window.escapeHtml(s.itemName)}</span>
+            <span>Req: ${s.requested} / Avail: ${s.available} ${window.escapeHtml(s.unit)}</span>
+          </div>
+        `).join('');
+        const hasAnyAvail = (res.shortages || []).some(s => s.available > 0);
+        const actions = [
+          {
+            label: t.adjustQtyBtn,
+            className: 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 transition'
+          }
+        ];
+        if (hasAnyAvail) {
+          actions.push({
+            label: t.clampAvailBtn,
+            className: 'bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition',
+            onSelect: () => window.handleMedicalCaseSubmit(null, { ...extraOptions, clampInsufficient: true })
+          });
+        }
+        window.openMedicalReconcileModal({
+          title: t.insufficientTitle,
+          message: t.insufficientMsg,
+          detailsHtml,
+          actions
+        });
+        return;
+      }
+
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(res.error || t.invalidCaseInput, 'error');
+      }
+      return;
+    }
+
+    window.resetMedicalCaseForm();
+    if (typeof window.triggerToast === 'function') {
+      window.triggerToast(payload.id ? `${t.updateCaseBtn}: ${res.medicalCase.title}` : `${t.saveCaseBtn}: ${res.medicalCase.title}`, 'success');
+    }
+    if (typeof window.renderAllViews === 'function') window.renderAllViews();
+  };
+
+  window.dispenseMedicationToCase = function(caseId, payload, options = {}) {
+    const t = window.getMedicalI18n();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      return { ok: false, code: 'FORBIDDEN', error: t.viewerBlockedMsg };
+    }
+    const caseObj = (window.medicalCases || []).find(c => c && c.id === caseId);
+    if (!caseObj) return { ok: false, code: 'NOT_FOUND', error: 'Medical case not found.' };
+
+    const item = window.findPharmacyItemForMedicalEntry(payload?.pharmacyItemId, payload?.itemNameSnapshot);
+    const reqQty = parseFloat(payload?.quantityDeducted || '0') || 0;
+    if (!item || reqQty <= 0) {
+      return { ok: false, code: 'VALIDATION', error: t.invalidCaseInput };
+    }
+
+    const avail = window.getAvailablePharmacyStockForItem(item);
+    if (reqQty > avail && !options.clampInsufficient) {
+      return {
+        ok: false,
+        code: 'INSUFFICIENT_STOCK',
+        shortages: [{
+          pharmacyItemId: item.id,
+          itemName: item.name,
+          unit: item.unit || 'units',
+          requested: reqQty,
+          available: avail,
+          shortfall: Number((reqQty - avail).toFixed(3))
+        }]
+      };
+    }
+
+    const deductQty = options.clampInsufficient ? Math.min(avail, reqQty) : reqQty;
+    if (deductQty <= 0) {
+      return {
+        ok: false,
+        code: 'INSUFFICIENT_STOCK',
+        shortages: [{ pharmacyItemId: item.id, itemName: item.name, unit: item.unit || 'units', requested: reqQty, available: 0, shortfall: reqQty }]
+      };
+    }
+
+    const entry = window.applyMedicalStockDeduction(item, deductQty, caseObj, payload?.note || '');
+    if (!entry) return { ok: false, code: 'FAILED', error: 'Unable to deduct stock.' };
+    if (!Array.isArray(caseObj.medications)) caseObj.medications = [];
+    caseObj.medications.push(entry);
+    caseObj.updatedAt = new Date().toISOString();
+
+    window.syncPharmacyAfterMedicalChange([item]);
+    return { ok: true, entry, medicalCase: caseObj };
+  };
+
+  window.openMedicalDispenseModal = function(caseId) {
+    const t = window.getMedicalI18n();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast(t.viewerBlockedMsg, 'error');
+      return;
+    }
+    const c = (window.medicalCases || []).find(x => x && x.id === caseId);
+    if (!c) return;
+
+    if (typeof window.closeModal === 'function') window.closeModal();
+    const customModal = document.getElementById('custom-modal');
+    const modal = document.getElementById('medical-dispense-modal');
+    if (!customModal || !modal) return;
+    customModal.classList.remove('hidden');
+    if (customModal.style) customModal.style.display = 'flex';
+    modal.classList.remove('hidden');
+
+    const idEl = document.getElementById('med-dispense-case-id');
+    const titleEl = document.getElementById('med-dispense-case-title');
+    const metaEl = document.getElementById('med-dispense-case-meta');
+    const selEl = document.getElementById('med-dispense-item-id');
+    const qtyEl = document.getElementById('med-dispense-qty');
+    const noteEl = document.getElementById('med-dispense-note');
+
+    if (idEl) idEl.value = c.id;
+    if (titleEl) titleEl.textContent = c.title;
+    if (metaEl) metaEl.textContent = `${c.patientName || ''} • ${c.date || ''}`;
+    if (selEl) selEl.innerHTML = window.buildPharmacySelectOptionsHtml('');
+    if (qtyEl) qtyEl.value = '1';
+    if (noteEl) noteEl.value = '';
+    window.applyMedicalFileI18n();
+    window.updateMedicalDispenseStockHint();
+  };
+
+  window.updateMedicalDispenseStockHint = function() {
+    const t = window.getMedicalI18n();
+    const selEl = document.getElementById('med-dispense-item-id');
+    const valEl = document.getElementById('med-dispense-stock-val');
+    const qtyEl = document.getElementById('med-dispense-qty');
+    const warnEl = document.getElementById('med-dispense-insufficient-warn');
+    if (!selEl || !valEl) return;
+
+    const item = window.findPharmacyItemForMedicalEntry(selEl.value, '');
+    if (!item) {
+      valEl.textContent = '0';
+      if (warnEl) warnEl.classList.add('hidden');
+      return;
+    }
+
+    const avail = window.getAvailablePharmacyStockForItem(item);
+    valEl.textContent = `${avail} ${item.unit || ''}`;
+    const req = parseFloat(qtyEl?.value || '0') || 0;
+    if (warnEl) {
+      if (req > avail) {
+        warnEl.textContent = `⚠️ ${t.insufficientTitle}: ${req} > ${avail} ${item.unit || ''}`;
+        warnEl.classList.remove('hidden');
+      } else {
+        warnEl.classList.add('hidden');
+      }
+    }
+  };
+
+  window.submitMedicalDispenseModal = function(e, extraOptions = {}) {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    const t = window.getMedicalI18n();
+    const caseId = document.getElementById('med-dispense-case-id')?.value || '';
+    const itemId = document.getElementById('med-dispense-item-id')?.value || '';
+    const qty = parseFloat(document.getElementById('med-dispense-qty')?.value || '0') || 0;
+    const note = document.getElementById('med-dispense-note')?.value || '';
+
+    const res = window.dispenseMedicationToCase(caseId, { pharmacyItemId: itemId, quantityDeducted: qty, note }, extraOptions);
+    if (!res.ok) {
+      if (res.code === 'INSUFFICIENT_STOCK') {
+        const s = res.shortages?.[0];
+        const detailsHtml = s
+          ? `<div class="flex justify-between gap-2 text-rose-700 dark:text-rose-300 font-bold"><span>${window.escapeHtml(s.itemName)}</span><span>Req: ${s.requested} / Avail: ${s.available} ${window.escapeHtml(s.unit)}</span></div>`
+          : '';
+        const actions = [{ label: t.adjustQtyBtn, className: 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 transition', onSelect: () => window.openMedicalDispenseModal(caseId) }];
+        if (s && s.available > 0) {
+          actions.push({
+            label: `${t.clampAvailBtn} (${s.available})`,
+            className: 'bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition',
+            onSelect: () => {
+              const clampRes = window.dispenseMedicationToCase(caseId, { pharmacyItemId: itemId, quantityDeducted: qty, note }, { clampInsufficient: true });
+              if (clampRes.ok && typeof window.triggerToast === 'function') {
+                window.triggerToast(`${t.confirmDispenseBtn}: ${clampRes.entry.quantityDeducted} ${clampRes.entry.unit}`, 'success');
+              }
+              if (typeof window.renderAllViews === 'function') window.renderAllViews();
+            }
+          });
+        }
+        window.openMedicalReconcileModal({
+          title: t.insufficientTitle,
+          message: t.insufficientMsg,
+          detailsHtml,
+          actions
+        });
+        return;
+      }
+      if (typeof window.triggerToast === 'function') window.triggerToast(res.error || 'Error', 'error');
+      return;
+    }
+
+    if (typeof window.closeModal === 'function') window.closeModal();
+    if (typeof window.triggerToast === 'function') {
+      window.triggerToast(`${t.confirmDispenseBtn}: ${res.entry.itemNameSnapshot} (${res.entry.stockBefore} → ${res.entry.stockAfter})`, 'success');
+    }
+    if (typeof window.renderAllViews === 'function') window.renderAllViews();
+  };
+
+  window.removeMedicalCaseMedication = function(caseId, deductionId, options = {}) {
+    const t = window.getMedicalI18n();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      return { ok: false, code: 'FORBIDDEN', error: t.viewerBlockedMsg };
+    }
+    const caseObj = (window.medicalCases || []).find(c => c && c.id === caseId);
+    if (!caseObj || !Array.isArray(caseObj.medications)) return { ok: false, code: 'NOT_FOUND' };
+    const idx = caseObj.medications.findIndex(m => m && m.deductionId === deductionId);
+    if (idx === -1) return { ok: false, code: 'NOT_FOUND' };
+
+    const removed = caseObj.medications[idx];
+    caseObj.medications.splice(idx, 1);
+    caseObj.updatedAt = new Date().toISOString();
+
+    const modified = [];
+    if (options.restoreStock) {
+      const restoredItem = window.restoreMedicalStockUnits(removed, parseFloat(removed.quantityDeducted) || 0, caseObj, `Removed from case: ${caseObj.title}`);
+      if (restoredItem) modified.push(restoredItem);
+    }
+    window.syncPharmacyAfterMedicalChange(modified);
+    return { ok: true, restored: Boolean(options.restoreStock), removed };
+  };
+
+  window.requestRemoveCaseMedication = function(caseId, deductionId) {
+    const t = window.getMedicalI18n();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast(t.viewerBlockedMsg, 'error');
+      return;
+    }
+    const caseObj = (window.medicalCases || []).find(c => c && c.id === caseId);
+    const med = caseObj && Array.isArray(caseObj.medications) ? caseObj.medications.find(m => m && m.deductionId === deductionId) : null;
+    if (!med) return;
+
+    window.openMedicalReconcileModal({
+      title: t.restorePromptTitle,
+      message: t.restoreOnEditMsg,
+      detailsHtml: `<div>• <strong>${window.escapeHtml(med.itemNameSnapshot)}</strong> (${med.quantityDeducted} ${window.escapeHtml(med.unit || '')})</div>`,
+      actions: [
+        { label: t.cancelBtn, className: 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-3.5 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 transition' },
+        {
+          label: t.restoreNoBtn,
+          className: 'bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition',
+          onSelect: () => {
+            window.removeMedicalCaseMedication(caseId, deductionId, { restoreStock: false });
+            if (typeof window.renderAllViews === 'function') window.renderAllViews();
+          }
+        },
+        {
+          label: t.restoreYesBtn,
+          className: 'bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition',
+          onSelect: () => {
+            window.removeMedicalCaseMedication(caseId, deductionId, { restoreStock: true });
+            if (typeof window.triggerToast === 'function') window.triggerToast(`${t.restoreYesBtn}: +${med.quantityDeducted} ${med.unit || ''}`, 'success');
+            if (typeof window.renderAllViews === 'function') window.renderAllViews();
+          }
+        }
+      ]
+    });
+  };
+
+  window.deleteMedicalCaseById = function(caseId, options = {}) {
+    const t = window.getMedicalI18n();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canDeleteOrRestore === 'function' && !window.ForecasterAuth.canDeleteOrRestore()) {
+      return { ok: false, code: 'FORBIDDEN', error: t.deleteBlockedMsg };
+    }
+    const cases = Array.isArray(window.medicalCases) ? window.medicalCases : [];
+    const idx = cases.findIndex(c => c && c.id === caseId);
+    if (idx === -1) return { ok: false, code: 'NOT_FOUND' };
+
+    const target = cases[idx];
+    cases.splice(idx, 1);
+
+    const modified = [];
+    if (options.restoreStock && Array.isArray(target.medications)) {
+      target.medications.forEach(m => {
+        const restoredItem = window.restoreMedicalStockUnits(m, parseFloat(m.quantityDeducted) || 0, target, `Case deleted: ${target.title}`);
+        if (restoredItem) modified.push(restoredItem);
+      });
+    }
+
+    if (document.getElementById('medcase-edit-id')?.value === caseId) {
+      window.resetMedicalCaseForm();
+    }
+    window.syncPharmacyAfterMedicalChange(modified);
+    return { ok: true, deletedCase: target, restored: Boolean(options.restoreStock) };
+  };
+
+  window.requestDeleteMedicalCase = function(caseId) {
+    const t = window.getMedicalI18n();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canDeleteOrRestore === 'function' && !window.ForecasterAuth.canDeleteOrRestore()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast(t.deleteBlockedMsg, 'error');
+      return;
+    }
+    const target = (window.medicalCases || []).find(c => c && c.id === caseId);
+    if (!target) return;
+
+    const meds = Array.isArray(target.medications) ? target.medications : [];
+    if (meds.length === 0) {
+      window.deleteMedicalCaseById(caseId, { restoreStock: false });
+      if (typeof window.triggerToast === 'function') window.triggerToast(`${t.deleteBtn}: ${target.title}`, 'info');
+      if (typeof window.renderAllViews === 'function') window.renderAllViews();
+      return;
+    }
+
+    const detailsHtml = meds.map(m => `<div>• <strong>${window.escapeHtml(m.itemNameSnapshot)}</strong>: ${m.quantityDeducted} ${window.escapeHtml(m.unit || '')}</div>`).join('');
+    window.openMedicalReconcileModal({
+      title: t.restorePromptTitle,
+      message: t.restoreOnDeleteMsg,
+      detailsHtml,
+      actions: [
+        { label: t.cancelBtn, className: 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-3.5 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 transition' },
+        {
+          label: t.restoreNoBtn,
+          className: 'bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition',
+          onSelect: () => {
+            window.deleteMedicalCaseById(caseId, { restoreStock: false });
+            if (typeof window.triggerToast === 'function') window.triggerToast(`${t.deleteBtn}: ${target.title}`, 'info');
+            if (typeof window.renderAllViews === 'function') window.renderAllViews();
+          }
+        },
+        {
+          label: t.restoreYesBtn,
+          className: 'bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition',
+          onSelect: () => {
+            window.deleteMedicalCaseById(caseId, { restoreStock: true });
+            if (typeof window.triggerToast === 'function') window.triggerToast(`${t.restoreYesBtn}: ${target.title}`, 'success');
+            if (typeof window.renderAllViews === 'function') window.renderAllViews();
+          }
+        }
+      ]
+    });
+  };
+
+  window.openPharmacyItemFromMedical = function(pharmacyItemId, itemNameSnapshot) {
+    const item = window.findPharmacyItemForMedicalEntry(pharmacyItemId, itemNameSnapshot);
+    const searchEl = document.getElementById('pharmacy-search');
+    if (searchEl) searchEl.value = '';
+    if (item && item.name) {
+      if (!window.expandedMedGroups) window.expandedMedGroups = {};
+      window.expandedMedGroups[item.name] = true;
+    }
+    window.setPharmacySubTab('stock');
+    if (typeof window.renderPharmacyLedger === 'function') window.renderPharmacyLedger();
+    if (item && item.name) {
+      const domId = 'med-card-' + encodeURIComponent(item.name).replace(/%/g, '_');
+      const card = document.getElementById(domId);
+      if (card) {
+        card.classList.add('ring-2', 'ring-blue-500');
+        if (typeof card.scrollIntoView === 'function') card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => card.classList.remove('ring-2', 'ring-blue-500'), 2200);
+      }
+    }
+  };
+
+  window.openMedicalCaseFromPharmacy = function(caseId) {
+    window.resetMedicalCaseFilters({ skipRender: true });
+    window.setPharmacySubTab('medical');
+    const card = document.getElementById(`medcase-card-${caseId}`);
+    if (card) {
+      card.classList.add('ring-2', 'ring-emerald-500');
+      if (typeof card.scrollIntoView === 'function') card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => card.classList.remove('ring-2', 'ring-emerald-500'), 2200);
+    }
+  };
+
+  window.resetMedicalCaseFilters = function(opts = {}) {
+    const s = document.getElementById('medcase-search');
+    const st = document.getElementById('medcase-filter-status');
+    const pt = document.getElementById('medcase-filter-patient');
+    const fr = document.getElementById('medcase-filter-from');
+    const to = document.getElementById('medcase-filter-to');
+    if (s) s.value = '';
+    if (st) st.value = 'all';
+    if (pt) pt.value = 'all';
+    if (fr) fr.value = '';
+    if (to) to.value = '';
+    if (!opts.skipRender) window.renderMedicalCasesList();
+  };
+
+  window.renderMedicalFileViews = function() {
+    const cases = Array.isArray(window.medicalCases) ? window.medicalCases : [];
+    const logs = Array.isArray(window.medicalDeductionLogs) ? window.medicalDeductionLogs : [];
+    const t = window.getMedicalI18n();
+
+    const tabCount = document.getElementById('medfile-tab-count');
+    if (tabCount) tabCount.textContent = String(cases.length);
+    const histCount = document.getElementById('medhistory-tab-count');
+    if (histCount) histCount.textContent = String(logs.length);
+
+    const activeCount = cases.filter(c => c && (c.status === 'active' || c.status === 'ongoing')).length;
+    const resolvedCount = cases.filter(c => c && c.status === 'resolved').length;
+    const headerStats = document.getElementById('medical-file-header-stats');
+    if (headerStats) {
+      headerStats.innerHTML = `
+        <span class="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">${t.kpiActiveOngoing}: ${activeCount}</span>
+        <span class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">${t.kpiTotalDeductions}: ${logs.filter(l => l && l.status !== 'restored').length}</span>
+      `;
+    }
+
+    const kpis = document.getElementById('medical-file-kpis');
+    if (kpis) {
+      kpis.innerHTML = `
+        <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
+          <div class="text-[11px] font-bold text-slate-400">${window.escapeHtml(t.kpiTotalCases)}</div>
+          <div class="text-xl font-black text-slate-900 dark:text-white mt-0.5">${cases.length}</div>
+        </div>
+        <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
+          <div class="text-[11px] font-bold text-slate-400">${window.escapeHtml(t.kpiActiveOngoing)}</div>
+          <div class="text-xl font-black text-amber-600 dark:text-amber-400 mt-0.5">${activeCount}</div>
+        </div>
+        <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
+          <div class="text-[11px] font-bold text-slate-400">${window.escapeHtml(t.kpiResolved)}</div>
+          <div class="text-xl font-black text-emerald-600 dark:text-emerald-400 mt-0.5">${resolvedCount}</div>
+        </div>
+        <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
+          <div class="text-[11px] font-bold text-slate-400">${window.escapeHtml(t.kpiTotalDeductions)}</div>
+          <div class="text-xl font-black text-blue-600 dark:text-blue-400 mt-0.5">${logs.length}</div>
+        </div>
+      `;
+    }
+
+    // Populate Patient filter & History Case filter
+    const patientSelect = document.getElementById('medcase-filter-patient');
+    if (patientSelect) {
+      const prev = patientSelect.value || 'all';
+      const patients = [...new Set(cases.map(c => String(c?.patientName || '').trim()).filter(Boolean))];
+      patientSelect.innerHTML = `<option value="all">${window.escapeHtml(t.allPatients)}</option>` +
+        patients.map(p => `<option value="${window.escapeHtml(p)}">${window.escapeHtml(p)}</option>`).join('');
+      if (patients.includes(prev)) patientSelect.value = prev;
+    }
+
+    const histCaseSel = document.getElementById('medhistory-filter-case');
+    if (histCaseSel) {
+      const prevC = histCaseSel.value || 'all';
+      const caseOpts = cases.map(c => `<option value="${window.escapeHtml(c.id)}">${window.escapeHtml(c.title)}</option>`).join('');
+      histCaseSel.innerHTML = `<option value="all">${window.escapeHtml(t.allCasesFilter)}</option>${caseOpts}`;
+      if (cases.some(c => c.id === prevC)) histCaseSel.value = prevC;
+    }
+
+    window.syncMedicalCaseBuilderOptions();
+    window.renderMedicalCasesList();
+    window.renderMedicalDeductionHistory();
+  };
+
+  window.renderMedicalCasesList = function() {
+    const container = document.getElementById('medical-cases-list');
+    if (!container) return;
+    const t = window.getMedicalI18n();
+    const cases = Array.isArray(window.medicalCases) ? window.medicalCases : [];
+
+    const search = (document.getElementById('medcase-search')?.value || '').trim().toLowerCase();
+    const statusFilter = document.getElementById('medcase-filter-status')?.value || 'all';
+    const patientFilter = document.getElementById('medcase-filter-patient')?.value || 'all';
+    const fromDate = document.getElementById('medcase-filter-from')?.value || '';
+    const toDate = document.getElementById('medcase-filter-to')?.value || '';
+
+    const filtered = cases.filter(c => {
+      if (!c) return false;
+      if (statusFilter !== 'all' && (c.status || 'active') !== statusFilter) return false;
+      if (patientFilter !== 'all' && (c.patientName || '') !== patientFilter) return false;
+      if (fromDate && c.date && c.date < fromDate) return false;
+      if (toDate && c.date && c.date > toDate) return false;
+      if (search) {
+        const medsText = (c.medications || []).map(m => `${m.itemNameSnapshot || ''} ${m.note || ''}`).join(' ');
+        const hay = `${c.title || ''} ${c.patientName || ''} ${c.notes || ''} ${medsText}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+    if (filtered.length === 0) {
+      container.innerHTML = `<div class="p-8 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">${window.escapeHtml(t.noCasesEmpty)}</div>`;
+      return;
+    }
+
+    const statusBadge = (st) => {
+      if (st === 'resolved') return { label: t.statusResolved, cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800' };
+      if (st === 'ongoing') return { label: t.statusOngoing, cls: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800' };
+      return { label: t.statusActive, cls: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800' };
+    };
+
+    container.innerHTML = filtered.map(c => {
+      const badge = statusBadge(c.status || 'active');
+      const meds = Array.isArray(c.medications) ? c.medications : [];
+      return `
+        <div id="medcase-card-${window.escapeHtml(c.id)}" class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 space-y-3 transition">
+          <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h4 class="text-sm font-black text-slate-900 dark:text-white">🩺 ${window.escapeHtml(c.title)}</h4>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badge.cls}">${window.escapeHtml(badge.label)}</span>
+              </div>
+              <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap gap-3">
+                <span>👤 ${window.escapeHtml(c.patientName || '—')}</span>
+                <span>📅 ${window.escapeHtml(c.date || '—')}</span>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" onclick="window.openMedicalDispenseModal('${window.escapeHtml(c.id)}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer">💊 ${window.escapeHtml(t.dispenseBtn)}</button>
+              <button type="button" onclick="window.editMedicalCase('${window.escapeHtml(c.id)}')" class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-bold hover:bg-blue-100 transition cursor-pointer">${window.escapeHtml(t.editBtn)}</button>
+              <button type="button" onclick="window.requestDeleteMedicalCase('${window.escapeHtml(c.id)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[11px] font-bold hover:bg-rose-100 transition cursor-pointer">${window.escapeHtml(t.deleteBtn)}</button>
+            </div>
+          </div>
+          ${c.notes ? `<p class="text-xs text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800/80 p-2.5 rounded-xl border border-slate-100 dark:border-slate-700">${window.escapeHtml(c.notes)}</p>` : ''}
+          <div class="space-y-1.5">
+            <div class="text-[11px] font-extrabold text-slate-500 dark:text-slate-400">💊 ${window.escapeHtml(t.dispensedMedsLabel)} (${meds.length})</div>
+            ${meds.length === 0 ? `<div class="text-[11px] text-slate-400 italic">—</div>` : `
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                ${meds.map(m => `
+                  <div class="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
+                    <div class="min-w-0">
+                      <button type="button" onclick="window.openPharmacyItemFromMedical('${window.escapeHtml(m.pharmacyItemId || '')}', decodeURIComponent('${encodeURIComponent(m.itemNameSnapshot || '')}'))" class="font-extrabold text-blue-600 dark:text-blue-400 hover:underline truncate block text-start cursor-pointer">
+                        ${window.escapeHtml(m.itemNameSnapshot || 'Medication')}
+                      </button>
+                      <div class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        <strong>-${m.quantityDeducted} ${window.escapeHtml(m.unit || '')}</strong>
+                        ${m.stockBefore !== undefined && m.stockAfter !== undefined ? ` • ${m.stockBefore} → ${m.stockAfter}` : ''}
+                        ${m.note ? ` • ${window.escapeHtml(m.note)}` : ''}
+                      </div>
+                    </div>
+                    <button type="button" onclick="window.requestRemoveCaseMedication('${window.escapeHtml(c.id)}', '${window.escapeHtml(m.deductionId || '')}')" class="text-[10px] font-bold text-rose-600 hover:underline shrink-0 cursor-pointer">${window.escapeHtml(t.removeMedRowBtn)}</button>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }).join('');
+  };
+
+  window.renderMedicalDeductionHistory = function() {
+    const container = document.getElementById('medical-deduction-history-rows');
+    if (!container) return;
+    const t = window.getMedicalI18n();
+    const logs = Array.isArray(window.medicalDeductionLogs) ? window.medicalDeductionLogs : [];
+
+    const search = (document.getElementById('medhistory-search')?.value || '').trim().toLowerCase();
+    const statusFilter = document.getElementById('medhistory-filter-status')?.value || 'all';
+    const caseFilter = document.getElementById('medhistory-filter-case')?.value || 'all';
+
+    const filtered = logs.filter(l => {
+      if (!l) return false;
+      const st = l.status === 'restored' ? 'restored' : 'deducted';
+      if (statusFilter !== 'all' && st !== statusFilter) return false;
+      if (caseFilter !== 'all' && l.medicalCaseId !== caseFilter) return false;
+      if (search) {
+        const hay = `${l.itemNameSnapshot || ''} ${l.medicalCaseTitle || ''} ${l.patientName || ''} ${l.note || ''}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      container.innerHTML = `<div class="p-8 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">${window.escapeHtml(t.noHistoryEmpty)}</div>`;
+      return;
+    }
+
+    container.innerHTML = filtered.map(l => {
+      const isRestored = l.status === 'restored';
+      const badgeCls = isRestored
+        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+        : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800';
+      const qtySign = isRestored ? '+' : '-';
+      const ts = l.createdAt ? new Date(l.createdAt).toLocaleString() : '—';
+      return `
+        <div class="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-black border ${badgeCls}">
+                ${isRestored ? window.escapeHtml(t.logStatusRestored) : window.escapeHtml(t.logStatusDeducted)} (${qtySign}${l.quantityDeducted} ${window.escapeHtml(l.unit || '')})
+              </span>
+              <button type="button" onclick="window.openPharmacyItemFromMedical('${window.escapeHtml(l.pharmacyItemId || '')}', decodeURIComponent('${encodeURIComponent(l.itemNameSnapshot || '')}'))" class="font-black text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">
+                💊 ${window.escapeHtml(l.itemNameSnapshot || 'Medication')}
+              </button>
+              <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                ${window.escapeHtml(t.beforeAfterLabel)}: <strong>${l.stockBefore} → ${l.stockAfter}</strong> ${window.escapeHtml(l.unit || '')}
+              </span>
+            </div>
+            <div class="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap gap-3">
+              <span>🕒 ${window.escapeHtml(ts)}</span>
+              ${l.medicalCaseId ? `<button type="button" onclick="window.openMedicalCaseFromPharmacy('${window.escapeHtml(l.medicalCaseId)}')" class="text-emerald-600 dark:text-emerald-400 font-bold hover:underline cursor-pointer">🩺 ${window.escapeHtml(l.medicalCaseTitle || l.medicalCaseId)}</button>` : ''}
+              ${l.patientName ? `<span>👤 ${window.escapeHtml(l.patientName)}</span>` : ''}
+              ${l.note ? `<span>📝 ${window.escapeHtml(l.note)}</span>` : ''}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
   };
 
   window.renderShoppingPlannerDetails = function() {
@@ -7560,6 +9138,8 @@
           inventory: {
             stockData: (isInv || isPrt) ? stockItems : [],
             pharmacyData: isInv ? rawPharmacyItems : [],
+            medicalCases: isInv ? (local.medicalCases || A('pro_medical_cases_v1')) : [],
+            medicalDeductionLogs: isInv ? (local.medicalDeductionLogs || A('pro_medical_deduction_logs_v1')) : [],
             spareParts: (isInv || isPrt) ? spareParts : [],
             hiddenItems: (isInv || isPrt) ? hiddenItems : []
           },
@@ -7594,6 +9174,8 @@
           envelopeModules.budgets.customCategories.length +
           envelopeModules.inventory.stockData.length +
           envelopeModules.inventory.pharmacyData.length +
+          envelopeModules.inventory.medicalCases.length +
+          envelopeModules.inventory.medicalDeductionLogs.length +
           envelopeModules.inventory.spareParts.length +
           envelopeModules.inventory.hiddenItems.length +
           envelopeModules.fleet.vehicles.length +
@@ -7633,6 +9215,8 @@
             customCategoriesCount: envelopeModules.budgets.customCategories.length,
             stockItemsCount: envelopeModules.inventory.stockData.length,
             pharmacyItemsCount: envelopeModules.inventory.pharmacyData.length,
+            medicalCasesCount: envelopeModules.inventory.medicalCases.length,
+            medicalDeductionLogsCount: envelopeModules.inventory.medicalDeductionLogs.length,
             sparePartsCount: envelopeModules.inventory.spareParts.length,
             hiddenItemsCount: envelopeModules.inventory.hiddenItems.length,
             vehiclesCount: envelopeModules.fleet.vehicles.length,
@@ -7819,7 +9403,7 @@
           const modulesConfig = [
             { key: 'financial', label: '💵 Financial (Ledger, Accounts & Installments)', subKeys: ['transactions', 'accounts', 'transfers', 'installmentPlans'] },
             { key: 'budgets', label: '📊 Budgets & Allocations', subKeys: ['limits', 'customCategories'] },
-            { key: 'inventory', label: '💊 Inventory, Pharmacy & Spare Parts', subKeys: ['stockData', 'pharmacyData', 'spareParts', 'hiddenItems'] },
+            { key: 'inventory', label: '💊 Inventory, Pharmacy, Medical File & Spare Parts', subKeys: ['stockData', 'pharmacyData', 'medicalCases', 'medicalDeductionLogs', 'spareParts', 'hiddenItems'] },
             { key: 'fleet', label: '🚗 Vehicle Fleet & Maintenance', subKeys: ['vehicles', 'fuels', 'maint'] },
             { key: 'rentals', label: '🏠 Rental Contracts, Tenants & Properties', subKeys: ['rentalProperties', 'rentalContracts', 'rentalTenants', 'rentalReceipts', 'rentalDepositDeductions', 'rentalNotifications'] },
             { key: 'settings', label: '⚙️ Settings & User Preferences', subKeys: [] }

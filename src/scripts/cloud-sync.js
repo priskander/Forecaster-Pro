@@ -55,6 +55,8 @@
     'pro_category_icon_overrides_v1',
     'pro_stock',
     'pro_pharmacy',
+    'pro_medical_cases_v1',
+    'pro_medical_deduction_logs_v1',
     'pro_spare_parts',
     'pro_hidden_items',
     'pro_vehicles',
@@ -787,6 +789,12 @@
             window.pharmacyData = Array.isArray(remote.pharmacyData) ? remote.pharmacyData : [];
             localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
 
+            window.medicalCases = Array.isArray(remote.medicalCases) ? remote.medicalCases : [];
+            localStorage.setItem('pro_medical_cases_v1', JSON.stringify(window.medicalCases));
+
+            window.medicalDeductionLogs = Array.isArray(remote.medicalDeductionLogs) ? remote.medicalDeductionLogs : [];
+            localStorage.setItem('pro_medical_deduction_logs_v1', JSON.stringify(window.medicalDeductionLogs));
+
             localStorage.setItem('pro_spare_parts', JSON.stringify(Array.isArray(remote.spareParts) ? remote.spareParts : []));
             localStorage.setItem('pro_hidden_items', JSON.stringify(Array.isArray(remote.hiddenItems) ? remote.hiddenItems : []));
 
@@ -908,6 +916,8 @@
         // 3 & 4. Inventory, Stock, Spare Parts & Hidden Items
         stockData: stockItems,
         pharmacyData: pharmacyItems,
+        medicalCases: Array.isArray(window.medicalCases) ? window.medicalCases : A('pro_medical_cases_v1'),
+        medicalDeductionLogs: Array.isArray(window.medicalDeductionLogs) ? window.medicalDeductionLogs : A('pro_medical_deduction_logs_v1'),
         spareParts: mergeByKey(A('pro_spare_parts'), spareFromStock),
         hiddenItems: mergeByKey(A('pro_hidden_items'), [...hiddenFromStock, ...hiddenFromPharm]),
         // 5, 6 & 7. Vehicles, Fuel, Maintenance
@@ -1114,6 +1124,24 @@
         if (isDiff(window.pharmacyData, targetPharm)) {
           window.pharmacyData = targetPharm;
           localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+          changed = true;
+        }
+      }
+      if (Array.isArray(remoteVault.medicalCases)) {
+        const curCases = Array.isArray(window.medicalCases) ? window.medicalCases : [];
+        const targetCases = mergePendingArray(curCases, remoteVault.medicalCases);
+        if (isDiff(window.medicalCases, targetCases)) {
+          window.medicalCases = targetCases;
+          localStorage.setItem('pro_medical_cases_v1', JSON.stringify(window.medicalCases));
+          changed = true;
+        }
+      }
+      if (Array.isArray(remoteVault.medicalDeductionLogs)) {
+        const curLogs = Array.isArray(window.medicalDeductionLogs) ? window.medicalDeductionLogs : [];
+        const targetLogs = mergePendingArray(curLogs, remoteVault.medicalDeductionLogs);
+        if (isDiff(window.medicalDeductionLogs, targetLogs)) {
+          window.medicalDeductionLogs = targetLogs;
+          localStorage.setItem('pro_medical_deduction_logs_v1', JSON.stringify(window.medicalDeductionLogs));
           changed = true;
         }
       }
@@ -1342,6 +1370,8 @@
             accountTransfers: fullLocal.accountTransfers,
             stockData: fullLocal.stockData,
             pharmacyData: fullLocal.pharmacyData,
+            medicalCases: fullLocal.medicalCases,
+            medicalDeductionLogs: fullLocal.medicalDeductionLogs,
             spareParts: fullLocal.spareParts,
             hiddenItems: fullLocal.hiddenItems,
             vehicles: fullLocal.vehicles,

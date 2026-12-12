@@ -200,6 +200,8 @@
       'pro_category_icon_overrides_v1',
       'pro_stock',
       'pro_pharmacy',
+      'pro_medical_cases_v1',
+      'pro_medical_deduction_logs_v1',
       'pro_spare_parts',
       'pro_hidden_items',
       'pro_vehicles',
@@ -261,6 +263,8 @@
       window.budgetLimits = { income: 0, expense: 0 };
       window.stockData = [];
       window.pharmacyData = [];
+      window.medicalCases = [];
+      window.medicalDeductionLogs = [];
       window.vehicles = [];
       window.fuels = [];
       window.maint = [];

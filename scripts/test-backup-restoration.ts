@@ -104,7 +104,37 @@ async function runTests() {
       { id: 'stk_hidden_seed_1', name: 'Hidden Pantry Item', category: 'Pantry', currentStock: 0, unit: 'pcs', isHidden: true }
     ],
     pharmacyData: [
-      { id: 'med_seed_1', name: 'Paracetamol 500mg', currentStock: 30, unit: 'sachets', schedule: 'after breakfast' }
+      { id: 'med_seed_1', name: 'Paracetamol 500mg', quantity: 30, currentStock: 30, unit: 'sachets', schedule: 'after breakfast', consumptionLogs: [] }
+    ],
+    medicalCases: [
+      {
+        id: 'medcase_seed_1',
+        title: 'Seasonal Cold',
+        patientName: 'Self',
+        date: '2026-11-01',
+        status: 'active',
+        notes: 'Rest and hydration',
+        medications: [
+          { deductionId: 'medded_seed_1', pharmacyItemId: 'med_seed_1', itemNameSnapshot: 'Paracetamol 500mg', quantityDeducted: 2, unit: 'sachets', stockBefore: 32, stockAfter: 30 }
+        ]
+      }
+    ],
+    medicalDeductionLogs: [
+      {
+        id: 'medded_seed_1',
+        createdAt: '2026-11-01T10:00:00.000Z',
+        medicalCaseId: 'medcase_seed_1',
+        medicalCaseTitle: 'Seasonal Cold',
+        patientName: 'Self',
+        pharmacyItemId: 'med_seed_1',
+        itemNameSnapshot: 'Paracetamol 500mg',
+        quantityDeducted: 2,
+        stockBefore: 32,
+        stockAfter: 30,
+        unit: 'sachets',
+        note: 'Initial dose',
+        status: 'deducted'
+      }
     ],
     spareParts: [
       { id: 'part_seed_1', name: 'Oil Filter', category: 'Spare Parts', itemType: 'vehicle-spare-part', currentStock: 4, unit: 'pcs' },
@@ -183,6 +213,8 @@ async function runTests() {
   assert(typeof mods?.budgets === 'object', 'Module Check', '2. Budgets & allocations structure exists');
   assert(Array.isArray(mods?.inventory?.stockData), 'Module Check', '3. Stock inventory array exists');
   assert(Array.isArray(mods?.inventory?.pharmacyData), 'Module Check', '3. Pharmacy medications array exists');
+  assert(Array.isArray(mods?.inventory?.medicalCases), 'Module Check', '3. Medical File cases array exists');
+  assert(Array.isArray(mods?.inventory?.medicalDeductionLogs), 'Module Check', '3. Medical deduction logs array exists');
   assert(Array.isArray(mods?.inventory?.spareParts), 'Module Check', '3. Spare parts inventory array exists');
   assert(Array.isArray(mods?.inventory?.hiddenItems), 'Module Check', '3. Hidden items array exists');
   assert(Array.isArray(mods?.fleet?.vehicles), 'Module Check', '5. Vehicles array exists');
@@ -207,6 +239,8 @@ async function runTests() {
   );
 
   // Verify summary counters for newly added modules
+  assert(envelope?.summary?.medicalCasesCount === mods?.inventory?.medicalCases?.length && mods.inventory.medicalCases.length >= 1, 'Summary Check', 'summary.medicalCasesCount matches modules.inventory.medicalCases');
+  assert(envelope?.summary?.medicalDeductionLogsCount === mods?.inventory?.medicalDeductionLogs?.length && mods.inventory.medicalDeductionLogs.length >= 1, 'Summary Check', 'summary.medicalDeductionLogsCount matches modules.inventory.medicalDeductionLogs');
   assert(envelope?.summary?.sparePartsCount === mods?.inventory?.spareParts?.length && mods.inventory.spareParts.length >= 2, 'Summary Check', 'summary.sparePartsCount matches modules.inventory.spareParts');
   assert(envelope?.summary?.hiddenItemsCount === mods?.inventory?.hiddenItems?.length && mods.inventory.hiddenItems.length >= 1, 'Summary Check', 'summary.hiddenItemsCount matches modules.inventory.hiddenItems');
   assert(envelope?.summary?.rentalTenantsCount === mods?.rentals?.tenants?.length && mods.rentals.tenants.length >= 1, 'Summary Check', 'summary.rentalTenantsCount matches modules.rentals.tenants');
@@ -998,6 +1032,8 @@ async function runTests() {
     'Full Snapshot Restore',
     'hiddenItems restored and isHidden flag synced onto inventory items'
   );
+  assert(restoredVault?.medicalCases?.some((c: any) => c.id === 'medcase_seed_1'), 'Full Snapshot Restore', 'medicalCases restored intact');
+  assert(restoredVault?.medicalDeductionLogs?.some((l: any) => l.id === 'medded_seed_1'), 'Full Snapshot Restore', 'medicalDeductionLogs restored intact');
   assert(restoredVault?.rentalTenants?.some((t: any) => t.id === 'ten_seed_1'), 'Full Snapshot Restore', 'rentalTenants restored intact');
   assert(restoredVault?.rentalReceipts?.some((r: any) => r.id === 'rcpt_seed_1'), 'Full Snapshot Restore', 'rentalReceipts restored intact');
   assert(restoredVault?.rentalDepositDeductions?.some((d: any) => d.id === 'ded_seed_1'), 'Full Snapshot Restore', 'rentalDepositDeductions restored intact');
@@ -1009,6 +1045,8 @@ async function runTests() {
   const offlineStore = new Map<string, string>([
     ['forecaster_auth_user', JSON.stringify({ id: 'u_offline_1', name: 'Offline Owner', email: 'offline@test.local', role: 'owner', vaultId: testVaultId })],
     ['pro_stock', JSON.stringify([{ id: 'stk_off_1', name: 'Filter', category: 'Spare Parts', itemType: 'vehicle-spare-part', isHidden: true }])],
+    ['pro_medical_cases_v1', JSON.stringify([{ id: 'medcase_off_1', title: 'Offline Clinic Visit', patientName: 'Self', date: '2026-11-05', status: 'active', medications: [] }])],
+    ['pro_medical_deduction_logs_v1', JSON.stringify([{ id: 'medded_off_1', medicalCaseId: 'medcase_off_1', itemNameSnapshot: 'Panadol', quantityDeducted: 2, stockBefore: 10, stockAfter: 8, status: 'deducted' }])],
     ['pro_rental_tenants_v1', JSON.stringify([{ id: 'ten_off_1', name: 'Tenant One' }])],
     ['pro_rental_receipts_v1', JSON.stringify([{ id: 'rcp_off_1', receiptNumber: 'R-101', amount: 5000 }])],
     ['pro_rental_deposit_deductions_v1', JSON.stringify([{ id: 'ded_off_1', amount: 250, reason: 'Cleaning' }])],
@@ -1044,6 +1082,8 @@ async function runTests() {
   const offlineExport = downloadedJsonStr ? JSON.parse(downloadedJsonStr) : null;
   assert(
     offlineExport?.schemaVersion === '2.0.0' &&
+    offlineExport?.modules?.inventory?.medicalCases?.length === 1 &&
+    offlineExport?.modules?.inventory?.medicalDeductionLogs?.length === 1 &&
     offlineExport?.modules?.inventory?.spareParts?.length === 1 &&
     offlineExport?.modules?.inventory?.hiddenItems?.length === 1 &&
     offlineExport?.modules?.rentals?.tenants?.length === 1 &&
@@ -1110,6 +1150,8 @@ async function runTests() {
   );
 
   // Include safe UI preferences alongside user caches to confirm Sign Out purges user data while keeping UI prefs
+  authStore.set('pro_medical_cases_v1', JSON.stringify([{ id: 'mc_purge_1', title: 'Purge Test' }]));
+  authStore.set('pro_medical_deduction_logs_v1', JSON.stringify([{ id: 'md_purge_1', quantityDeducted: 1 }]));
   authStore.set('pro_theme', 'dark');
   authStore.set('forecaster_lang', 'en');
   await authSandbox.ForecasterAuth.logout();
@@ -1121,6 +1163,8 @@ async function runTests() {
     !authStore.has('forecaster_auth_user') &&
     !authStore.has('forecaster_auth_token') &&
     !authStore.has('pro_transactions') &&
+    !authStore.has('pro_medical_cases_v1') &&
+    !authStore.has('pro_medical_deduction_logs_v1') &&
     !authStore.has('pro_rental_properties_v1') &&
     !authStore.has('pro_vehicles'),
     'Sign-Out Cache Purge',
@@ -1132,7 +1176,9 @@ async function runTests() {
     ['pro_transactions', JSON.stringify([{ id: 'tx_leaked_1', amount: 999 }])],
     ['pro_accounts', JSON.stringify([{ id: 'acc_leaked_1', label: 'Leaked Account' }])],
     ['pro_stock', JSON.stringify([{ id: 'stk_leaked_1', name: 'Leaked Stock' }])],
-    ['pro_pharmacy', JSON.stringify([{ id: 'phm_leaked_1', name: 'Leaked Med' }])]
+    ['pro_pharmacy', JSON.stringify([{ id: 'phm_leaked_1', name: 'Leaked Med' }])],
+    ['pro_medical_cases_v1', JSON.stringify([{ id: 'medcase_leaked_1', title: 'Leaked Medical Case' }])],
+    ['pro_medical_deduction_logs_v1', JSON.stringify([{ id: 'medded_leaked_1', quantityDeducted: 2 }])]
   ]);
   const unauthSandbox: any = {
     console, JSON, Array, Object, Number, String, Boolean, Math, Date, Promise, Error, Set, Map,
@@ -1165,7 +1211,9 @@ async function runTests() {
     Array.isArray(unauthSandbox.transactions) && unauthSandbox.transactions.length === 0 &&
     Array.isArray(unauthSandbox.accounts) && unauthSandbox.accounts.length === 0 &&
     Array.isArray(unauthSandbox.stockData) && unauthSandbox.stockData.length === 0 &&
-    Array.isArray(unauthSandbox.pharmacyData) && unauthSandbox.pharmacyData.length === 0,
+    Array.isArray(unauthSandbox.pharmacyData) && unauthSandbox.pharmacyData.length === 0 &&
+    Array.isArray(unauthSandbox.medicalCases) && unauthSandbox.medicalCases.length === 0 &&
+    Array.isArray(unauthSandbox.medicalDeductionLogs) && unauthSandbox.medicalDeductionLogs.length === 0,
     'Unauthenticated Empty Hydration',
     'Unauthenticated state does not hydrate leftover pro_* records from localStorage'
   );
@@ -1208,12 +1256,92 @@ async function runTests() {
     demoSandbox.ForecasterAuth.isDemoMode() === true &&
     demoSandbox.transactions.length > 0 &&
     demoSandbox.accounts.length > 0 &&
+    Array.isArray(demoSandbox.medicalCases) && demoSandbox.medicalCases.length > 0 &&
+    Array.isArray(demoSandbox.medicalDeductionLogs) && demoSandbox.medicalDeductionLogs.length > 0 &&
     demoStore.size === 0;
+
+  // Test Medical File operations inside Demo Mode (0 localStorage writes, stock guard, deduction & restoration)
+  const demoPanadol = demoSandbox.pharmacyData.find((m: any) => m.id === 'phm_med_panadol');
+  const panadolBefore = Number(demoPanadol?.quantity || 0);
+  const createdCaseRes = demoSandbox.saveMedicalCaseData({
+    title: 'Demo Fever Check',
+    patientName: 'Demo Child',
+    date: '2026-11-10',
+    status: 'active',
+    notes: 'Dr. Demo',
+    medications: [{ pharmacyItemId: 'phm_med_panadol', quantityDeducted: 4, note: 'After meals' }]
+  });
+  const panadolAfterDeduct = Number(demoPanadol?.quantity || 0);
+  const currentStockAfterDeduct = Number(demoPanadol?.currentStock || 0);
+  const createdMed = createdCaseRes.medicalCase?.medications?.[0];
+  const editReduceRes = demoSandbox.saveMedicalCaseData({
+    id: createdCaseRes.medicalCase?.id,
+    title: 'Demo Fever Check',
+    patientName: 'Demo Child',
+    date: '2026-11-10',
+    status: 'ongoing',
+    notes: 'Reduced dose',
+    medications: [{ deductionId: createdMed?.deductionId, pharmacyItemId: 'phm_med_panadol', quantityDeducted: 2, note: 'Reduced' }]
+  }, { reconcileChoice: 'restore' });
+  const panadolAfterEditRestore = Number(demoPanadol?.quantity || 0);
+  const excessGuardRes = demoSandbox.dispenseMedicationToCase(createdCaseRes.medicalCase?.id, {
+    pharmacyItemId: 'phm_med_panadol',
+    quantityDeducted: 999
+  });
+  const clampedRes = demoSandbox.dispenseMedicationToCase(
+    createdCaseRes.medicalCase?.id,
+    { pharmacyItemId: 'phm_med_panadol', quantityDeducted: 999 },
+    { clampInsufficient: true }
+  );
+  const panadolAfterClamp = Number(demoPanadol?.quantity || 0);
+  const deleteRestoreRes = demoSandbox.deleteMedicalCaseById(createdCaseRes.medicalCase?.id, { restoreStock: true });
+  const panadolAfterRestore = Number(demoPanadol?.quantity || 0);
+
+  // Bilingual AR/EN check
+  demoStore.set('forecaster_lang', 'ar');
+  const arTabLabel = demoSandbox.getMedicalI18n().tabMedical;
+  demoStore.delete('forecaster_lang');
+  const enTabLabel = demoSandbox.getMedicalI18n().tabMedical;
+
+  assert(
+    createdCaseRes.ok === true && panadolAfterDeduct === panadolBefore - 4 && currentStockAfterDeduct === panadolAfterDeduct,
+    'Medical File Auto-Deduction',
+    'Creating a medical case deducts pharmacy quantity & currentStock accurately',
+    `ok=${createdCaseRes.ok}, err=${createdCaseRes.error || createdCaseRes.code}, before=${panadolBefore}, after=${panadolAfterDeduct}, cur=${currentStockAfterDeduct}`
+  );
+  assert(
+    editReduceRes.ok === true && panadolAfterEditRestore === panadolBefore - 2,
+    'Medical File Edit Reconciliation',
+    'Reducing a dispensed medication on edit restores difference back to Pharmacy Stock',
+    `ok=${editReduceRes.ok}, before=${panadolBefore}, afterEdit=${panadolAfterEditRestore}`
+  );
+  assert(
+    excessGuardRes.ok === false && excessGuardRes.code === 'INSUFFICIENT_STOCK' && clampedRes.ok === true && panadolAfterClamp === 0,
+    'Medical File Insufficient Stock Guard',
+    'Excess deduction is blocked cleanly and explicit clamp sets remaining stock to 0 without negative values',
+    `excessCode=${excessGuardRes.code}, clampOk=${clampedRes.ok}, afterClamp=${panadolAfterClamp}`
+  );
+  assert(
+    deleteRestoreRes.ok === true && panadolAfterRestore === panadolBefore &&
+    demoSandbox.medicalDeductionLogs.some((l: any) => l.status === 'restored' && l.medicalCaseId === createdCaseRes.medicalCase?.id),
+    'Medical File Delete Reconciliation',
+    'Deleting a medical case with restore restores units to Pharmacy Stock and writes restoration audit log',
+    `deleteOk=${deleteRestoreRes.ok}, before=${panadolBefore}, afterRestore=${panadolAfterRestore}`
+  );
+  assert(
+    arTabLabel === 'الملف الطبي' && enTabLabel === 'Medical File' && demoStore.size === 0,
+    'Medical File Bilingual & Demo Isolation',
+    'Medical File supports AR/EN labels and performs 0 localStorage writes in Demo Mode',
+    `ar=${arTabLabel}, en=${enTabLabel}, storeSize=${demoStore.size}`
+  );
+
   demoSandbox.ForecasterAuth.exitDemoMode();
   const demoClearedOk =
     demoSandbox.ForecasterAuth.isDemoMode() === false &&
     demoSandbox.transactions.length === 0 &&
     demoSandbox.accounts.length === 0 &&
+    demoSandbox.medicalCases.length === 0 &&
+    demoSandbox.medicalDeductionLogs.length === 0 &&
     demoStore.size === 0;
   assert(
     demoActiveOk && demoClearedOk,

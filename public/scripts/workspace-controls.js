@@ -155,6 +155,17 @@
       }
       if (!opts || opts.reRender !== false) {
         ForecasterSettings.renderAccordion();
+        if (typeof window !== 'undefined') {
+          if (typeof window.applyMedicalFileI18n === 'function') {
+            try { window.applyMedicalFileI18n(); } catch (_) {}
+          }
+          if (typeof window.renderMedicalFileViews === 'function') {
+            try { window.renderMedicalFileViews(); } catch (_) {}
+          }
+          if (typeof window.renderPharmacyLedger === 'function') {
+            try { window.renderPharmacyLedger(); } catch (_) {}
+          }
+        }
       }
       if ((!opts || !opts.silent) && typeof window !== 'undefined' && typeof window.triggerToast === 'function') {
         window.triggerToast(normalized === 'ar' ? 'تم التبديل إلى اللغة العربية (RTL).' : 'Switched language to English (LTR).', 'info');
@@ -170,6 +181,9 @@
       if (modalTitle) modalTitle.textContent = lang === 'ar' ? '⚙️ إعدادات مساحة العمل' : '⚙️ Workspace Settings';
       const mobileBottomSettingsLabel = document.getElementById('mobile-nav-settings-label');
       if (mobileBottomSettingsLabel) mobileBottomSettingsLabel.textContent = lang === 'ar' ? 'الإعدادات' : 'Settings';
+      if (typeof window !== 'undefined' && typeof window.applyMedicalFileI18n === 'function') {
+        try { window.applyMedicalFileI18n(); } catch (_) {}
+      }
     }
   };
 
