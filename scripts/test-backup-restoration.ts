@@ -1611,6 +1611,220 @@ async function runTests() {
   );
 
   // ============================================================================
+  // Test Category 14: Orphaned Stock Deduction History Cleanup & Sync
+  // ============================================================================
+  console.log('\n--- Test Category 14: Orphaned Stock Deduction History Cleanup & Sync ---');
+
+  const domElements: Record<string, any> = {
+    'medical-deduction-history-rows': { innerHTML: '' },
+    'medhistory-tab-count': { textContent: '0' },
+    'medfile-tab-count': { textContent: '0' },
+    'medical-cases-list': { innerHTML: '' },
+    'medical-file-header-stats': { innerHTML: '' },
+    'medical-file-kpis': { innerHTML: '' },
+    'medhistory-search': { value: '' },
+    'medhistory-filter-status': { value: 'all' },
+    'medhistory-filter-case': { value: 'all', innerHTML: '' }
+  };
+  const orphanStore = new Map<string, string>();
+  const orphanSandbox: any = {
+    console, Math, Number, parseFloat, parseInt, isNaN, isFinite,
+    Date, JSON, Array, Object, Set, Map, String, RegExp, Error, Promise,
+    encodeURIComponent, decodeURIComponent,
+    setTimeout: () => 0, clearTimeout: () => {},
+    localStorage: {
+      getItem: (k: string) => orphanStore.has(k) ? orphanStore.get(k)! : null,
+      setItem: (k: string, v: string) => { orphanStore.set(k, String(v)); },
+      removeItem: (k: string) => { orphanStore.delete(k); }
+    },
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    document: {
+      getElementById: (id: string) => domElements[id] || null,
+      querySelectorAll: () => [],
+      createElement: () => ({ id: '', className: '', innerHTML: '', dataset: {}, appendChild: () => {}, remove: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} }, style: {} }),
+      body: { appendChild: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} } },
+      addEventListener: () => {}
+    },
+    addEventListener: () => {},
+    triggerToast: () => {}
+  };
+  orphanSandbox.window = orphanSandbox;
+  orphanSandbox.globalThis = orphanSandbox;
+  vm.runInNewContext(appCoreCode, orphanSandbox);
+  vm.runInNewContext(authManagerCode, orphanSandbox);
+  orphanSandbox.ForecasterAuth.enterDemoMode();
+
+  orphanSandbox.pharmacyData = [
+    { id: 'phm_orp_a', name: 'Ibuprofen 400mg', quantity: 10, currentStock: 10, unit: 'tablets', threshold: 2, price: 3, consumptionLogs: [] },
+    { id: 'phm_orp_b', name: 'Amoxicillin Box 10s', quantity: 5, currentStock: 5, unit: 'packs', trackingUnit: 'box', tabletsPerUnit: 10, threshold: 1, price: 90, consumptionLogs: [] }
+  ];
+  orphanSandbox.medicalCases = [];
+  orphanSandbox.medicalDeductionLogs = [];
+
+  // 14.1 Create case with 2 medicines (whole + fractional box->pill conversion), remove 1 medicine
+  const caseOneRes = orphanSandbox.saveMedicalCaseData({
+    title: 'Ear Infection',
+    patientName: 'Patient One',
+    date: '2026-12-10',
+    status: 'active',
+    medications: [
+      { pharmacyItemId: 'phm_orp_a', quantityDeducted: 1.5, note: 'Morning' },
+      { pharmacyItemId: 'phm_orp_b', dosageRequested: 2.5, deductionUnit: 'tablet', note: 'Evening' }
+    ]
+  });
+  const caseTwoRes = orphanSandbox.saveMedicalCaseData({
+    title: 'Active Migraine',
+    patientName: 'Patient Two',
+    date: '2026-12-11',
+    status: 'active',
+    medications: [
+      { pharmacyItemId: 'phm_orp_a', quantityDeducted: 0.5, note: 'Keep active' }
+    ]
+  });
+  const itemA = orphanSandbox.pharmacyData.find((m: any) => m.id === 'phm_orp_a');
+  const itemB = orphanSandbox.pharmacyData.find((m: any) => m.id === 'phm_orp_b');
+  const medBEntry = caseOneRes.medicalCase?.medications?.find((m: any) => m.pharmacyItemId === 'phm_orp_b');
+
+  // Remove only medicine B from Case One
+  const singleRemoveRes = orphanSandbox.removeMedicalCaseMedication(
+    caseOneRes.medicalCase?.id,
+    medBEntry?.deductionId,
+    { restoreStock: true, cancelLog: true }
+  );
+  orphanSandbox.renderMedicalFileViews();
+  const activeAfterSingleRemove = orphanSandbox.getActiveMedicalDeductionLogs();
+  const histHtmlAfterSingleRemove = domElements['medical-deduction-history-rows'].innerHTML;
+
+  assert(
+    singleRemoveRes.ok === true &&
+    itemB.quantity === 5 &&
+    itemA.quantity === 8 &&
+    activeAfterSingleRemove.length === 2 &&
+    !activeAfterSingleRemove.some((l: any) => l.id === medBEntry?.deductionId) &&
+    !histHtmlAfterSingleRemove.includes('Amoxicillin Box 10s') &&
+    histHtmlAfterSingleRemove.includes('Ear Infection') &&
+    histHtmlAfterSingleRemove.includes('Active Migraine') &&
+    domElements['medhistory-tab-count'].textContent === '2',
+    'Single Medicine Removal History Cleanup',
+    'Removing Amoxicillin from case restores only Amoxicillin stock (5 boxes) and removes its entry from active deduction history UI',
+    `qtyB=${itemB.quantity}, qtyA=${itemA.quantity}, activeLen=${activeAfterSingleRemove.length}, tabCount=${domElements['medhistory-tab-count'].textContent}`
+  );
+
+  // 14.2 Delete Case One cleanly: restores only un-reversed Ibuprofen (1.5 -> 9.5) without double-restoring Amoxicillin, purges Case One from active history
+  const delCaseOneRes = orphanSandbox.deleteMedicalCaseById(caseOneRes.medicalCase?.id, { restoreStock: true });
+  orphanSandbox.renderMedicalFileViews();
+  const activeAfterDeleteCase = orphanSandbox.getActiveMedicalDeductionLogs();
+  const histHtmlAfterDeleteCase = domElements['medical-deduction-history-rows'].innerHTML;
+  const caseOneDedLog = orphanSandbox.medicalDeductionLogs.find((l: any) => l.medicalCaseId === caseOneRes.medicalCase?.id && l.pharmacyItemId === 'phm_orp_a' && l.status === 'deleted_case');
+
+  assert(
+    delCaseOneRes.ok === true &&
+    itemA.quantity === 9.5 &&
+    itemB.quantity === 5 &&
+    Boolean(caseOneDedLog) &&
+    activeAfterDeleteCase.length === 1 &&
+    activeAfterDeleteCase[0].medicalCaseId === caseTwoRes.medicalCase?.id &&
+    !histHtmlAfterDeleteCase.includes('Ear Infection') &&
+    histHtmlAfterDeleteCase.includes('Active Migraine') &&
+    domElements['medhistory-tab-count'].textContent === '1',
+    'Deleted Case Cascade History Cleanup',
+    'Deleting Ear Infection restores only remaining Ibuprofen (8 -> 9.5) with zero double-restore and removes all Ear Infection rows from active history UI',
+    `qtyA=${itemA.quantity}, qtyB=${itemB.quantity}, activeLen=${activeAfterDeleteCase.length}, hasDeletedMarker=${Boolean(caseOneDedLog)}`
+  );
+
+  // 14.3 Inject manual/imported stale orphan logs (with missing caseId AND legacy title-only orphan) + standalone historical log
+  orphanSandbox.medicalDeductionLogs.push(
+    {
+      id: 'medded_stale_orphan_id',
+      createdAt: '2026-12-01T10:00:00.000Z',
+      medicalCaseId: 'medcase_non_existent_999',
+      medicalCaseTitle: 'Ghost Deleted Visit',
+      patientName: 'Ghost',
+      pharmacyItemId: 'phm_orp_a',
+      itemNameSnapshot: 'Ghost Medicine X',
+      quantityDeducted: 1,
+      stockBefore: 10,
+      stockAfter: 9,
+      unit: 'tablets',
+      status: 'deducted'
+    },
+    {
+      id: 'medded_legacy_orphan_title_only',
+      createdAt: '2026-12-01T11:00:00.000Z',
+      medicalCaseTitle: 'Legacy Deleted Case Without ID',
+      patientName: 'Legacy',
+      itemNameSnapshot: 'Legacy Orphan Syrup',
+      quantityDeducted: 2,
+      stockBefore: 5,
+      stockAfter: 3,
+      unit: 'ml',
+      status: 'deducted'
+    }
+  );
+  const recFirst = orphanSandbox.reconcileOrphanMedicalDeductionLogs({ persist: false });
+  const recSecond = orphanSandbox.reconcileOrphanMedicalDeductionLogs({ persist: false });
+  orphanSandbox.renderMedicalFileViews();
+  const activeAfterOrphanClean = orphanSandbox.getActiveMedicalDeductionLogs();
+  const histHtmlAfterOrphanClean = domElements['medical-deduction-history-rows'].innerHTML;
+  const staleFlagged = orphanSandbox.medicalDeductionLogs.find((l: any) => l.id === 'medded_stale_orphan_id');
+  const legacyFlagged = orphanSandbox.medicalDeductionLogs.find((l: any) => l.id === 'medded_legacy_orphan_title_only');
+
+  assert(
+    recFirst.changed === true &&
+    recFirst.reconciledCount === 2 &&
+    recSecond.changed === false &&
+    staleFlagged?.status === 'deleted_case' &&
+    legacyFlagged?.status === 'deleted_case' &&
+    activeAfterOrphanClean.length === 1 &&
+    !histHtmlAfterOrphanClean.includes('Ghost Medicine X') &&
+    !histHtmlAfterOrphanClean.includes('Legacy Orphan Syrup') &&
+    histHtmlAfterOrphanClean.includes('Active Migraine') &&
+    orphanStore.size === 0,
+    'Idempotent Orphan Reconciliation & UI Filtering',
+    'Safely flags ID-based and legacy title-based orphan logs without touching valid cases, is idempotent, and excludes orphans from UI',
+    `rec1=${recFirst.reconciledCount}, rec2=${recSecond.changed}, activeLen=${activeAfterOrphanClean.length}, demoWrites=${orphanStore.size}`
+  );
+
+  // 14.4 JSON backup export/restore keeps deduction history synced with existing medical cases
+  await request(`/api/cloud-sync/vault/${testVaultId}`, {
+    method: 'POST',
+    headers: testHeaders,
+    body: JSON.stringify({
+      pharmacyData: JSON.parse(JSON.stringify(orphanSandbox.pharmacyData)),
+      medicalCases: JSON.parse(JSON.stringify(orphanSandbox.medicalCases)),
+      medicalDeductionLogs: JSON.parse(JSON.stringify(orphanSandbox.medicalDeductionLogs))
+    })
+  });
+  const orpExport = await request(`/api/backup/export?vaultId=${testVaultId}`, {
+    method: 'GET',
+    headers: testHeaders
+  });
+  const orpBackup = orpExport.body?.backup;
+  const orpRestore = await request('/api/backup/restore', {
+    method: 'POST',
+    headers: testHeaders,
+    body: JSON.stringify({ vaultId: testVaultId, backupData: orpBackup, mode: 'replace', selectedModules: ['inventory'] })
+  });
+  const restoredOrpCases = orpRestore.body?.vault?.medicalCases || [];
+  const restoredOrpLogs = orpRestore.body?.vault?.medicalDeductionLogs || [];
+  orphanSandbox.medicalCases = restoredOrpCases;
+  orphanSandbox.medicalDeductionLogs = restoredOrpLogs;
+  orphanSandbox.reconcileOrphanMedicalDeductionLogs({ persist: false });
+  const activePostRestore = orphanSandbox.getActiveMedicalDeductionLogs();
+
+  assert(
+    orpExport.status === 200 &&
+    orpRestore.status === 200 &&
+    restoredOrpCases.length === 1 &&
+    activePostRestore.length === 1 &&
+    activePostRestore[0].medicalCaseId === caseTwoRes.medicalCase?.id &&
+    restoredOrpLogs.some((l: any) => l.id === 'medded_stale_orphan_id' && l.status === 'deleted_case'),
+    'Backup Export & Restore Sync for Deduction History',
+    'Restoring v2.0.0 backup preserves synced active medicalCases & medicalDeductionLogs with zero re-activated orphans',
+    `cases=${restoredOrpCases.length}, activePostRestore=${activePostRestore.length}`
+  );
+
+  // ============================================================================
   // Summary & Evaluation
   // ============================================================================
   const passed = results.filter(r => r.passed).length;

@@ -373,6 +373,9 @@
       if (typeof window.recalculateAllInstallmentPlans === 'function') {
         window.recalculateAllInstallmentPlans({ silent: true });
       }
+      if (typeof window.reconcileOrphanMedicalDeductionLogs === 'function') {
+        window.reconcileOrphanMedicalDeductionLogs({ persist: false });
+      }
       return;
     }
 
@@ -436,6 +439,9 @@
     // Automatically purge any demo data that might have leaked into non-demo localStorage
     if (typeof window.cleanDemoDataIfNonDemo === 'function') {
       window.cleanDemoDataIfNonDemo();
+    }
+    if (typeof window.reconcileOrphanMedicalDeductionLogs === 'function') {
+      window.reconcileOrphanMedicalDeductionLogs({ persist: hasActiveClientSession() });
     }
 
     const storedLimits = localStorage.getItem('pro_budget_limits');
@@ -6565,6 +6571,140 @@
     return null;
   };
 
+  window.isMedicalLogInactiveStatus = function(status) {
+    const st = String(status || '').trim().toLowerCase();
+    return st === 'cancelled' || st === 'canceled' || st === 'reversed' || st === 'deleted' || st === 'deleted_case';
+  };
+
+  window.isMedicalLogLinkedToCase = function(log, caseObj) {
+    if (!log || !caseObj) return false;
+    const logCaseId = String(log.medicalCaseId || log.caseId || '').trim();
+    if (logCaseId) {
+      return Boolean(caseObj.id && logCaseId === String(caseObj.id).trim());
+    }
+    const logTitle = String(log.medicalCaseTitle || log.caseTitle || '').trim().toLowerCase();
+    const caseTitle = String(caseObj.title || '').trim().toLowerCase();
+    if (!logTitle || !caseTitle || logTitle !== caseTitle) return false;
+    const logPatient = String(log.patientName || '').trim().toLowerCase();
+    const casePatient = String(caseObj.patientName || '').trim().toLowerCase();
+    if (logPatient && casePatient && logPatient !== casePatient) return false;
+    const meds = Array.isArray(caseObj.medications) ? caseObj.medications : [];
+    const logItemId = String(log.pharmacyItemId || log.medicineId || '').trim();
+    const logItemName = String(log.itemNameSnapshot || log.medicineName || '').trim().toLowerCase();
+    if (meds.length > 0 && (logItemId || logItemName)) {
+      const medMatches = meds.some(m => {
+        if (!m) return false;
+        const idHit = logItemId && m.pharmacyItemId && String(m.pharmacyItemId).trim() === logItemId;
+        const nameHit = logItemName && String(m.itemNameSnapshot || '').trim().toLowerCase() === logItemName;
+        return idHit || nameHit;
+      });
+      if (medMatches) return true;
+    }
+    const logDate = String(log.createdAt || log.date || '').slice(0, 10);
+    const caseDate = String(caseObj.date || '').slice(0, 10);
+    return Boolean(logDate && caseDate && logDate === caseDate);
+  };
+
+  window.doesMedicalLogHaveExistingCase = function(log, casesList) {
+    if (!log || typeof log !== 'object') return false;
+    const cases = Array.isArray(casesList) ? casesList : (Array.isArray(window.medicalCases) ? window.medicalCases : []);
+    if (log.parentCaseDeleted === true) return false;
+    const logCaseId = String(log.medicalCaseId || log.caseId || '').trim();
+    if (logCaseId) {
+      return cases.some(c => c && String(c.id || '').trim() === logCaseId);
+    }
+    const logTitle = String(log.medicalCaseTitle || log.caseTitle || '').trim();
+    if (logTitle) {
+      return cases.some(c => window.isMedicalLogLinkedToCase(log, c));
+    }
+    // Truly standalone legacy record with neither caseId nor caseTitle: preserve untouched
+    return true;
+  };
+
+  window.isMedicalLogMatchingEntry = function(log, medEntry, caseObj) {
+    if (!log || !medEntry) return false;
+    const dId = String(medEntry.deductionId || medEntry.deductionLogId || '').trim();
+    if (dId) {
+      const logId = String(log.id || '').trim();
+      const logDedId = String(log.deductionId || log.deductionLogId || log.parentDeductionId || '').trim();
+      if (logId === dId || logDedId === dId) return true;
+    }
+    if (caseObj && !window.isMedicalLogLinkedToCase(log, caseObj)) return false;
+    const logMedId = String(log.pharmacyItemId || log.medicineId || '').trim();
+    const entryMedId = String(medEntry.pharmacyItemId || medEntry.medicineId || '').trim();
+    const logMedName = String(log.itemNameSnapshot || log.medicineName || '').trim().toLowerCase();
+    const entryMedName = String(medEntry.itemNameSnapshot || medEntry.medicineName || '').trim().toLowerCase();
+    const medMatches = (logMedId && entryMedId && logMedId === entryMedId) || (logMedName && entryMedName && logMedName === entryMedName);
+    if (!medMatches) return false;
+    const entryTs = String(medEntry.deductedAt || '').slice(0, 10);
+    const logTs = String(log.createdAt || log.date || '').slice(0, 10);
+    if (entryTs && logTs && entryTs !== logTs) return false;
+    return true;
+  };
+
+  window.getActiveMedicalDeductionLogs = function(options = {}) {
+    const cases = Array.isArray(window.medicalCases) ? window.medicalCases : [];
+    const logs = Array.isArray(window.medicalDeductionLogs) ? window.medicalDeductionLogs : [];
+    const includeCancelled = Boolean(options.includeCancelled);
+    return logs.filter(l => {
+      if (!l || typeof l !== 'object') return false;
+      const st = String(l.status || '').trim().toLowerCase();
+      if (st === 'deleted' || st === 'deleted_case' || l.parentCaseDeleted === true) return false;
+      if (!includeCancelled && window.isMedicalLogInactiveStatus(st)) return false;
+      if (!window.doesMedicalLogHaveExistingCase(l, cases)) return false;
+      return true;
+    });
+  };
+
+  window.reconcileOrphanMedicalDeductionLogs = function(options = {}) {
+    if (!Array.isArray(window.medicalDeductionLogs)) window.medicalDeductionLogs = [];
+    const cases = Array.isArray(window.medicalCases) ? window.medicalCases : [];
+    const logs = window.medicalDeductionLogs;
+    const nowIso = new Date().toISOString();
+    let changed = false;
+    let reconciledCount = 0;
+
+    for (let i = logs.length - 1; i >= 0; i--) {
+      const l = logs[i];
+      if (!l || typeof l !== 'object') continue;
+      if (!window.doesMedicalLogHaveExistingCase(l, cases)) {
+        if (options.purgeOrphans) {
+          logs.splice(i, 1);
+          changed = true;
+          reconciledCount++;
+          continue;
+        }
+        let itemChanged = false;
+        if (!l.parentCaseDeleted) {
+          l.parentCaseDeleted = true;
+          itemChanged = true;
+        }
+        if (!l.deletedCaseAt) {
+          l.deletedCaseAt = nowIso;
+          itemChanged = true;
+        }
+        const st = String(l.status || '').trim().toLowerCase();
+        if (!st || st === 'deducted') {
+          l.status = 'deleted_case';
+          l.orphaned = true;
+          itemChanged = true;
+        }
+        if (itemChanged) {
+          changed = true;
+          reconciledCount++;
+        }
+      }
+    }
+
+    if (changed && options.persist && typeof window.saveMedicalFileDatabases === 'function') {
+      const isDemo = typeof window.isDemoUser === 'function' ? window.isDemoUser() : false;
+      if (!isDemo) {
+        window.saveMedicalFileDatabases();
+      }
+    }
+    return { changed, reconciledCount };
+  };
+
   window.getLinkedMedicalCasesForMedication = function(batches, medName) {
     const cases = Array.isArray(window.medicalCases) ? window.medicalCases : [];
     const batchIds = new Set((batches || []).map(b => b && b.id).filter(Boolean));
@@ -7175,12 +7315,22 @@
     const restoreOnReduce = options.reconcileChoice === 'restore';
 
     // Handle removed rows
-    if (restoreOnReduce) {
-      removedMeds.forEach(rm => {
-        const restoredItem = window.restoreMedicalStockUnits(rm, parseFloat(rm.stockDeducted !== undefined ? rm.stockDeducted : rm.quantityDeducted) || 0, caseObj, `Removed from case: ${caseObj.title}`);
+    removedMeds.forEach(rm => {
+      let restoredItem = null;
+      if (restoreOnReduce) {
+        restoredItem = window.restoreMedicalStockUnits(rm, parseFloat(rm.stockDeducted !== undefined ? rm.stockDeducted : rm.quantityDeducted) || 0, caseObj, `Removed from case: ${caseObj.title}`);
         if (restoredItem) modifiedPharmacyItems.push(restoredItem);
+      }
+      (window.medicalDeductionLogs || []).forEach(l => {
+        if (!l || l.status === 'restored' || window.isMedicalLogInactiveStatus(l.status)) return;
+        if (window.isMedicalLogMatchingEntry(l, rm, caseObj)) {
+          l.status = 'cancelled';
+          l.cancelledAt = nowIso;
+          l.stockRestored = Boolean(restoreOnReduce && restoredItem);
+          if (restoreOnReduce && restoredItem) l.stockAfterRestore = restoredItem.quantity;
+        }
       });
-    }
+    });
 
     // Track remaining available per item when clamping
     const remainingAvailByItem = new Map();
@@ -7614,7 +7764,19 @@
     }
     const caseObj = (window.medicalCases || []).find(c => c && c.id === caseId);
     if (!caseObj || !Array.isArray(caseObj.medications)) return { ok: false, code: 'NOT_FOUND' };
-    const idx = caseObj.medications.findIndex(m => m && m.deductionId === deductionId);
+    let idx = deductionId
+      ? caseObj.medications.findIndex(m => m && (m.deductionId === deductionId || m.deductionLogId === deductionId))
+      : -1;
+    if (idx === -1 && (options.pharmacyItemId || options.itemNameSnapshot)) {
+      const targetId = String(options.pharmacyItemId || '').trim();
+      const targetName = String(options.itemNameSnapshot || '').trim().toLowerCase();
+      idx = caseObj.medications.findIndex(m => {
+        if (!m) return false;
+        if (targetId && m.pharmacyItemId === targetId) return true;
+        if (targetName && String(m.itemNameSnapshot || '').trim().toLowerCase() === targetName) return true;
+        return false;
+      });
+    }
     if (idx === -1) return { ok: false, code: 'NOT_FOUND' };
 
     const nowIso = new Date().toISOString();
@@ -7655,38 +7817,44 @@
         }
         modified.push(targetItem);
       }
+    }
 
-      if (options.cancelLog !== false) {
-        if (!Array.isArray(window.medicalDeductionLogs)) window.medicalDeductionLogs = [];
-        const origLog = window.medicalDeductionLogs.find(l => l && l.id === removed.deductionId);
-        if (origLog) {
-          origLog.status = 'cancelled';
-          origLog.cancelledAt = nowIso;
-          origLog.stockRestored = Boolean(targetItem);
-          if (targetItem) origLog.stockAfterRestore = targetItem.quantity;
-        } else {
-          window.medicalDeductionLogs.unshift({
-            id: removed.deductionId || ('medcan_' + Date.now()),
-            createdAt: nowIso,
-            cancelledAt: nowIso,
-            medicalCaseId: caseObj.id,
-            medicalCaseTitle: caseObj.title,
-            patientName: caseObj.patientName,
-            pharmacyItemId: removed.pharmacyItemId || '',
-            itemNameSnapshot: removed.itemNameSnapshot || 'Medication',
-            dosageRequested: removed.dosageRequested || restoreStockQty,
-            deductionUnit: removed.deductionUnit || 'native',
-            tabletsPerUnitUsed: removed.tabletsPerUnitUsed || 1,
-            stockDeducted: restoreStockQty,
-            quantityDeducted: restoreStockQty,
-            stockBefore: removed.stockAfter ?? 0,
-            stockAfter: targetItem ? targetItem.quantity : (removed.stockAfter ?? 0),
-            unit: removed.unit || 'units',
-            note: `Cancelled from case: ${caseObj.title}`,
-            status: 'cancelled',
-            stockRestored: Boolean(targetItem)
-          });
+    if (options.cancelLog !== false) {
+      if (!Array.isArray(window.medicalDeductionLogs)) window.medicalDeductionLogs = [];
+      let matchedAnyLog = false;
+      window.medicalDeductionLogs.forEach(l => {
+        if (!l || l.status === 'restored' || window.isMedicalLogInactiveStatus(l.status)) return;
+        if (window.isMedicalLogMatchingEntry(l, removed, caseObj)) {
+          matchedAnyLog = true;
+          l.status = 'cancelled';
+          l.cancelledAt = nowIso;
+          l.stockRestored = Boolean(shouldRestore && targetItem);
+          if (shouldRestore && targetItem) l.stockAfterRestore = targetItem.quantity;
         }
+      });
+
+      if (!matchedAnyLog && shouldRestore) {
+        window.medicalDeductionLogs.unshift({
+          id: removed.deductionId || ('medcan_' + Date.now()),
+          createdAt: nowIso,
+          cancelledAt: nowIso,
+          medicalCaseId: caseObj.id,
+          medicalCaseTitle: caseObj.title,
+          patientName: caseObj.patientName,
+          pharmacyItemId: removed.pharmacyItemId || '',
+          itemNameSnapshot: removed.itemNameSnapshot || 'Medication',
+          dosageRequested: removed.dosageRequested || restoreStockQty,
+          deductionUnit: removed.deductionUnit || 'native',
+          tabletsPerUnitUsed: removed.tabletsPerUnitUsed || 1,
+          stockDeducted: restoreStockQty,
+          quantityDeducted: restoreStockQty,
+          stockBefore: removed.stockAfter ?? 0,
+          stockAfter: targetItem ? targetItem.quantity : (removed.stockAfter ?? 0),
+          unit: removed.unit || 'units',
+          note: `Cancelled from case: ${caseObj.title}`,
+          status: 'cancelled',
+          stockRestored: Boolean(targetItem)
+        });
       }
     }
 
@@ -7749,22 +7917,102 @@
     const idx = cases.findIndex(c => c && c.id === caseId);
     if (idx === -1) return { ok: false, code: 'NOT_FOUND' };
 
+    const nowIso = new Date().toISOString();
     const target = cases[idx];
     cases.splice(idx, 1);
 
+    if (!Array.isArray(window.medicalDeductionLogs)) window.medicalDeductionLogs = [];
+    const targetMedIds = new Set((target.medications || []).map(m => m && (m.deductionId || m.deductionLogId)).filter(Boolean));
+    const preLinkedLogs = window.medicalDeductionLogs.filter(l => {
+      if (!l) return false;
+      if (window.isMedicalLogLinkedToCase(l, target)) return true;
+      const lid = String(l.id || l.deductionId || l.parentDeductionId || '').trim();
+      return Boolean(lid && targetMedIds.has(lid));
+    });
+
+    const alreadyReversedIds = new Set();
+    preLinkedLogs.forEach(l => {
+      const st = String(l.status || '').trim().toLowerCase();
+      if (window.isMedicalLogInactiveStatus(st)) {
+        if (l.id) alreadyReversedIds.add(l.id);
+        if (l.deductionId) alreadyReversedIds.add(l.deductionId);
+        if (l.parentDeductionId) alreadyReversedIds.add(l.parentDeductionId);
+      }
+    });
+
+    const shouldRestore = options.restoreStock !== false;
     const modified = [];
-    if (options.restoreStock && Array.isArray(target.medications)) {
-      target.medications.forEach(m => {
-        const restoredItem = window.restoreMedicalStockUnits(m, parseFloat(m.quantityDeducted) || 0, target, `Case deleted: ${target.title}`);
-        if (restoredItem) modified.push(restoredItem);
+    const modifiedIds = new Set();
+    const restoredMedKeys = new Set();
+    const addModified = (it) => {
+      if (it && it.id && !modifiedIds.has(it.id)) {
+        modifiedIds.add(it.id);
+        modified.push(it);
+      }
+    };
+
+    if (shouldRestore) {
+      if (Array.isArray(target.medications)) {
+        target.medications.forEach(m => {
+          if (!m) return;
+          const mDedId = String(m.deductionId || m.deductionLogId || '').trim();
+          if (mDedId && alreadyReversedIds.has(mDedId)) return;
+          const restoreQty = window.roundStock6(parseFloat(m.stockDeducted !== undefined ? m.stockDeducted : m.quantityDeducted) || 0);
+          if (restoreQty <= 0) return;
+          const restoredItem = window.restoreMedicalStockUnits(m, restoreQty, target, `Case deleted: ${target.title}`);
+          addModified(restoredItem);
+          if (mDedId) restoredMedKeys.add(mDedId);
+        });
+      }
+
+      // Restore any un-reversed active logs linked to this case that were not represented on target.medications
+      preLinkedLogs.forEach(l => {
+        const st = String(l.status || '').trim().toLowerCase();
+        if (st === 'restored' || window.isMedicalLogInactiveStatus(st)) return;
+        const logKey = String(l.id || l.deductionId || '').trim();
+        if (logKey && (alreadyReversedIds.has(logKey) || restoredMedKeys.has(logKey))) return;
+        const alreadyCoveredByMed = (target.medications || []).some(m => window.isMedicalLogMatchingEntry(l, m, target));
+        if (alreadyCoveredByMed) return;
+        const restoreQty = window.roundStock6(parseFloat(l.stockDeducted !== undefined ? l.stockDeducted : l.quantityDeducted) || 0);
+        if (restoreQty <= 0) return;
+        const restoredItem = window.restoreMedicalStockUnits({
+          deductionId: logKey,
+          pharmacyItemId: l.pharmacyItemId || l.medicineId || '',
+          itemNameSnapshot: l.itemNameSnapshot || l.medicineName || '',
+          unit: l.unit || 'units'
+        }, restoreQty, target, `Case deleted: ${target.title}`);
+        addModified(restoredItem);
       });
+    }
+
+    // Cascade cleanup across ALL logs belonging to the deleted case
+    for (let i = window.medicalDeductionLogs.length - 1; i >= 0; i--) {
+      const l = window.medicalDeductionLogs[i];
+      if (!l) continue;
+      const isLinked = window.isMedicalLogLinkedToCase(l, target) ||
+        (l.id && targetMedIds.has(l.id)) ||
+        (l.parentDeductionId && targetMedIds.has(l.parentDeductionId));
+      if (!isLinked) continue;
+
+      if (options.purgeDeletedLogs) {
+        window.medicalDeductionLogs.splice(i, 1);
+        continue;
+      }
+
+      l.parentCaseDeleted = true;
+      l.deletedCaseAt = nowIso;
+      const st = String(l.status || '').trim().toLowerCase();
+      if (!st || st === 'deducted') {
+        l.status = 'deleted_case';
+        l.stockRestored = Boolean(shouldRestore);
+      }
     }
 
     if (document.getElementById('medcase-edit-id')?.value === caseId) {
       window.resetMedicalCaseForm();
     }
     window.syncPharmacyAfterMedicalChange(modified);
-    return { ok: true, deletedCase: target, restored: Boolean(options.restoreStock) };
+    return { ok: true, deletedCase: target, restored: Boolean(shouldRestore) };
   };
 
   window.requestDeleteMedicalCase = function(caseId) {
@@ -7860,22 +8108,28 @@
   };
 
   window.renderMedicalFileViews = function() {
+    if (typeof window.reconcileOrphanMedicalDeductionLogs === 'function') {
+      window.reconcileOrphanMedicalDeductionLogs({ persist: false });
+    }
     const cases = Array.isArray(window.medicalCases) ? window.medicalCases : [];
-    const logs = Array.isArray(window.medicalDeductionLogs) ? window.medicalDeductionLogs : [];
+    const activeLogs = typeof window.getActiveMedicalDeductionLogs === 'function'
+      ? window.getActiveMedicalDeductionLogs()
+      : (Array.isArray(window.medicalDeductionLogs) ? window.medicalDeductionLogs : []);
     const t = window.getMedicalI18n();
 
     const tabCount = document.getElementById('medfile-tab-count');
     if (tabCount) tabCount.textContent = String(cases.length);
     const histCount = document.getElementById('medhistory-tab-count');
-    if (histCount) histCount.textContent = String(logs.length);
+    if (histCount) histCount.textContent = String(activeLogs.length);
 
     const activeCount = cases.filter(c => c && (c.status === 'active' || c.status === 'ongoing')).length;
     const resolvedCount = cases.filter(c => c && c.status === 'resolved').length;
+    const activeDeductionMovements = activeLogs.filter(l => l && l.status !== 'restored').length;
     const headerStats = document.getElementById('medical-file-header-stats');
     if (headerStats) {
       headerStats.innerHTML = `
         <span class="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">${t.kpiActiveOngoing}: ${activeCount}</span>
-        <span class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">${t.kpiTotalDeductions}: ${logs.filter(l => l && l.status !== 'restored' && l.status !== 'cancelled').length}</span>
+        <span class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">${t.kpiTotalDeductions}: ${activeDeductionMovements}</span>
       `;
     }
 
@@ -7896,7 +8150,7 @@
         </div>
         <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
           <div class="text-[11px] font-bold text-slate-400">${window.escapeHtml(t.kpiTotalDeductions)}</div>
-          <div class="text-xl font-black text-blue-600 dark:text-blue-400 mt-0.5">${logs.length}</div>
+          <div class="text-xl font-black text-blue-600 dark:text-blue-400 mt-0.5">${activeLogs.length}</div>
         </div>
       `;
     }
@@ -8021,6 +8275,7 @@
     const container = document.getElementById('medical-deduction-history-rows');
     if (!container) return;
     const t = window.getMedicalI18n();
+    const cases = Array.isArray(window.medicalCases) ? window.medicalCases : [];
     const logs = Array.isArray(window.medicalDeductionLogs) ? window.medicalDeductionLogs : [];
 
     const search = (document.getElementById('medhistory-search')?.value || '').trim().toLowerCase();
@@ -8028,10 +8283,16 @@
     const caseFilter = document.getElementById('medhistory-filter-case')?.value || 'all';
 
     const filtered = logs.filter(l => {
-      if (!l) return false;
-      const st = l.status === 'cancelled' ? 'cancelled' : (l.status === 'restored' ? 'restored' : 'deducted');
+      if (!l || typeof l !== 'object') return false;
+      const rawSt = String(l.status || '').trim().toLowerCase();
+      if (rawSt === 'deleted' || rawSt === 'deleted_case' || l.parentCaseDeleted === true) return false;
+      if (!window.doesMedicalLogHaveExistingCase(l, cases)) return false;
+
+      const isCancelledEntry = rawSt === 'cancelled' || rawSt === 'canceled' || rawSt === 'reversed';
+      if (statusFilter !== 'cancelled' && isCancelledEntry) return false;
+      const st = isCancelledEntry ? 'cancelled' : (rawSt === 'restored' ? 'restored' : 'deducted');
       if (statusFilter !== 'all' && st !== statusFilter) return false;
-      if (caseFilter !== 'all' && l.medicalCaseId !== caseFilter) return false;
+      if (caseFilter !== 'all' && (l.medicalCaseId || l.caseId) !== caseFilter) return false;
       if (search) {
         const hay = `${l.itemNameSnapshot || ''} ${l.medicalCaseTitle || ''} ${l.patientName || ''} ${l.note || ''}`.toLowerCase();
         if (!hay.includes(search)) return false;
@@ -9595,7 +9856,22 @@
             stockData: (isInv || isPrt) ? stockItems : [],
             pharmacyData: isInv ? rawPharmacyItems : [],
             medicalCases: isInv ? (local.medicalCases || A('pro_medical_cases_v1')) : [],
-            medicalDeductionLogs: isInv ? (local.medicalDeductionLogs || A('pro_medical_deduction_logs_v1')) : [],
+            medicalDeductionLogs: isInv ? (() => {
+              const rawCases = local.medicalCases || A('pro_medical_cases_v1');
+              const rawLogs = local.medicalDeductionLogs || A('pro_medical_deduction_logs_v1');
+              return Array.isArray(rawLogs) ? rawLogs.map(l => {
+                if (!l || typeof l !== 'object') return l;
+                if (typeof window.doesMedicalLogHaveExistingCase === 'function' && !window.doesMedicalLogHaveExistingCase(l, rawCases)) {
+                  const st = String(l.status || '').trim().toLowerCase();
+                  return {
+                    ...l,
+                    parentCaseDeleted: true,
+                    status: (!st || st === 'deducted') ? 'deleted_case' : l.status
+                  };
+                }
+                return l;
+              }) : [];
+            })() : [],
             spareParts: (isInv || isPrt) ? spareParts : [],
             hiddenItems: (isInv || isPrt) ? hiddenItems : []
           },
