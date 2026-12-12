@@ -1389,6 +1389,228 @@ async function runTests() {
   );
 
   // ============================================================================
+  // Test Category 13: Fractional Dosages, Box/Strip Conversion & Cancel Rollback
+  // ============================================================================
+  console.log('\n--- Test Category 13: Fractional Dosages, Box/Strip Conversion & Cancel Rollback ---');
+
+  const medFractionStore = new Map<string, string>();
+  const medFractionSandbox: any = {
+    console, Math, Number, parseFloat, parseInt, isNaN, isFinite,
+    Date, JSON, Array, Object, Set, Map, String, RegExp, Error, Promise,
+    encodeURIComponent, decodeURIComponent,
+    setTimeout: () => 0, clearTimeout: () => {},
+    localStorage: {
+      getItem: (k: string) => medFractionStore.has(k) ? medFractionStore.get(k)! : null,
+      setItem: (k: string, v: string) => { medFractionStore.set(k, String(v)); },
+      removeItem: (k: string) => { medFractionStore.delete(k); }
+    },
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    document: {
+      getElementById: () => null,
+      querySelectorAll: () => [],
+      createElement: () => ({ id: '', className: '', innerHTML: '', dataset: {}, appendChild: () => {}, remove: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} }, style: {} }),
+      body: { appendChild: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} } },
+      addEventListener: () => {}
+    },
+    addEventListener: () => {},
+    triggerToast: () => {}
+  };
+  medFractionSandbox.window = medFractionSandbox;
+  medFractionSandbox.globalThis = medFractionSandbox;
+  vm.runInNewContext(appCoreCode, medFractionSandbox);
+  vm.runInNewContext(authManagerCode, medFractionSandbox);
+  medFractionSandbox.ForecasterAuth.enterDemoMode();
+
+  // Seed legacy 1:1 tablet item and 20-pill-per-box item in-memory
+  medFractionSandbox.pharmacyData = [
+    {
+      id: 'phm_legacy_1to1',
+      name: 'Legacy Tablet 10mg',
+      quantity: 10,
+      currentStock: 10,
+      unit: 'tablets',
+      threshold: 2,
+      price: 5,
+      consumptionLogs: []
+    },
+    {
+      id: 'phm_box_20pills',
+      name: 'Augmentin Box 20s',
+      quantity: 2,
+      currentStock: 2,
+      unit: 'packs',
+      trackingUnit: 'box',
+      tabletsPerUnit: 20,
+      threshold: 0.5,
+      price: 180,
+      consumptionLogs: []
+    }
+  ];
+  medFractionSandbox.medicalCases = [];
+  medFractionSandbox.medicalDeductionLogs = [];
+
+  // 13.1 Unrestricted fractional and whole dosages on 1:1 item (0.125, 0.25, 0.5, 0.75, 1.0, 2.5)
+  const legacyFracCase = medFractionSandbox.saveMedicalCaseData({
+    title: 'Fractional Titration Protocol',
+    patientName: 'Test Patient',
+    date: '2026-12-01',
+    status: 'active',
+    medications: [
+      { pharmacyItemId: 'phm_legacy_1to1', quantityDeducted: 0.125 },
+      { pharmacyItemId: 'phm_legacy_1to1', quantityDeducted: 0.25 },
+      { pharmacyItemId: 'phm_legacy_1to1', quantityDeducted: 0.5 },
+      { pharmacyItemId: 'phm_legacy_1to1', quantityDeducted: 0.75 },
+      { pharmacyItemId: 'phm_legacy_1to1', quantityDeducted: 1.0 },
+      { pharmacyItemId: 'phm_legacy_1to1', quantityDeducted: 2.5 }
+    ]
+  });
+  const legacyItem = medFractionSandbox.pharmacyData.find((m: any) => m.id === 'phm_legacy_1to1');
+  const invalidZeroRes = medFractionSandbox.dispenseMedicationToCase(legacyFracCase.medicalCase?.id, {
+    pharmacyItemId: 'phm_legacy_1to1',
+    dosageRequested: 0
+  });
+  const invalidNegRes = medFractionSandbox.dispenseMedicationToCase(legacyFracCase.medicalCase?.id, {
+    pharmacyItemId: 'phm_legacy_1to1',
+    dosageRequested: -1
+  });
+  const invalidNanRes = medFractionSandbox.dispenseMedicationToCase(legacyFracCase.medicalCase?.id, {
+    pharmacyItemId: 'phm_legacy_1to1',
+    dosageRequested: 'abc'
+  });
+  assert(
+    legacyFracCase.ok === true &&
+    medFractionSandbox.getPharmacyTabletsPerUnit(legacyItem) === 1 &&
+    legacyItem.quantity === 4.875 &&
+    invalidZeroRes.ok === false && invalidZeroRes.code === 'VALIDATION' &&
+    invalidNegRes.ok === false && invalidNegRes.code === 'VALIDATION' &&
+    invalidNanRes.ok === false && invalidNanRes.code === 'VALIDATION',
+    'Unrestricted Fractional Dosages',
+    'Accepts 0.125/0.25/0.5/0.75/1.0/2.5 on legacy 1:1 item (10 - 5.125 = 4.875) and rejects 0, negative, and NaN',
+    `ok=${legacyFracCase.ok}, qty=${legacyItem?.quantity}, zero=${invalidZeroRes.code}, neg=${invalidNegRes.code}, nan=${invalidNanRes.code}`
+  );
+
+  // 13.2 Box/Strip unit conversion (2 boxes * 20 pills/box = 40 pills)
+  const boxCase = medFractionSandbox.saveMedicalCaseData({
+    title: 'Box Conversion Case',
+    patientName: 'Test Child',
+    date: '2026-12-02',
+    status: 'active',
+    medications: [
+      { pharmacyItemId: 'phm_box_20pills', dosageRequested: 0.25, deductionUnit: 'tablet', note: 'Quarter pill' }
+    ]
+  });
+  const boxItem = medFractionSandbox.pharmacyData.find((m: any) => m.id === 'phm_box_20pills');
+  const afterQuarterPill = Number(boxItem?.quantity || 0);
+  const halfPillDispense = medFractionSandbox.dispenseMedicationToCase(boxCase.medicalCase?.id, {
+    pharmacyItemId: 'phm_box_20pills',
+    dosageRequested: 0.5,
+    deductionUnit: 'tablet',
+    note: 'Half pill'
+  });
+  const afterHalfPill = Number(boxItem?.quantity || 0);
+  const fullPillDispense = medFractionSandbox.dispenseMedicationToCase(boxCase.medicalCase?.id, {
+    pharmacyItemId: 'phm_box_20pills',
+    dosageRequested: 1.0,
+    deductionUnit: 'tablet',
+    note: 'Whole pill mistake'
+  });
+  const afterOnePill = Number(boxItem?.quantity || 0);
+  assert(
+    boxCase.ok === true &&
+    afterQuarterPill === 1.9875 &&
+    halfPillDispense.ok === true && afterHalfPill === 1.9625 &&
+    fullPillDispense.ok === true && afterOnePill === 1.9125 &&
+    medFractionSandbox.formatStockQty(afterOnePill * 20) === '38.25',
+    'Box/Strip to Tablet Conversion',
+    'Deducts 0.25 -> 1.9875, +0.50 -> 1.9625, +1.0 -> 1.9125 boxes (38.25 pills remaining)',
+    `after0.25=${afterQuarterPill}, after0.5=${afterHalfPill}, after1.0=${afterOnePill}`
+  );
+
+  // 13.3 Cancel / Remove mistaken medication restores exact batch stock and marks audit log cancelled
+  const mistakeDeductionId = fullPillDispense.entry?.deductionId;
+  const cancelRes = medFractionSandbox.removeMedicalCaseMedication(
+    boxCase.medicalCase?.id,
+    mistakeDeductionId,
+    { restoreStock: true, cancelLog: true }
+  );
+  const afterCancelQty = Number(boxItem?.quantity || 0);
+  const cancelledAuditLog = medFractionSandbox.medicalDeductionLogs.find((l: any) => l.id === mistakeDeductionId);
+  const stillInCase = (boxCase.medicalCase?.medications || []).some((m: any) => m.deductionId === mistakeDeductionId);
+
+  // Also verify graceful cancel when target pharmacy item was deleted
+  const deletedBatchCase = medFractionSandbox.saveMedicalCaseData({
+    title: 'Deleted Batch Rollback Guard',
+    patientName: 'Test Guard',
+    date: '2026-12-03',
+    status: 'active',
+    medications: [{ pharmacyItemId: 'phm_legacy_1to1', quantityDeducted: 0.375 }]
+  });
+  const delMedEntry = deletedBatchCase.medicalCase?.medications?.[0];
+  medFractionSandbox.pharmacyData = medFractionSandbox.pharmacyData.filter((m: any) => m.id !== 'phm_legacy_1to1');
+  const missingBatchCancelRes = medFractionSandbox.removeMedicalCaseMedication(
+    deletedBatchCase.medicalCase?.id,
+    delMedEntry?.deductionId,
+    { restoreStock: true, cancelLog: true }
+  );
+
+  assert(
+    cancelRes.ok === true &&
+    cancelRes.restored === true &&
+    afterCancelQty === 1.9625 &&
+    !stillInCase &&
+    cancelledAuditLog?.status === 'cancelled' &&
+    typeof cancelledAuditLog?.cancelledAt === 'string' &&
+    missingBatchCancelRes.ok === true &&
+    missingBatchCancelRes.missingItem === true &&
+    medFractionStore.size === 0,
+    'Cancel / Remove Mistaken Medication Rollback',
+    'Atomically removes medication from case, restores 0.05 boxes (1.9125 -> 1.9625), marks log cancelled, and handles deleted batch cleanly',
+    `afterCancel=${afterCancelQty}, status=${cancelledAuditLog?.status}, missingItem=${missingBatchCancelRes.missingItem}, demoWrites=${medFractionStore.size}`
+  );
+
+  // 13.4 Backup export, validate, and restore round-trip with fractional balances & cancelled logs
+  const fracVaultPayload = {
+    pharmacyData: JSON.parse(JSON.stringify(medFractionSandbox.pharmacyData)),
+    medicalCases: JSON.parse(JSON.stringify(medFractionSandbox.medicalCases)),
+    medicalDeductionLogs: JSON.parse(JSON.stringify(medFractionSandbox.medicalDeductionLogs))
+  };
+  await request(`/api/cloud-sync/vault/${testVaultId}`, {
+    method: 'POST',
+    headers: testHeaders,
+    body: JSON.stringify(fracVaultPayload)
+  });
+  const fracExport = await request(`/api/backup/export?vaultId=${testVaultId}`, {
+    method: 'GET',
+    headers: testHeaders
+  });
+  const fracBackup = fracExport.body?.backup;
+  const fracValidate = await request('/api/backup/validate', {
+    method: 'POST',
+    headers: testHeaders,
+    body: JSON.stringify({ vaultId: testVaultId, backupData: fracBackup })
+  });
+  const fracRestore = await request('/api/backup/restore', {
+    method: 'POST',
+    headers: testHeaders,
+    body: JSON.stringify({ vaultId: testVaultId, backupData: fracBackup, mode: 'replace', selectedModules: ['inventory'] })
+  });
+  const restoredBox = fracRestore.body?.vault?.pharmacyData?.find((m: any) => m.id === 'phm_box_20pills');
+  const restoredCancelLog = fracRestore.body?.vault?.medicalDeductionLogs?.find((l: any) => l.id === mistakeDeductionId);
+  assert(
+    fracExport.status === 200 &&
+    fracValidate.status === 200 &&
+    fracValidate.body?.valid === true &&
+    fracRestore.status === 200 &&
+    restoredBox?.quantity === 1.9625 &&
+    restoredBox?.trackingUnit === 'box' &&
+    restoredBox?.tabletsPerUnit === 20 &&
+    restoredCancelLog?.status === 'cancelled',
+    'Fractional Pharmacy Backup & Restore Round-Trip',
+    'v2.0.0 export, validate, and restore preserve fractional stock (1.9625), trackingUnit/tabletsPerUnit metadata, and cancelled logs',
+    `qty=${restoredBox?.quantity}, tpu=${restoredBox?.tabletsPerUnit}, logStatus=${restoredCancelLog?.status}`
+  );
+
+  // ============================================================================
   // Summary & Evaluation
   // ============================================================================
   const passed = results.filter(r => r.passed).length;

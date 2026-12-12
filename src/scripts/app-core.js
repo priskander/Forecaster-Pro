@@ -906,6 +906,77 @@
     if (currentVal) filterCat.value = currentVal;
   };
 
+  window.roundStock6 = function(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || Math.abs(n) < 1e-12) return 0;
+    return Math.round((n + Number.EPSILON * (n >= 0 ? 1 : -1)) * 1e6) / 1e6;
+  };
+
+  window.formatStockQty = function(val) {
+    const r = window.roundStock6(val);
+    return String(parseFloat(r.toFixed(6)));
+  };
+
+  window.isBoxOrStripUnit = function(unitVal) {
+    const u = String(unitVal || '').trim().toLowerCase();
+    return ['strips', 'strip', 'packs', 'pack', 'boxes', 'box', 'شريط', 'علبة'].includes(u);
+  };
+
+  window.inferTrackingUnit = function(unitVal) {
+    const u = String(unitVal || '').trim().toLowerCase();
+    if (['strips', 'strip', 'شريط'].includes(u)) return 'strip';
+    if (['packs', 'pack', 'boxes', 'box', 'علبة'].includes(u)) return 'box';
+    return 'tablet';
+  };
+
+  window.getPharmacyTabletsPerUnit = function(item) {
+    if (!item || typeof item !== 'object') return 1;
+    const raw = Number(item.tabletsPerUnit);
+    if (Number.isFinite(raw) && raw >= 1) return window.roundStock6(raw);
+    return 1;
+  };
+
+  window.computeStockDeductionFromDosage = function(item, dosage, deductionUnit) {
+    const parsedDosage = Number(dosage);
+    if (!Number.isFinite(parsedDosage) || parsedDosage <= 0) {
+      return { valid: false, dosageRequested: 0, deductionUnit: 'native', tabletsPerUnitUsed: 1, stockDeducted: 0 };
+    }
+    const tabletsPerUnit = window.getPharmacyTabletsPerUnit(item);
+    const resolvedUnit = (tabletsPerUnit > 1 && deductionUnit === 'tablet') ? 'tablet' : 'native';
+    const stockDeducted = (resolvedUnit === 'tablet' && tabletsPerUnit > 1)
+      ? window.roundStock6(parsedDosage / tabletsPerUnit)
+      : window.roundStock6(parsedDosage);
+    return {
+      valid: stockDeducted > 0,
+      dosageRequested: window.roundStock6(parsedDosage),
+      deductionUnit: resolvedUnit,
+      tabletsPerUnitUsed: tabletsPerUnit,
+      stockDeducted
+    };
+  };
+
+  window.togglePharmacyPackUnitField = function(prefix) {
+    const p = prefix === 'edit-pharmacy' ? 'edit-pharmacy' : 'pharmacy';
+    const unitEl = document.getElementById(`${p}-unit`);
+    const wrapEl = document.getElementById(`${p}-tablets-per-unit-wrap`);
+    const inputEl = document.getElementById(`${p}-tablets-per-unit`);
+    const lblEl = document.getElementById(`lbl-${p}-tablets-per-unit`);
+    if (!unitEl || !wrapEl) return;
+
+    const unitVal = unitEl.value || '';
+    const isBoxOrStrip = window.isBoxOrStripUnit(unitVal);
+    wrapEl.classList.toggle('hidden', !isBoxOrStrip);
+    if (lblEl) {
+      const lang = typeof window.getMedicalLang === 'function' ? window.getMedicalLang() : 'en';
+      lblEl.textContent = lang === 'ar' ? 'عدد الأقراص بالعلبة أو الشريط' : 'Pills per Box/Strip';
+    }
+    if (inputEl && !isBoxOrStrip && (!inputEl.value || Number(inputEl.value) < 1)) {
+      inputEl.value = '1';
+    } else if (inputEl && isBoxOrStrip && (!inputEl.value || Number(inputEl.value) < 1)) {
+      inputEl.value = '10';
+    }
+  };
+
   window.updatePharmacyUnitLabels = function() {
     const unitEl = document.getElementById('pharmacy-unit');
     const buyStyleEl = document.getElementById('pharmacy-buy-style');
@@ -925,6 +996,9 @@
       }
     } else {
       qtyLabel.innerText = `In Stock (${unitText})`;
+    }
+    if (typeof window.togglePharmacyPackUnitField === 'function') {
+      window.togglePharmacyPackUnitField('pharmacy');
     }
     window.updateFormRealtimePreview('pharmacy');
   };
@@ -2899,7 +2973,8 @@
     const prodDate = document.getElementById('pharmacy-prod-date').value;
     const expDate = document.getElementById('pharmacy-exp-date').value;
     const dosage = document.getElementById('pharmacy-dosage').value.trim();
-    const doseQty = parseFloat(document.getElementById('pharmacy-dose-qty')?.value) || 1;
+    const rawDoseQty = parseFloat(document.getElementById('pharmacy-dose-qty')?.value);
+    const doseQty = (Number.isFinite(rawDoseQty) && rawDoseQty > 0) ? window.roundStock6(rawDoseQty) : 1;
     const reason = document.getElementById('pharmacy-reason').value.trim();
     const prescription = document.getElementById('pharmacy-prescription').value;
     const isNew = document.querySelector('input[name="pharmacy-origin"]:checked')?.value !== 'old';
@@ -2915,20 +2990,33 @@
       accountId = window.accounts[0].id;
     }
 
-    let quantity = rawQty;
+    let quantity = Number.isFinite(rawQty) ? window.roundStock6(rawQty) : 0;
     let price = rawPrice;
     let packSize = 1;
 
     if (style === 'pack') {
       packSize = parseFloat(document.getElementById('pharmacy-pack-size').value) || 1;
-      quantity = rawQty * packSize;
+      quantity = window.roundStock6(rawQty * packSize);
       price = rawPrice / packSize;
+    }
+
+    const trackingUnit = window.inferTrackingUnit(unit);
+    let tabletsPerUnit = 1;
+    if (window.isBoxOrStripUnit(unit)) {
+      const rawTabsPerUnit = parseFloat(document.getElementById('pharmacy-tablets-per-unit')?.value);
+      if (Number.isFinite(rawTabsPerUnit) && rawTabsPerUnit >= 1) {
+        tabletsPerUnit = Math.floor(rawTabsPerUnit);
+      }
     }
 
     const batchId = 'med_' + Date.now();
     const med = {
       id: batchId,
-      name, quantity, currentStock: quantity, unit, price, threshold, alertMethod, prodDate, expDate, dosage,
+      name, quantity, currentStock: quantity, unit,
+      trackingUnit,
+      tabletsPerUnit,
+      price, threshold: Number.isFinite(threshold) ? window.roundStock6(threshold) : 0,
+      alertMethod, prodDate, expDate, dosage,
       doseQty: doseQty,
       schedules: schedules,
       reason, prescription, packSize, buyStyle: style,
@@ -2952,6 +3040,7 @@
     const doseQtyEl = document.getElementById('pharmacy-dose-qty');
     if (doseQtyEl) doseQtyEl.value = '1';
     window.togglePackagingMath('pharmacy');
+    if (typeof window.togglePharmacyPackUnitField === 'function') window.togglePharmacyPackUnitField('pharmacy');
     if (typeof window.togglePharmacyOrigin === 'function') window.togglePharmacyOrigin();
     if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
@@ -3731,6 +3820,14 @@
     if (doseQtyInput) doseQtyInput.value = med.doseQty || (typeof window.getMedicineDoseQty === 'function' ? window.getMedicineDoseQty(med) : 1);
     if (reasonInput) reasonInput.value = med.reason || '';
 
+    const tabsPerUnitInput = document.getElementById('edit-pharmacy-tablets-per-unit');
+    if (tabsPerUnitInput) {
+      tabsPerUnitInput.value = String(window.getPharmacyTabletsPerUnit(med));
+    }
+    if (typeof window.togglePharmacyPackUnitField === 'function') {
+      window.togglePharmacyPackUnitField('edit-pharmacy');
+    }
+
     const activeSchedules = (Array.isArray(med.schedules) && med.schedules.length > 0)
       ? med.schedules
       : (typeof window.parseMedicineSchedules === 'function' ? window.parseMedicineSchedules(med) : []);
@@ -3757,23 +3854,35 @@
     }
 
     const name = document.getElementById('edit-pharmacy-name')?.value.trim();
-    const qty = parseFloat(document.getElementById('edit-pharmacy-quantity')?.value);
+    const rawQty = parseFloat(document.getElementById('edit-pharmacy-quantity')?.value);
+    const qty = Number.isFinite(rawQty) ? window.roundStock6(rawQty) : NaN;
     const unit = document.getElementById('edit-pharmacy-unit')?.value || 'pills';
     const price = parseFloat(document.getElementById('edit-pharmacy-price')?.value) || 0;
-    const threshold = parseFloat(document.getElementById('edit-pharmacy-threshold')?.value) || 0;
+    const rawThreshold = parseFloat(document.getElementById('edit-pharmacy-threshold')?.value);
+    const threshold = (Number.isFinite(rawThreshold) && rawThreshold >= 0) ? window.roundStock6(rawThreshold) : 0;
     const prodDate = document.getElementById('edit-pharmacy-prod-date')?.value || '';
     const expDate = document.getElementById('edit-pharmacy-exp-date')?.value || '';
     const dosage = document.getElementById('edit-pharmacy-dosage')?.value.trim() || '';
-    const doseQty = parseFloat(document.getElementById('edit-pharmacy-dose-qty')?.value) || 1;
+    const rawDoseQty = parseFloat(document.getElementById('edit-pharmacy-dose-qty')?.value);
+    const doseQty = (Number.isFinite(rawDoseQty) && rawDoseQty > 0) ? window.roundStock6(rawDoseQty) : 1;
     const reason = document.getElementById('edit-pharmacy-reason')?.value.trim() || '';
     const accountId = document.getElementById('edit-pharmacy-account')?.value || (window.accounts?.[0]?.id || '');
 
     const editScheduleCheckboxes = document.querySelectorAll('input[name="edit-pharmacy-schedule"]:checked');
     let schedules = Array.from(editScheduleCheckboxes).map(cb => cb.value);
 
-    if (!name || isNaN(qty) || qty < 0) {
+    if (!name || !Number.isFinite(qty) || qty < 0) {
       if (typeof window.triggerToast === 'function') window.triggerToast('Please provide a valid medication name and quantity.', 'error');
       return;
+    }
+
+    const trackingUnit = window.inferTrackingUnit(unit);
+    let tabletsPerUnit = 1;
+    if (window.isBoxOrStripUnit(unit)) {
+      const rawTabsPerUnit = parseFloat(document.getElementById('edit-pharmacy-tablets-per-unit')?.value);
+      if (Number.isFinite(rawTabsPerUnit) && rawTabsPerUnit >= 1) {
+        tabletsPerUnit = Math.floor(rawTabsPerUnit);
+      }
     }
 
     const oldName = med.name;
@@ -3781,6 +3890,8 @@
     med.quantity = qty;
     med.currentStock = qty;
     med.unit = unit;
+    med.trackingUnit = trackingUnit;
+    med.tabletsPerUnit = tabletsPerUnit;
     med.price = price;
     med.threshold = threshold;
     med.prodDate = prodDate;
@@ -5592,18 +5703,18 @@
   };
 
   window.deductMedicineStock = function(medName, doseQty, scheduleLabel = 'Manual Routine') {
-    if (!medName || doseQty <= 0) return { success: false, reason: 'Invalid parameters' };
+    if (!medName || !Number.isFinite(Number(doseQty)) || doseQty <= 0) return { success: false, reason: 'Invalid parameters' };
     const matchedBatches = (window.pharmacyData || []).filter(m => m && !m.isHidden && m.name === medName).sort((a,b) => {
       if (a.expDate && b.expDate) return new Date(a.expDate) - new Date(b.expDate);
       return new Date(a.prodDate || 0) - new Date(b.prodDate || 0);
     });
 
-    const totalAvailable = matchedBatches.reduce((s, b) => s + (parseFloat(b.quantity) || 0), 0);
+    const totalAvailable = window.roundStock6(matchedBatches.reduce((s, b) => s + (parseFloat(b.quantity) || 0), 0));
     if (totalAvailable < doseQty) {
-      return { success: false, reason: `Insufficient stock for ${medName}. Available: ${totalAvailable}, needed: ${doseQty}` };
+      return { success: false, reason: `Insufficient stock for ${medName}. Available: ${window.formatStockQty(totalAvailable)}, needed: ${window.formatStockQty(doseQty)}` };
     }
 
-    let deficit = doseQty;
+    let deficit = window.roundStock6(doseQty);
     const today = new Date().toISOString().split('T')[0];
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const modifiedBatches = [];
@@ -5613,7 +5724,8 @@
       const batch = matchedBatches[i];
       const batchQty = parseFloat(batch.quantity) || 0;
       if (batchQty >= deficit) {
-        batch.quantity = batchQty - deficit;
+        batch.quantity = window.roundStock6(batchQty - deficit);
+        batch.currentStock = batch.quantity;
         if (!Array.isArray(batch.consumptionLogs)) batch.consumptionLogs = [];
         batch.consumptionLogs.push({
           date: today,
@@ -5625,7 +5737,7 @@
         });
         deficit = 0;
       } else {
-        deficit -= batchQty;
+        deficit = window.roundStock6(deficit - batchQty);
         if (!Array.isArray(batch.consumptionLogs)) batch.consumptionLogs = [];
         batch.consumptionLogs.push({
           date: today,
@@ -5636,11 +5748,12 @@
           reason: `Routine dose (${scheduleLabel})`
         });
         batch.quantity = 0;
+        batch.currentStock = 0;
       }
       modifiedBatches.push(batch);
     }
 
-    return { success: true, remaining: totalAvailable - doseQty, modifiedBatches };
+    return { success: true, remaining: window.roundStock6(totalAvailable - doseQty), modifiedBatches };
   };
 
   window.consumeSingleScheduleMed = function(medName, doseQty, schedId) {
@@ -5655,7 +5768,7 @@
       if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
         window.ForecasterCloudSync.notifyDataChanged();
       }
-      window.triggerToast(`✓ Took ${doseQty} of ${medName} for ${schedLabel}. Remaining stock: ${result.remaining.toFixed(1)}`, 'success');
+      window.triggerToast(`✓ Took ${window.formatStockQty(doseQty)} of ${medName} for ${schedLabel}. Remaining stock: ${window.formatStockQty(result.remaining)}`, 'success');
       window.renderAllViews();
     } else {
       window.triggerToast(result.reason, 'error');
@@ -5680,7 +5793,7 @@
           reason: m.reason
         };
       }
-      grouped[m.name].totalStock += (parseFloat(m.quantity) || 0);
+      grouped[m.name].totalStock = window.roundStock6(grouped[m.name].totalStock + (parseFloat(m.quantity) || 0));
     });
 
     const scheduledMeds = Object.values(grouped).filter(g => g.schedules.includes(schedDef.id));
@@ -5711,7 +5824,7 @@
 
     let hasLowStock = false;
     listEl.innerHTML = scheduledMeds.map((m, idx) => {
-      const willRemain = m.totalStock - m.doseQty;
+      const willRemain = window.roundStock6(m.totalStock - m.doseQty);
       const isDeficient = m.totalStock < m.doseQty;
       if (isDeficient) hasLowStock = true;
 
@@ -5726,14 +5839,14 @@
                 ${m.reason ? `<span class="text-[10px] text-slate-400 font-normal">(${window.escapeHtml(m.reason)})</span>` : ''}
               </div>
               <div class="text-[11px] text-slate-500 dark:text-slate-400 font-medium mt-0.5">
-                Dose: <strong class="text-blue-600 dark:text-blue-400 font-black">${m.doseQty} ${m.unit}</strong> • Current Stock: <strong class="${isDeficient ? 'text-rose-600 font-bold' : 'text-slate-700 dark:text-slate-300'}">${m.totalStock} ${m.unit}</strong>
+                Dose: <strong class="text-blue-600 dark:text-blue-400 font-black">${window.formatStockQty(m.doseQty)} ${m.unit}</strong> • Current Stock: <strong class="${isDeficient ? 'text-rose-600 font-bold' : 'text-slate-700 dark:text-slate-300'}">${window.formatStockQty(m.totalStock)} ${m.unit}</strong>
               </div>
             </div>
           </div>
           <div class="text-right text-[11px] font-bold">
             ${isDeficient 
-              ? `<span class="text-rose-600 dark:text-rose-400 font-black">Deficit (-${(m.doseQty - m.totalStock).toFixed(1)})</span>` 
-              : `<span class="text-emerald-600 dark:text-emerald-400 font-black">➔ ${willRemain.toFixed(1)} left</span>`}
+              ? `<span class="text-rose-600 dark:text-rose-400 font-black">Deficit (-${window.formatStockQty(m.doseQty - m.totalStock)})</span>` 
+              : `<span class="text-emerald-600 dark:text-emerald-400 font-black">➔ ${window.formatStockQty(willRemain)} left</span>`}
           </div>
         </label>
       `;
@@ -5815,7 +5928,7 @@
           dosage: m.dosage
         };
       }
-      grouped[m.name].totalStock += (parseFloat(m.quantity) || 0);
+      grouped[m.name].totalStock = window.roundStock6(grouped[m.name].totalStock + (parseFloat(m.quantity) || 0));
     });
 
     const allMeds = Object.values(grouped);
@@ -5881,13 +5994,13 @@
                     ${m.reason ? `<p class="text-[10px] text-slate-400 mt-0.5">${window.escapeHtml(m.reason)}</p>` : ''}
                   </div>
                   <span class="text-xs font-bold ${m.totalStock <= 5 ? 'text-rose-600' : 'text-emerald-600'}">
-                    ${m.totalStock} ${m.unit} in stock
+                    ${window.formatStockQty(m.totalStock)} ${m.unit} in stock
                   </span>
                 </div>
                 <div class="flex flex-wrap gap-1">
                   ${m.schedules.map(sid => {
                     const def = window.MEDICINE_SCHEDULES.find(x => x.id === sid);
-                    return def ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold border ${def.badgeBg}">${def.icon} ${def.label} (${m.doseQty} ${m.unit})</span>` : '';
+                    return def ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold border ${def.badgeBg}">${def.icon} ${def.label} (${window.formatStockQty(m.doseQty)} ${m.unit})</span>` : '';
                   }).join('')}
                 </div>
               </div>
@@ -5914,7 +6027,7 @@
       return;
     }
 
-    const totalDoseItems = matchingMeds.reduce((sum, m) => sum + m.doseQty, 0);
+    const totalDoseItems = window.roundStock6(matchingMeds.reduce((sum, m) => sum + m.doseQty, 0));
 
     contentContainer.innerHTML = `
       <div class="p-4 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950/40 dark:to-indigo-950/40 border border-blue-200/80 dark:border-blue-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
@@ -5927,7 +6040,7 @@
             </span>
           </div>
           <p class="text-xs text-slate-600 dark:text-slate-300 mt-1">
-            Total routine intake: <strong class="text-blue-600 dark:text-blue-400 font-bold">${totalDoseItems} total dose units</strong> across active inventory.
+            Total routine intake: <strong class="text-blue-600 dark:text-blue-400 font-bold">${window.formatStockQty(totalDoseItems)} total dose units</strong> across active inventory.
           </p>
         </div>
         <button type="button" onclick="window.openConfirmScheduleIntakeModal('${currentSchedDef.id}')" class="px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-xs font-black shadow-md flex items-center justify-center gap-2 cursor-pointer transition shrink-0">
@@ -5956,13 +6069,13 @@
                     ${m.reason ? `<p class="text-[10px] text-slate-400 mt-0.5">${window.escapeHtml(m.reason)}</p>` : ''}
                   </div>
                   <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${isLow ? 'bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300 border border-rose-200' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200'}">
-                    ${m.totalStock.toFixed(0)} ${m.unit} in stock
+                    ${window.formatStockQty(m.totalStock)} ${m.unit} in stock
                   </span>
                 </div>
 
                 <div class="mt-2 p-2 rounded-lg bg-slate-50 dark:bg-slate-900/60 text-xs flex items-center justify-between">
                   <span class="text-slate-400 text-[11px]">Intake Dose:</span>
-                  <span class="font-black text-blue-600 dark:text-blue-400">${m.doseQty} ${m.unit}</span>
+                  <span class="font-black text-blue-600 dark:text-blue-400">${window.formatStockQty(m.doseQty)} ${m.unit}</span>
                 </div>
 
                 ${otherSchedules.length > 0 ? `
@@ -5975,7 +6088,7 @@
 
               <div class="pt-2 border-t border-slate-100 dark:border-slate-700 flex justify-end">
                 <button type="button" onclick="window.consumeSingleScheduleMed(decodeURIComponent('${encodeURIComponent(m.name)}'), ${m.doseQty}, '${currentSchedDef.id}')" class="px-3 py-1.5 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-lg transition flex items-center gap-1 cursor-pointer">
-                  <span>✓</span> Take 1 Dose (${m.doseQty} ${m.unit})
+                  <span>✓</span> Take 1 Dose (${window.formatStockQty(m.doseQty)} ${m.unit})
                 </button>
               </div>
             </div>
@@ -5998,13 +6111,18 @@
       grouped[m.name].push(m);
     });
 
+    const medT = (typeof window.getMedicalI18n === 'function') ? window.getMedicalI18n() : null;
+    const pillsWord = medT?.pillsWord || 'pills';
+
     Object.entries(grouped).forEach(([name, batches]) => {
       if (searchVal && !name.toLowerCase().includes(searchVal)) return;
 
-      const totalInStock = batches.reduce((sum, b) => sum + parseFloat(b.quantity), 0);
+      const totalInStock = window.roundStock6(batches.reduce((sum, b) => sum + (parseFloat(b.quantity) || 0), 0));
+      const totalPillsEquiv = window.roundStock6(batches.reduce((sum, b) => sum + ((parseFloat(b.quantity) || 0) * window.getPharmacyTabletsPerUnit(b)), 0));
+      const hasPackConversion = batches.some(b => window.getPharmacyTabletsPerUnit(b) > 1);
       const sample = batches[0];
       const unit = sample.unit;
-      const totalThreshold = batches.reduce((sum, b) => sum + parseFloat(b.threshold), 0);
+      const totalThreshold = window.roundStock6(batches.reduce((sum, b) => sum + (parseFloat(b.threshold) || 0), 0));
       const isCritical = totalInStock <= totalThreshold;
       const colorBadge = isCritical ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200';
 
@@ -6014,21 +6132,23 @@
       const linkedCases = (typeof window.getLinkedMedicalCasesForMedication === 'function')
         ? window.getLinkedMedicalCasesForMedication(batches, name)
         : [];
-      const medT = (typeof window.getMedicalI18n === 'function') ? window.getMedicalI18n() : null;
       const safeDomMedId = 'med-card-' + encodeURIComponent(name).replace(/%/g, '_');
 
       let cardHTML = `
         <div id="${safeDomMedId}" data-med-name="${encodeURIComponent(name)}" class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between space-y-4 transition">
-          <div class="flex items-start justify-between font-medium">
+          <div class="flex items-start justify-between font-medium gap-2">
             <div>
               <h3 class="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5">
                 <span>💊</span> ${window.escapeHtml(name)}
               </h3>
               <span class="text-[9px] bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded font-bold uppercase tracking-wider block mt-1 w-fit">${window.escapeHtml(sample.prescription || 'OTC')} medication</span>
             </div>
-            <span class="text-xs font-bold border px-3 py-1 rounded-full ${colorBadge}">
-              ${totalInStock.toFixed(0)} ${window.escapeHtml(unit)} Remaining
-            </span>
+            <div class="text-right">
+              <span class="text-xs font-bold border px-3 py-1 rounded-full ${colorBadge} inline-block">
+                ${window.formatStockQty(totalInStock)} ${window.escapeHtml(unit)} Remaining
+              </span>
+              ${hasPackConversion ? `<div class="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 mt-1">= ${window.formatStockQty(totalPillsEquiv)} ${window.escapeHtml(pillsWord)}</div>` : ''}
+            </div>
           </div>
           
           <div class="bg-slate-50 dark:bg-slate-900/50 p-3 rounded-xl text-xs space-y-1.5 font-medium">
@@ -6038,7 +6158,7 @@
             </div>
             <div class="flex justify-between text-slate-500 dark:text-slate-400">
               <span>Standard Dose</span>
-              <span class="font-extrabold text-blue-600 dark:text-blue-400">${window.getMedicineDoseQty(sample)} ${window.escapeHtml(unit)}</span>
+              <span class="font-extrabold text-blue-600 dark:text-blue-400">${window.formatStockQty(window.getMedicineDoseQty(sample))} ${window.escapeHtml(unit)}</span>
             </div>
             <div class="flex justify-between">
               <span class="text-slate-400">Clinical Purpose</span>
@@ -6061,7 +6181,7 @@
                 <div class="flex flex-wrap gap-1">
                   ${linkedCases.map(lc => `
                     <button type="button" onclick="if (typeof window.openMedicalCaseFromPharmacy === 'function') window.openMedicalCaseFromPharmacy('${lc.id}')" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 transition cursor-pointer">
-                      ${window.escapeHtml(lc.title)} (${lc.totalDeducted} ${window.escapeHtml(unit)}) &rarr;
+                      ${window.escapeHtml(lc.title)} (${window.formatStockQty(lc.totalDeducted)} ${window.escapeHtml(unit)}) &rarr;
                     </button>
                   `).join('')}
                 </div>
@@ -6070,7 +6190,7 @@
           </div>
 
           <div class="flex gap-2 items-center">
-            <input type="number" id="med-consume-val-${name.replace(/\s+/g, '-')}" placeholder="Qty" class="w-16 px-2 py-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold" min="0.1" step="0.5" value="1">
+            <input type="number" id="med-consume-val-${name.replace(/\s+/g, '-')}" placeholder="Qty" class="w-16 px-2 py-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold" min="0.001" step="any" value="1">
             <button onclick="executeConsolidatedPharmacyConsumption(decodeURIComponent('${encodeURIComponent(name)}'), ${totalInStock}, '${unit}')" class="flex-grow py-1 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-lg transition">
               Dispense Dose
             </button>
@@ -6084,11 +6204,15 @@
         cardHTML += `<div class="border-t border-slate-100 dark:border-slate-700 pt-3 space-y-2 mt-2">
           <p class="text-[10px] font-black uppercase text-slate-400">Batch Breakdown</p>`;
         batches.forEach(b => {
+          const bTabsPerUnit = window.getPharmacyTabletsPerUnit(b);
+          const bPillsHint = bTabsPerUnit > 1
+            ? ` (${window.formatStockQty((parseFloat(b.quantity) || 0) * bTabsPerUnit)} ${window.escapeHtml(pillsWord)} • ${bTabsPerUnit}/${window.escapeHtml(unit)})`
+            : '';
           cardHTML += `
             <div class="p-2.5 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-100 dark:border-slate-700 text-[11px] space-y-1 relative font-medium">
               <div class="flex justify-between font-bold">
                 <span>Batch Code: ${b.id.split('_')[1] || b.id}</span>
-                <span>${b.quantity} ${unit}</span>
+                <span>${window.formatStockQty(b.quantity)} ${window.escapeHtml(unit)}${bPillsHint}</span>
               </div>
               <div class="flex justify-between text-[10px] text-slate-400 font-medium">
                 <span>Exp Date: ${b.expDate || 'N/A'}</span>
@@ -6122,11 +6246,13 @@
   };
 
   window.executeConsolidatedPharmacyConsumption = function(name, currentTotal, unit = 'units') {
-    const inputVal = parseFloat(document.getElementById(`med-consume-val-${name.replace(/\s+/g, '-')}`)?.value) || 0;
-    if (inputVal <= 0) return;
+    const rawVal = parseFloat(document.getElementById(`med-consume-val-${name.replace(/\s+/g, '-')}`)?.value);
+    if (!Number.isFinite(rawVal) || rawVal <= 0) return;
+    const inputVal = window.roundStock6(rawVal);
+    const availTotal = window.roundStock6(currentTotal);
 
-    if (currentTotal < inputVal) {
-      window.triggerToast(`Not enough cumulative stock of ${name} left! Available: ${currentTotal} ${unit}`, "error");
+    if (availTotal < inputVal) {
+      window.triggerToast(`Not enough cumulative stock of ${name} left! Available: ${window.formatStockQty(availTotal)} ${unit}`, "error");
       return;
     }
 
@@ -6138,14 +6264,15 @@
       if (deficit <= 0) break;
       const batch = matchedBatches[i];
       if (!Array.isArray(batch.consumptionLogs)) batch.consumptionLogs = [];
-      if (batch.quantity >= deficit) {
-        batch.quantity -= deficit;
+      const bQty = parseFloat(batch.quantity) || 0;
+      if (bQty >= deficit) {
+        batch.quantity = window.roundStock6(bQty - deficit);
         batch.currentStock = batch.quantity;
         batch.consumptionLogs.push({ date: new Date().toISOString().split('T')[0], amount: deficit, type: 'consumed' });
         deficit = 0;
       } else {
-        deficit -= batch.quantity;
-        batch.consumptionLogs.push({ date: new Date().toISOString().split('T')[0], amount: batch.quantity, type: 'consumed' });
+        deficit = window.roundStock6(deficit - bQty);
+        batch.consumptionLogs.push({ date: new Date().toISOString().split('T')[0], amount: bQty, type: 'consumed' });
         batch.quantity = 0;
         batch.currentStock = 0;
       }
@@ -6159,7 +6286,7 @@
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
-    window.triggerToast(`Disbursed ${inputVal} ${unit} of ${name}. Remaining: ${(currentTotal - inputVal).toFixed(1)} ${unit}.`, "success");
+    window.triggerToast(`Disbursed ${window.formatStockQty(inputVal)} ${unit} of ${name}. Remaining: ${window.formatStockQty(availTotal - inputVal)} ${unit}.`, "success");
     window.renderAllViews();
   };
 
@@ -6204,12 +6331,18 @@
       allLogStatuses: 'All Movements',
       logStatusDeducted: 'Deducted',
       logStatusRestored: 'Restored',
+      logStatusCancelled: 'Cancelled',
       allCasesFilter: 'All Medical Cases',
       quickDispenseBadge: 'Medical Case Dispensing',
       quickDispenseTitle: 'Dispense Medication',
       selectMedicineLabel: 'Medication (Pharmacy Stock)',
       availableStockLabel: 'Available Stock:',
       qtyToDeductLabel: 'Quantity to Deduct',
+      deductionUnitLabel: 'Deduction Unit',
+      unitTabletOption: 'Pill / Tablet',
+      unitNativeBoxOption: 'Stock Unit (Box / Strip)',
+      pillsPerUnitLabel: 'Pills per Box/Strip',
+      pillsWord: 'pills',
       dispenseNoteLabel: 'Dispensing Note (Optional)',
       dispenseNotePlaceholder: 'E.g., Evening dose / Doctor adjustment',
       cancelBtn: 'Cancel',
@@ -6224,14 +6357,20 @@
       noMedsInStockOption: 'No medications available in Pharmacy Stock',
       selectMedicineOption: '-- Select Medicine --',
       rowStockReadout: 'Avail:',
-      rowQtyPlaceholder: 'Qty',
+      rowQtyPlaceholder: 'Dose / Qty',
       rowNotePlaceholder: 'Dosage note (optional)',
       editBtn: 'Edit',
       dispenseBtn: 'Dispense',
       deleteBtn: 'Delete',
       viewInStockBtn: 'View in Pharmacy',
       viewCaseBtn: 'Open Case',
-      removeMedRowBtn: 'Remove',
+      removeMedRowBtn: 'Remove / Cancel',
+      confirmCancelMedTitle: 'Cancel / Remove Medication?',
+      confirmCancelMedMsg: 'Remove this medication from the case and restore deducted stock?',
+      confirmCancelMedBtn: 'Remove & Restore Stock',
+      cancelledSuccessToast: 'Medication cancelled and stock restored',
+      cancelledStockMissingNotice: 'Medication removed and logged as cancelled (original pharmacy batch no longer exists in stock).',
+      invalidDoseMsg: 'Please enter a valid positive dosage or quantity (e.g., 0.25, 0.5, 1, 2.5).',
       insufficientTitle: 'Insufficient Pharmacy Stock',
       insufficientMsg: 'The requested deduction exceeds the available Pharmacy Stock balance. Negative stock is blocked to keep your inventory accurate.',
       adjustQtyBtn: 'Adjust Quantity',
@@ -6280,12 +6419,18 @@
       allLogStatuses: 'كل الحركات',
       logStatusDeducted: 'تم الخصم',
       logStatusRestored: 'تم الاسترجاع',
+      logStatusCancelled: 'ملغي',
       allCasesFilter: 'كل الحالات الطبية',
       quickDispenseBadge: 'صرف دواء لحالة طبية',
       quickDispenseTitle: 'صرف دواء من الصيدلية',
       selectMedicineLabel: 'الدواء (مخزون الصيدلية)',
       availableStockLabel: 'الرصيد المتاح:',
       qtyToDeductLabel: 'الكمية المراد خصمها',
+      deductionUnitLabel: 'وحدة الخصم',
+      unitTabletOption: 'قرص / حبة',
+      unitNativeBoxOption: 'وحدة المخزون (علبة / شريط)',
+      pillsPerUnitLabel: 'عدد الأقراص بالعلبة أو الشريط',
+      pillsWord: 'قرص',
       dispenseNoteLabel: 'ملاحظة الصرف (اختياري)',
       dispenseNotePlaceholder: 'مثال: جرعة مسائية / تعديل الطبيب',
       cancelBtn: 'إلغاء',
@@ -6300,14 +6445,20 @@
       noMedsInStockOption: 'لا توجد أدوية مسجلة في مخزون الصيدلية',
       selectMedicineOption: '-- اختر الدواء --',
       rowStockReadout: 'المتاح:',
-      rowQtyPlaceholder: 'الكمية',
+      rowQtyPlaceholder: 'الجرعة / الكمية',
       rowNotePlaceholder: 'ملاحظة (اختياري)',
       editBtn: 'تعديل',
       dispenseBtn: 'صرف دواء',
       deleteBtn: 'حذف',
       viewInStockBtn: 'عرض في الصيدلية',
       viewCaseBtn: 'فتح الحالة',
-      removeMedRowBtn: 'إزالة',
+      removeMedRowBtn: 'إلغاء / حذف',
+      confirmCancelMedTitle: 'إلغاء / حذف الدواء؟',
+      confirmCancelMedMsg: 'حذف هذا الدواء من الحالة وإعادة الكمية المخصومة للمخزون؟',
+      confirmCancelMedBtn: 'تأكيد الحذف والإعادة',
+      cancelledSuccessToast: 'تم إلغاء الدواء وإعادة الرصيد للمخزون',
+      cancelledStockMissingNotice: 'تم حذف الدواء وتحديث السجل كملغي (الدفعة الأصلية غير موجودة بالمخزون).',
+      invalidDoseMsg: 'يرجى إدخال جرعة أو كمية موجبة صالحة (مثال: 0.25، 0.5، 1، 2.5).',
       insufficientTitle: 'الرصيد المتاح في الصيدلية غير كافٍ',
       insufficientMsg: 'الكمية المطلوب خصمها تتجاوز الرصيد المتاح في مخزون الصيدلية. تم منع الرصيد السالب للحفاظ على دقة المخزون.',
       adjustQtyBtn: 'تعديل الكمية',
@@ -6370,13 +6521,33 @@
       const el = document.getElementById(id);
       if (el) el.placeholder = txt;
     });
+
+    if (typeof window.togglePharmacyPackUnitField === 'function') {
+      window.togglePharmacyPackUnitField('pharmacy');
+      window.togglePharmacyPackUnitField('edit-pharmacy');
+    }
+    document.querySelectorAll('#medcase-meds-builder .medcase-med-row').forEach(row => {
+      const rmBtn = row.querySelector('.medcase-row-remove');
+      if (rmBtn) rmBtn.textContent = t.removeMedRowBtn;
+      const qtyEl = row.querySelector('.medcase-row-qty');
+      if (qtyEl) qtyEl.placeholder = t.rowQtyPlaceholder;
+      const noteEl = row.querySelector('.medcase-row-note');
+      if (noteEl) noteEl.placeholder = t.rowNotePlaceholder;
+      const optTab = row.querySelector('.medcase-row-unit option[value="tablet"]');
+      if (optTab) optTab.textContent = t.unitTabletOption;
+      const optNat = row.querySelector('.medcase-row-unit option[value="native"]');
+      if (optNat) optNat.textContent = t.unitNativeBoxOption;
+      if (row.id && typeof window.updateMedicalRowStockHint === 'function') {
+        window.updateMedicalRowStockHint(row.id);
+      }
+    });
   };
 
   window.getAvailablePharmacyStockForItem = function(item) {
     if (!item || typeof item !== 'object') return 0;
     const raw = item.quantity !== undefined ? item.quantity : item.currentStock;
     const num = parseFloat(raw);
-    return Number.isFinite(num) ? Math.max(0, num) : 0;
+    return Number.isFinite(num) ? Math.max(0, window.roundStock6(num)) : 0;
   };
 
   window.findPharmacyItemForMedicalEntry = function(pharmacyItemId, itemNameSnapshot) {
@@ -6409,7 +6580,7 @@
         const nameHit = m.itemNameSnapshot && String(m.itemNameSnapshot).trim().toLowerCase() === lowerName;
         if (idHit || nameHit) {
           hits++;
-          totalDeducted += parseFloat(m.quantityDeducted) || 0;
+          totalDeducted += parseFloat(m.stockDeducted !== undefined ? m.stockDeducted : m.quantityDeducted) || 0;
         }
       });
       if (hits > 0) {
@@ -6418,7 +6589,7 @@
           title: c.title,
           status: c.status || 'active',
           patientName: c.patientName || '',
-          totalDeducted: Number(totalDeducted.toFixed(2))
+          totalDeducted: window.roundStock6(totalDeducted)
         });
       }
     });
@@ -6538,9 +6709,13 @@
       ...items.map(m => {
         const avail = window.getAvailablePharmacyStockForItem(m);
         const unit = m.unit || 'units';
+        const tabletsPerUnit = window.getPharmacyTabletsPerUnit(m);
+        const pillsNote = tabletsPerUnit > 1
+          ? ` / ${window.formatStockQty(avail * tabletsPerUnit)} ${t.pillsWord}`
+          : '';
         const batchHint = m.id && m.id.includes('_') ? ` [${m.id.split('_').slice(-1)[0]}]` : '';
         const selected = m.id === selectedId ? 'selected' : '';
-        return `<option value="${window.escapeHtml(m.id)}" ${selected}>${window.escapeHtml(m.name)}${window.escapeHtml(batchHint)} (${avail} ${window.escapeHtml(unit)})</option>`;
+        return `<option value="${window.escapeHtml(m.id)}" ${selected}>${window.escapeHtml(m.name)}${window.escapeHtml(batchHint)} (${window.formatStockQty(avail)} ${window.escapeHtml(unit)}${window.escapeHtml(pillsNote)})</option>`;
       })
     ].join('');
   };
@@ -6552,24 +6727,32 @@
     const rowId = 'mc-row-' + Date.now() + '-' + Math.floor(Math.random() * 10000);
     const deductionId = prefill?.deductionId || '';
     const pharmacyItemId = prefill?.pharmacyItemId || '';
-    const qty = prefill?.quantityDeducted !== undefined ? prefill.quantityDeducted : 1;
+    const qty = prefill?.dosageRequested !== undefined
+      ? prefill.dosageRequested
+      : (prefill?.quantityDeducted !== undefined ? prefill.quantityDeducted : 1);
     const note = prefill?.note || '';
+    const initialUnit = prefill?.deductionUnit || '';
 
     const row = document.createElement('div');
     row.id = rowId;
     row.className = 'p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 space-y-2 medcase-med-row';
     if (deductionId) row.dataset.deductionId = deductionId;
     if (prefill?.itemNameSnapshot) row.dataset.itemNameSnapshot = prefill.itemNameSnapshot;
+    if (initialUnit) row.dataset.prefillUnitPending = initialUnit;
 
     row.innerHTML = `
       <div class="flex items-center gap-2">
         <select class="medcase-row-item flex-grow bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold" onchange="window.updateMedicalRowStockHint('${rowId}')">
           ${window.buildPharmacySelectOptionsHtml(pharmacyItemId)}
         </select>
-        <button type="button" onclick="document.getElementById('${rowId}')?.remove()" class="px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer">${window.escapeHtml(t.removeMedRowBtn)}</button>
+        <button type="button" onclick="document.getElementById('${rowId}')?.remove()" class="medcase-row-remove px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer">${window.escapeHtml(t.removeMedRowBtn)}</button>
       </div>
       <div class="grid grid-cols-3 gap-2 items-center">
-        <input type="number" min="0.1" step="0.5" value="${qty}" placeholder="${window.escapeHtml(t.rowQtyPlaceholder)}" class="medcase-row-qty bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold" oninput="window.updateMedicalRowStockHint('${rowId}')"/>
+        <input type="number" min="0.001" step="any" value="${qty}" placeholder="${window.escapeHtml(t.rowQtyPlaceholder)}" class="medcase-row-qty bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold" oninput="window.updateMedicalRowStockHint('${rowId}')"/>
+        <select class="medcase-row-unit hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-semibold" onchange="window.updateMedicalRowStockHint('${rowId}')">
+          <option value="tablet"${initialUnit === 'tablet' ? ' selected' : ''}>${window.escapeHtml(t.unitTabletOption)}</option>
+          <option value="native"${initialUnit === 'native' ? ' selected' : ''}>${window.escapeHtml(t.unitNativeBoxOption)}</option>
+        </select>
         <input type="text" value="${window.escapeHtml(note)}" placeholder="${window.escapeHtml(t.rowNotePlaceholder)}" class="medcase-row-note col-span-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-medium"/>
       </div>
       <div class="text-[10px] font-bold text-slate-500 dark:text-slate-400 medcase-row-hint"></div>
@@ -6584,35 +6767,67 @@
     const t = window.getMedicalI18n();
     const sel = row.querySelector('.medcase-row-item');
     const qtyEl = row.querySelector('.medcase-row-qty');
+    const unitSel = row.querySelector('.medcase-row-unit');
+    const noteEl = row.querySelector('.medcase-row-note');
     const hintEl = row.querySelector('.medcase-row-hint');
     if (!sel || !qtyEl || !hintEl) return;
 
     const item = window.findPharmacyItemForMedicalEntry(sel.value, row.dataset.itemNameSnapshot || '');
     if (!item) {
+      if (unitSel) unitSel.classList.add('hidden');
+      if (noteEl) {
+        noteEl.classList.add('col-span-2');
+      }
       hintEl.textContent = '';
       hintEl.className = 'text-[10px] font-bold text-slate-400 medcase-row-hint';
       return;
     }
 
+    const tabletsPerUnit = window.getPharmacyTabletsPerUnit(item);
+    const showUnitSelect = tabletsPerUnit > 1;
+    if (row.dataset.lastItemId !== item.id) {
+      row.dataset.lastItemId = item.id;
+      if (unitSel) {
+        if (row.dataset.prefillUnitPending) {
+          unitSel.value = (showUnitSelect && row.dataset.prefillUnitPending === 'tablet') ? 'tablet' : 'native';
+          delete row.dataset.prefillUnitPending;
+        } else {
+          unitSel.value = showUnitSelect ? 'tablet' : 'native';
+        }
+      }
+    }
+    if (unitSel) unitSel.classList.toggle('hidden', !showUnitSelect);
+    if (noteEl) noteEl.classList.toggle('col-span-2', !showUnitSelect);
+
     const avail = window.getAvailablePharmacyStockForItem(item);
-    const req = parseFloat(qtyEl.value) || 0;
+    const unitChoice = unitSel ? unitSel.value : 'native';
+    const rawReq = parseFloat(qtyEl.value);
+    const conv = window.computeStockDeductionFromDosage(item, Number.isFinite(rawReq) && rawReq > 0 ? rawReq : 0, unitChoice);
+    const reqStock = conv.valid ? conv.stockDeducted : 0;
+
     const deductionId = row.dataset.deductionId || '';
-    let existingPriorQty = 0;
+    let existingPriorStock = 0;
     if (deductionId) {
       const editId = document.getElementById('medcase-edit-id')?.value || '';
       const existingCase = (window.medicalCases || []).find(c => c && c.id === editId);
       const prevEntry = existingCase && Array.isArray(existingCase.medications)
         ? existingCase.medications.find(m => m && m.deductionId === deductionId)
         : null;
-      if (prevEntry) existingPriorQty = parseFloat(prevEntry.quantityDeducted) || 0;
+      if (prevEntry) existingPriorStock = parseFloat(prevEntry.stockDeducted !== undefined ? prevEntry.stockDeducted : prevEntry.quantityDeducted) || 0;
     }
-    const additionalNeeded = Math.max(0, req - existingPriorQty);
+    const additionalNeeded = Math.max(0, window.roundStock6(reqStock - existingPriorStock));
+    const pillsEquivTxt = tabletsPerUnit > 1
+      ? ` (${window.formatStockQty(avail * tabletsPerUnit)} ${t.pillsWord})`
+      : '';
+    const conversionTxt = (conv.valid && tabletsPerUnit > 1 && conv.deductionUnit === 'tablet')
+      ? ` • = ${window.formatStockQty(conv.stockDeducted)} ${item.unit || ''} (${window.formatStockQty(conv.dosageRequested)} / ${window.formatStockQty(tabletsPerUnit)} ${t.pillsWord})`
+      : '';
 
     if (additionalNeeded > avail) {
-      hintEl.textContent = `⚠️ ${t.insufficientTitle} (${t.rowStockReadout} ${avail} ${item.unit || ''})`;
+      hintEl.textContent = `⚠️ ${t.insufficientTitle} (${t.rowStockReadout} ${window.formatStockQty(avail)} ${item.unit || ''}${pillsEquivTxt})${conversionTxt}`;
       hintEl.className = 'text-[10px] font-extrabold text-rose-600 dark:text-rose-400 medcase-row-hint';
     } else {
-      hintEl.textContent = `${t.rowStockReadout} ${avail} ${item.unit || ''}`;
+      hintEl.textContent = `${t.rowStockReadout} ${window.formatStockQty(avail)} ${item.unit || ''}${pillsEquivTxt}${conversionTxt}`;
       hintEl.className = 'text-[10px] font-bold text-emerald-600 dark:text-emerald-400 medcase-row-hint';
     }
   };
@@ -6680,16 +6895,27 @@
     if (card && typeof card.scrollIntoView === 'function') card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
 
-  window.applyMedicalStockDeduction = function(item, deductQty, caseObj, note = '', deductionId = '') {
-    if (!item || !(deductQty > 0)) return null;
+  window.applyMedicalStockDeduction = function(item, deductStockQty, caseObj, note = '', deductionId = '', unitMeta = null) {
+    const reqStock = window.roundStock6(deductStockQty);
+    if (!item || !(reqStock > 0)) return null;
     const avail = window.getAvailablePharmacyStockForItem(item);
-    const actualDeduct = Math.min(avail, deductQty);
+    const actualDeduct = window.roundStock6(Math.min(avail, reqStock));
     if (actualDeduct <= 0) return null;
 
     const nowIso = new Date().toISOString();
     const dId = deductionId || ('medded_' + Date.now() + '_' + Math.floor(Math.random() * 10000));
     const stockBefore = avail;
-    const stockAfter = Math.max(0, Number((avail - actualDeduct).toFixed(3)));
+    const stockAfter = Math.max(0, window.roundStock6(avail - actualDeduct));
+
+    const tabletsPerUnitUsed = unitMeta && Number(unitMeta.tabletsPerUnitUsed) >= 1
+      ? window.roundStock6(unitMeta.tabletsPerUnitUsed)
+      : window.getPharmacyTabletsPerUnit(item);
+    const deductionUnit = unitMeta && unitMeta.deductionUnit === 'tablet' && tabletsPerUnitUsed > 1 ? 'tablet' : 'native';
+    const dosageRequested = unitMeta && Number(unitMeta.dosageRequested) > 0
+      ? (actualDeduct < reqStock && deductionUnit === 'tablet'
+        ? window.roundStock6(actualDeduct * tabletsPerUnitUsed)
+        : window.roundStock6(unitMeta.dosageRequested))
+      : actualDeduct;
 
     item.quantity = stockAfter;
     item.currentStock = stockAfter;
@@ -6700,6 +6926,9 @@
       date: nowIso.split('T')[0],
       time: nowIso.split('T')[1].slice(0, 5),
       amount: actualDeduct,
+      dosageRequested,
+      deductionUnit,
+      tabletsPerUnitUsed,
       type: 'consumed',
       reason: `Medical Case: ${caseObj.title}`,
       medicalCaseId: caseObj.id,
@@ -6710,6 +6939,10 @@
       deductionId: dId,
       pharmacyItemId: item.id,
       itemNameSnapshot: item.name || 'Medication',
+      dosageRequested,
+      deductionUnit,
+      tabletsPerUnitUsed,
+      stockDeducted: actualDeduct,
       quantityDeducted: actualDeduct,
       unit: item.unit || 'units',
       deductedAt: nowIso,
@@ -6727,6 +6960,10 @@
       patientName: caseObj.patientName,
       pharmacyItemId: item.id,
       itemNameSnapshot: item.name || 'Medication',
+      dosageRequested,
+      deductionUnit,
+      tabletsPerUnitUsed,
+      stockDeducted: actualDeduct,
       quantityDeducted: actualDeduct,
       stockBefore,
       stockAfter,
@@ -6739,7 +6976,8 @@
   };
 
   window.restoreMedicalStockUnits = function(medEntry, restoreQty, caseObj, note = '') {
-    if (!medEntry || !(restoreQty > 0)) return null;
+    const restoreStock = window.roundStock6(restoreQty);
+    if (!medEntry || !(restoreStock > 0)) return null;
     const item = window.findPharmacyItemForMedicalEntry(medEntry.pharmacyItemId, medEntry.itemNameSnapshot);
     const nowIso = new Date().toISOString();
     let stockBefore = 0;
@@ -6748,7 +6986,7 @@
 
     if (item) {
       stockBefore = window.getAvailablePharmacyStockForItem(item);
-      stockAfter = Number((stockBefore + restoreQty).toFixed(3));
+      stockAfter = window.roundStock6(stockBefore + restoreStock);
       item.quantity = stockAfter;
       item.currentStock = stockAfter;
       item.updatedAt = nowIso;
@@ -6758,8 +6996,8 @@
         const logIdx = item.consumptionLogs.findIndex(l => l && (l.deductionId === medEntry.deductionId || l.id === medEntry.deductionId));
         if (logIdx !== -1) {
           const curAmt = parseFloat(item.consumptionLogs[logIdx].amount) || 0;
-          const remAmt = Number((curAmt - restoreQty).toFixed(3));
-          if (remAmt <= 0.0001) {
+          const remAmt = window.roundStock6(curAmt - restoreStock);
+          if (remAmt <= 1e-7) {
             item.consumptionLogs.splice(logIdx, 1);
           } else {
             item.consumptionLogs[logIdx].amount = remAmt;
@@ -6778,7 +7016,8 @@
       patientName: caseObj?.patientName || '',
       pharmacyItemId: item ? item.id : (medEntry.pharmacyItemId || ''),
       itemNameSnapshot: item ? item.name : (medEntry.itemNameSnapshot || 'Medication'),
-      quantityDeducted: restoreQty,
+      stockDeducted: restoreStock,
+      quantityDeducted: restoreStock,
       stockBefore,
       stockAfter,
       unit,
@@ -6813,22 +7052,52 @@
     const prevMeds = existingCase && Array.isArray(existingCase.medications) ? existingCase.medications : [];
     const submittedMeds = Array.isArray(payload?.medications) ? payload.medications : [];
 
+    // Validate submitted medication dosages (allow any positive finite number; reject 0/negative/NaN)
+    const resolvedSubmitted = [];
+    for (let idx = 0; idx < submittedMeds.length; idx++) {
+      const sm = submittedMeds[idx];
+      if (!sm) continue;
+      if (sm.invalidDose) {
+        return { ok: false, code: 'VALIDATION', error: t.invalidDoseMsg };
+      }
+      const hasExplicitUnitInput = sm.dosageRequested !== undefined || sm.deductionUnit !== undefined;
+      const rawDoseVal = sm.dosageRequested !== undefined ? sm.dosageRequested : sm.quantityDeducted;
+      const numDose = Number(rawDoseVal);
+      if (!Number.isFinite(numDose) || numDose <= 0) {
+        return { ok: false, code: 'VALIDATION', error: t.invalidDoseMsg };
+      }
+      const item = window.findPharmacyItemForMedicalEntry(sm.pharmacyItemId, sm.itemNameSnapshot);
+      const conv = item
+        ? window.computeStockDeductionFromDosage(item, numDose, hasExplicitUnitInput ? (sm.deductionUnit || 'native') : 'native')
+        : {
+            valid: numDose > 0,
+            dosageRequested: window.roundStock6(numDose),
+            deductionUnit: sm.deductionUnit === 'tablet' ? 'tablet' : 'native',
+            tabletsPerUnitUsed: 1,
+            stockDeducted: window.roundStock6(numDose)
+          };
+      if (!conv.valid || !(conv.stockDeducted > 0)) {
+        return { ok: false, code: 'VALIDATION', error: t.invalidDoseMsg };
+      }
+      resolvedSubmitted.push({ idx, sm, item, conv });
+    }
+
     // Identify removed and reduced prior deductions
     const submittedByDeductionId = new Map();
-    submittedMeds.forEach(m => {
-      if (m && m.deductionId) submittedByDeductionId.set(m.deductionId, m);
+    resolvedSubmitted.forEach(({ sm, conv }) => {
+      if (sm && sm.deductionId) submittedByDeductionId.set(sm.deductionId, { sm, conv });
     });
 
     const removedMeds = prevMeds.filter(pm => pm && pm.deductionId && !submittedByDeductionId.has(pm.deductionId));
     const reducedMeds = [];
-    submittedMeds.forEach(sm => {
+    resolvedSubmitted.forEach(({ sm, conv }) => {
       if (!sm || !sm.deductionId) return;
       const pm = prevMeds.find(x => x && x.deductionId === sm.deductionId);
       if (!pm) return;
-      const newQty = parseFloat(sm.quantityDeducted) || 0;
-      const oldQty = parseFloat(pm.quantityDeducted) || 0;
-      if (newQty < oldQty) {
-        reducedMeds.push({ prev: pm, next: sm, restoreQty: Number((oldQty - newQty).toFixed(3)) });
+      const newStockQty = conv.stockDeducted;
+      const oldStockQty = parseFloat(pm.stockDeducted !== undefined ? pm.stockDeducted : pm.quantityDeducted) || 0;
+      if (newStockQty < oldStockQty - 1e-7) {
+        reducedMeds.push({ prev: pm, next: sm, restoreQty: window.roundStock6(oldStockQty - newStockQty) });
       }
     });
 
@@ -6846,36 +7115,34 @@
     const neededByItemId = new Map();
     const itemLookup = new Map();
 
-    submittedMeds.forEach((sm, idx) => {
-      if (!sm) return;
-      const reqQty = parseFloat(sm.quantityDeducted) || 0;
-      if (reqQty <= 0) return;
-      const item = window.findPharmacyItemForMedicalEntry(sm.pharmacyItemId, sm.itemNameSnapshot);
+    resolvedSubmitted.forEach(({ idx, sm, item, conv }) => {
       if (!item) return;
+      const reqStockQty = conv.stockDeducted;
+      if (reqStockQty <= 0) return;
 
       const pm = sm.deductionId ? prevMeds.find(x => x && x.deductionId === sm.deductionId) : null;
-      const oldQty = pm ? (parseFloat(pm.quantityDeducted) || 0) : 0;
-      const delta = Number((reqQty - oldQty).toFixed(3));
+      const oldStockQty = pm ? (parseFloat(pm.stockDeducted !== undefined ? pm.stockDeducted : pm.quantityDeducted) || 0) : 0;
+      const delta = window.roundStock6(reqStockQty - oldStockQty);
       itemLookup.set(item.id, item);
 
       if (delta > 0) {
-        neededByItemId.set(item.id, Number(((neededByItemId.get(item.id) || 0) + delta).toFixed(3)));
+        neededByItemId.set(item.id, window.roundStock6((neededByItemId.get(item.id) || 0) + delta));
       }
-      plannedOps.push({ idx, sm, pm, item, reqQty, oldQty, delta });
+      plannedOps.push({ idx, sm, pm, item, conv, reqQty: reqStockQty, oldQty: oldStockQty, delta });
     });
 
     const shortages = [];
     neededByItemId.forEach((totalNeeded, itemId) => {
       const item = itemLookup.get(itemId);
       const avail = window.getAvailablePharmacyStockForItem(item);
-      if (totalNeeded > avail) {
+      if (totalNeeded > avail + 1e-7) {
         shortages.push({
           pharmacyItemId: itemId,
           itemName: item?.name || itemId,
           unit: item?.unit || 'units',
           requested: totalNeeded,
           available: avail,
-          shortfall: Number((totalNeeded - avail).toFixed(3))
+          shortfall: window.roundStock6(totalNeeded - avail)
         });
       }
     });
@@ -6910,7 +7177,7 @@
     // Handle removed rows
     if (restoreOnReduce) {
       removedMeds.forEach(rm => {
-        const restoredItem = window.restoreMedicalStockUnits(rm, parseFloat(rm.quantityDeducted) || 0, caseObj, `Removed from case: ${caseObj.title}`);
+        const restoredItem = window.restoreMedicalStockUnits(rm, parseFloat(rm.stockDeducted !== undefined ? rm.stockDeducted : rm.quantityDeducted) || 0, caseObj, `Removed from case: ${caseObj.title}`);
         if (restoredItem) modifiedPharmacyItems.push(restoredItem);
       });
     }
@@ -6922,24 +7189,40 @@
     });
 
     const finalMeds = [];
-    plannedOps.forEach(({ idx, sm, pm, item, reqQty, oldQty, delta }) => {
+    plannedOps.forEach(({ idx, sm, pm, item, conv, reqQty, oldQty, delta }) => {
       if (delta > 0) {
         const curAvail = remainingAvailByItem.get(item.id) || 0;
-        const deductNow = options.clampInsufficient ? Math.min(curAvail, delta) : delta;
-        remainingAvailByItem.set(item.id, Math.max(0, Number((curAvail - deductNow).toFixed(3))));
+        const deductNow = options.clampInsufficient ? window.roundStock6(Math.min(curAvail, delta)) : delta;
+        remainingAvailByItem.set(item.id, Math.max(0, window.roundStock6(curAvail - deductNow)));
         if (pm) {
           if (deductNow > 0) {
+            const deltaDosage = (conv.deductionUnit === 'tablet' && conv.tabletsPerUnitUsed > 1)
+              ? window.roundStock6(deductNow * conv.tabletsPerUnitUsed)
+              : deductNow;
             const addedEntry = window.applyMedicalStockDeduction(
               item,
               deductNow,
               caseObj,
               sm.note || pm.note || 'Increased quantity on edit',
-              'medded_' + Date.now() + '_' + idx + '_' + Math.floor(Math.random() * 1000)
+              'medded_' + Date.now() + '_' + idx + '_' + Math.floor(Math.random() * 1000),
+              {
+                dosageRequested: deltaDosage,
+                deductionUnit: conv.deductionUnit,
+                tabletsPerUnitUsed: conv.tabletsPerUnitUsed
+              }
             );
             modifiedPharmacyItems.push(item);
+            const totalStockDeducted = window.roundStock6(oldQty + deductNow);
+            const finalDosage = (conv.deductionUnit === 'tablet' && conv.tabletsPerUnitUsed > 1)
+              ? window.roundStock6(totalStockDeducted * conv.tabletsPerUnitUsed)
+              : totalStockDeducted;
             finalMeds.push({
               ...pm,
-              quantityDeducted: Number((oldQty + deductNow).toFixed(3)),
+              dosageRequested: finalDosage,
+              deductionUnit: conv.deductionUnit,
+              tabletsPerUnitUsed: conv.tabletsPerUnitUsed,
+              stockDeducted: totalStockDeducted,
+              quantityDeducted: totalStockDeducted,
               note: String(sm.note !== undefined ? sm.note : (pm.note || '')).trim(),
               stockAfter: addedEntry ? addedEntry.stockAfter : pm.stockAfter
             });
@@ -6952,7 +7235,8 @@
             deductNow,
             caseObj,
             sm.note || '',
-            'medded_' + Date.now() + '_' + idx + '_' + Math.floor(Math.random() * 1000)
+            'medded_' + Date.now() + '_' + idx + '_' + Math.floor(Math.random() * 1000),
+            conv
           );
           if (entry) {
             modifiedPharmacyItems.push(item);
@@ -6960,19 +7244,26 @@
           }
         }
       } else if (delta < 0 && pm) {
-        const restoreQty = Math.abs(delta);
+        const restoreQty = window.roundStock6(Math.abs(delta));
         if (restoreOnReduce) {
           const restoredItem = window.restoreMedicalStockUnits(pm, restoreQty, caseObj, `Reduced quantity on edit: ${caseObj.title}`);
           if (restoredItem) modifiedPharmacyItems.push(restoredItem);
         }
         finalMeds.push({
           ...pm,
+          dosageRequested: conv.dosageRequested,
+          deductionUnit: conv.deductionUnit,
+          tabletsPerUnitUsed: conv.tabletsPerUnitUsed,
+          stockDeducted: reqQty,
           quantityDeducted: reqQty,
           note: String(sm.note !== undefined ? sm.note : (pm.note || '')).trim()
         });
       } else if (pm) {
         finalMeds.push({
           ...pm,
+          dosageRequested: conv.dosageRequested,
+          deductionUnit: conv.deductionUnit,
+          tabletsPerUnitUsed: conv.tabletsPerUnitUsed,
           note: String(sm.note !== undefined ? sm.note : (pm.note || '')).trim()
         });
       }
@@ -6999,16 +7290,29 @@
     document.querySelectorAll('#medcase-meds-builder .medcase-med-row').forEach(row => {
       const sel = row.querySelector('.medcase-row-item');
       const qtyEl = row.querySelector('.medcase-row-qty');
+      const unitSel = row.querySelector('.medcase-row-unit');
       const noteEl = row.querySelector('.medcase-row-note');
       const itemId = sel?.value || '';
-      const qty = parseFloat(qtyEl?.value || '0') || 0;
-      if (!itemId || qty <= 0) return;
+      if (!itemId) return;
+      const rawDose = Number(qtyEl?.value);
+      if (!Number.isFinite(rawDose) || rawDose <= 0) {
+        medications.push({ pharmacyItemId: itemId, invalidDose: true });
+        return;
+      }
       const item = window.findPharmacyItemForMedicalEntry(itemId, row.dataset.itemNameSnapshot || '');
+      const unitChoice = unitSel ? unitSel.value : 'native';
+      const conv = item
+        ? window.computeStockDeductionFromDosage(item, rawDose, unitChoice)
+        : { dosageRequested: window.roundStock6(rawDose), deductionUnit: unitChoice, tabletsPerUnitUsed: 1, stockDeducted: window.roundStock6(rawDose) };
       medications.push({
         deductionId: row.dataset.deductionId || '',
         pharmacyItemId: item ? item.id : itemId,
         itemNameSnapshot: item ? item.name : (row.dataset.itemNameSnapshot || ''),
-        quantityDeducted: qty,
+        dosageRequested: conv.dosageRequested,
+        deductionUnit: conv.deductionUnit,
+        tabletsPerUnitUsed: conv.tabletsPerUnitUsed,
+        stockDeducted: conv.stockDeducted,
+        quantityDeducted: conv.stockDeducted,
         note: noteEl?.value || ''
       });
     });
@@ -7025,8 +7329,8 @@
     if (!res.ok) {
       if (res.code === 'NEEDS_RESTORE_CHOICE') {
         const listHtml = [
-          ...(res.removedMeds || []).map(rm => `<div>• <strong>${window.escapeHtml(rm.itemNameSnapshot)}</strong>: ${rm.quantityDeducted} ${window.escapeHtml(rm.unit || '')}</div>`),
-          ...(res.reducedMeds || []).map(rd => `<div>• <strong>${window.escapeHtml(rd.prev.itemNameSnapshot)}</strong>: -${rd.restoreQty} ${window.escapeHtml(rd.prev.unit || '')}</div>`)
+          ...(res.removedMeds || []).map(rm => `<div>• <strong>${window.escapeHtml(rm.itemNameSnapshot)}</strong>: ${window.formatStockQty(rm.stockDeducted !== undefined ? rm.stockDeducted : rm.quantityDeducted)} ${window.escapeHtml(rm.unit || '')}</div>`),
+          ...(res.reducedMeds || []).map(rd => `<div>• <strong>${window.escapeHtml(rd.prev.itemNameSnapshot)}</strong>: -${window.formatStockQty(rd.restoreQty)} ${window.escapeHtml(rd.prev.unit || '')}</div>`)
         ].join('');
         window.openMedicalReconcileModal({
           title: t.restorePromptTitle,
@@ -7053,7 +7357,7 @@
         const detailsHtml = (res.shortages || []).map(s => `
           <div class="flex justify-between gap-2 text-rose-700 dark:text-rose-300 font-bold">
             <span>${window.escapeHtml(s.itemName)}</span>
-            <span>Req: ${s.requested} / Avail: ${s.available} ${window.escapeHtml(s.unit)}</span>
+            <span>Req: ${window.formatStockQty(s.requested)} / Avail: ${window.formatStockQty(s.available)} ${window.escapeHtml(s.unit)}</span>
           </div>
         `).join('');
         const hasAnyAvail = (res.shortages || []).some(s => s.available > 0);
@@ -7101,13 +7405,20 @@
     if (!caseObj) return { ok: false, code: 'NOT_FOUND', error: 'Medical case not found.' };
 
     const item = window.findPharmacyItemForMedicalEntry(payload?.pharmacyItemId, payload?.itemNameSnapshot);
-    const reqQty = parseFloat(payload?.quantityDeducted || '0') || 0;
-    if (!item || reqQty <= 0) {
-      return { ok: false, code: 'VALIDATION', error: t.invalidCaseInput };
+    const hasExplicitUnitInput = payload?.dosageRequested !== undefined || payload?.deductionUnit !== undefined;
+    const rawDose = Number(payload?.dosageRequested !== undefined ? payload.dosageRequested : payload?.quantityDeducted);
+    if (!item || !Number.isFinite(rawDose) || rawDose <= 0) {
+      return { ok: false, code: 'VALIDATION', error: !item ? t.invalidCaseInput : t.invalidDoseMsg };
     }
 
+    const conv = window.computeStockDeductionFromDosage(item, rawDose, hasExplicitUnitInput ? (payload?.deductionUnit || 'native') : 'native');
+    if (!conv.valid || !(conv.stockDeducted > 0)) {
+      return { ok: false, code: 'VALIDATION', error: t.invalidDoseMsg };
+    }
+    const reqStockQty = conv.stockDeducted;
+
     const avail = window.getAvailablePharmacyStockForItem(item);
-    if (reqQty > avail && !options.clampInsufficient) {
+    if (reqStockQty > avail + 1e-7 && !options.clampInsufficient) {
       return {
         ok: false,
         code: 'INSUFFICIENT_STOCK',
@@ -7115,23 +7426,23 @@
           pharmacyItemId: item.id,
           itemName: item.name,
           unit: item.unit || 'units',
-          requested: reqQty,
+          requested: reqStockQty,
           available: avail,
-          shortfall: Number((reqQty - avail).toFixed(3))
+          shortfall: window.roundStock6(reqStockQty - avail)
         }]
       };
     }
 
-    const deductQty = options.clampInsufficient ? Math.min(avail, reqQty) : reqQty;
+    const deductQty = options.clampInsufficient ? window.roundStock6(Math.min(avail, reqStockQty)) : reqStockQty;
     if (deductQty <= 0) {
       return {
         ok: false,
         code: 'INSUFFICIENT_STOCK',
-        shortages: [{ pharmacyItemId: item.id, itemName: item.name, unit: item.unit || 'units', requested: reqQty, available: 0, shortfall: reqQty }]
+        shortages: [{ pharmacyItemId: item.id, itemName: item.name, unit: item.unit || 'units', requested: reqStockQty, available: 0, shortfall: reqStockQty }]
       };
     }
 
-    const entry = window.applyMedicalStockDeduction(item, deductQty, caseObj, payload?.note || '');
+    const entry = window.applyMedicalStockDeduction(item, deductQty, caseObj, payload?.note || '', '', conv);
     if (!entry) return { ok: false, code: 'FAILED', error: 'Unable to deduct stock.' };
     if (!Array.isArray(caseObj.medications)) caseObj.medications = [];
     caseObj.medications.push(entry);
@@ -7163,6 +7474,7 @@
     const metaEl = document.getElementById('med-dispense-case-meta');
     const selEl = document.getElementById('med-dispense-item-id');
     const qtyEl = document.getElementById('med-dispense-qty');
+    const unitEl = document.getElementById('med-dispense-unit');
     const noteEl = document.getElementById('med-dispense-note');
 
     if (idEl) idEl.value = c.id;
@@ -7170,6 +7482,10 @@
     if (metaEl) metaEl.textContent = `${c.patientName || ''} • ${c.date || ''}`;
     if (selEl) selEl.innerHTML = window.buildPharmacySelectOptionsHtml('');
     if (qtyEl) qtyEl.value = '1';
+    if (unitEl) {
+      unitEl.dataset.lastItemId = '';
+      unitEl.value = 'tablet';
+    }
     if (noteEl) noteEl.value = '';
     window.applyMedicalFileI18n();
     window.updateMedicalDispenseStockHint();
@@ -7180,22 +7496,53 @@
     const selEl = document.getElementById('med-dispense-item-id');
     const valEl = document.getElementById('med-dispense-stock-val');
     const qtyEl = document.getElementById('med-dispense-qty');
+    const unitEl = document.getElementById('med-dispense-unit');
+    const previewEl = document.getElementById('med-dispense-conversion-preview');
     const warnEl = document.getElementById('med-dispense-insufficient-warn');
     if (!selEl || !valEl) return;
 
     const item = window.findPharmacyItemForMedicalEntry(selEl.value, '');
     if (!item) {
       valEl.textContent = '0';
+      if (unitEl) unitEl.classList.add('hidden');
+      if (qtyEl) qtyEl.classList.add('col-span-2');
+      if (previewEl) previewEl.classList.add('hidden');
       if (warnEl) warnEl.classList.add('hidden');
       return;
     }
 
+    const tabletsPerUnit = window.getPharmacyTabletsPerUnit(item);
+    const showUnitSelect = tabletsPerUnit > 1;
+    if (unitEl) {
+      if (unitEl.dataset.lastItemId !== item.id) {
+        unitEl.dataset.lastItemId = item.id;
+        unitEl.value = showUnitSelect ? 'tablet' : 'native';
+      }
+      unitEl.classList.toggle('hidden', !showUnitSelect);
+    }
+    if (qtyEl) qtyEl.classList.toggle('col-span-2', !showUnitSelect);
+
     const avail = window.getAvailablePharmacyStockForItem(item);
-    valEl.textContent = `${avail} ${item.unit || ''}`;
-    const req = parseFloat(qtyEl?.value || '0') || 0;
+    const pillsEquivTxt = tabletsPerUnit > 1
+      ? ` (${window.formatStockQty(avail * tabletsPerUnit)} ${t.pillsWord})`
+      : '';
+    valEl.textContent = `${window.formatStockQty(avail)} ${item.unit || ''}${pillsEquivTxt}`;
+
+    const rawDose = Number(qtyEl?.value || '0');
+    const conv = window.computeStockDeductionFromDosage(item, Number.isFinite(rawDose) && rawDose > 0 ? rawDose : 0, unitEl ? unitEl.value : 'native');
+    if (previewEl) {
+      if (conv.valid && tabletsPerUnit > 1 && conv.deductionUnit === 'tablet') {
+        previewEl.textContent = `= ${window.formatStockQty(conv.stockDeducted)} ${item.unit || ''} (${window.formatStockQty(conv.dosageRequested)} / ${window.formatStockQty(tabletsPerUnit)} ${t.pillsWord})`;
+        previewEl.classList.remove('hidden');
+      } else {
+        previewEl.classList.add('hidden');
+      }
+    }
+
+    const reqStock = conv.valid ? conv.stockDeducted : 0;
     if (warnEl) {
-      if (req > avail) {
-        warnEl.textContent = `⚠️ ${t.insufficientTitle}: ${req} > ${avail} ${item.unit || ''}`;
+      if (reqStock > avail + 1e-7) {
+        warnEl.textContent = `⚠️ ${t.insufficientTitle}: ${window.formatStockQty(reqStock)} > ${window.formatStockQty(avail)} ${item.unit || ''}`;
         warnEl.classList.remove('hidden');
       } else {
         warnEl.classList.add('hidden');
@@ -7208,25 +7555,34 @@
     const t = window.getMedicalI18n();
     const caseId = document.getElementById('med-dispense-case-id')?.value || '';
     const itemId = document.getElementById('med-dispense-item-id')?.value || '';
-    const qty = parseFloat(document.getElementById('med-dispense-qty')?.value || '0') || 0;
+    const qty = Number(document.getElementById('med-dispense-qty')?.value);
+    const deductionUnit = document.getElementById('med-dispense-unit')?.value || 'native';
     const note = document.getElementById('med-dispense-note')?.value || '';
 
-    const res = window.dispenseMedicationToCase(caseId, { pharmacyItemId: itemId, quantityDeducted: qty, note }, extraOptions);
+    const res = window.dispenseMedicationToCase(
+      caseId,
+      { pharmacyItemId: itemId, dosageRequested: qty, deductionUnit, note },
+      extraOptions
+    );
     if (!res.ok) {
       if (res.code === 'INSUFFICIENT_STOCK') {
         const s = res.shortages?.[0];
         const detailsHtml = s
-          ? `<div class="flex justify-between gap-2 text-rose-700 dark:text-rose-300 font-bold"><span>${window.escapeHtml(s.itemName)}</span><span>Req: ${s.requested} / Avail: ${s.available} ${window.escapeHtml(s.unit)}</span></div>`
+          ? `<div class="flex justify-between gap-2 text-rose-700 dark:text-rose-300 font-bold"><span>${window.escapeHtml(s.itemName)}</span><span>Req: ${window.formatStockQty(s.requested)} / Avail: ${window.formatStockQty(s.available)} ${window.escapeHtml(s.unit)}</span></div>`
           : '';
         const actions = [{ label: t.adjustQtyBtn, className: 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 transition', onSelect: () => window.openMedicalDispenseModal(caseId) }];
         if (s && s.available > 0) {
           actions.push({
-            label: `${t.clampAvailBtn} (${s.available})`,
+            label: `${t.clampAvailBtn} (${window.formatStockQty(s.available)})`,
             className: 'bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition',
             onSelect: () => {
-              const clampRes = window.dispenseMedicationToCase(caseId, { pharmacyItemId: itemId, quantityDeducted: qty, note }, { clampInsufficient: true });
+              const clampRes = window.dispenseMedicationToCase(
+                caseId,
+                { pharmacyItemId: itemId, dosageRequested: qty, deductionUnit, note },
+                { clampInsufficient: true }
+              );
               if (clampRes.ok && typeof window.triggerToast === 'function') {
-                window.triggerToast(`${t.confirmDispenseBtn}: ${clampRes.entry.quantityDeducted} ${clampRes.entry.unit}`, 'success');
+                window.triggerToast(`${t.confirmDispenseBtn}: ${window.formatStockQty(clampRes.entry.stockDeducted)} ${clampRes.entry.unit}`, 'success');
               }
               if (typeof window.renderAllViews === 'function') window.renderAllViews();
             }
@@ -7246,7 +7602,7 @@
 
     if (typeof window.closeModal === 'function') window.closeModal();
     if (typeof window.triggerToast === 'function') {
-      window.triggerToast(`${t.confirmDispenseBtn}: ${res.entry.itemNameSnapshot} (${res.entry.stockBefore} → ${res.entry.stockAfter})`, 'success');
+      window.triggerToast(`${t.confirmDispenseBtn}: ${res.entry.itemNameSnapshot} (${window.formatStockQty(res.entry.stockBefore)} → ${window.formatStockQty(res.entry.stockAfter)})`, 'success');
     }
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
   };
@@ -7261,17 +7617,87 @@
     const idx = caseObj.medications.findIndex(m => m && m.deductionId === deductionId);
     if (idx === -1) return { ok: false, code: 'NOT_FOUND' };
 
+    const nowIso = new Date().toISOString();
     const removed = caseObj.medications[idx];
     caseObj.medications.splice(idx, 1);
-    caseObj.updatedAt = new Date().toISOString();
+    caseObj.updatedAt = nowIso;
 
+    const shouldRestore = options.restoreStock !== false;
+    const restoreStockQty = window.roundStock6(parseFloat(removed.stockDeducted !== undefined ? removed.stockDeducted : removed.quantityDeducted) || 0);
     const modified = [];
-    if (options.restoreStock) {
-      const restoredItem = window.restoreMedicalStockUnits(removed, parseFloat(removed.quantityDeducted) || 0, caseObj, `Removed from case: ${caseObj.title}`);
-      if (restoredItem) modified.push(restoredItem);
+    let targetItem = null;
+
+    if (shouldRestore) {
+      if (removed.pharmacyItemId) {
+        targetItem = (window.pharmacyData || []).find(m => m && m.id === removed.pharmacyItemId) || null;
+      } else {
+        targetItem = window.findPharmacyItemForMedicalEntry('', removed.itemNameSnapshot);
+      }
+
+      if (targetItem && restoreStockQty > 0) {
+        const stockBefore = window.getAvailablePharmacyStockForItem(targetItem);
+        const stockAfter = window.roundStock6(stockBefore + restoreStockQty);
+        targetItem.quantity = stockAfter;
+        targetItem.currentStock = stockAfter;
+        targetItem.updatedAt = nowIso;
+
+        if (Array.isArray(targetItem.consumptionLogs) && removed.deductionId) {
+          const logIdx = targetItem.consumptionLogs.findIndex(l => l && (l.deductionId === removed.deductionId || l.id === removed.deductionId));
+          if (logIdx !== -1) {
+            const curAmt = parseFloat(targetItem.consumptionLogs[logIdx].amount) || 0;
+            const remAmt = window.roundStock6(curAmt - restoreStockQty);
+            if (remAmt <= 1e-7) {
+              targetItem.consumptionLogs.splice(logIdx, 1);
+            } else {
+              targetItem.consumptionLogs[logIdx].amount = remAmt;
+            }
+          }
+        }
+        modified.push(targetItem);
+      }
+
+      if (options.cancelLog !== false) {
+        if (!Array.isArray(window.medicalDeductionLogs)) window.medicalDeductionLogs = [];
+        const origLog = window.medicalDeductionLogs.find(l => l && l.id === removed.deductionId);
+        if (origLog) {
+          origLog.status = 'cancelled';
+          origLog.cancelledAt = nowIso;
+          origLog.stockRestored = Boolean(targetItem);
+          if (targetItem) origLog.stockAfterRestore = targetItem.quantity;
+        } else {
+          window.medicalDeductionLogs.unshift({
+            id: removed.deductionId || ('medcan_' + Date.now()),
+            createdAt: nowIso,
+            cancelledAt: nowIso,
+            medicalCaseId: caseObj.id,
+            medicalCaseTitle: caseObj.title,
+            patientName: caseObj.patientName,
+            pharmacyItemId: removed.pharmacyItemId || '',
+            itemNameSnapshot: removed.itemNameSnapshot || 'Medication',
+            dosageRequested: removed.dosageRequested || restoreStockQty,
+            deductionUnit: removed.deductionUnit || 'native',
+            tabletsPerUnitUsed: removed.tabletsPerUnitUsed || 1,
+            stockDeducted: restoreStockQty,
+            quantityDeducted: restoreStockQty,
+            stockBefore: removed.stockAfter ?? 0,
+            stockAfter: targetItem ? targetItem.quantity : (removed.stockAfter ?? 0),
+            unit: removed.unit || 'units',
+            note: `Cancelled from case: ${caseObj.title}`,
+            status: 'cancelled',
+            stockRestored: Boolean(targetItem)
+          });
+        }
+      }
     }
+
     window.syncPharmacyAfterMedicalChange(modified);
-    return { ok: true, restored: Boolean(options.restoreStock), removed };
+    return {
+      ok: true,
+      restored: Boolean(shouldRestore && targetItem),
+      missingItem: Boolean(shouldRestore && !targetItem),
+      restoredAmount: shouldRestore && targetItem ? restoreStockQty : 0,
+      removed
+    };
   };
 
   window.requestRemoveCaseMedication = function(caseId, deductionId) {
@@ -7284,26 +7710,29 @@
     const med = caseObj && Array.isArray(caseObj.medications) ? caseObj.medications.find(m => m && m.deductionId === deductionId) : null;
     if (!med) return;
 
+    const stockQty = med.stockDeducted !== undefined ? med.stockDeducted : med.quantityDeducted;
+    const doseDetail = (med.deductionUnit === 'tablet' && Number(med.tabletsPerUnitUsed) > 1 && med.dosageRequested !== undefined)
+      ? `${window.formatStockQty(med.dosageRequested)} ${t.pillsWord} (${window.formatStockQty(stockQty)} ${window.escapeHtml(med.unit || '')})`
+      : `${window.formatStockQty(stockQty)} ${window.escapeHtml(med.unit || '')}`;
+
     window.openMedicalReconcileModal({
-      title: t.restorePromptTitle,
-      message: t.restoreOnEditMsg,
-      detailsHtml: `<div>• <strong>${window.escapeHtml(med.itemNameSnapshot)}</strong> (${med.quantityDeducted} ${window.escapeHtml(med.unit || '')})</div>`,
+      title: t.confirmCancelMedTitle,
+      message: t.confirmCancelMedMsg,
+      detailsHtml: `<div>• <strong>${window.escapeHtml(med.itemNameSnapshot)}</strong> (${doseDetail})</div>`,
       actions: [
         { label: t.cancelBtn, className: 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-3.5 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 transition' },
         {
-          label: t.restoreNoBtn,
-          className: 'bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition',
+          label: t.confirmCancelMedBtn,
+          className: 'bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition',
           onSelect: () => {
-            window.removeMedicalCaseMedication(caseId, deductionId, { restoreStock: false });
-            if (typeof window.renderAllViews === 'function') window.renderAllViews();
-          }
-        },
-        {
-          label: t.restoreYesBtn,
-          className: 'bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition',
-          onSelect: () => {
-            window.removeMedicalCaseMedication(caseId, deductionId, { restoreStock: true });
-            if (typeof window.triggerToast === 'function') window.triggerToast(`${t.restoreYesBtn}: +${med.quantityDeducted} ${med.unit || ''}`, 'success');
+            const res = window.removeMedicalCaseMedication(caseId, deductionId, { restoreStock: true, cancelLog: true });
+            if (typeof window.triggerToast === 'function') {
+              if (res?.missingItem) {
+                window.triggerToast(t.cancelledStockMissingNotice, 'info');
+              } else {
+                window.triggerToast(`${t.cancelledSuccessToast}: +${window.formatStockQty(stockQty)} ${med.unit || ''}`, 'success');
+              }
+            }
             if (typeof window.renderAllViews === 'function') window.renderAllViews();
           }
         }
@@ -7446,7 +7875,7 @@
     if (headerStats) {
       headerStats.innerHTML = `
         <span class="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">${t.kpiActiveOngoing}: ${activeCount}</span>
-        <span class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">${t.kpiTotalDeductions}: ${logs.filter(l => l && l.status !== 'restored').length}</span>
+        <span class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">${t.kpiTotalDeductions}: ${logs.filter(l => l && l.status !== 'restored' && l.status !== 'cancelled').length}</span>
       `;
     }
 
@@ -7559,21 +7988,27 @@
             <div class="text-[11px] font-extrabold text-slate-500 dark:text-slate-400">💊 ${window.escapeHtml(t.dispensedMedsLabel)} (${meds.length})</div>
             ${meds.length === 0 ? `<div class="text-[11px] text-slate-400 italic">—</div>` : `
               <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-                ${meds.map(m => `
+                ${meds.map(m => {
+                  const stockDed = m.stockDeducted !== undefined ? m.stockDeducted : m.quantityDeducted;
+                  const doseText = (m.deductionUnit === 'tablet' && Number(m.tabletsPerUnitUsed) > 1 && m.dosageRequested !== undefined)
+                    ? `-${window.formatStockQty(m.dosageRequested)} ${t.pillsWord} (-${window.formatStockQty(stockDed)} ${window.escapeHtml(m.unit || '')})`
+                    : `-${window.formatStockQty(stockDed)} ${window.escapeHtml(m.unit || '')}`;
+                  return `
                   <div class="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
                     <div class="min-w-0">
                       <button type="button" onclick="window.openPharmacyItemFromMedical('${window.escapeHtml(m.pharmacyItemId || '')}', decodeURIComponent('${encodeURIComponent(m.itemNameSnapshot || '')}'))" class="font-extrabold text-blue-600 dark:text-blue-400 hover:underline truncate block text-start cursor-pointer">
                         ${window.escapeHtml(m.itemNameSnapshot || 'Medication')}
                       </button>
                       <div class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        <strong>-${m.quantityDeducted} ${window.escapeHtml(m.unit || '')}</strong>
-                        ${m.stockBefore !== undefined && m.stockAfter !== undefined ? ` • ${m.stockBefore} → ${m.stockAfter}` : ''}
+                        <strong>${doseText}</strong>
+                        ${m.stockBefore !== undefined && m.stockAfter !== undefined ? ` • ${window.formatStockQty(m.stockBefore)} → ${window.formatStockQty(m.stockAfter)}` : ''}
                         ${m.note ? ` • ${window.escapeHtml(m.note)}` : ''}
                       </div>
                     </div>
                     <button type="button" onclick="window.requestRemoveCaseMedication('${window.escapeHtml(c.id)}', '${window.escapeHtml(m.deductionId || '')}')" class="text-[10px] font-bold text-rose-600 hover:underline shrink-0 cursor-pointer">${window.escapeHtml(t.removeMedRowBtn)}</button>
                   </div>
-                `).join('')}
+                `;
+                }).join('')}
               </div>
             `}
           </div>
@@ -7594,7 +8029,7 @@
 
     const filtered = logs.filter(l => {
       if (!l) return false;
-      const st = l.status === 'restored' ? 'restored' : 'deducted';
+      const st = l.status === 'cancelled' ? 'cancelled' : (l.status === 'restored' ? 'restored' : 'deducted');
       if (statusFilter !== 'all' && st !== statusFilter) return false;
       if (caseFilter !== 'all' && l.medicalCaseId !== caseFilter) return false;
       if (search) {
@@ -7610,28 +8045,37 @@
     }
 
     container.innerHTML = filtered.map(l => {
+      const isCancelled = l.status === 'cancelled';
       const isRestored = l.status === 'restored';
-      const badgeCls = isRestored
-        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
-        : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800';
-      const qtySign = isRestored ? '+' : '-';
+      const badgeCls = isCancelled
+        ? 'bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-600'
+        : (isRestored
+          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+          : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800');
+      const statusTxt = isCancelled ? t.logStatusCancelled : (isRestored ? t.logStatusRestored : t.logStatusDeducted);
+      const qtySign = (isRestored || isCancelled) ? '+' : '-';
+      const stockAmt = l.stockDeducted !== undefined ? l.stockDeducted : l.quantityDeducted;
+      const pillInfo = (l.deductionUnit === 'tablet' && Number(l.tabletsPerUnitUsed) > 1 && l.dosageRequested !== undefined)
+        ? ` / ${window.formatStockQty(l.dosageRequested)} ${t.pillsWord}`
+        : '';
       const ts = l.createdAt ? new Date(l.createdAt).toLocaleString() : '—';
+      const cancelTs = isCancelled && l.cancelledAt ? ` • ${t.logStatusCancelled}: ${new Date(l.cancelledAt).toLocaleString()}` : '';
       return `
         <div class="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
           <div class="space-y-1">
             <div class="flex flex-wrap items-center gap-2">
               <span class="px-2 py-0.5 rounded-full text-[10px] font-black border ${badgeCls}">
-                ${isRestored ? window.escapeHtml(t.logStatusRestored) : window.escapeHtml(t.logStatusDeducted)} (${qtySign}${l.quantityDeducted} ${window.escapeHtml(l.unit || '')})
+                ${window.escapeHtml(statusTxt)} (${qtySign}${window.formatStockQty(stockAmt)} ${window.escapeHtml(l.unit || '')}${window.escapeHtml(pillInfo)})
               </span>
               <button type="button" onclick="window.openPharmacyItemFromMedical('${window.escapeHtml(l.pharmacyItemId || '')}', decodeURIComponent('${encodeURIComponent(l.itemNameSnapshot || '')}'))" class="font-black text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">
                 💊 ${window.escapeHtml(l.itemNameSnapshot || 'Medication')}
               </button>
               <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                ${window.escapeHtml(t.beforeAfterLabel)}: <strong>${l.stockBefore} → ${l.stockAfter}</strong> ${window.escapeHtml(l.unit || '')}
+                ${window.escapeHtml(t.beforeAfterLabel)}: <strong>${window.formatStockQty(l.stockBefore)} → ${window.formatStockQty(isCancelled && l.stockAfterRestore !== undefined ? l.stockAfterRestore : l.stockAfter)}</strong> ${window.escapeHtml(l.unit || '')}
               </span>
             </div>
             <div class="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap gap-3">
-              <span>🕒 ${window.escapeHtml(ts)}</span>
+              <span>🕒 ${window.escapeHtml(ts + cancelTs)}</span>
               ${l.medicalCaseId ? `<button type="button" onclick="window.openMedicalCaseFromPharmacy('${window.escapeHtml(l.medicalCaseId)}')" class="text-emerald-600 dark:text-emerald-400 font-bold hover:underline cursor-pointer">🩺 ${window.escapeHtml(l.medicalCaseTitle || l.medicalCaseId)}</button>` : ''}
               ${l.patientName ? `<span>👤 ${window.escapeHtml(l.patientName)}</span>` : ''}
               ${l.note ? `<span>📝 ${window.escapeHtml(l.note)}</span>` : ''}
@@ -7651,22 +8095,26 @@
     let cumulativeBudget = 0;
     const consolidated = {};
     window._lastShoppingDeficits = [];
+    const medT = window.getMedicalI18n();
 
     window.stockData.forEach(s => {
       if (!s || s.isHidden) return;
       if (!consolidated[s.name]) {
-        consolidated[s.name] = { id: s.id, name: s.name, category: s.category || 'Groceries', quantity: 0, logs: [], price: Number(s.price ?? s.unitPrice ?? 0), unit: s.unit || 'units', threshold: Number(s.threshold ?? s.minStock ?? 0), type: 'asset' };
+        consolidated[s.name] = { id: s.id, name: s.name, category: s.category || 'Groceries', quantity: 0, logs: [], price: Number(s.price ?? s.unitPrice ?? 0), unit: s.unit || 'units', threshold: Number(s.threshold ?? s.minStock ?? 0), tabletsPerUnit: 1, type: 'asset' };
       }
-      consolidated[s.name].quantity += Number(s.quantity ?? s.currentStock ?? 0);
+      consolidated[s.name].quantity = window.roundStock6(consolidated[s.name].quantity + Number(s.quantity ?? s.currentStock ?? 0));
       consolidated[s.name].logs = consolidated[s.name].logs.concat(s.consumptionLogs || []);
     });
 
     window.pharmacyData.forEach(m => {
       if (!m || m.isHidden) return;
+      const tpu = window.getPharmacyTabletsPerUnit(m);
       if (!consolidated[m.name]) {
-        consolidated[m.name] = { id: m.id, name: m.name, category: 'Medical', quantity: 0, logs: [], price: Number(m.price ?? m.unitPrice ?? 0), unit: m.unit || 'units', threshold: Number(m.threshold ?? m.minStock ?? 0), type: 'pharmacy' };
+        consolidated[m.name] = { id: m.id, name: m.name, category: 'Medical', quantity: 0, logs: [], price: Number(m.price ?? m.unitPrice ?? 0), unit: m.unit || 'units', threshold: Number(m.threshold ?? m.minStock ?? 0), tabletsPerUnit: tpu, type: 'pharmacy' };
+      } else if (tpu > 1) {
+        consolidated[m.name].tabletsPerUnit = tpu;
       }
-      consolidated[m.name].quantity += Number(m.quantity ?? m.currentStock ?? 0);
+      consolidated[m.name].quantity = window.roundStock6(consolidated[m.name].quantity + Number(m.quantity ?? m.currentStock ?? 0));
       consolidated[m.name].logs = consolidated[m.name].logs.concat(m.consumptionLogs || []);
     });
 
@@ -7674,7 +8122,7 @@
       let velocity = 0;
       const logs = data.logs.filter(l => l.type === 'consumed');
       if (logs.length > 0) {
-        const totalConsumed = logs.reduce((sum, l) => sum + parseFloat(l.amount), 0);
+        const totalConsumed = logs.reduce((sum, l) => sum + (parseFloat(l.amount) || 0), 0);
         const dates = logs.map(l => new Date(l.date));
         const minDate = new Date(Math.min(...dates));
         const maxDate = new Date(Math.max(...dates));
@@ -7685,11 +8133,11 @@
       }
 
       const daysSupply = velocity > 0 ? (data.quantity / velocity) : 999;
-      const safetyBuffer = velocity * 7;
+      const safetyBuffer = window.roundStock6(velocity * 7);
 
       let deficit = 0;
       if (data.quantity < safetyBuffer) {
-        deficit = safetyBuffer - data.quantity;
+        deficit = window.roundStock6(safetyBuffer - data.quantity);
       }
 
       const estimatedCost = deficit * data.price;
@@ -7708,14 +8156,18 @@
         });
       }
 
+      const pillsSub = data.tabletsPerUnit > 1
+        ? ` <span class="text-[10px] font-bold text-indigo-500">(${window.formatStockQty(data.quantity * data.tabletsPerUnit)} ${medT.pillsWord})</span>`
+        : '';
+
       tbody.innerHTML += `
         <tr class="hover:bg-slate-50 dark:hover:bg-slate-800 border-b border-slate-100 dark:border-slate-800 font-medium">
           <td class="py-2 px-2 font-bold text-slate-800 dark:text-slate-200">${window.escapeHtml(name)}</td>
-          <td class="py-2 px-2 tabular-nums">${data.quantity.toFixed(0)} ${window.escapeHtml(data.unit)}</td>
+          <td class="py-2 px-2 tabular-nums">${window.formatStockQty(data.quantity)} ${window.escapeHtml(data.unit)}${pillsSub}</td>
           <td class="py-2 px-2 font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">${velocity.toFixed(2)} / day</td>
           <td class="py-2 px-2 font-bold">${daysSupply > 100 ? 'Safe reserve' : daysSupply.toFixed(0) + ' Days'}</td>
-          <td class="py-2 px-2 text-slate-555 tabular-nums">${safetyBuffer.toFixed(0)} ${window.escapeHtml(data.unit)}</td>
-          <td class="py-2 px-2 font-bold tabular-nums ${deficit > 0 ? 'text-rose-600' : 'text-emerald-600'}">${deficit.toFixed(0)} ${window.escapeHtml(data.unit)}</td>
+          <td class="py-2 px-2 text-slate-555 tabular-nums">${window.formatStockQty(safetyBuffer)} ${window.escapeHtml(data.unit)}</td>
+          <td class="py-2 px-2 font-bold tabular-nums ${deficit > 0 ? 'text-rose-600' : 'text-emerald-600'}">${window.formatStockQty(deficit)} ${window.escapeHtml(data.unit)}</td>
           <td data-privacy-field="money" class="py-2 px-2 text-right font-black tabular-nums text-slate-900 dark:text-white">EGP ${estimatedCost.toFixed(2)}</td>
         </tr>
       `;
@@ -7906,14 +8358,18 @@
 
     const today = new Date();
     Object.values(groupedPharmacy).forEach(group => {
-      if (group.totalQty <= group.totalThreshold) {
+      if (group.totalQty <= group.totalThreshold + 1e-7) {
         lowCount++;
+        const pillsWord = typeof window.getMedicalI18n === 'function' ? window.getMedicalI18n().pillsWord : 'pills';
+        const firstPack = (group.batches || []).find(b => window.getPharmacyTabletsPerUnit(b) > 1);
+        const tpu = firstPack ? window.getPharmacyTabletsPerUnit(firstPack) : 1;
+        const pillsNote = tpu > 1 ? ` (${window.formatStockQty(group.totalQty * tpu)} ${pillsWord})` : '';
         alerts.push(`
           <div class="flex items-start gap-2.5 p-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200/60 dark:border-amber-900/40 text-xs">
             <span class="text-base shrink-0">⚠️</span>
             <div class="min-w-0">
               <h5 class="font-extrabold text-xs text-amber-900 dark:text-amber-200">Medication Reorder: ${group.name}</h5>
-              <p class="text-[11px] text-amber-700 dark:text-amber-300 mt-0.5">Low reserve: ${group.totalQty.toFixed(0)} ${group.unit} on hand (Threshold: ${group.totalThreshold.toFixed(0)} ${group.unit}).</p>
+              <p class="text-[11px] text-amber-700 dark:text-amber-300 mt-0.5">Low reserve: ${window.formatStockQty(group.totalQty)} ${group.unit}${pillsNote} on hand (Threshold: ${window.formatStockQty(group.totalThreshold)} ${group.unit}).</p>
             </div>
           </div>
         `);
