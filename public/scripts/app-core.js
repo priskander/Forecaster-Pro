@@ -142,6 +142,11 @@
     if (!hasActiveClientSession()) return false;
     try {
       localStorage.setItem(key, value);
+      // Any user-data write bumps the change sequence so post-sync pruning never treats
+      // an edit made while a sync was in flight as confirmed (lifecycle writes are exempt).
+      if (!window.__forecasterLifecyclePersisting && /^pro_/.test(String(key)) && window.ForecasterCloudSync && !window.ForecasterCloudSync._isApplyingRemote) {
+        window.ForecasterCloudSync._changeSeq = (window.ForecasterCloudSync._changeSeq || 0) + 1;
+      }
       return true;
     } catch (err) {
       window.lastStoragePersistError = isQuotaExceededStorageError(err) ? 'QUOTA_EXCEEDED' : (err?.message || 'PERSIST_ERROR');
@@ -7455,8 +7460,22 @@
       const dataUrl = String(att.dataUrl || '').trim();
       const safeMime = ALLOWED_MEDICAL_ATTACHMENT_MIME.has(mimeType);
       const safeDataUrl = /^data:(application\/pdf|image\/jpeg|image\/png|image\/webp);base64,[A-Za-z0-9+/=]+$/i.test(dataUrl);
-      if (!safeMime || !safeDataUrl) return null;
+      // Lightweight pointer records (cloud reference or IndexedDB-staged) legitimately carry no payload
+      const cloudUrl = String(att.cloudUrl || '').trim();
+      const hasCloudRef = att.storageBackend === 'cloud' && /^\/api\/cloud-sync\/vault\/[A-Za-z0-9_-]+\/attachments\/[A-Za-z0-9_.-]+$/.test(cloudUrl);
+      const isStagedPointer = att.stagedIn === 'idb';
+      if (!safeMime || (!safeDataUrl && !hasCloudRef && !isStagedPointer)) return null;
+      const pointerFields = {};
+      if (hasCloudRef) {
+        pointerFields.cloudUrl = cloudUrl;
+        pointerFields.storageBackend = 'cloud';
+        pointerFields.storagePath = String(att.storagePath || '').slice(0, 200);
+      }
+      if (isStagedPointer && !hasCloudRef) pointerFields.stagedIn = 'idb';
+      if (['pending', 'synced', 'failed'].includes(String(att.syncStatus || ''))) pointerFields.syncStatus = att.syncStatus;
+      if (!safeDataUrl) pointerFields.storagePruned = true;
       return {
+        ...pointerFields,
         docId: String(att.docId || att.id || `doc_${visitId}_${idx}`).trim(),
         fileName: String(att.fileName || 'document').trim(),
         mimeType,
@@ -7464,7 +7483,7 @@
         category: MEDICAL_DOC_CATEGORIES.some(c => c.value === att.category) ? att.category : 'other',
         notes: String(att.notes || '').trim(),
         uploadedAt: att.uploadedAt || new Date().toISOString(),
-        dataUrl
+        ...(safeDataUrl ? { dataUrl } : {})
       };
     }).filter(Boolean);
 
@@ -8229,7 +8248,11 @@
     if (!Array.isArray(window.medicalCases)) window.medicalCases = [];
     if (!Array.isArray(window.medicalDeductionLogs)) window.medicalDeductionLogs = [];
     const t = window.getMedicalI18n();
-    const casesJson = JSON.stringify(window.medicalCases);
+    const stagingApi = window.ForecasterAttachmentStaging;
+    const serialized = (stagingApi && typeof stagingApi.serializeCasesForLocal === 'function' && !(typeof window.isDemoUser === 'function' && window.isDemoUser()))
+      ? stagingApi.serializeCasesForLocal(window.medicalCases)
+      : null;
+    const casesJson = serialized ? serialized.json : JSON.stringify(window.medicalCases);
     const logsJson = JSON.stringify(window.medicalDeductionLogs);
 
     if (typeof window.checkLocalStorageCapacityForWrite === 'function') {
@@ -8247,9 +8270,13 @@
     if (!logsSaved && window.lastStoragePersistError === 'QUOTA_EXCEEDED') {
       return { ok: false, code: 'STORAGE_QUOTA_EXCEEDED', error: window.formatMedicalQuotaExceededError() };
     }
+    if (serialized && serialized.stageQueue.length > 0) {
+      stagingApi.queueStaging(serialized.stageQueue);
+    }
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
+    if (stagingApi && typeof stagingApi.refreshHeadroom === 'function') stagingApi.refreshHeadroom();
     return { ok: true };
   };
 
@@ -8789,7 +8816,8 @@
         if (!Array.isArray(window._draftVisitAttachments[visitDomId])) {
           window._draftVisitAttachments[visitDomId] = [];
         }
-        if (typeof window.checkLocalStorageCapacityForWrite === 'function') {
+        const canStageBinaryNow = Boolean(window.ForecasterAttachmentStaging && typeof window.ForecasterAttachmentStaging.isUsable === 'function' && window.ForecasterAttachmentStaging.isUsable());
+        if (!canStageBinaryNow && typeof window.checkLocalStorageCapacityForWrite === 'function') {
           const editId = document.getElementById('medcase-edit-id')?.value || '';
           const editingCase = editId ? (window.medicalCases || []).find(c => c && c.id === editId) : null;
           const savedEditAttBytes = editingCase
@@ -9067,6 +9095,7 @@
           <span>📁 ${window.escapeHtml(t.uploadDocBtn)}</span>
           <input type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp" class="hidden medvisit-att-input" onchange="window.handleDraftVisitAttachmentUpload('${visitDomId}', this)"/>
         </label>
+        <div class="medvisit-att-headroom text-[10px] font-semibold text-slate-500 dark:text-slate-400 text-start" aria-live="polite">${window.escapeHtml(window.ForecasterAttachmentStaging && window.ForecasterAttachmentStaging.getHeadroomText ? window.ForecasterAttachmentStaging.getHeadroomText() : '')}</div>
         <div class="space-y-1 medvisit-atts-list"></div>
       </div>
     `;
@@ -12974,6 +13003,10 @@
         const authUserObj = O('forecaster_auth_user', null);
         const storedProfileObj = O('forecaster_profile_user', null);
 
+        const exportMedicalCases = (isInv && window.ForecasterAttachmentStaging && typeof window.ForecasterAttachmentStaging.hydrateCasesForExport === 'function')
+          ? await window.ForecasterAttachmentStaging.hydrateCasesForExport(local.medicalCases || A('pro_medical_cases_v1'))
+          : (isInv ? (local.medicalCases || A('pro_medical_cases_v1')) : []);
+
         const envelopeModules = {
           financial: {
             transactions: isFin ? (local.transactions || A('pro_transactions')) : [],
@@ -12992,7 +13025,7 @@
           inventory: {
             stockData: (isInv || isPrt) ? stockItems : [],
             pharmacyData: isInv ? rawPharmacyItems : [],
-            medicalCases: isInv ? (local.medicalCases || A('pro_medical_cases_v1')) : [],
+            medicalCases: exportMedicalCases,
             medicalDeductionLogs: isInv ? (() => {
               const rawCases = local.medicalCases || A('pro_medical_cases_v1');
               const rawLogs = local.medicalDeductionLogs || A('pro_medical_deduction_logs_v1');
@@ -13779,4 +13812,780 @@
       lucide.createIcons();
     }
   });
+})();
+
+/**
+ * ============================================================================
+ * FORECASTER PRO - ATTACHMENT STAGING (IndexedDB), ACCURATE LOCAL HEADROOM &
+ * CLOUD REFERENCE LIFECYCLE
+ * - Binary attachment blobs are staged in IndexedDB (never base64 in localStorage)
+ *   while offline / awaiting cloud confirmation; localStorage keeps only a pointer.
+ * - After a confirmed cloud upload the payload is dropped everywhere local and only
+ *   lightweight metadata + cloud reference remain.
+ * - Demo Mode never touches IndexedDB, the network or localStorage (memory only).
+ * ============================================================================
+ */
+(function() {
+  'use strict';
+
+  const MAX_RAW_BYTES = 5 * 1024 * 1024;
+  const META_OVERHEAD_CHARS = 400; // JSON keys / ids / notes around the payload
+  const DB_NAME = 'forecaster_attachment_stage_v1';
+  const STORE = 'blobs';
+  const CASES_KEY = 'pro_medical_cases_v1';
+  const CLOUD_URL_RE = /^\/api\/cloud-sync\/vault\/[A-Za-z0-9_-]+\/attachments\/[A-Za-z0-9_.-]+$/;
+  const DATA_URL_RE = /^data:(application\/pdf|image\/jpeg|image\/png|image\/webp);base64,[A-Za-z0-9+/=]+$/i;
+  const ORPHAN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+  const STR = {
+    en: {
+      headroom: (free, files) => `Local storage free: ${free} MB (≈ ${files} MB of files after base64 overhead)`,
+      headroomStaged: (free) => `Files are staged in this device's database (max 5 MB each). Local storage free: ${free} MB`,
+      preflightQuota: (need, free) => `Not enough browser storage: these files need ≈ ${need} MB after base64 overhead but only ${free} MB is free. Remove attachments or sync to the cloud first.`,
+      idbQuota: 'Device storage is full — the attachment could not be staged. Free space or sync to the cloud, then try again.',
+      idbFallback: 'Attachment staging failed; keeping it in browser storage instead.',
+      uploadFailed: 'Attachment saved on this device and will upload when sync is available.',
+      fetchFailed: 'Could not load this attachment (offline or not synced yet).'
+    },
+    ar: {
+      headroom: (free, files) => `المساحة المتاحة محلياً: ${free} ميجابايت (≈ ${files} ميجابايت من الملفات بعد زيادة base64)`,
+      headroomStaged: (free) => `تُحفظ الملفات مؤقتاً في قاعدة بيانات الجهاز (حد أقصى 5 ميجابايت للملف). المساحة المتاحة محلياً: ${free} ميجابايت`,
+      preflightQuota: (need, free) => `سعة تخزين المتصفح غير كافية: تحتاج هذه الملفات ≈ ${need} ميجابايت بعد زيادة base64 بينما المتاح ${free} ميجابايت فقط. احذف مرفقات أو زامن مع السحابة أولاً.`,
+      idbQuota: 'مساحة تخزين الجهاز ممتلئة — تعذّر حفظ المرفق مؤقتاً. حرّر مساحة أو زامن مع السحابة ثم أعد المحاولة.',
+      idbFallback: 'تعذّر حفظ المرفق مؤقتاً؛ سيتم الاحتفاظ به في تخزين المتصفح.',
+      uploadFailed: 'تم حفظ المرفق على هذا الجهاز وسيُرفع عند توفر المزامنة.',
+      fetchFailed: 'تعذّر تحميل هذا المرفق (لا يوجد اتصال أو لم تتم مزامنته بعد).'
+    }
+  };
+
+  function lang() {
+    try { return typeof window.getMedicalLang === 'function' ? window.getMedicalLang() : 'en'; } catch (_) { return 'en'; }
+  }
+  function tr() { return STR[lang() === 'ar' ? 'ar' : 'en']; }
+  function toast(msg, kind) {
+    if (typeof window.triggerToast === 'function') window.triggerToast(msg, kind || 'error');
+  }
+  function mb(chars) { return (Math.max(0, chars) / (1024 * 1024)).toFixed(2); }
+  function isDemo() {
+    try { return typeof window.isDemoUser === 'function' && window.isDemoUser(); } catch (_) { return true; }
+  }
+  function getToken() {
+    try {
+      return (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function')
+        ? window.ForecasterAuth.getToken()
+        : (localStorage.getItem('forecaster_auth_token') || '');
+    } catch (_) { return ''; }
+  }
+  function hasSession() {
+    try {
+      if (localStorage.getItem('forecaster_explicit_logout') === 'true') return false;
+      return Boolean(getToken() || (window.ForecasterAuth && typeof window.ForecasterAuth.isLoggedIn === 'function' && window.ForecasterAuth.isLoggedIn()));
+    } catch (_) { return false; }
+  }
+  function canWrite() {
+    try {
+      if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function') return window.ForecasterAuth.canEdit() !== false;
+    } catch (_) {}
+    return true;
+  }
+  function vaultId() {
+    try { return String(window.ForecasterCloudSync?.getVaultId?.() || 'shared-main-vault'); } catch (_) { return 'shared-main-vault'; }
+  }
+  function isOnline() {
+    try { if (typeof navigator !== 'undefined' && navigator.onLine === false) return false; } catch (_) {}
+    try { if (window.ForecasterSupabase?.isOfflineMode?.()) return false; } catch (_) {}
+    return true;
+  }
+
+  // ---------------------------------------------------------------------
+  // Sizing (base64 inflates raw bytes by 4/3, plus the data: prefix)
+  // ---------------------------------------------------------------------
+  function dataUrlChars(rawBytes, mime) {
+    const prefix = `data:${mime || 'application/pdf'};base64,`.length;
+    return prefix + 4 * Math.ceil(Math.max(0, rawBytes) / 3);
+  }
+  function serializedChars(rawBytes, mime) {
+    return dataUrlChars(rawBytes, mime) + META_OVERHEAD_CHARS;
+  }
+  function rawBytesFitting(remainingChars) {
+    const usable = Math.max(0, remainingChars - META_OVERHEAD_CHARS - 40);
+    return Math.floor(usable / 4) * 3;
+  }
+
+  // ---------------------------------------------------------------------
+  // IndexedDB wrapper (null-safe; resolves false/null on any failure)
+  // ---------------------------------------------------------------------
+  let _dbPromise = null;
+  let _idbReady = false;
+
+  function openDb() {
+    if (_dbPromise) return _dbPromise;
+    _dbPromise = new Promise((resolve) => {
+      try {
+        if (typeof indexedDB === 'undefined' || !indexedDB) { resolve(null); return; }
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'key' });
+        };
+        req.onsuccess = () => { _idbReady = true; resolve(req.result); };
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+      } catch (_) { resolve(null); }
+    });
+    return _dbPromise;
+  }
+
+  function idbTx(mode, fn) {
+    return openDb().then((db) => new Promise((resolve) => {
+      if (!db) { resolve({ ok: false, error: 'IDB_UNAVAILABLE' }); return; }
+      try {
+        const tx = db.transaction(STORE, mode);
+        const store = tx.objectStore(STORE);
+        let result;
+        const r = fn(store);
+        if (r && typeof r === 'object' && 'onsuccess' in r) {
+          r.onsuccess = () => { result = r.result; };
+        }
+        tx.oncomplete = () => resolve({ ok: true, value: result });
+        tx.onerror = () => resolve({ ok: false, error: (tx.error && tx.error.name) || 'IDB_ERROR' });
+        tx.onabort = () => resolve({ ok: false, error: (tx.error && tx.error.name) || 'IDB_ABORT' });
+      } catch (e) { resolve({ ok: false, error: (e && e.name) || 'IDB_ERROR' }); }
+    }));
+  }
+
+  // Raw bytes (ArrayBuffer) are stored instead of Blob objects: iOS/older mobile Safari
+  // are unreliable with Blobs in IndexedDB, and ArrayBuffers hold exactly the raw size.
+  function dataUrlToBytes(dataUrl) {
+    const m = /^data:([^;]+);base64,(.*)$/i.exec(String(dataUrl || ''));
+    if (!m) return null;
+    const bin = atob(m[2]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return { mime: m[1], buf: bytes.buffer, size: bytes.length };
+  }
+  function recToBlob(rec) {
+    if (!rec || !rec.buf) return null;
+    return new Blob([rec.buf], { type: rec.mimeType || 'application/octet-stream' });
+  }
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || ''));
+      r.onerror = () => reject(r.error || new Error('READ_FAILED'));
+      r.readAsDataURL(blob);
+    });
+  }
+
+  const Store = {
+    put: function(docId, dataUrl, meta) {
+      const bytes = dataUrlToBytes(dataUrl);
+      if (!bytes) return Promise.resolve({ ok: false, error: 'INVALID_PAYLOAD' });
+      return idbTx('readwrite', (s) => s.put({
+        key: String(docId), docId: String(docId), buf: bytes.buf,
+        mimeType: bytes.mime, sizeBytes: bytes.size,
+        vaultId: vaultId(), stagedAt: Date.now(), meta: meta || null
+      }));
+    },
+    get: function(docId) {
+      return idbTx('readonly', (s) => s.get(String(docId))).then((res) => (res.ok && res.value) ? res.value : null);
+    },
+    remove: function(docId) {
+      return idbTx('readwrite', (s) => s.delete(String(docId)));
+    },
+    keys: function() {
+      return idbTx('readonly', (s) => s.getAllKeys()).then((res) => (res.ok && Array.isArray(res.value)) ? res.value : []);
+    },
+    clearAll: function() {
+      _stagedOk.clear();
+      return idbTx('readwrite', (s) => s.clear());
+    }
+  };
+
+  const _stagedOk = new Set();   // docIds whose blob is confirmed in IndexedDB
+  const _staging = new Map();    // docId -> in-flight promise
+  const _refRegistry = new Map(); // docId -> cloud reference applied this session
+  const _uploading = new Map();  // docId -> in-flight upload promise
+
+  function canStageBinary() {
+    return _idbReady && !isDemo() && hasSession();
+  }
+
+  // ---------------------------------------------------------------------
+  // Headroom
+  // ---------------------------------------------------------------------
+  function getHeadroom() {
+    const stats = (typeof window.estimateLocalStorageUsage === 'function')
+      ? window.estimateLocalStorageUsage()
+      : { usedChars: 0, quotaChars: 5242880, remainingChars: 5242880, usagePercent: 0 };
+    const remainingChars = stats.remainingChars;
+    const fitRaw = rawBytesFitting(remainingChars);
+    const staged = canStageBinary();
+    return {
+      usedChars: stats.usedChars,
+      quotaChars: stats.quotaChars,
+      remainingChars,
+      remainingMb: Number(mb(remainingChars)),
+      usagePercent: stats.usagePercent,
+      base64Overhead: 4 / 3,
+      maxRawBytesInLocalStorage: fitRaw,
+      maxRawMbInLocalStorage: Number(mb(fitRaw)),
+      perFileLimitBytes: MAX_RAW_BYTES,
+      idbStaging: staged,
+      maxAttachableRawBytes: staged ? MAX_RAW_BYTES : Math.min(MAX_RAW_BYTES, fitRaw)
+    };
+  }
+
+  function headroomText() {
+    const h = getHeadroom();
+    const t = tr();
+    return h.idbStaging
+      ? t.headroomStaged(h.remainingMb.toFixed(2))
+      : t.headroom(h.remainingMb.toFixed(2), h.maxRawMbInLocalStorage.toFixed(2));
+  }
+
+  function refreshAllHeadroom() {
+    try {
+      document.querySelectorAll('.medvisit-att-headroom').forEach((el) => {
+        el.textContent = headroomText();
+        el.setAttribute('dir', lang() === 'ar' ? 'rtl' : 'ltr');
+      });
+    } catch (_) {}
+  }
+
+  // Pre-read check using the raw file sizes (before FileReader inflates them).
+  function preflight(files) {
+    const list = Array.from(files || []);
+    const t = tr();
+    if (canStageBinary()) return { ok: true };
+    const h = getHeadroom();
+    const need = list.reduce((s, f) => s + serializedChars(Math.min(Number(f && f.size) || 0, MAX_RAW_BYTES), f && f.type), 0);
+    if (need > h.remainingChars) {
+      return { ok: false, code: 'STORAGE_QUOTA_EXCEEDED', error: t.preflightQuota(mb(need), mb(h.remainingChars)) };
+    }
+    return { ok: true };
+  }
+
+  // ---------------------------------------------------------------------
+  // Attachment walking helpers
+  // ---------------------------------------------------------------------
+  function forEachAttachment(cases, fn) {
+    (Array.isArray(cases) ? cases : []).forEach((c) => {
+      if (!c || typeof c !== 'object') return;
+      (Array.isArray(c.attachments) ? c.attachments : []).forEach((a) => { if (a && typeof a === 'object') fn(a, c, null); });
+      (Array.isArray(c.visits) ? c.visits : []).forEach((v) => {
+        if (!v || typeof v !== 'object') return;
+        (Array.isArray(v.attachments) ? v.attachments : []).forEach((a) => { if (a && typeof a === 'object') fn(a, c, v); });
+      });
+    });
+  }
+  function findAttachment(docId) {
+    let found = null;
+    forEachAttachment(window.medicalCases, (a, c, v) => {
+      if (!found && String(a.docId || a.id || '') === String(docId)) found = { att: a, caseObj: c, visit: v };
+    });
+    return found;
+  }
+
+  function protectedAttachmentIds() {
+    const ids = new Set();
+    try {
+      const prev = window._activeMedicalDocsPreviewAttId;
+      if (prev) ids.add(String(prev));
+      const drafts = window._draftVisitAttachments;
+      if (drafts && typeof drafts === 'object') {
+        Object.values(drafts).forEach((arr) => {
+          (Array.isArray(arr) ? arr : []).forEach((a) => { if (a && a.docId) ids.add(String(a.docId)); });
+        });
+      }
+    } catch (_) {}
+    return ids;
+  }
+
+  function hasCloudRef(att) {
+    return Boolean(att && att.storageBackend === 'cloud' && typeof att.cloudUrl === 'string' && CLOUD_URL_RE.test(att.cloudUrl));
+  }
+  function isSyncedCloudAtt(att) {
+    return hasCloudRef(att) && String(att.syncStatus || 'synced').toLowerCase() === 'synced';
+  }
+
+  function applyRefToAtt(att, ref) {
+    if (!att || !ref) return;
+    att.cloudUrl = ref.cloudUrl;
+    att.storagePath = ref.storagePath;
+    att.storageBackend = 'cloud';
+    att.syncStatus = 'synced';
+    delete att.stagedIn;
+    delete att.stagePending;
+  }
+
+  // Re-attach cloud refs to attachments re-built from stale form drafts.
+  function reconcileRefs(cases) {
+    forEachAttachment(cases, (a) => {
+      const id = String(a.docId || a.id || '');
+      const ref = _refRegistry.get(id);
+      if (ref && !hasCloudRef(a)) applyRefToAtt(a, ref);
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // localStorage serialization: pointers only for staged / cloud-confirmed files
+  // ---------------------------------------------------------------------
+  function lightenAtt(att, keepFull) {
+    const out = { ...att };
+    if (keepFull) return out;
+    if ('dataUrl' in out) delete out.dataUrl;
+    if ('thumbnailDataUrl' in out) delete out.thumbnailDataUrl;
+    out.storagePruned = true;
+    return out;
+  }
+
+  function buildLocalCases(cases, opts) {
+    const prot = protectedAttachmentIds();
+    const fullFits = opts && opts.fullFits === true;
+    const stageQueue = [];
+    const lightCases = (Array.isArray(cases) ? cases : []).map((c) => {
+      if (!c || typeof c !== 'object') return c;
+      const mapAtt = (a) => {
+        if (!a || typeof a !== 'object') return a;
+        const id = String(a.docId || a.id || '');
+        if (!DATA_URL_RE.test(String(a.dataUrl || ''))) return { ...a };
+        if (isSyncedCloudAtt(a) && !prot.has(id)) return lightenAtt(a, false);
+        if (canStageBinary()) {
+          stageQueue.push(a);
+          if (_stagedOk.has(id)) {
+            return { ...lightenAtt(a, false), stagedIn: 'idb', syncStatus: a.syncStatus || 'pending' };
+          }
+          // Not confirmed in IndexedDB yet: keep the full payload only when it still fits
+          if (fullFits) return { ...a };
+          return { ...lightenAtt(a, false), stagedIn: 'idb', stagePending: true, syncStatus: a.syncStatus || 'pending' };
+        }
+        return { ...a };
+      };
+      return {
+        ...c,
+        attachments: Array.isArray(c.attachments) ? c.attachments.map(mapAtt) : c.attachments,
+        visits: Array.isArray(c.visits)
+          ? c.visits.map((v) => (v && typeof v === 'object')
+            ? { ...v, attachments: Array.isArray(v.attachments) ? v.attachments.map(mapAtt) : v.attachments }
+            : v)
+          : c.visits
+      };
+    });
+    return { lightCases, stageQueue };
+  }
+
+  function serializeCasesForLocal(cases) {
+    reconcileRefs(cases);
+    const full = JSON.stringify(cases || []);
+    let fullFits = true;
+    try {
+      if (typeof window.checkLocalStorageCapacityForWrite === 'function') {
+        const cap = window.checkLocalStorageCapacityForWrite(CASES_KEY, full, 0);
+        fullFits = !cap || cap.ok !== false;
+      }
+    } catch (_) {}
+    const built = buildLocalCases(cases, { fullFits });
+    return { json: JSON.stringify(built.lightCases), stageQueue: built.stageQueue, fullJson: full };
+  }
+
+  // Safe replacement for JSON.stringify(window.medicalCases) at raw setItem sites.
+  function casesToLocalJson(cases) {
+    try {
+      if (isDemo()) return JSON.stringify(cases || []);
+      return serializeCasesForLocal(cases).json;
+    } catch (_) {
+      return JSON.stringify(cases || []);
+    }
+  }
+
+  function persistLightCases() {
+    if (isDemo() || !hasSession()) return false;
+    const built = serializeCasesForLocal(window.medicalCases || []);
+    window.__forecasterLifecyclePersisting = true;
+    try {
+      return typeof window.safePersistLocalKey === 'function'
+        ? window.safePersistLocalKey(CASES_KEY, built.json)
+        : false;
+    } finally {
+      window.__forecasterLifecyclePersisting = false;
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Staging
+  // ---------------------------------------------------------------------
+  function stageAttachment(att) {
+    const id = String(att && (att.docId || att.id) || '');
+    if (!id || !DATA_URL_RE.test(String(att.dataUrl || ''))) return Promise.resolve({ ok: false, error: 'NO_PAYLOAD' });
+    if (_stagedOk.has(id)) return Promise.resolve({ ok: true, cached: true });
+    if (_staging.has(id)) return _staging.get(id);
+    const p = Store.put(id, att.dataUrl, { fileName: att.fileName, mimeType: att.mimeType }).then((res) => {
+      _staging.delete(id);
+      if (res.ok) {
+        _stagedOk.add(id);
+        att.stagedIn = 'idb';
+        if (!att.syncStatus) att.syncStatus = 'pending';
+        persistLightCases(); // drop the base64 copy from localStorage now that the blob is safe
+        refreshAllHeadroom();
+        return { ok: true };
+      }
+      const quota = /quota/i.test(String(res.error || ''));
+      toast(quota ? tr().idbQuota : tr().idbFallback, 'error');
+      // Fall back to the previous behaviour: keep the payload in localStorage if it fits.
+      delete att.stagedIn;
+      delete att.stagePending;
+      persistLightCases();
+      return { ok: false, error: res.error, quota };
+    });
+    _staging.set(id, p);
+    return p;
+  }
+
+  function queueStaging(list) {
+    (Array.isArray(list) ? list : []).forEach((a) => { stageAttachment(a).then(() => { scheduleUpload(); }); });
+  }
+
+  // ---------------------------------------------------------------------
+  // Cloud upload / retrieval
+  // ---------------------------------------------------------------------
+  function authHeaders(extra) {
+    const h = Object.assign({ Accept: 'application/json' }, extra || {});
+    const tok = getToken();
+    if (tok) h.Authorization = `Bearer ${tok}`;
+    return h;
+  }
+
+  async function payloadFor(att) {
+    if (DATA_URL_RE.test(String(att.dataUrl || ''))) return att.dataUrl;
+    const rec = await Store.get(att.docId);
+    if (rec && rec.buf) {
+      const url = await blobToDataUrl(recToBlob(rec));
+      return DATA_URL_RE.test(url) ? url : '';
+    }
+    return '';
+  }
+
+  function canUploadNow() {
+    return !isDemo() && hasSession() && canWrite() && isOnline() && typeof fetch === 'function';
+  }
+
+  function uploadAttachment(att) {
+    const id = String(att && (att.docId || att.id) || '');
+    if (!id) return Promise.resolve({ ok: false, error: 'NO_ID' });
+    if (isSyncedCloudAtt(att)) return Promise.resolve({ ok: true, already: true });
+    if (!canUploadNow()) return Promise.resolve({ ok: false, error: 'UPLOAD_UNAVAILABLE' });
+    if (_uploading.has(id)) return _uploading.get(id);
+    const p = (async () => {
+      try {
+        const dataUrl = await payloadFor(att);
+        if (!dataUrl) return { ok: false, error: 'NO_PAYLOAD' };
+        const vid = vaultId();
+        const res = await fetch(`/api/cloud-sync/vault/${encodeURIComponent(vid)}/attachments`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            docId: id, fileName: att.fileName, mimeType: att.mimeType,
+            category: att.category, uploadedAt: att.uploadedAt, dataUrl
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data || data.ok !== true || !CLOUD_URL_RE.test(String(data.cloudUrl || ''))) {
+          att.syncStatus = (res.status >= 400 && res.status < 500 && res.status !== 401 && res.status !== 403 && res.status !== 408 && res.status !== 429) ? 'failed' : 'pending';
+          return { ok: false, error: (data && data.error) || `HTTP ${res.status}` };
+        }
+        const ref = { cloudUrl: data.cloudUrl, storagePath: String(data.storagePath || ''), storageBackend: 'cloud' };
+        _refRegistry.set(id, ref);
+        const found = findAttachment(id);
+        [att, found && found.att].forEach((a) => { if (a) applyRefToAtt(a, ref); });
+        await Store.remove(id);
+        _stagedOk.delete(id);
+        return { ok: true, ref };
+      } catch (e) {
+        return { ok: false, error: (e && e.message) || 'UPLOAD_ERROR' };
+      } finally {
+        _uploading.delete(id);
+      }
+    })();
+    _uploading.set(id, p);
+    return p;
+  }
+
+  let _flushing = null;
+  // Upload every pending attachment, then drop payloads everywhere that is safe.
+  function flushPending() {
+    if (_flushing) return _flushing;
+    _flushing = (async () => {
+      const summary = { uploaded: 0, failed: 0, skipped: 0 };
+      try {
+        if (!canUploadNow()) return summary;
+        await openDb();
+        const pending = [];
+        forEachAttachment(window.medicalCases, (a) => {
+          const hasPayload = DATA_URL_RE.test(String(a.dataUrl || ''));
+          if (!isSyncedCloudAtt(a) && (hasPayload || a.stagedIn === 'idb')) pending.push(a);
+        });
+        for (const a of pending) {
+          const r = await uploadAttachment(a);
+          if (r.ok) summary.uploaded++; else if (r.error === 'UPLOAD_UNAVAILABLE') summary.skipped++; else summary.failed++;
+        }
+        if (summary.uploaded > 0) {
+          pruneConfirmedPayloads();
+        }
+        if (summary.failed > 0) toast(tr().uploadFailed, 'info');
+      } catch (_) {
+        summary.failed++;
+      } finally {
+        _flushing = null;
+      }
+      return summary;
+    })();
+    return _flushing;
+  }
+
+  let _uploadTimer = null;
+  function scheduleUpload() {
+    if (!canUploadNow()) return;
+    if (_uploadTimer) clearTimeout(_uploadTimer);
+    _uploadTimer = setTimeout(() => { _uploadTimer = null; flushPending(); }, 600);
+  }
+
+  // Strip heavy payloads from cloud-confirmed attachments (memory + localStorage),
+  // except those open in a preview or an edit-form draft.
+  function pruneConfirmedPayloads() {
+    if (isDemo()) return { stripped: 0 };
+    const prot = protectedAttachmentIds();
+    let stripped = 0;
+    forEachAttachment(window.medicalCases, (a) => {
+      const id = String(a.docId || a.id || '');
+      if (!isSyncedCloudAtt(a) || prot.has(id)) return;
+      if ('dataUrl' in a || 'thumbnailDataUrl' in a) {
+        delete a.dataUrl;
+        delete a.thumbnailDataUrl;
+        a.storagePruned = true;
+        stripped++;
+      }
+    });
+    persistLightCases();
+    refreshAllHeadroom();
+    return { stripped };
+  }
+
+  // Resolve a displayable data URL: memory -> IndexedDB -> cloud.
+  async function resolveDataUrl(att) {
+    if (!att) return '';
+    if (DATA_URL_RE.test(String(att.dataUrl || ''))) return att.dataUrl;
+    try {
+      const rec = await Store.get(att.docId);
+      if (rec && rec.buf) {
+        const url = await blobToDataUrl(recToBlob(rec));
+        if (DATA_URL_RE.test(url)) return url;
+      }
+    } catch (_) {}
+    if (hasCloudRef(att) && !isDemo() && hasSession() && isOnline()) {
+      try {
+        const res = await fetch(`${att.cloudUrl}?raw=1`, { credentials: 'same-origin', headers: authHeaders() });
+        if (res.ok) {
+          const blob = await res.blob();
+          const mime = String(blob.type || att.mimeType || '').toLowerCase();
+          if (/^(application\/pdf|image\/jpeg|image\/png|image\/webp)$/.test(mime) && blob.size <= MAX_RAW_BYTES) {
+            const url = await blobToDataUrl(blob.type ? blob : new Blob([blob], { type: mime }));
+            if (DATA_URL_RE.test(url)) return url;
+          }
+        }
+      } catch (_) {}
+    }
+    return '';
+  }
+
+  // Backup export: include payloads where retrievable so the JSON backup is complete.
+  async function hydrateCasesForExport(cases) {
+    const clone = JSON.parse(JSON.stringify(Array.isArray(cases) ? cases : []));
+    const jobs = [];
+    forEachAttachment(clone, (a) => {
+      if (DATA_URL_RE.test(String(a.dataUrl || ''))) return;
+      jobs.push(resolveDataUrl(a).then((url) => {
+        if (url) { a.dataUrl = url; delete a.storagePruned; }
+      }));
+    });
+    await Promise.all(jobs);
+    return clone;
+  }
+
+  // Remove IndexedDB blobs that are confirmed in the cloud or orphaned.
+  async function gcStagedBlobs() {
+    if (isDemo()) return { removed: 0 };
+    const keys = await Store.keys();
+    if (!keys.length) return { removed: 0 };
+    const pendingIds = new Set();
+    const known = new Map();
+    forEachAttachment(window.medicalCases, (a) => {
+      const id = String(a.docId || a.id || '');
+      known.set(id, a);
+      if (!isSyncedCloudAtt(a)) pendingIds.add(id);
+    });
+    let stored = [];
+    try { stored = JSON.parse(localStorage.getItem(CASES_KEY) || '[]'); } catch (_) {}
+    forEachAttachment(stored, (a) => {
+      const id = String(a.docId || a.id || '');
+      if (!isSyncedCloudAtt(a)) pendingIds.add(id);
+    });
+    let removed = 0;
+    for (const k of keys) {
+      const id = String(k);
+      if (pendingIds.has(id)) continue;
+      const a = known.get(id);
+      if (a && isSyncedCloudAtt(a)) { await Store.remove(id); _stagedOk.delete(id); removed++; continue; }
+      const rec = await Store.get(id);
+      if (rec && (Date.now() - Number(rec.stagedAt || 0)) > ORPHAN_MAX_AGE_MS) { await Store.remove(id); _stagedOk.delete(id); removed++; }
+    }
+    return { removed };
+  }
+
+  // ---------------------------------------------------------------------
+  // Public API
+  // ---------------------------------------------------------------------
+  window.ForecasterAttachmentStaging = {
+    MAX_RAW_BYTES,
+    store: Store,
+    isUsable: canStageBinary,
+    getHeadroom,
+    getHeadroomText: headroomText,
+    refreshHeadroom: refreshAllHeadroom,
+    estimateSerializedChars: serializedChars,
+    preflight,
+    serializeCasesForLocal,
+    casesToLocalJson,
+    queueStaging,
+    stageAttachment,
+    uploadAttachment,
+    flushPending,
+    scheduleUpload,
+    pruneConfirmedPayloads,
+    resolveDataUrl,
+    hydrateCasesForExport,
+    gcStagedBlobs,
+    clearAll: function() { return Store.clearAll(); },
+    isProtectedAttachment: function(id) { return protectedAttachmentIds().has(String(id)); },
+    hasCloudRef,
+    getPendingAttachmentCount: function() {
+      let n = 0;
+      let stored = [];
+      try { stored = JSON.parse(localStorage.getItem(CASES_KEY) || '[]'); } catch (_) {}
+      const seen = new Set();
+      [window.medicalCases, stored].forEach((list) => forEachAttachment(list, (a) => {
+        const id = String(a.docId || a.id || '');
+        if (!seen.has(id) && !isSyncedCloudAtt(a)) { seen.add(id); n++; }
+      }));
+      return n;
+    },
+    ready: function() { return openDb().then(() => _idbReady); }
+  };
+
+  // ---------------------------------------------------------------------
+  // Wire into existing additive layer (wrappers, no rewrites)
+  // ---------------------------------------------------------------------
+  const origPreview = window.previewMedicalAttachment;
+  if (typeof origPreview === 'function') {
+    window.previewMedicalAttachment = function(caseId, visitId, docId) {
+      const c = (window.medicalCases || []).find((x) => x && x.id === caseId);
+      const v = c && Array.isArray(c.visits) ? c.visits.find((x) => x && x.visitId === visitId) : null;
+      const att = v && Array.isArray(v.attachments) ? v.attachments.find((a) => a && a.docId === docId) : null;
+      if (!att || DATA_URL_RE.test(String(att.dataUrl || ''))) return origPreview.apply(this, arguments);
+      const args = arguments;
+      const self = this;
+      return resolveDataUrl(att).then((url) => {
+        if (!url) { toast(tr().fetchFailed, 'error'); return undefined; }
+        att.dataUrl = url; // transient: original renders from the record, then we drop it again
+        try { origPreview.apply(self, args); } finally {
+          if (isSyncedCloudAtt(att) || att.stagedIn === 'idb') delete att.dataUrl;
+        }
+        return undefined;
+      });
+    };
+  }
+
+  const origDownload = window.downloadMedicalAttachment;
+  if (typeof origDownload === 'function') {
+    window.downloadMedicalAttachment = function(caseId, visitId, docId) {
+      const c = (window.medicalCases || []).find((x) => x && x.id === caseId);
+      const v = c && Array.isArray(c.visits) ? c.visits.find((x) => x && x.visitId === visitId) : null;
+      const att = v && Array.isArray(v.attachments) ? v.attachments.find((a) => a && a.docId === docId) : null;
+      if (!att || DATA_URL_RE.test(String(att.dataUrl || ''))) return origDownload.apply(this, arguments);
+      const args = arguments;
+      const self = this;
+      return resolveDataUrl(att).then((url) => {
+        if (!url) { toast(tr().fetchFailed, 'error'); return undefined; }
+        att.dataUrl = url;
+        try { origDownload.apply(self, args); } finally {
+          if (isSyncedCloudAtt(att) || att.stagedIn === 'idb') delete att.dataUrl;
+        }
+        return undefined;
+      });
+    };
+  }
+
+  // Cloud-confirmed attachment deleted by the user: also remove local blob + cloud copy.
+  const origDelete = window.deleteMedicalAttachmentFromCase;
+  if (typeof origDelete === 'function') {
+    window.deleteMedicalAttachmentFromCase = function(caseId, visitId, docId) {
+      const found = findAttachment(docId);
+      const cloudDoc = found && hasCloudRef(found.att) ? found.att : null;
+      const r = origDelete.apply(this, arguments);
+      try {
+        Store.remove(docId); _stagedOk.delete(String(docId)); _refRegistry.delete(String(docId));
+        if (cloudDoc && canUploadNow()) {
+          fetch(cloudDoc.cloudUrl, { method: 'DELETE', credentials: 'same-origin', headers: authHeaders() }).catch(() => {});
+        }
+        refreshAllHeadroom();
+      } catch (_) {}
+      return r;
+    };
+  }
+
+  // Pre-read quota preflight + headroom refresh on the upload handler.
+  const origUpload = window.handleDraftVisitAttachmentUpload;
+  if (typeof origUpload === 'function') {
+    window.handleDraftVisitAttachmentUpload = function(visitDomId, inputEl) {
+      const files = Array.from((inputEl && inputEl.files) || []);
+      const pf = preflight(files);
+      if (!pf.ok) {
+        toast(pf.error, 'error');
+        try { if (inputEl) inputEl.value = ''; } catch (_) {}
+        refreshAllHeadroom();
+        return Promise.resolve([]);
+      }
+      const r = origUpload.apply(this, arguments);
+      return Promise.resolve(r).then((res) => { refreshAllHeadroom(); return res; });
+    };
+  }
+
+  // Release payloads once preview closes / forms close (protection ends).
+  const _on = (target, evt, fn, capture) => {
+    try { if (target && typeof target.addEventListener === 'function') target.addEventListener(evt, fn, capture); } catch (_) {}
+  };
+  _on(typeof document !== 'undefined' ? document : null, 'click', (ev) => {
+    try {
+      const t = ev.target;
+      if (t && t.closest && (t.closest('#meddocs-preview-pane') || t.closest('#medical-documents-modal'))) {
+        setTimeout(() => { pruneConfirmedPayloads(); }, 250);
+      }
+    } catch (_) {}
+  }, true);
+
+  _on(window, 'online', () => { scheduleUpload(); });
+  _on(window, 'forecaster:storage-pruned', () => { refreshAllHeadroom(); gcStagedBlobs().catch(() => {}); });
+  _on(window, 'DOMContentLoaded', () => {
+    openDb().then(() => {
+      refreshAllHeadroom();
+      if (canStageBinary()) {
+        // Re-confirm staged blobs after a reload so pointers stay valid
+        Store.keys().then((keys) => keys.forEach((k) => _stagedOk.add(String(k))));
+        scheduleUpload();
+      }
+    });
+  });
+  // Initialise early so canStageBinary() is ready before the first attach.
+  openDb();
 })();

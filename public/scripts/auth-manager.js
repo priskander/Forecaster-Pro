@@ -3329,7 +3329,7 @@
           localStorage.setItem('pro_accounts', JSON.stringify(window.accounts));
           localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
           localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
-          localStorage.setItem('pro_medical_cases_v1', JSON.stringify(window.medicalCases));
+          localStorage.setItem('pro_medical_cases_v1', (window.ForecasterAttachmentStaging && window.ForecasterAttachmentStaging.casesToLocalJson) ? window.ForecasterAttachmentStaging.casesToLocalJson(window.medicalCases) : JSON.stringify(window.medicalCases));
           localStorage.setItem('pro_medical_deduction_logs_v1', JSON.stringify(window.medicalDeductionLogs));
           localStorage.setItem('pro_family_members_v1', JSON.stringify(window.medicalFamilyMembers));
           localStorage.setItem('pro_budget_limits', JSON.stringify(window.budgetLimits));
