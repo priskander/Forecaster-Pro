@@ -69,6 +69,58 @@ const DB_PARENT_DIR = path.dirname(DB_FILE);
 if (!fs.existsSync(DB_PARENT_DIR)) {
   fs.mkdirSync(DB_PARENT_DIR, { recursive: true });
 }
+const ATTACHMENTS_ROOT = path.resolve(DATA_DIR, 'attachments');
+if (!fs.existsSync(ATTACHMENTS_ROOT)) {
+  fs.mkdirSync(ATTACHMENTS_ROOT, { recursive: true });
+}
+const ALLOWED_ATTACHMENT_MIMES = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+const MAX_RAW_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+
+function sanitizeAttachmentToken(raw: unknown): string {
+  const s = String(raw || '').trim();
+  if (!/^[A-Za-z0-9_-]{3,96}$/.test(s)) return '';
+  return s;
+}
+
+function resolveAttachmentFilePath(vaultId: string, docId: string): { vaultDir: string; filePath: string; safeVault: string; safeDoc: string } | null {
+  const safeVault = sanitizeAttachmentToken(String(vaultId || '').toLowerCase());
+  const safeDoc = sanitizeAttachmentToken(docId);
+  if (!safeVault || !safeDoc) return null;
+  const vaultDir = path.resolve(ATTACHMENTS_ROOT, safeVault);
+  const filePath = path.resolve(vaultDir, `${safeDoc}.json`);
+  if (!vaultDir.startsWith(ATTACHMENTS_ROOT + path.sep)) return null;
+  if (!filePath.startsWith(vaultDir + path.sep)) return null;
+  return { vaultDir, filePath, safeVault, safeDoc };
+}
+
+function hydrateMedicalCaseAttachmentsFromDisk(vaultId: string, cases: any[]): any[] {
+  if (!Array.isArray(cases)) return [];
+  return cases.map((c: any) => {
+    if (!c || typeof c !== 'object') return c;
+    const hydrateList = (arr: any[]) => Array.isArray(arr) ? arr.map((att: any) => {
+      if (!att || typeof att !== 'object') return att;
+      if (att.dataUrl) return att;
+      const docId = att.docId || att.id;
+      const loc = resolveAttachmentFilePath(vaultId, String(docId || ''));
+      if (loc && fs.existsSync(loc.filePath)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(loc.filePath, 'utf-8'));
+          if (parsed && typeof parsed.dataUrl === 'string' && parsed.dataUrl.startsWith('data:')) {
+            return { ...att, dataUrl: parsed.dataUrl, storagePruned: false };
+          }
+        } catch (_) {}
+      }
+      return att;
+    }) : arr;
+    return {
+      ...c,
+      attachments: Array.isArray(c.attachments) ? hydrateList(c.attachments) : c.attachments,
+      visits: Array.isArray(c.visits)
+        ? c.visits.map((v: any) => v && typeof v === 'object' ? { ...v, attachments: hydrateList(v.attachments) } : v)
+        : c.visits
+    };
+  });
+}
 
 const REQUIRED_PRODUCTION_ASSETS = [
   'index.html',
@@ -3888,6 +3940,134 @@ async function startServer() {
     res.json({ ok: true, revision: vault.revision, vault });
   });
 
+  // Upload/stage binary medical attachment outside vault JSON / localStorage (Protected + 5 MB cap + strict MIME)
+  app.post('/api/cloud-sync/vault/:vaultId/attachments', (req, res) => {
+    const vaultId = (req.params.vaultId || DEFAULT_VAULT_ID).trim().toLowerCase();
+    const user = requireVaultAccess(req, res, vaultId, 'write');
+    if (!user) return;
+    if (user.isDemo || vaultId === 'demo-showcase-vault') {
+      return res.status(403).json({ ok: false, error: 'Demo mode attachments stay ephemeral in memory and are never persisted.' });
+    }
+
+    const body = req.body || {};
+    const docId = sanitizeAttachmentToken(body.docId || body.id || `doc_${Date.now()}`);
+    const mimeType = String(body.mimeType || '').toLowerCase().trim();
+    const fileName = String(body.fileName || 'attachment').replace(/[\r\n<>:"/\\|?*]+/g, '_').slice(0, 120);
+    const dataUrl = String(body.dataUrl || '').trim();
+
+    if (!docId) {
+      return res.status(400).json({ ok: false, error: 'Invalid attachment identifier.' });
+    }
+    if (!ALLOWED_ATTACHMENT_MIMES.has(mimeType)) {
+      return res.status(400).json({ ok: false, error: 'Unsupported attachment MIME type. Allowed: PDF, JPEG, PNG, WEBP.' });
+    }
+    const match = /^data:(application\/pdf|image\/jpeg|image\/png|image\/webp);base64,([A-Za-z0-9+/=]+)$/i.exec(dataUrl);
+    if (!match || match[1].toLowerCase() !== mimeType) {
+      return res.status(400).json({ ok: false, error: 'Invalid attachment base64 payload or MIME mismatch.' });
+    }
+
+    const buf = Buffer.from(match[2], 'base64');
+    if (!buf.length || buf.length > MAX_RAW_ATTACHMENT_BYTES) {
+      return res.status(413).json({
+        ok: false,
+        error: `Attachment exceeds maximum 5.00 MB raw limit (${(buf.length / (1024 * 1024)).toFixed(2)} MB).`
+      });
+    }
+
+    const loc = resolveAttachmentFilePath(vaultId, docId);
+    if (!loc) {
+      return res.status(400).json({ ok: false, error: 'Invalid vault or attachment storage path.' });
+    }
+    try {
+      if (!fs.existsSync(loc.vaultDir)) {
+        fs.mkdirSync(loc.vaultDir, { recursive: true });
+      }
+      const record = {
+        docId: loc.safeDoc,
+        vaultId: loc.safeVault,
+        fileName,
+        mimeType,
+        sizeBytes: buf.length,
+        category: String(body.category || 'other').slice(0, 48),
+        uploadedAt: String(body.uploadedAt || new Date().toISOString()),
+        uploadedBy: user.id,
+        dataUrl
+      };
+      fs.writeFileSync(loc.filePath, JSON.stringify(record), 'utf-8');
+      const cloudUrl = `/api/cloud-sync/vault/${encodeURIComponent(vaultId)}/attachments/${encodeURIComponent(loc.safeDoc)}`;
+      return res.json({
+        ok: true,
+        docId: loc.safeDoc,
+        vaultId: loc.safeVault,
+        mimeType,
+        sizeBytes: buf.length,
+        storageBackend: 'cloud',
+        storagePath: `${loc.safeVault}/${loc.safeDoc}`,
+        cloudUrl
+      });
+    } catch (_) {
+      return res.status(500).json({ ok: false, error: 'Failed to store cloud attachment.' });
+    }
+  });
+
+  // Fetch cloud attachment (Protected with read access + path confinement)
+  app.get('/api/cloud-sync/vault/:vaultId/attachments/:docId', (req, res) => {
+    const vaultId = (req.params.vaultId || DEFAULT_VAULT_ID).trim().toLowerCase();
+    const user = requireVaultAccess(req, res, vaultId, 'read');
+    if (!user) return;
+    const loc = resolveAttachmentFilePath(vaultId, req.params.docId);
+    if (!loc || !fs.existsSync(loc.filePath)) {
+      return res.status(404).json({ ok: false, error: 'Attachment not found.' });
+    }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(loc.filePath, 'utf-8'));
+      if (req.query.raw === '1') {
+        const match = /^data:([^;]+);base64,([A-Za-z0-9+/=]+)$/i.exec(String(parsed?.dataUrl || ''));
+        if (!match || !ALLOWED_ATTACHMENT_MIMES.has(match[1].toLowerCase())) {
+          return res.status(400).json({ ok: false, error: 'Stored attachment has invalid MIME type.' });
+        }
+        const buf = Buffer.from(match[2], 'base64');
+        res.setHeader('Content-Type', match[1].toLowerCase());
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.send(buf);
+      }
+      return res.json({
+        ok: true,
+        attachment: {
+          docId: parsed.docId,
+          fileName: parsed.fileName,
+          mimeType: parsed.mimeType,
+          sizeBytes: parsed.sizeBytes,
+          category: parsed.category,
+          uploadedAt: parsed.uploadedAt,
+          dataUrl: parsed.dataUrl
+        }
+      });
+    } catch (_) {
+      return res.status(500).json({ ok: false, error: 'Failed to read stored attachment.' });
+    }
+  });
+
+  // Delete cloud attachment (Protected with delete access)
+  app.delete('/api/cloud-sync/vault/:vaultId/attachments/:docId', (req, res) => {
+    const vaultId = (req.params.vaultId || DEFAULT_VAULT_ID).trim().toLowerCase();
+    const user = requireVaultAccess(req, res, vaultId, 'delete');
+    if (!user) return;
+    const loc = resolveAttachmentFilePath(vaultId, req.params.docId);
+    if (!loc) {
+      return res.status(400).json({ ok: false, error: 'Invalid attachment identifier.' });
+    }
+    try {
+      if (fs.existsSync(loc.filePath)) {
+        fs.unlinkSync(loc.filePath);
+      }
+      return res.json({ ok: true, docId: loc.safeDoc, deleted: true });
+    } catch (_) {
+      return res.status(500).json({ ok: false, error: 'Failed to remove stored attachment.' });
+    }
+  });
+
   function sanitizeNonDemoRecords<T extends { id?: string; refId?: string; vehicleId?: string }>(items: T[], isDemoVault: boolean): T[] {
     if (isDemoVault || !Array.isArray(items)) return items;
     return items.filter(item => {
@@ -5006,7 +5186,7 @@ async function startServer() {
       inventory: {
         stockData: (isInv || isPrt) ? stockItems : [],
         pharmacyData: isInv ? rawPharmacyData : [],
-        medicalCases: isInv ? (Array.isArray(vault.medicalCases) ? vault.medicalCases : []) : [],
+        medicalCases: isInv ? hydrateMedicalCaseAttachmentsFromDisk(vault.vaultId, Array.isArray(vault.medicalCases) ? vault.medicalCases : []) : [],
         medicalDeductionLogs: isInv ? (Array.isArray(vault.medicalDeductionLogs) ? vault.medicalDeductionLogs : []) : [],
         spareParts: (isInv || isPrt) ? rawSpareParts : [],
         hiddenItems: (isInv || isPrt) ? rawHiddenItems : []

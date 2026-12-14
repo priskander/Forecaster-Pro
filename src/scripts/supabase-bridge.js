@@ -2940,7 +2940,7 @@
         feedback_type: type,
         title,
         description,
-        page_context: window.location.pathname + window.location.hash,
+        page_context: window.location.pathname,
         status: 'open',
         created_at: new Date().toISOString()
       };
