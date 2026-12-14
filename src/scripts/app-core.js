@@ -20,13 +20,80 @@
     return false;
   };
 
+  function isQuotaExceededStorageError(err) {
+    if (!err) return false;
+    return err.name === 'QuotaExceededError' ||
+      err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+      err.code === 22 ||
+      err.code === 1014 ||
+      /quota/i.test(String(err.message || err.name || ''));
+  }
+
+  function estimateLocalStorageUsage() {
+    let usedChars = 0;
+    try {
+      if (typeof localStorage !== 'undefined' && typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (!k) continue;
+          const v = localStorage.getItem(k);
+          usedChars += String(k).length + (v ? String(v).length : 0);
+        }
+      }
+    } catch (_) {}
+    const quotaChars = (typeof window !== 'undefined' && Number(window.__forecasterLocalStorageQuotaChars) > 0)
+      ? Number(window.__forecasterLocalStorageQuotaChars)
+      : 5242880;
+    const remainingChars = Math.max(0, quotaChars - usedChars);
+    const usagePercent = quotaChars > 0 ? Math.min(100, Math.round((usedChars / quotaChars) * 1000) / 10) : 0;
+    return { usedChars, quotaChars, remainingChars, usagePercent };
+  }
+  window.estimateLocalStorageUsage = estimateLocalStorageUsage;
+
+  function checkLocalStorageCapacityForWrite(key, serializedValue, extraBytes = 0) {
+    if (typeof window.isDemoUser === 'function' && window.isDemoUser()) {
+      return { ok: true, demo: true, usedChars: 0, projectedChars: 0, quotaChars: 5242880 };
+    }
+    if (!hasActiveClientSession()) {
+      return { ok: true, unauthenticated: true, usedChars: 0, projectedChars: 0, quotaChars: 5242880 };
+    }
+    const stats = estimateLocalStorageUsage();
+    let existingKeyChars = 0;
+    try {
+      const prev = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+      if (prev !== null && prev !== undefined) {
+        existingKeyChars = String(key).length + String(prev).length;
+      }
+    } catch (_) {}
+    const nextChars = String(key || '').length + String(serializedValue || '').length + Math.max(0, Number(extraBytes) || 0);
+    const projectedChars = Math.max(0, stats.usedChars - existingKeyChars + nextChars);
+    if (projectedChars > stats.quotaChars) {
+      return {
+        ok: false,
+        code: 'STORAGE_QUOTA_EXCEEDED',
+        usedChars: stats.usedChars,
+        projectedChars,
+        quotaChars: stats.quotaChars
+      };
+    }
+    return {
+      ok: true,
+      usedChars: stats.usedChars,
+      projectedChars,
+      quotaChars: stats.quotaChars
+    };
+  }
+  window.checkLocalStorageCapacityForWrite = checkLocalStorageCapacityForWrite;
+
   function safePersistLocalKey(key, value) {
+    window.lastStoragePersistError = null;
     if (typeof window.isDemoUser === 'function' && window.isDemoUser()) return false;
     if (!hasActiveClientSession()) return false;
     try {
       localStorage.setItem(key, value);
       return true;
-    } catch (_) {
+    } catch (err) {
+      window.lastStoragePersistError = isQuotaExceededStorageError(err) ? 'QUOTA_EXCEEDED' : (err?.message || 'PERSIST_ERROR');
       return false;
     }
   }
@@ -6390,9 +6457,9 @@
   window._medicalReconcileCallback = null;
 
   const MEDICAL_FACILITY_TYPES = [
-    { value: 'clinic', icon: '🩺', en: "Doctor's Clinic", ar: 'عيادة طبيب' },
-    { value: 'hospital_outpatient', icon: '🏥', en: 'Hospital Outpatient', ar: 'عيادات خارجية بمستشفى' },
-    { value: 'er', icon: '🚑', en: 'Emergency Room (ER)', ar: 'قسم الطوارئ' },
+    { value: 'clinic', icon: '🩺', en: "Doctor's Clinic", ar: 'عيادة خاصة' },
+    { value: 'hospital_outpatient', icon: '🏥', en: 'Hospital Outpatient Clinic', ar: 'عيادة خارجية بمستشفى' },
+    { value: 'er', icon: '🚑', en: 'Emergency Room (ER)', ar: 'طوارئ' },
     { value: 'urgent_care', icon: '⚡', en: 'Urgent Care', ar: 'رعاية عاجلة' }
   ];
 
@@ -6400,8 +6467,8 @@
     { en: 'General Practice / Family Medicine', ar: 'طب عام / طب الأسرة' },
     { en: 'Internal Medicine', ar: 'باطنة' },
     { en: 'Pediatrics', ar: 'طب الأطفال' },
-    { en: 'Cardiology', ar: 'قلب وأوعية دموية' },
-    { en: 'Orthopedics', ar: 'عظام' },
+    { en: 'Cardiology', ar: 'قلب' },
+    { en: 'Orthopedics & Arthrology', ar: 'عظام ومفاصل' },
     { en: 'Ophthalmology', ar: 'رمد وعيون' },
     { en: 'ENT (Ear, Nose & Throat)', ar: 'أنف وأذن وحنجرة' },
     { en: 'Dermatology', ar: 'جلدية' },
@@ -6412,6 +6479,17 @@
     { en: 'Emergency Medicine', ar: 'طب الطوارئ' },
     { en: 'Surgery', ar: 'جراحة عامة' },
     { en: 'Physical Therapy', ar: 'علاج طبيعي' }
+  ];
+
+  const MEDICAL_IMAGING_PRESETS = [
+    { en: 'Eshaa (Radiology / Scan)', ar: 'أشعة', bilingual: 'أشعة / Eshaa' },
+    { en: 'X-Ray', ar: 'أشعة عادية', bilingual: 'أشعة عادية / X-Ray' },
+    { en: 'Raneen (MRI)', ar: 'رنين مغناطيسي', bilingual: 'رنين مغناطيسي / Raneen (MRI)' },
+    { en: 'CT Scan', ar: 'أشعة مقطعية', bilingual: 'أشعة مقطعية / CT Scan' },
+    { en: 'Ultrasound', ar: 'سونار', bilingual: 'سونار / Ultrasound' },
+    { en: 'Echocardiogram (Echo)', ar: 'إيكو على القلب', bilingual: 'إيكو على القلب / Echo' },
+    { en: 'Mammogram', ar: 'ماموجرام (أشعة الثدي)', bilingual: 'ماموجرام / Mammogram' },
+    { en: 'DEXA Bone Scan', ar: 'قياس هشاشة العظام', bilingual: 'قياس هشاشة العظام / DEXA Scan' }
   ];
 
   const MEDICAL_DOC_CATEGORIES = [
@@ -6425,7 +6503,7 @@
 
   const MEDICAL_LAB_STATUSES = [
     { value: 'ordered', en: 'Ordered', ar: 'مطلوب' },
-    { value: 'pending', en: 'Pending Results', ar: 'بانتظار النتيجة' },
+    { value: 'pending', en: 'Pending', ar: 'قيد الانتظار' },
     { value: 'completed', en: 'Completed', ar: 'مكتمل' }
   ];
 
@@ -6435,7 +6513,7 @@
     'image/png',
     'image/webp'
   ]);
-  const MAX_MEDICAL_ATTACHMENT_BYTES = 1572864; // 1.5 MB
+  const MAX_MEDICAL_ATTACHMENT_BYTES = 5242880; // 5 MB (5 * 1024 * 1024)
 
   const MEDICAL_FILE_I18N = {
     en: {
@@ -6498,11 +6576,22 @@
       netOutOfPocketLabel: 'Out-of-Pocket',
       paymentAccountLabel: 'Payment Account',
       zeroOutOfPocketHint: '100% covered — no wallet/account deduction',
-      labTestsSectionTitle: 'Lab Tests & Diagnostics',
+      labTestsSectionTitle: 'Lab Tests & Blood Panels',
       addLabBtn: 'Add Lab Test',
       labNamePlaceholder: 'Lab test / panel name (e.g., CBC, CRP)',
-      labResultsPlaceholder: 'Results summary / notes',
-      labApprovalLabel: 'Insurance Approval Required',
+      labApprovalLabel: 'Approval / Referral',
+      imagingTestsSectionTitle: 'Imaging & Radiology Exams',
+      addImagingBtn: 'Add Imaging Exam',
+      imagingNamePlaceholder: 'Imaging exam (e.g., X-Ray, Raneen MRI, CT, Ultrasound)',
+      imagingApprovalLabel: 'Approval / Referral',
+      fullExamViewTitle: 'Visit Examinations (Labs & Imaging)',
+      examTypeLab: 'Lab',
+      examTypeImaging: 'Imaging',
+      linkFilesLabel: 'Linked Files',
+      uploadAndLinkBtn: 'Upload & Link',
+      noAttachmentsToLink: 'Upload visit documents below or use Upload & Link to attach files directly.',
+      linkedExamsLabel: 'Linked Exams',
+      noLinkedFileTag: 'No file linked',
       prescriptionsSectionTitle: 'Prescriptions & Medications',
       addRxHomeBtn: '+ Home Pharmacy Stock',
       addRxExternalBtn: '+ External Purchase',
@@ -6511,12 +6600,16 @@
       rxExternalNamePlaceholder: 'Medicine / prescription name',
       rxDosagePlaceholder: 'Dosage / instructions (e.g., 1 tab twice daily)',
       attachmentsSectionTitle: 'Visit Documents & Reports',
-      uploadDocBtn: 'Attach File (PDF / JPG / PNG / WEBP)',
+      uploadDocBtn: 'Attach Files (PDF / JPG / PNG / WEBP — Max 5 MB)',
       docNotePlaceholder: 'Document note (optional)',
-      invalidFileTypeMsg: 'Unsupported or unsafe file type. Only PDF, JPG, PNG, and WEBP images up to 1.5 MB are allowed.',
-      fileTooLargeMsg: 'File exceeds the 1.5 MB size limit.',
+      invalidFileTypeMsg: 'Unsupported or unsafe file type. Only PDF, JPG, PNG, and WEBP images up to 5.00 MB are allowed.',
+      fileTooLargeMsg: 'File exceeds the 5.00 MB size limit.',
+      quotaExceededMsg: 'Browser storage capacity limit reached. Please remove large attachments or export & trim older backups before saving.',
       viewAllDocsBtn: 'View All Documents',
       docsModalBadge: 'Case Documents Repository',
+      docsSearchPlaceholder: 'Search filename, linked exam, or notes...',
+      fromDateTitle: 'From Date',
+      toDateTitle: 'To Date',
       allDocCategories: 'All Categories',
       allFacilityTypes: 'All Facilities',
       docCatPrescription: 'Prescription',
@@ -6526,7 +6619,7 @@
       docCatInsuranceApproval: 'Insurance Approval',
       docCatOther: 'Other',
       facClinic: "Doctor's Clinic",
-      facHospitalOutpatient: 'Hospital Outpatient',
+      facHospitalOutpatient: 'Hospital Outpatient Clinic',
       facEr: 'Emergency Room (ER)',
       facUrgentCare: 'Urgent Care',
       previewBtn: 'Preview',
@@ -6540,7 +6633,7 @@
       updateCaseBtn: 'Update Medical Case',
       medicalFileHeading: 'Medical File',
       resetFilters: 'Reset Filters',
-      searchCasesPlaceholder: 'Search cases, doctors, labs, meds...',
+      searchCasesPlaceholder: 'Search cases, doctors, labs, imaging, meds...',
       allStatuses: 'All Statuses',
       allPatients: 'All Patients',
       deductionHistoryHeading: 'Stock Deduction History',
@@ -6577,7 +6670,8 @@
       totalsNet: 'Out-of-Pocket',
       visitsCountWord: 'Visits',
       labsCountWord: 'Labs',
-      noCasesEmpty: 'No medical cases match your filters. Create a new medical case on the left to track visits, billing, labs, documents, and pharmacy stock automatically.',
+      imagingCountWord: 'Imaging',
+      noCasesEmpty: 'No medical cases match your filters. Create a new medical case on the left to track visits, billing, labs, imaging, documents, and pharmacy stock automatically.',
       noHistoryEmpty: 'No pharmacy stock deductions or restorations recorded from the Medical File yet.',
       noMedsInStockOption: 'No medications available in Pharmacy Stock',
       selectMedicineOption: '-- Select Medicine --',
@@ -6670,11 +6764,22 @@
       netOutOfPocketLabel: 'المدفوع فعلياً',
       paymentAccountLabel: 'حساب الدفع',
       zeroOutOfPocketHint: 'تغطية تأمينية 100% — لن يتم خصم أي مبلغ من الحساب',
-      labTestsSectionTitle: 'التحاليل والأشعة والفحوصات',
+      labTestsSectionTitle: 'التحاليل المخبرية',
       addLabBtn: 'إضافة تحليل',
-      labNamePlaceholder: 'اسم التحليل / الفحص (مثال: صورة دم كاملة)',
-      labResultsPlaceholder: 'ملخص النتيجة / ملاحظات',
-      labApprovalLabel: 'يتطلب موافقة تأمينية',
+      labNamePlaceholder: 'اسم التحليل (مثال: صورة دم كاملة)',
+      labApprovalLabel: 'موافقة / تحويل',
+      imagingTestsSectionTitle: 'الأشعة والفحوصات التصويرية',
+      addImagingBtn: 'إضافة أشعة',
+      imagingNamePlaceholder: 'نوع الأشعة (أشعة عادية، رنين مغناطيسي، مقطعية، سونار)',
+      imagingApprovalLabel: 'موافقة / تحويل',
+      fullExamViewTitle: 'فحوصات الزيارة (التحاليل والأشعة)',
+      examTypeLab: 'تحليل',
+      examTypeImaging: 'أشعة',
+      linkFilesLabel: 'الملفات المرتبطة',
+      uploadAndLinkBtn: 'رفع وربط ملف',
+      noAttachmentsToLink: 'ارفع مستندات الزيارة أدناه أو استخدم رفع وربط لإرفاق ملف مباشرة.',
+      linkedExamsLabel: 'الفحوصات المرتبطة',
+      noLinkedFileTag: 'لا يوجد ملف مرتبط',
       prescriptionsSectionTitle: 'الأدوية والروشتات',
       addRxHomeBtn: '+ من مخزون الصيدلية',
       addRxExternalBtn: '+ شراء خارجي',
@@ -6683,12 +6788,16 @@
       rxExternalNamePlaceholder: 'اسم الدواء / المستحضر',
       rxDosagePlaceholder: 'الجرعة / التعليمات (مثال: قرص مرتين يومياً)',
       attachmentsSectionTitle: 'مستندات وتقارير الزيارة',
-      uploadDocBtn: 'إرفاق ملف (PDF / JPG / PNG / WEBP)',
+      uploadDocBtn: 'إرفاق ملفات (PDF / JPG / PNG / WEBP — حد أقصى 5 ميجابايت)',
       docNotePlaceholder: 'ملاحظة المستند (اختياري)',
-      invalidFileTypeMsg: 'نوع ملف غير مدعوم أو غير آمن. يُسمح فقط بملفات PDF و JPG و PNG و WEBP بحد أقصى 1.5 ميجابايت.',
-      fileTooLargeMsg: 'حجم الملف يتجاوز الحد الأقصى 1.5 ميجابايت.',
+      invalidFileTypeMsg: 'نوع ملف غير مدعوم أو غير آمن. يُسمح فقط بملفات PDF و JPG و PNG و WEBP بحد أقصى 5.00 ميجابايت.',
+      fileTooLargeMsg: 'حجم الملف يتجاوز الحد الأقصى 5.00 ميجابايت.',
+      quotaExceededMsg: 'تم الوصول للحد الأقصى لسعة تخزين المتصفح. يرجى إزالة المرفقات الكبيرة أو تصدير نسخة احتياطية قبل الحفظ.',
       viewAllDocsBtn: 'عرض كل المستندات',
       docsModalBadge: 'أرشيف مستندات الحالة الطبية',
+      docsSearchPlaceholder: 'بحث باسم الملف أو الفحص المرتبط أو الملاحظة...',
+      fromDateTitle: 'من تاريخ',
+      toDateTitle: 'إلى تاريخ',
       allDocCategories: 'كل التصنيفات',
       allFacilityTypes: 'كل المنشآت',
       docCatPrescription: 'روشتة طبية',
@@ -6697,9 +6806,9 @@
       docCatErDischarge: 'تقرير خروج طوارئ',
       docCatInsuranceApproval: 'موافقة تأمينية',
       docCatOther: 'مستند آخر',
-      facClinic: 'عيادة طبيب',
-      facHospitalOutpatient: 'عيادات خارجية بمستشفى',
-      facEr: 'قسم الطوارئ',
+      facClinic: 'عيادة خاصة',
+      facHospitalOutpatient: 'عيادة خارجية بمستشفى',
+      facEr: 'طوارئ',
       facUrgentCare: 'رعاية عاجلة',
       previewBtn: 'معاينة',
       downloadBtn: 'تحميل',
@@ -6712,7 +6821,7 @@
       updateCaseBtn: 'تحديث الحالة الطبية',
       medicalFileHeading: 'الملف الطبي',
       resetFilters: 'إعادة تعيين الفلاتر',
-      searchCasesPlaceholder: 'بحث في الحالات، الأطباء، التحاليل، الأدوية...',
+      searchCasesPlaceholder: 'بحث في الحالات، الأطباء، التحاليل، الأشعة، الأدوية...',
       allStatuses: 'كل الحالات',
       allPatients: 'كل المرضى',
       deductionHistoryHeading: 'سجل خصم المخزون الدوائي',
@@ -6749,7 +6858,8 @@
       totalsNet: 'الصافي',
       visitsCountWord: 'زيارات',
       labsCountWord: 'تحاليل',
-      noCasesEmpty: 'لا توجد حالات طبية مطابقة للبحث. أضف حالة طبية جديدة لمتابعة الزيارات والفواتير والتحاليل والمستندات وخصم الصيدلية تلقائياً.',
+      imagingCountWord: 'أشعة',
+      noCasesEmpty: 'لا توجد حالات طبية مطابقة للبحث. أضف حالة طبية جديدة لمتابعة الزيارات والفواتير والتحاليل والأشعة والمستندات وخصم الصيدلية تلقائياً.',
       noHistoryEmpty: 'لا توجد حركات خصم أو استرجاع مسجلة من الملف الطبي حتى الآن.',
       noMedsInStockOption: 'لا توجد أدوية مسجلة في مخزون الصيدلية',
       selectMedicineOption: '-- اختر الدواء --',
@@ -6805,6 +6915,30 @@
     return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
   };
 
+  window.formatMedicalFileTooLargeError = function(fileName = '', sizeBytes = 0) {
+    const lang = window.getMedicalLang();
+    const actualMb = (Math.max(0, Number(sizeBytes) || 0) / (1024 * 1024)).toFixed(2);
+    const maxMb = (MAX_MEDICAL_ATTACHMENT_BYTES / (1024 * 1024)).toFixed(2);
+    const label = fileName ? `${fileName}: ` : '';
+    if (lang === 'ar') {
+      return `${label}حجم الملف (${actualMb} ميجابايت) يتجاوز الحد الأقصى ${maxMb} ميجابايت.`;
+    }
+    return `${label}File size (${actualMb} MB) exceeds the ${maxMb} MB limit.`;
+  };
+
+  window.formatMedicalQuotaExceededError = function(cap = null) {
+    const t = window.getMedicalI18n();
+    const lang = window.getMedicalLang();
+    if (cap && Number.isFinite(cap.projectedChars) && Number.isFinite(cap.quotaChars) && cap.quotaChars > 0) {
+      const projMb = (cap.projectedChars / (1024 * 1024)).toFixed(2);
+      const maxMb = (cap.quotaChars / (1024 * 1024)).toFixed(2);
+      return lang === 'ar'
+        ? `${t.quotaExceededMsg} (${projMb} ميجابايت / ${maxMb} ميجابايت)`
+        : `${t.quotaExceededMsg} (${projMb} MB / ${maxMb} MB)`;
+    }
+    return t.quotaExceededMsg;
+  };
+
   window.getMedicalFacilityMeta = function(facType) {
     const found = MEDICAL_FACILITY_TYPES.find(f => f.value === facType) || MEDICAL_FACILITY_TYPES[0];
     const lang = window.getMedicalLang();
@@ -6828,8 +6962,18 @@
     if (!dl) return;
     const lang = window.getMedicalLang();
     dl.innerHTML = MEDICAL_SPECIALTIES.map(s => {
-      const label = lang === 'ar' ? `${s.ar} — ${s.en}` : s.en;
+      const label = lang === 'ar' ? `${s.ar} — ${s.en}` : `${s.en} — ${s.ar}`;
       return `<option value="${window.escapeHtml(lang === 'ar' ? s.ar : s.en)}">${window.escapeHtml(label)}</option>`;
+    }).join('');
+  };
+
+  window.populateMedicalImagingDatalist = function() {
+    const dl = document.getElementById('medical-imaging-datalist');
+    if (!dl) return;
+    const lang = window.getMedicalLang();
+    dl.innerHTML = MEDICAL_IMAGING_PRESETS.map(s => {
+      const val = lang === 'ar' ? s.bilingual : s.bilingual;
+      return `<option value="${window.escapeHtml(val)}">${window.escapeHtml(`${s.ar} — ${s.en}`)}</option>`;
     }).join('');
   };
 
@@ -7130,8 +7274,10 @@
     let totalOutOfPocket = 0;
     let totalConsultNet = 0;
     let totalLabsNet = 0;
+    let totalImagingNet = 0;
     let totalRxExternalNet = 0;
     let totalLabsCount = 0;
+    let totalImagingCount = 0;
     let totalDocsCount = 0;
 
     (Array.isArray(visits) ? visits : []).forEach(v => {
@@ -7150,6 +7296,16 @@
         totalCovered += lbFin.coveredAmount;
         totalOutOfPocket += lbFin.netOutOfPocket;
         totalLabsNet += lbFin.netOutOfPocket;
+      });
+
+      (Array.isArray(v.imagingTests) ? v.imagingTests : []).forEach(im => {
+        if (!im) return;
+        totalImagingCount++;
+        const imFin = window.computeBillingNetAndCovered(im);
+        totalGross += imFin.grossAmount;
+        totalCovered += imFin.coveredAmount;
+        totalOutOfPocket += imFin.netOutOfPocket;
+        totalImagingNet += imFin.netOutOfPocket;
       });
 
       (Array.isArray(v.prescriptions) ? v.prescriptions : []).forEach(rx => {
@@ -7172,9 +7328,11 @@
       totalOutOfPocket: window.roundCurrency2(totalOutOfPocket),
       totalConsultNet: window.roundCurrency2(totalConsultNet),
       totalLabsNet: window.roundCurrency2(totalLabsNet),
+      totalImagingNet: window.roundCurrency2(totalImagingNet),
       totalRxExternalNet: window.roundCurrency2(totalRxExternalNet),
       totalVisitsCount: Array.isArray(visits) ? visits.length : 0,
       totalLabsCount,
+      totalImagingCount,
       totalDocsCount
     };
   };
@@ -7184,10 +7342,44 @@
     const visitId = String(v.visitId || v.id || ('medvis_' + Date.now() + '_' + Math.floor(Math.random() * 10000))).trim();
     const visitDate = String(v.visitDate || v.date || fallbackCase.date || new Date().toISOString().split('T')[0]).trim();
     const validFacilities = new Set(MEDICAL_FACILITY_TYPES.map(f => f.value));
-    const facilityType = validFacilities.has(v.facilityType) ? v.facilityType : 'clinic';
+    const rawFacility = v.facilityType === 'hospital' ? 'hospital_outpatient' : v.facilityType;
+    const facilityType = validFacilities.has(rawFacility) ? rawFacility : 'clinic';
 
     const billing = window.computeBillingNetAndCovered(v.billing);
 
+    const attachments = (Array.isArray(v.attachments) ? v.attachments : []).map((att, idx) => {
+      if (!att || typeof att !== 'object') return null;
+      const mimeType = String(att.mimeType || '').toLowerCase().trim();
+      const dataUrl = String(att.dataUrl || '').trim();
+      const safeMime = ALLOWED_MEDICAL_ATTACHMENT_MIME.has(mimeType);
+      const safeDataUrl = /^data:(application\/pdf|image\/jpeg|image\/png|image\/webp);base64,[A-Za-z0-9+/=]+$/i.test(dataUrl);
+      if (!safeMime || !safeDataUrl) return null;
+      return {
+        docId: String(att.docId || att.id || `doc_${visitId}_${idx}`).trim(),
+        fileName: String(att.fileName || 'document').trim(),
+        mimeType,
+        sizeBytes: Number(att.sizeBytes) || 0,
+        category: MEDICAL_DOC_CATEGORIES.some(c => c.value === att.category) ? att.category : 'other',
+        notes: String(att.notes || '').trim(),
+        uploadedAt: att.uploadedAt || new Date().toISOString(),
+        dataUrl
+      };
+    }).filter(Boolean);
+
+    const validDocIds = new Set(attachments.map(a => a.docId));
+    const sanitizeAttachmentIds = (rawIds) => {
+      if (!Array.isArray(rawIds)) return [];
+      const seen = new Set();
+      return rawIds
+        .map(id => String(id || '').trim())
+        .filter(id => {
+          if (!id || !validDocIds.has(id) || seen.has(id)) return false;
+          seen.add(id);
+          return true;
+        });
+    };
+
+    const validSt = new Set(MEDICAL_LAB_STATUSES.map(s => s.value));
     const labTests = (Array.isArray(v.labTests) ? v.labTests : []).map((lb, idx) => {
       if (!lb || typeof lb !== 'object') return null;
       const fin = window.computeBillingNetAndCovered({
@@ -7199,13 +7391,12 @@
         paymentMethodId: lb.paymentMethodId || lb.accountId || billing.paymentMethodId,
         transactionId: lb.transactionId
       });
-      const validSt = new Set(MEDICAL_LAB_STATUSES.map(s => s.value));
       return {
         labId: String(lb.labId || lb.id || `lab_${visitId}_${idx}`).trim(),
         name: String(lb.name || '').trim(),
         status: validSt.has(lb.status) ? lb.status : 'ordered',
-        approvalRequired: Boolean(lb.approvalRequired),
-        resultsSummary: String(lb.resultsSummary || lb.notes || '').trim(),
+        approvalRequired: Boolean(lb.approvalRequired || lb.insuranceApprovalRequired),
+        attachmentIds: sanitizeAttachmentIds(lb.attachmentIds),
         grossAmount: fin.grossAmount,
         insuranceCovered: fin.insuranceCovered,
         coverageMode: fin.coverageMode,
@@ -7216,6 +7407,34 @@
         transactionId: fin.transactionId
       };
     }).filter(lb => lb && lb.name);
+
+    const imagingTests = (Array.isArray(v.imagingTests) ? v.imagingTests : []).map((im, idx) => {
+      if (!im || typeof im !== 'object') return null;
+      const fin = window.computeBillingNetAndCovered({
+        grossAmount: im.grossAmount !== undefined ? im.grossAmount : im.cost,
+        insuranceCovered: im.insuranceCovered !== undefined ? im.insuranceCovered : billing.insuranceCovered,
+        coverageMode: im.coverageMode || 'amount',
+        coverageValue: im.coverageValue !== undefined ? im.coverageValue : (im.coveredAmount || 0),
+        coveredAmount: im.coveredAmount,
+        paymentMethodId: im.paymentMethodId || im.accountId || billing.paymentMethodId,
+        transactionId: im.transactionId
+      });
+      return {
+        imagingId: String(im.imagingId || im.id || `img_${visitId}_${idx}`).trim(),
+        name: String(im.name || '').trim(),
+        status: validSt.has(im.status) ? im.status : 'ordered',
+        approvalRequired: Boolean(im.approvalRequired || im.insuranceApprovalRequired),
+        attachmentIds: sanitizeAttachmentIds(im.attachmentIds),
+        grossAmount: fin.grossAmount,
+        insuranceCovered: fin.insuranceCovered,
+        coverageMode: fin.coverageMode,
+        coverageValue: fin.coverageValue,
+        coveredAmount: fin.coveredAmount,
+        netOutOfPocket: fin.netOutOfPocket,
+        paymentMethodId: fin.paymentMethodId,
+        transactionId: fin.transactionId
+      };
+    }).filter(im => im && im.name);
 
     const rawRx = Array.isArray(v.prescriptions) ? v.prescriptions : (Array.isArray(v.medications) ? v.medications : []);
     const prescriptions = rawRx.map((rx, idx) => {
@@ -7248,8 +7467,8 @@
         deductedAt: rx.deductedAt || '',
         stockBefore: rx.stockBefore,
         stockAfter: rx.stockAfter,
-        dosageInstructions: String(rx.dosageInstructions || rx.note || '').trim(),
-        note: String(rx.note || rx.dosageInstructions || '').trim(),
+        dosageInstructions: String(rx.dosageInstructions || rx.dosageInstruction || rx.note || '').trim(),
+        note: String(rx.note || rx.dosageInstructions || rx.dosageInstruction || '').trim(),
         grossAmount: fin.grossAmount,
         insuranceCovered: fin.insuranceCovered,
         coverageMode: fin.coverageMode,
@@ -7258,25 +7477,6 @@
         netOutOfPocket: fin.netOutOfPocket,
         paymentMethodId: fin.paymentMethodId,
         transactionId: fin.transactionId
-      };
-    }).filter(Boolean);
-
-    const attachments = (Array.isArray(v.attachments) ? v.attachments : []).map((att, idx) => {
-      if (!att || typeof att !== 'object') return null;
-      const mimeType = String(att.mimeType || '').toLowerCase().trim();
-      const dataUrl = String(att.dataUrl || '').trim();
-      const safeMime = ALLOWED_MEDICAL_ATTACHMENT_MIME.has(mimeType);
-      const safeDataUrl = /^data:(application\/pdf|image\/jpeg|image\/png|image\/webp);base64,[A-Za-z0-9+/=]+$/i.test(dataUrl);
-      if (!safeMime || !safeDataUrl) return null;
-      return {
-        docId: String(att.docId || att.id || `doc_${visitId}_${idx}`).trim(),
-        fileName: String(att.fileName || 'document').trim(),
-        mimeType,
-        sizeBytes: Number(att.sizeBytes) || 0,
-        category: MEDICAL_DOC_CATEGORIES.some(c => c.value === att.category) ? att.category : 'other',
-        notes: String(att.notes || '').trim(),
-        uploadedAt: att.uploadedAt || new Date().toISOString(),
-        dataUrl
       };
     }).filter(Boolean);
 
@@ -7290,6 +7490,7 @@
       notes: String(v.notes || '').trim(),
       billing,
       labTests,
+      imagingTests,
       prescriptions,
       attachments
     };
@@ -7346,6 +7547,7 @@
         notes: rawCase.notes || '',
         billing: { grossAmount: 0, insuranceCovered: false, coverageMode: 'percent', coverageValue: 0, coveredAmount: 0, netOutOfPocket: 0, paymentMethodId: '', transactionId: '' },
         labTests: [],
+        imagingTests: [],
         prescriptions: legacyMeds.map(m => ({ ...m, source: 'home_stock' })),
         attachments: []
       }];
@@ -7358,6 +7560,7 @@
     const flatMeds = window.rebuildFlatMedicationsFromVisits(normalizedVisits);
     const totals = window.computeCaseFinancialTotals(normalizedVisits);
     const primaryDate = normalizedVisits[0]?.visitDate || rawCase.date || today;
+    const latestVisitDate = normalizedVisits[normalizedVisits.length - 1]?.visitDate || primaryDate;
 
     let patientName = String(rawCase.patientName || '').trim();
     let patientId = String(rawCase.patientId || '').trim();
@@ -7375,6 +7578,7 @@
     rawCase.patientId = patientId;
     rawCase.patientName = patientName;
     rawCase.date = primaryDate;
+    rawCase.latestVisitDate = latestVisitDate;
     rawCase.status = ['active', 'ongoing', 'resolved'].includes(rawCase.status) ? rawCase.status : 'active';
     rawCase.notes = String(rawCase.notes || '').trim();
     rawCase.visits = normalizedVisits;
@@ -7513,6 +7717,31 @@
         if (lbRes.transactionId) activeLinkedTxIds.add(lbRes.transactionId);
       });
 
+      // 2b. Imaging / Radiology exams
+      (v.imagingTests || []).forEach(im => {
+        if (!im) return;
+        const imFin = window.computeBillingNetAndCovered(im);
+        im.grossAmount = imFin.grossAmount;
+        im.coveredAmount = imFin.coveredAmount;
+        im.netOutOfPocket = imFin.netOutOfPocket;
+        im.paymentMethodId = imFin.paymentMethodId;
+        const imRes = window.upsertMedicalLinkedExpenseTxn({
+          existingTxId: im.transactionId,
+          amount: im.netOutOfPocket,
+          accountId: im.paymentMethodId || v.billing.paymentMethodId,
+          date: v.visitDate,
+          subcategory: 'Imaging & Radiology',
+          description: `Medical Imaging (${im.name}): ${caseObj.title}`,
+          caseObj,
+          visitId: v.visitId,
+          itemType: 'imaging_test',
+          itemId: im.imagingId
+        });
+        if (imRes.changed) anyChanged = true;
+        im.transactionId = imRes.transactionId;
+        if (imRes.transactionId) activeLinkedTxIds.add(imRes.transactionId);
+      });
+
       // 3. External pharmacy prescriptions
       (v.prescriptions || []).forEach(rx => {
         if (!rx) return;
@@ -7547,7 +7776,7 @@
       });
     });
 
-    // Clean up any orphaned transactions previously owned by this case (removed visits/labs/rx)
+    // Clean up any orphaned transactions previously owned by this case (removed visits/labs/imaging/rx)
     const explicitSet = new Set((removedTxIds || []).filter(Boolean));
     for (let i = window.transactions.length - 1; i >= 0; i--) {
       const tx = window.transactions[i];
@@ -7577,6 +7806,7 @@
         if (!v) return;
         if (v.billing?.transactionId) idsToDelete.add(v.billing.transactionId);
         (v.labTests || []).forEach(lb => { if (lb?.transactionId) idsToDelete.add(lb.transactionId); });
+        (v.imagingTests || []).forEach(im => { if (im?.transactionId) idsToDelete.add(im.transactionId); });
         (v.prescriptions || []).forEach(rx => { if (rx?.transactionId) idsToDelete.add(rx.transactionId); });
       });
     }
@@ -7623,6 +7853,7 @@
       ['medcase-notes', t.notesPlaceholder],
       ['medcase-search', t.searchCasesPlaceholder],
       ['medhistory-search', t.searchHistoryPlaceholder],
+      ['meddocs-filter-search', t.docsSearchPlaceholder],
       ['med-dispense-note', t.dispenseNotePlaceholder],
       ['medfamily-name', t.familyNamePlaceholder],
       ['medfamily-note', t.familyNotePlaceholder]
@@ -7632,13 +7863,48 @@
       if (el) el.placeholder = txt;
     });
 
+    const fromDateEl = document.getElementById('medcase-filter-from');
+    if (fromDateEl) {
+      fromDateEl.title = t.fromDateTitle;
+      fromDateEl.setAttribute('aria-label', t.fromDateTitle);
+    }
+    const toDateEl = document.getElementById('medcase-filter-to');
+    if (toDateEl) {
+      toDateEl.title = t.toDateTitle;
+      toDateEl.setAttribute('aria-label', t.toDateTitle);
+    }
+
     if (typeof window.populateMedicalSpecialtiesDatalist === 'function') {
       window.populateMedicalSpecialtiesDatalist();
+    }
+    if (typeof window.populateMedicalImagingDatalist === 'function') {
+      window.populateMedicalImagingDatalist();
     }
     if (typeof window.togglePharmacyPackUnitField === 'function') {
       window.togglePharmacyPackUnitField('pharmacy');
       window.togglePharmacyPackUnitField('edit-pharmacy');
     }
+    document.querySelectorAll('#medcase-visits-builder .medcase-visit-block').forEach(vCard => {
+      const setPh = (sel, txt) => {
+        const el = vCard.querySelector(sel);
+        if (el) el.placeholder = txt;
+      };
+      setPh('.medvisit-specialty', t.specialtyPlaceholder);
+      setPh('.medvisit-doctor', t.doctorNamePlaceholder);
+      setPh('.medvisit-notes', t.visitNotesPlaceholder);
+      setPh('.medvisit-bill-provider', t.insuranceProviderPlaceholder);
+      setPh('.medvisit-bill-policy', t.policyNumberPlaceholder);
+      setPh('.medvisit-att-note', t.docNotePlaceholder);
+      vCard.querySelectorAll('.medvisit-lab-name').forEach(el => { el.placeholder = t.labNamePlaceholder; });
+      vCard.querySelectorAll('.medvisit-imaging-name').forEach(el => { el.placeholder = t.imagingNamePlaceholder; });
+      vCard.querySelectorAll('.medvisit-rx-ext-name').forEach(el => { el.placeholder = t.rxExternalNamePlaceholder; });
+      vCard.querySelectorAll('.medvisit-rx-ext-dose').forEach(el => { el.placeholder = t.rxDosagePlaceholder; });
+      if (vCard.id) {
+        if (typeof window.renderDraftVisitAttachmentsList === 'function') window.renderDraftVisitAttachmentsList(vCard.id);
+        if (typeof window.refreshVisitExamAttachmentPickers === 'function') window.refreshVisitExamAttachmentPickers(vCard.id);
+        if (typeof window.updateVisitBillingCalculations === 'function') window.updateVisitBillingCalculations(vCard.id);
+      }
+    });
     document.querySelectorAll('#medcase-visits-builder .medcase-med-row').forEach(row => {
       const rmBtn = row.querySelector('.medcase-row-remove');
       if (rmBtn) rmBtn.textContent = t.removeMedRowBtn;
@@ -7654,6 +7920,17 @@
         window.updateMedicalRowStockHint(row.id);
       }
     });
+    const docsModalEl = document.getElementById('medical-documents-modal');
+    if (docsModalEl && !docsModalEl.classList.contains('hidden')) {
+      const docCaseId = document.getElementById('meddocs-case-id')?.value || '';
+      const docCase = (window.medicalCases || []).find(x => x && x.id === docCaseId);
+      const metaEl = document.getElementById('meddocs-case-meta');
+      if (metaEl && docCase) {
+        const visitsLen = Array.isArray(docCase.visits) ? docCase.visits.length : 0;
+        metaEl.textContent = `${docCase.patientName ? `${docCase.patientName} • ` : ''}${visitsLen} ${t.visitsCountWord}`;
+      }
+      if (typeof window.renderMedicalDocumentsModalList === 'function') window.renderMedicalDocumentsModalList();
+    }
   };
 
   window.getAvailablePharmacyStockForItem = function(item) {
@@ -7846,14 +8123,36 @@
   window.saveMedicalFileDatabases = function() {
     if (!Array.isArray(window.medicalCases)) window.medicalCases = [];
     if (!Array.isArray(window.medicalDeductionLogs)) window.medicalDeductionLogs = [];
-    safePersistLocalKey('pro_medical_cases_v1', JSON.stringify(window.medicalCases));
-    safePersistLocalKey('pro_medical_deduction_logs_v1', JSON.stringify(window.medicalDeductionLogs));
+    const t = window.getMedicalI18n();
+    const casesJson = JSON.stringify(window.medicalCases);
+    const logsJson = JSON.stringify(window.medicalDeductionLogs);
+
+    if (typeof window.checkLocalStorageCapacityForWrite === 'function') {
+      const cap = window.checkLocalStorageCapacityForWrite('pro_medical_cases_v1', casesJson, logsJson.length + 32);
+      if (cap && !cap.ok) {
+        return { ok: false, code: 'STORAGE_QUOTA_EXCEEDED', error: window.formatMedicalQuotaExceededError(cap) };
+      }
+    }
+
+    const casesSaved = safePersistLocalKey('pro_medical_cases_v1', casesJson);
+    if (!casesSaved && window.lastStoragePersistError === 'QUOTA_EXCEEDED') {
+      return { ok: false, code: 'STORAGE_QUOTA_EXCEEDED', error: window.formatMedicalQuotaExceededError() };
+    }
+    const logsSaved = safePersistLocalKey('pro_medical_deduction_logs_v1', logsJson);
+    if (!logsSaved && window.lastStoragePersistError === 'QUOTA_EXCEEDED') {
+      return { ok: false, code: 'STORAGE_QUOTA_EXCEEDED', error: window.formatMedicalQuotaExceededError() };
+    }
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
+    return { ok: true };
   };
 
   window.syncPharmacyAfterMedicalChange = function(modifiedItems) {
+    const dbRes = window.saveMedicalFileDatabases();
+    if (dbRes && dbRes.ok === false) {
+      return dbRes;
+    }
     safePersistLocalKey('pro_pharmacy', JSON.stringify(window.pharmacyData || []));
     const uniqueModified = [];
     const seen = new Set();
@@ -7866,7 +8165,7 @@
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItems === 'function' && uniqueModified.length > 0) {
       window.ForecasterSupabase.upsertStockItems(uniqueModified, 'pharmacy');
     }
-    window.saveMedicalFileDatabases();
+    return dbRes || { ok: true };
   };
 
   window._draftVisitAttachments = {};
@@ -7886,7 +8185,10 @@
       return { ok: false, error: t.invalidFileTypeMsg };
     }
     if (size <= 0 || size > MAX_MEDICAL_ATTACHMENT_BYTES) {
-      return { ok: false, error: t.fileTooLargeMsg };
+      const errMsg = size > MAX_MEDICAL_ATTACHMENT_BYTES
+        ? window.formatMedicalFileTooLargeError(name, size)
+        : t.invalidFileTypeMsg;
+      return { ok: false, error: errMsg };
     }
     if (dataUrl) {
       const validUrl = /^data:(application\/pdf|image\/jpeg|image\/png|image\/webp);base64,[A-Za-z0-9+/=]+$/i.test(String(dataUrl).trim());
@@ -8012,8 +8314,114 @@
   };
 
   /* --------------------------------------------------------------------------
-   * MULTI-VISIT FORM BUILDER (VISITS, BILLING, LABS, PRESCRIPTIONS, ATTACHMENTS)
+   * MULTI-VISIT FORM BUILDER (VISITS, BILLING, LABS, IMAGING, PRESCRIPTIONS, ATTACHMENTS)
    * -------------------------------------------------------------------------- */
+  window.getRowAttachmentIds = function(rowEl) {
+    if (!rowEl || !rowEl.dataset) return [];
+    try {
+      const parsed = JSON.parse(rowEl.dataset.attachmentIds || '[]');
+      if (!Array.isArray(parsed)) return [];
+      const seen = new Set();
+      return parsed.map(x => String(x || '').trim()).filter(id => {
+        if (!id || seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+    } catch (_) {
+      return [];
+    }
+  };
+
+  window.setRowAttachmentIds = function(rowEl, ids) {
+    if (!rowEl || !rowEl.dataset) return;
+    const seen = new Set();
+    const clean = (Array.isArray(ids) ? ids : [])
+      .map(x => String(x || '').trim())
+      .filter(id => {
+        if (!id || seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+    rowEl.dataset.attachmentIds = JSON.stringify(clean);
+  };
+
+  window.toggleRowAttachmentLink = function(rowId, docId, visitDomId) {
+    const rowEl = document.getElementById(rowId);
+    if (!rowEl || !docId) return;
+    const current = window.getRowAttachmentIds(rowEl);
+    const next = current.includes(docId)
+      ? current.filter(id => id !== docId)
+      : [...current, docId];
+    window.setRowAttachmentIds(rowEl, next);
+    window.refreshVisitExamAttachmentPickers(visitDomId);
+  };
+
+  window.refreshVisitExamAttachmentPickers = function(visitDomId) {
+    const visitEl = document.getElementById(visitDomId);
+    if (!visitEl) return;
+    const t = window.getMedicalI18n();
+    const atts = Array.isArray(window._draftVisitAttachments[visitDomId]) ? window._draftVisitAttachments[visitDomId] : [];
+    const validDocIds = new Set(atts.map(a => a && a.docId).filter(Boolean));
+
+    visitEl.querySelectorAll('.medvisit-lab-row, .medvisit-imaging-row').forEach(row => {
+      const pruned = window.getRowAttachmentIds(row).filter(id => validDocIds.has(id));
+      window.setRowAttachmentIds(row, pruned);
+      const picker = row.querySelector('.medvisit-exam-files-picker');
+      if (!picker) return;
+      picker.innerHTML = '';
+
+      const rowWrap = document.createElement('div');
+      rowWrap.className = 'flex flex-wrap items-center gap-1.5 w-full pt-1 border-t border-slate-100 dark:border-slate-700/80';
+
+      const lbl = document.createElement('span');
+      lbl.className = 'text-[10px] font-bold text-slate-500 dark:text-slate-400 shrink-0';
+      lbl.textContent = `📎 ${t.linkFilesLabel}:`;
+      rowWrap.appendChild(lbl);
+
+      const linkedSet = new Set(pruned);
+      if (atts.length > 0) {
+        atts.forEach(att => {
+          if (!att || !att.docId) return;
+          const catMeta = window.getMedicalDocCategoryMeta(att.category);
+          const isLinked = linkedSet.has(att.docId);
+          const chipBtn = document.createElement('button');
+          chipBtn.type = 'button';
+          chipBtn.className = isLinked
+            ? 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-bold cursor-pointer transition max-w-[180px]'
+            : 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[10px] font-semibold hover:bg-blue-50 dark:hover:bg-blue-950/40 cursor-pointer transition max-w-[180px]';
+          const prefix = isLinked ? '✓ ' : '+ ';
+          const spanTxt = document.createElement('span');
+          spanTxt.className = 'truncate';
+          spanTxt.textContent = `${prefix}${catMeta.icon} ${att.fileName || 'Document'}`;
+          chipBtn.appendChild(spanTxt);
+          chipBtn.onclick = () => window.toggleRowAttachmentLink(row.id, att.docId, visitDomId);
+          rowWrap.appendChild(chipBtn);
+        });
+      } else {
+        const emptyHint = document.createElement('span');
+        emptyHint.className = 'text-[10px] text-slate-400 italic';
+        emptyHint.textContent = t.noAttachmentsToLink;
+        rowWrap.appendChild(emptyHint);
+      }
+
+      const upLbl = document.createElement('label');
+      upLbl.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold cursor-pointer hover:bg-indigo-100 transition shrink-0';
+      const upSpan = document.createElement('span');
+      upSpan.textContent = `+ ${t.uploadAndLinkBtn}`;
+      const upInput = document.createElement('input');
+      upInput.type = 'file';
+      upInput.multiple = true;
+      upInput.accept = 'application/pdf,image/jpeg,image/png,image/webp';
+      upInput.className = 'hidden';
+      upInput.onchange = () => window.handleDraftVisitAttachmentUpload(visitDomId, upInput, row.id);
+      upLbl.appendChild(upSpan);
+      upLbl.appendChild(upInput);
+      rowWrap.appendChild(upLbl);
+
+      picker.appendChild(rowWrap);
+    });
+  };
+
   window.addVisitLabRow = function(visitDomId, prefill = null) {
     const list = document.querySelector(`#${visitDomId} .medvisit-labs-list`);
     if (!list) return;
@@ -8027,33 +8435,80 @@
     row.className = 'medvisit-lab-row p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2';
     if (lb.labId) row.dataset.labId = lb.labId;
     if (lb.transactionId) row.dataset.transactionId = lb.transactionId;
+    window.setRowAttachmentIds(row, Array.isArray(lb.attachmentIds) ? lb.attachmentIds : []);
 
     const statusOpts = MEDICAL_LAB_STATUSES.map(s =>
       `<option value="${s.value}"${(lb.status || 'ordered') === s.value ? ' selected' : ''}>${window.escapeHtml(s[lang] || s.en)}</option>`
     ).join('');
 
     row.innerHTML = `
-      <div class="flex items-center gap-1.5">
-        <input type="text" value="${window.escapeHtml(lb.name || '')}" placeholder="${window.escapeHtml(t.labNamePlaceholder)}" class="medvisit-lab-name flex-grow bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-semibold"/>
-        <select class="medvisit-lab-status bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold">${statusOpts}</select>
-        <button type="button" onclick="document.getElementById('${rowId}')?.remove(); window.updateCaseFormTotalsPreview();" class="px-1.5 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer">&times;</button>
+      <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
+        <input type="text" value="${window.escapeHtml(lb.name || '')}" placeholder="${window.escapeHtml(t.labNamePlaceholder)}" class="medvisit-lab-name flex-grow min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-semibold"/>
+        <select class="medvisit-lab-status min-w-0 max-w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold shrink-0">${statusOpts}</select>
+        <button type="button" onclick="document.getElementById('${rowId}')?.remove(); window.updateCaseFormTotalsPreview();" class="px-1.5 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer shrink-0">&times;</button>
       </div>
-      <div class="grid grid-cols-3 gap-1.5 items-center">
-        <input type="number" min="0" step="0.01" value="${lb.grossAmount !== undefined ? lb.grossAmount : ''}" placeholder="${window.escapeHtml(t.totalsGross)}" oninput="window.updateCaseFormTotalsPreview()" class="medvisit-lab-gross bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
-        <input type="number" min="0" step="0.01" value="${lb.coveredAmount !== undefined ? lb.coveredAmount : ''}" placeholder="${window.escapeHtml(t.totalsCovered)}" oninput="window.updateCaseFormTotalsPreview()" class="medvisit-lab-covered bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
-        <select class="medvisit-lab-account medvisit-account-select bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-1.5 py-1 text-[10px] font-semibold">
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 items-center">
+        <input type="number" min="0" step="0.01" value="${lb.grossAmount !== undefined ? lb.grossAmount : ''}" placeholder="${window.escapeHtml(t.totalsGross)}" oninput="window.updateCaseFormTotalsPreview()" class="medvisit-lab-gross min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
+        <input type="number" min="0" step="0.01" value="${lb.coveredAmount !== undefined ? lb.coveredAmount : ''}" placeholder="${window.escapeHtml(t.totalsCovered)}" oninput="window.updateCaseFormTotalsPreview()" class="medvisit-lab-covered min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
+        <select class="medvisit-lab-account medvisit-account-select col-span-2 sm:col-span-1 min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-1.5 py-1 text-[10px] font-semibold">
           ${window.buildMedicalAccountSelectOptionsHtml(lb.paymentMethodId || '')}
         </select>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <label class="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer">
-          <input type="checkbox" class="medvisit-lab-approval rounded"${lb.approvalRequired ? ' checked' : ''}/>
+          <input type="checkbox" class="medvisit-lab-approval rounded"${(lb.approvalRequired || lb.insuranceApprovalRequired) ? ' checked' : ''}/>
           <span>${window.escapeHtml(t.labApprovalLabel)}</span>
         </label>
-        <input type="text" value="${window.escapeHtml(lb.resultsSummary || '')}" placeholder="${window.escapeHtml(t.labResultsPlaceholder)}" class="medvisit-lab-results flex-grow bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-medium"/>
       </div>
+      <div class="medvisit-exam-files-picker"></div>
     `;
     list.appendChild(row);
+    window.refreshVisitExamAttachmentPickers(visitDomId);
+    window.updateCaseFormTotalsPreview();
+  };
+
+  window.addVisitImagingRow = function(visitDomId, prefill = null) {
+    const list = document.querySelector(`#${visitDomId} .medvisit-imaging-list`);
+    if (!list) return;
+    const t = window.getMedicalI18n();
+    const lang = window.getMedicalLang();
+    const rowId = 'mv-img-' + Date.now() + '-' + Math.floor(Math.random() * 10000);
+    const im = prefill && typeof prefill === 'object' ? prefill : {};
+
+    const row = document.createElement('div');
+    row.id = rowId;
+    row.className = 'medvisit-imaging-row p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2';
+    if (im.imagingId) row.dataset.imagingId = im.imagingId;
+    if (im.transactionId) row.dataset.transactionId = im.transactionId;
+    window.setRowAttachmentIds(row, Array.isArray(im.attachmentIds) ? im.attachmentIds : []);
+
+    const statusOpts = MEDICAL_LAB_STATUSES.map(s =>
+      `<option value="${s.value}"${(im.status || 'ordered') === s.value ? ' selected' : ''}>${window.escapeHtml(s[lang] || s.en)}</option>`
+    ).join('');
+
+    row.innerHTML = `
+      <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
+        <input type="text" list="medical-imaging-datalist" value="${window.escapeHtml(im.name || '')}" placeholder="${window.escapeHtml(t.imagingNamePlaceholder)}" class="medvisit-imaging-name flex-grow min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-semibold"/>
+        <select class="medvisit-imaging-status min-w-0 max-w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold shrink-0">${statusOpts}</select>
+        <button type="button" onclick="document.getElementById('${rowId}')?.remove(); window.updateCaseFormTotalsPreview();" class="px-1.5 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer shrink-0">&times;</button>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 items-center">
+        <input type="number" min="0" step="0.01" value="${im.grossAmount !== undefined ? im.grossAmount : ''}" placeholder="${window.escapeHtml(t.totalsGross)}" oninput="window.updateCaseFormTotalsPreview()" class="medvisit-imaging-gross min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
+        <input type="number" min="0" step="0.01" value="${im.coveredAmount !== undefined ? im.coveredAmount : ''}" placeholder="${window.escapeHtml(t.totalsCovered)}" oninput="window.updateCaseFormTotalsPreview()" class="medvisit-imaging-covered min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
+        <select class="medvisit-imaging-account medvisit-account-select col-span-2 sm:col-span-1 min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-1.5 py-1 text-[10px] font-semibold">
+          ${window.buildMedicalAccountSelectOptionsHtml(im.paymentMethodId || '')}
+        </select>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer">
+          <input type="checkbox" class="medvisit-imaging-approval rounded"${(im.approvalRequired || im.insuranceApprovalRequired) ? ' checked' : ''}/>
+          <span>${window.escapeHtml(t.imagingApprovalLabel)}</span>
+        </label>
+      </div>
+      <div class="medvisit-exam-files-picker"></div>
+    `;
+    list.appendChild(row);
+    window.refreshVisitExamAttachmentPickers(visitDomId);
     window.updateCaseFormTotalsPreview();
   };
 
@@ -8073,16 +8528,16 @@
       row.innerHTML = `
         <div class="flex items-center justify-between gap-2">
           <span class="text-[10px] font-black text-amber-700 dark:text-amber-300">🛍️ ${window.escapeHtml(t.rxSourceExternal)}</span>
-          <button type="button" onclick="document.getElementById('${rowId}')?.remove(); window.updateCaseFormTotalsPreview();" class="px-2 py-0.5 text-[10px] font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer">&times;</button>
+          <button type="button" onclick="document.getElementById('${rowId}')?.remove(); window.updateCaseFormTotalsPreview();" class="px-2 py-0.5 text-[10px] font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer shrink-0">&times;</button>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-          <input type="text" value="${window.escapeHtml(rx.itemNameSnapshot || '')}" placeholder="${window.escapeHtml(t.rxExternalNamePlaceholder)}" class="medvisit-rx-ext-name bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-semibold"/>
-          <input type="text" value="${window.escapeHtml(rx.dosageInstructions || rx.note || '')}" placeholder="${window.escapeHtml(t.rxDosagePlaceholder)}" class="medvisit-rx-ext-dose bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-medium"/>
+          <input type="text" value="${window.escapeHtml(rx.itemNameSnapshot || '')}" placeholder="${window.escapeHtml(t.rxExternalNamePlaceholder)}" class="medvisit-rx-ext-name min-w-0 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-semibold"/>
+          <input type="text" value="${window.escapeHtml(rx.dosageInstructions || rx.dosageInstruction || rx.note || '')}" placeholder="${window.escapeHtml(t.rxDosagePlaceholder)}" class="medvisit-rx-ext-dose min-w-0 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-medium"/>
         </div>
-        <div class="grid grid-cols-3 gap-1.5 items-center">
-          <input type="number" min="0" step="0.01" value="${rx.grossAmount !== undefined ? rx.grossAmount : ''}" placeholder="${window.escapeHtml(t.totalsGross)}" oninput="window.updateCaseFormTotalsPreview()" class="medvisit-rx-ext-gross bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
-          <input type="number" min="0" step="0.01" value="${rx.coveredAmount !== undefined ? rx.coveredAmount : ''}" placeholder="${window.escapeHtml(t.totalsCovered)}" oninput="window.updateCaseFormTotalsPreview()" class="medvisit-rx-ext-covered bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
-          <select class="medvisit-rx-ext-account medvisit-account-select bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-1.5 py-1 text-[10px] font-semibold">
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 items-center">
+          <input type="number" min="0" step="0.01" value="${rx.grossAmount !== undefined ? rx.grossAmount : ''}" placeholder="${window.escapeHtml(t.totalsGross)}" oninput="window.updateCaseFormTotalsPreview()" class="medvisit-rx-ext-gross min-w-0 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
+          <input type="number" min="0" step="0.01" value="${rx.coveredAmount !== undefined ? rx.coveredAmount : ''}" placeholder="${window.escapeHtml(t.totalsCovered)}" oninput="window.updateCaseFormTotalsPreview()" class="medvisit-rx-ext-covered min-w-0 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
+          <select class="medvisit-rx-ext-account medvisit-account-select col-span-2 sm:col-span-1 min-w-0 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-1.5 py-1 text-[10px] font-semibold">
             ${window.buildMedicalAccountSelectOptionsHtml(rx.paymentMethodId || '')}
           </select>
         </div>
@@ -8109,19 +8564,19 @@
     if (initialUnit) row.dataset.prefillUnitPending = initialUnit;
 
     row.innerHTML = `
-      <div class="flex items-center gap-2">
-        <select class="medcase-row-item flex-grow bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold" onchange="window.updateMedicalRowStockHint('${rowId}')">
+      <div class="flex flex-wrap sm:flex-nowrap items-center gap-2">
+        <select class="medcase-row-item flex-grow min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold" onchange="window.updateMedicalRowStockHint('${rowId}')">
           ${window.buildPharmacySelectOptionsHtml(pharmacyItemId)}
         </select>
-        <button type="button" onclick="document.getElementById('${rowId}')?.remove()" class="medcase-row-remove px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer">${window.escapeHtml(t.removeMedRowBtn)}</button>
+        <button type="button" onclick="document.getElementById('${rowId}')?.remove()" class="medcase-row-remove px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer shrink-0">${window.escapeHtml(t.removeMedRowBtn)}</button>
       </div>
-      <div class="grid grid-cols-3 gap-2 items-center">
-        <input type="number" min="0.001" step="any" value="${qty}" placeholder="${window.escapeHtml(t.rowQtyPlaceholder)}" class="medcase-row-qty bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold" oninput="window.updateMedicalRowStockHint('${rowId}')"/>
-        <select class="medcase-row-unit hidden bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-semibold" onchange="window.updateMedicalRowStockHint('${rowId}')">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+        <input type="number" min="0.001" step="any" value="${qty}" placeholder="${window.escapeHtml(t.rowQtyPlaceholder)}" class="medcase-row-qty min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold" oninput="window.updateMedicalRowStockHint('${rowId}')"/>
+        <select class="medcase-row-unit hidden min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-semibold" onchange="window.updateMedicalRowStockHint('${rowId}')">
           <option value="tablet"${initialUnit === 'tablet' ? ' selected' : ''}>${window.escapeHtml(t.unitTabletOption)}</option>
           <option value="native"${initialUnit === 'native' ? ' selected' : ''}>${window.escapeHtml(t.unitNativeBoxOption)}</option>
         </select>
-        <input type="text" value="${window.escapeHtml(note)}" placeholder="${window.escapeHtml(t.rowNotePlaceholder)}" class="medcase-row-note col-span-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-medium"/>
+        <input type="text" value="${window.escapeHtml(note)}" placeholder="${window.escapeHtml(t.rowNotePlaceholder)}" class="medcase-row-note sm:col-span-2 min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-medium"/>
       </div>
       <div class="text-[10px] font-bold text-slate-500 dark:text-slate-400 medcase-row-hint"></div>
     `;
@@ -8150,11 +8605,12 @@
     if (list.length === 0) return;
     list.forEach((att, idx) => {
       const catMeta = window.getMedicalDocCategoryMeta(att.category);
+      const sizeKb = Math.max(1, Math.round((att.sizeBytes || 0) / 1024));
       const chip = document.createElement('div');
       chip.className = 'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px]';
       const left = document.createElement('div');
       left.className = 'min-w-0 truncate font-semibold text-slate-700 dark:text-slate-200';
-      left.textContent = `${catMeta.icon} ${att.fileName} (${catMeta.label})`;
+      left.textContent = `${catMeta.icon} ${att.fileName} (${catMeta.label} • ${sizeKb} KB)`;
       const rmBtn = document.createElement('button');
       rmBtn.type = 'button';
       rmBtn.className = 'text-rose-600 font-bold text-xs cursor-pointer shrink-0';
@@ -8162,6 +8618,7 @@
       rmBtn.onclick = () => {
         window._draftVisitAttachments[visitDomId].splice(idx, 1);
         window.renderDraftVisitAttachmentsList(visitDomId);
+        window.refreshVisitExamAttachmentPickers(visitDomId);
       };
       chip.appendChild(left);
       chip.appendChild(rmBtn);
@@ -8169,48 +8626,91 @@
     });
   };
 
-  window.handleDraftVisitAttachmentUpload = function(visitDomId, inputEl) {
+  window.handleDraftVisitAttachmentUpload = function(visitDomId, inputEl, autoLinkRowId = '') {
     const t = window.getMedicalI18n();
-    const file = inputEl?.files?.[0];
-    if (!file) return;
-    const check = window.validateMedicalAttachmentFile(file);
-    if (!check.ok) {
-      if (typeof window.triggerToast === 'function') window.triggerToast(check.error || t.invalidFileTypeMsg, 'error');
-      inputEl.value = '';
-      return;
-    }
+    const files = Array.from(inputEl?.files || []);
+    if (files.length === 0) return Promise.resolve([]);
     const visitEl = document.getElementById(visitDomId);
-    const catVal = visitEl?.querySelector('.medvisit-att-cat')?.value || 'other';
+    const catVal = autoLinkRowId.startsWith('mv-img-')
+      ? 'imaging'
+      : (autoLinkRowId.startsWith('mv-lab-')
+        ? 'lab_results'
+        : (visitEl?.querySelector('.medvisit-att-cat')?.value || 'other'));
     const noteVal = visitEl?.querySelector('.medvisit-att-note')?.value || '';
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result || '');
-      const urlCheck = window.validateMedicalAttachmentFile(file, dataUrl);
-      if (!urlCheck.ok) {
-        if (typeof window.triggerToast === 'function') window.triggerToast(urlCheck.error || t.invalidFileTypeMsg, 'error');
-        inputEl.value = '';
+
+    const readOne = (file) => new Promise((resolve) => {
+      const check = window.validateMedicalAttachmentFile(file);
+      if (!check.ok) {
+        if (typeof window.triggerToast === 'function') window.triggerToast(check.error || t.invalidFileTypeMsg, 'error');
+        resolve(null);
         return;
       }
-      if (!Array.isArray(window._draftVisitAttachments[visitDomId])) {
-        window._draftVisitAttachments[visitDomId] = [];
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        const urlCheck = window.validateMedicalAttachmentFile(file, dataUrl);
+        if (!urlCheck.ok) {
+          if (typeof window.triggerToast === 'function') window.triggerToast(urlCheck.error || t.invalidFileTypeMsg, 'error');
+          resolve(null);
+          return;
+        }
+        resolve({
+          docId: 'doc_' + Date.now() + '_' + Math.floor(Math.random() * 100000),
+          fileName: file.name,
+          mimeType: String(file.type || '').toLowerCase(),
+          sizeBytes: file.size || 0,
+          category: catVal,
+          notes: String(noteVal || '').trim(),
+          uploadedAt: new Date().toISOString(),
+          dataUrl
+        });
+      };
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(file);
+    });
+
+    return Promise.all(files.map(readOne)).then((results) => {
+      const validNew = results.filter(Boolean);
+      if (validNew.length > 0) {
+        if (!Array.isArray(window._draftVisitAttachments[visitDomId])) {
+          window._draftVisitAttachments[visitDomId] = [];
+        }
+        if (typeof window.checkLocalStorageCapacityForWrite === 'function') {
+          const editId = document.getElementById('medcase-edit-id')?.value || '';
+          const editingCase = editId ? (window.medicalCases || []).find(c => c && c.id === editId) : null;
+          const savedEditAttBytes = editingCase
+            ? (editingCase.visits || []).reduce((sum, v) => sum + JSON.stringify(v?.attachments || []).length, 0)
+            : 0;
+          const allDraftAttBytes = Object.values(window._draftVisitAttachments)
+            .reduce((sum, arr) => sum + JSON.stringify(arr || []).length, 0) + JSON.stringify(validNew).length;
+          const netExtraBytes = Math.max(0, allDraftAttBytes - savedEditAttBytes);
+          const existingCasesJson = JSON.stringify(window.medicalCases || []);
+          const cap = window.checkLocalStorageCapacityForWrite('pro_medical_cases_v1', existingCasesJson, netExtraBytes);
+          if (cap && !cap.ok) {
+            if (typeof window.triggerToast === 'function') window.triggerToast(window.formatMedicalQuotaExceededError(cap), 'error');
+            if (inputEl) inputEl.value = '';
+            return [];
+          }
+        }
+        validNew.forEach(attObj => {
+          window._draftVisitAttachments[visitDomId].push(attObj);
+          if (autoLinkRowId) {
+            const targetRow = document.getElementById(autoLinkRowId);
+            if (targetRow) {
+              const curIds = window.getRowAttachmentIds(targetRow);
+              window.setRowAttachmentIds(targetRow, [...curIds, attObj.docId]);
+            }
+          }
+        });
+        if (visitEl?.querySelector('.medvisit-att-note')) {
+          visitEl.querySelector('.medvisit-att-note').value = '';
+        }
       }
-      window._draftVisitAttachments[visitDomId].push({
-        docId: 'doc_' + Date.now() + '_' + Math.floor(Math.random() * 10000),
-        fileName: file.name,
-        mimeType: String(file.type || '').toLowerCase(),
-        sizeBytes: file.size || 0,
-        category: catVal,
-        notes: String(noteVal || '').trim(),
-        uploadedAt: new Date().toISOString(),
-        dataUrl
-      });
-      if (visitEl?.querySelector('.medvisit-att-note')) {
-        visitEl.querySelector('.medvisit-att-note').value = '';
-      }
-      inputEl.value = '';
+      if (inputEl) inputEl.value = '';
       window.renderDraftVisitAttachmentsList(visitDomId);
-    };
-    reader.readAsDataURL(file);
+      window.refreshVisitExamAttachmentPickers(visitDomId);
+      return validNew;
+    });
   };
 
   window.updateVisitBillingCalculations = function(visitDomId) {
@@ -8277,6 +8777,18 @@
         net += lFin.netOutOfPocket;
       });
 
+      vCard.querySelectorAll('.medvisit-imaging-row').forEach(imRow => {
+        const imFin = window.computeBillingNetAndCovered({
+          grossAmount: imRow.querySelector('.medvisit-imaging-gross')?.value || 0,
+          insuranceCovered: true,
+          coverageMode: 'amount',
+          coverageValue: imRow.querySelector('.medvisit-imaging-covered')?.value || 0
+        });
+        gross += imFin.grossAmount;
+        covered += imFin.coveredAmount;
+        net += imFin.netOutOfPocket;
+      });
+
       vCard.querySelectorAll('.medvisit-rx-ext-row').forEach(rRow => {
         const rFin = window.computeBillingNetAndCovered({
           grossAmount: rRow.querySelector('.medvisit-rx-ext-gross')?.value || 0,
@@ -8310,7 +8822,7 @@
 
     const card = document.createElement('div');
     card.id = visitDomId;
-    card.className = 'medcase-visit-block p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 space-y-3';
+    card.className = 'medcase-visit-block p-3 sm:p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 space-y-3 min-w-0';
     if (v.visitId) card.dataset.visitId = v.visitId;
     if (billing.transactionId) card.dataset.billingTxId = billing.transactionId;
 
@@ -8324,34 +8836,34 @@
     card.innerHTML = `
       <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-700">
         <span class="text-xs font-black text-blue-700 dark:text-blue-300">🏥 ${window.escapeHtml(t.visitHeadingPrefix)} #${visitIdx}</span>
-        <button type="button" onclick="document.getElementById('${visitDomId}')?.remove(); delete window._draftVisitAttachments['${visitDomId}']; window.updateCaseFormTotalsPreview();" class="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer">${window.escapeHtml(t.removeVisitBtn)}</button>
+        <button type="button" onclick="document.getElementById('${visitDomId}')?.remove(); delete window._draftVisitAttachments['${visitDomId}']; window.updateCaseFormTotalsPreview();" class="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer shrink-0">${window.escapeHtml(t.removeVisitBtn)}</button>
       </div>
-      <div class="grid grid-cols-2 gap-2">
-        <div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div class="min-w-0">
           <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.visitDateLabel)}</label>
           <input type="date" value="${window.escapeHtml(v.visitDate || today)}" required class="medvisit-date w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold"/>
         </div>
-        <div>
+        <div class="min-w-0">
           <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.visitTimeLabel)}</label>
           <input type="time" value="${window.escapeHtml(v.visitTime || '')}" class="medvisit-time w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold"/>
         </div>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div>
+        <div class="min-w-0">
           <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.facilityTypeLabel)}</label>
           <select class="medvisit-facility w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold">${facilityOpts}</select>
         </div>
-        <div>
+        <div class="min-w-0">
           <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.specialtyLabel)}</label>
           <input type="text" list="medical-specialties-datalist" value="${window.escapeHtml(v.specialty || '')}" placeholder="${window.escapeHtml(t.specialtyPlaceholder)}" class="medvisit-specialty w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold"/>
         </div>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div>
+        <div class="min-w-0">
           <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.doctorNameLabel)}</label>
           <input type="text" value="${window.escapeHtml(v.doctorName || '')}" placeholder="${window.escapeHtml(t.doctorNamePlaceholder)}" class="medvisit-doctor w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold"/>
         </div>
-        <div>
+        <div class="min-w-0">
           <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.visitNotesLabel)}</label>
           <input type="text" value="${window.escapeHtml(v.notes || '')}" placeholder="${window.escapeHtml(t.visitNotesPlaceholder)}" class="medvisit-notes w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-medium"/>
         </div>
@@ -8359,19 +8871,19 @@
 
       <!-- Billing & Insurance -->
       <div class="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="text-[11px] font-black text-slate-700 dark:text-slate-200">💳 ${window.escapeHtml(t.billingSectionTitle)}</span>
           <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 cursor-pointer">
             <input type="checkbox" class="medvisit-bill-ins-toggle rounded" onchange="window.updateVisitBillingCalculations('${visitDomId}')"${billing.insuranceCovered ? ' checked' : ''}/>
             <span>🛡️ ${window.escapeHtml(t.insuranceCoveredToggle)}</span>
           </label>
         </div>
-        <div class="grid grid-cols-2 gap-2 items-center">
-          <div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+          <div class="min-w-0">
             <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.grossFeeLabel)}</label>
             <input type="number" min="0" step="0.01" value="${billing.grossAmount > 0 ? billing.grossAmount : ''}" placeholder="0.00" oninput="window.updateVisitBillingCalculations('${visitDomId}')" class="medvisit-bill-gross w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold"/>
           </div>
-          <div class="medvisit-bill-account-wrap">
+          <div class="medvisit-bill-account-wrap min-w-0">
             <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.paymentAccountLabel)}</label>
             <select class="medvisit-bill-account medvisit-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold">
               ${window.buildMedicalAccountSelectOptionsHtml(billing.paymentMethodId)}
@@ -8379,19 +8891,19 @@
           </div>
         </div>
         <div class="medvisit-bill-ins-fields ${billing.insuranceCovered ? '' : 'hidden'} space-y-2 pt-1 border-t border-slate-100 dark:border-slate-700">
-          <div class="grid grid-cols-2 gap-2">
-            <input type="text" value="${window.escapeHtml(billing.insuranceProvider)}" placeholder="${window.escapeHtml(t.insuranceProviderPlaceholder)}" class="medvisit-bill-provider bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold"/>
-            <input type="text" value="${window.escapeHtml(billing.policyNumber)}" placeholder="${window.escapeHtml(t.policyNumberPlaceholder)}" class="medvisit-bill-policy bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold"/>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input type="text" value="${window.escapeHtml(billing.insuranceProvider)}" placeholder="${window.escapeHtml(t.insuranceProviderPlaceholder)}" class="medvisit-bill-provider min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold"/>
+            <input type="text" value="${window.escapeHtml(billing.policyNumber)}" placeholder="${window.escapeHtml(t.policyNumberPlaceholder)}" class="medvisit-bill-policy min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold"/>
           </div>
-          <div class="grid grid-cols-2 gap-2">
-            <select class="medvisit-bill-cov-mode bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold" onchange="window.updateVisitBillingCalculations('${visitDomId}')">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <select class="medvisit-bill-cov-mode min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold" onchange="window.updateVisitBillingCalculations('${visitDomId}')">
               <option value="percent"${billing.coverageMode === 'percent' ? ' selected' : ''}>${window.escapeHtml(t.coverageModePercent)}</option>
               <option value="amount"${billing.coverageMode === 'amount' ? ' selected' : ''}>${window.escapeHtml(t.coverageModeAmount)}</option>
             </select>
-            <input type="number" min="0" step="0.01" value="${billing.coverageValue > 0 ? billing.coverageValue : ''}" placeholder="${window.escapeHtml(t.coverageValLabel)}" oninput="window.updateVisitBillingCalculations('${visitDomId}')" class="medvisit-bill-cov-val bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
+            <input type="number" min="0" step="0.01" value="${billing.coverageValue > 0 ? billing.coverageValue : ''}" placeholder="${window.escapeHtml(t.coverageValLabel)}" oninput="window.updateVisitBillingCalculations('${visitDomId}')" class="medvisit-bill-cov-val min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
           </div>
         </div>
-        <div class="flex items-center justify-between text-[10px] font-bold pt-1">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold pt-1">
           <span class="text-emerald-600 dark:text-emerald-400">${window.escapeHtml(t.coveredAmountLabel)}: <strong class="medvisit-bill-covered-display">${billing.coveredAmount.toFixed(2)} EGP</strong></span>
           <span class="text-blue-600 dark:text-blue-400">${window.escapeHtml(t.netOutOfPocketLabel)}: <strong class="medvisit-bill-net-display">${billing.netOutOfPocket.toFixed(2)} EGP</strong></span>
         </div>
@@ -8400,18 +8912,27 @@
 
       <!-- Lab Tests -->
       <div class="space-y-1.5">
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-1">
           <span class="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">🧪 ${window.escapeHtml(t.labTestsSectionTitle)}</span>
           <button type="button" onclick="window.addVisitLabRow('${visitDomId}')" class="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer">+ ${window.escapeHtml(t.addLabBtn)}</button>
         </div>
         <div class="space-y-1.5 medvisit-labs-list"></div>
       </div>
 
+      <!-- Imaging & Radiology -->
+      <div class="space-y-1.5">
+        <div class="flex flex-wrap items-center justify-between gap-1">
+          <span class="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">🩻 ${window.escapeHtml(t.imagingTestsSectionTitle)}</span>
+          <button type="button" onclick="window.addVisitImagingRow('${visitDomId}')" class="text-[10px] font-bold text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer">+ ${window.escapeHtml(t.addImagingBtn)}</button>
+        </div>
+        <div class="space-y-1.5 medvisit-imaging-list"></div>
+      </div>
+
       <!-- Prescriptions (Home Stock vs External Purchase) -->
       <div class="space-y-1.5">
         <div class="flex flex-wrap items-center justify-between gap-1">
           <span class="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">💊 ${window.escapeHtml(t.prescriptionsSectionTitle)}</span>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <button type="button" onclick="window.addVisitPrescriptionRow('${visitDomId}', 'home_stock')" class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer">${window.escapeHtml(t.addRxHomeBtn)}</button>
             <button type="button" onclick="window.addVisitPrescriptionRow('${visitDomId}', 'external_purchase')" class="text-[10px] font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer">${window.escapeHtml(t.addRxExternalBtn)}</button>
           </div>
@@ -8422,13 +8943,13 @@
       <!-- Attachments -->
       <div class="space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-700">
         <span class="block text-[11px] font-extrabold text-slate-600 dark:text-slate-300">📎 ${window.escapeHtml(t.attachmentsSectionTitle)}</span>
-        <div class="grid grid-cols-2 gap-1.5">
-          <select class="medvisit-att-cat bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-semibold">${docCatOpts}</select>
-          <input type="text" placeholder="${window.escapeHtml(t.docNotePlaceholder)}" class="medvisit-att-note bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-medium"/>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          <select class="medvisit-att-cat min-w-0 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-semibold">${docCatOpts}</select>
+          <input type="text" placeholder="${window.escapeHtml(t.docNotePlaceholder)}" class="medvisit-att-note min-w-0 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-medium"/>
         </div>
         <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-dashed border-blue-300 dark:border-blue-700 text-[10px] font-bold text-blue-700 dark:text-blue-300 cursor-pointer hover:bg-blue-50 dark:hover:bg-blue-950/30 transition">
           <span>📁 ${window.escapeHtml(t.uploadDocBtn)}</span>
-          <input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" class="hidden" onchange="window.handleDraftVisitAttachmentUpload('${visitDomId}', this)"/>
+          <input type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp" class="hidden medvisit-att-input" onchange="window.handleDraftVisitAttachmentUpload('${visitDomId}', this)"/>
         </label>
         <div class="space-y-1 medvisit-atts-list"></div>
       </div>
@@ -8436,12 +8957,14 @@
 
     builder.appendChild(card);
 
+    window._draftVisitAttachments[visitDomId] = Array.isArray(v.attachments) ? v.attachments.map(a => ({ ...a })) : [];
     (Array.isArray(v.labTests) ? v.labTests : []).forEach(lb => window.addVisitLabRow(visitDomId, lb));
+    (Array.isArray(v.imagingTests) ? v.imagingTests : []).forEach(im => window.addVisitImagingRow(visitDomId, im));
     (Array.isArray(v.prescriptions) ? v.prescriptions : []).forEach(rx => {
       window.addVisitPrescriptionRow(visitDomId, rx.source === 'external_purchase' ? 'external_purchase' : 'home_stock', rx);
     });
-    window._draftVisitAttachments[visitDomId] = Array.isArray(v.attachments) ? v.attachments.map(a => ({ ...a })) : [];
     window.renderDraftVisitAttachmentsList(visitDomId);
+    window.refreshVisitExamAttachmentPickers(visitDomId);
     window.updateVisitBillingCalculations(visitDomId);
     return card;
   };
@@ -8460,7 +8983,7 @@
     const item = window.findPharmacyItemForMedicalEntry(sel.value, row.dataset.itemNameSnapshot || '');
     if (!item) {
       if (unitSel) unitSel.classList.add('hidden');
-      if (noteEl) noteEl.classList.add('col-span-2');
+      if (noteEl) noteEl.classList.add('sm:col-span-2');
       hintEl.textContent = '';
       hintEl.className = 'text-[10px] font-bold text-slate-400 medcase-row-hint';
       return;
@@ -8480,7 +9003,7 @@
       }
     }
     if (unitSel) unitSel.classList.toggle('hidden', !showUnitSelect);
-    if (noteEl) noteEl.classList.toggle('col-span-2', !showUnitSelect);
+    if (noteEl) noteEl.classList.toggle('sm:col-span-2', !showUnitSelect);
 
     const avail = window.getAvailablePharmacyStockForItem(item);
     const unitChoice = unitSel ? unitSel.value : 'native';
@@ -8613,8 +9136,21 @@
     const docs = [];
     caseObj.visits.forEach((v, idx) => {
       if (!v || !Array.isArray(v.attachments)) return;
+      const labs = Array.isArray(v.labTests) ? v.labTests : [];
+      const imgs = Array.isArray(v.imagingTests) ? v.imagingTests : [];
       v.attachments.forEach(att => {
         if (!att) return;
+        const linkedExams = [];
+        labs.forEach(lb => {
+          if (lb && Array.isArray(lb.attachmentIds) && lb.attachmentIds.includes(att.docId)) {
+            linkedExams.push({ kind: 'lab', id: lb.labId, name: lb.name || '' });
+          }
+        });
+        imgs.forEach(im => {
+          if (im && Array.isArray(im.attachmentIds) && im.attachmentIds.includes(att.docId)) {
+            linkedExams.push({ kind: 'imaging', id: im.imagingId, name: im.name || '' });
+          }
+        });
         docs.push({
           ...att,
           visitId: v.visitId,
@@ -8622,7 +9158,8 @@
           visitDate: v.visitDate || '',
           facilityType: v.facilityType || 'clinic',
           doctorName: v.doctorName || '',
-          specialty: v.specialty || ''
+          specialty: v.specialty || '',
+          linkedExams
         });
       });
     });
@@ -8640,15 +9177,17 @@
     if (customModal.style) customModal.style.display = 'flex';
     modal.classList.remove('hidden');
 
+    const t = window.getMedicalI18n();
     const idEl = document.getElementById('meddocs-case-id');
     const titleEl = document.getElementById('meddocs-case-title');
     const metaEl = document.getElementById('meddocs-case-meta');
     const previewPane = document.getElementById('meddocs-preview-pane');
     if (idEl) idEl.value = c.id;
-    if (titleEl) titleEl.textContent = c.title || 'Medical Case';
-    if (metaEl) metaEl.textContent = `${c.patientName || ''} • ${(c.visits || []).length} visit(s)`;
+    if (titleEl) titleEl.textContent = c.title || t.medicalFileHeading;
+    if (metaEl) metaEl.textContent = `${c.patientName ? `${c.patientName} • ` : ''}${(c.visits || []).length} ${t.visitsCountWord}`;
     if (previewPane) {
       previewPane.innerHTML = '';
+      delete previewPane.dataset.previewDocId;
       previewPane.classList.add('hidden');
     }
     window.applyMedicalFileI18n();
@@ -8664,16 +9203,19 @@
     if (!/^data:(application\/pdf|image\/jpeg|image\/png|image\/webp);base64,[A-Za-z0-9+/=]+$/i.test(att.dataUrl || '')) return;
 
     pane.innerHTML = '';
+    pane.dataset.previewDocId = docId;
     const hdr = document.createElement('div');
     hdr.className = 'flex items-center justify-between gap-2 text-xs font-extrabold';
     const ttl = document.createElement('span');
+    ttl.className = 'truncate min-w-0';
     ttl.textContent = att.fileName;
     const clsBtn = document.createElement('button');
     clsBtn.type = 'button';
-    clsBtn.className = 'text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer text-base';
+    clsBtn.className = 'text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer text-base shrink-0';
     clsBtn.textContent = '×';
     clsBtn.onclick = () => {
       pane.innerHTML = '';
+      delete pane.dataset.previewDocId;
       pane.classList.add('hidden');
     };
     hdr.appendChild(ttl);
@@ -8719,8 +9261,39 @@
     const v = c?.visits?.find(x => x && x.visitId === visitId);
     if (!v || !Array.isArray(v.attachments)) return;
     v.attachments = v.attachments.filter(a => a && a.docId !== docId);
+    (Array.isArray(v.labTests) ? v.labTests : []).forEach(lb => {
+      if (lb && Array.isArray(lb.attachmentIds)) {
+        lb.attachmentIds = lb.attachmentIds.filter(id => id !== docId);
+      }
+    });
+    (Array.isArray(v.imagingTests) ? v.imagingTests : []).forEach(im => {
+      if (im && Array.isArray(im.attachmentIds)) {
+        im.attachmentIds = im.attachmentIds.filter(id => id !== docId);
+      }
+    });
     c.totals = window.computeCaseFinancialTotals(c.visits);
     c.updatedAt = new Date().toISOString();
+
+    // Sync open edit form draft attachments & exam pickers if this case is currently loaded in the form
+    if (document.getElementById('medcase-edit-id')?.value === caseId) {
+      document.querySelectorAll('#medcase-visits-builder .medcase-visit-block').forEach(vCard => {
+        if (vCard.dataset?.visitId === visitId && vCard.id) {
+          if (Array.isArray(window._draftVisitAttachments[vCard.id])) {
+            window._draftVisitAttachments[vCard.id] = window._draftVisitAttachments[vCard.id].filter(a => a && a.docId !== docId);
+          }
+          if (typeof window.renderDraftVisitAttachmentsList === 'function') window.renderDraftVisitAttachmentsList(vCard.id);
+          if (typeof window.refreshVisitExamAttachmentPickers === 'function') window.refreshVisitExamAttachmentPickers(vCard.id);
+        }
+      });
+    }
+
+    const previewPane = document.getElementById('meddocs-preview-pane');
+    if (previewPane && previewPane.dataset?.previewDocId === docId) {
+      previewPane.innerHTML = '';
+      delete previewPane.dataset.previewDocId;
+      previewPane.classList.add('hidden');
+    }
+
     window.saveMedicalFileDatabases();
     window.renderMedicalDocumentsModalList();
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
@@ -8742,7 +9315,8 @@
       if (catFilter !== 'all' && d.category !== catFilter) return false;
       if (facFilter !== 'all' && d.facilityType !== facFilter) return false;
       if (search) {
-        const hay = `${d.fileName || ''} ${d.notes || ''} ${d.doctorName || ''} ${d.specialty || ''}`.toLowerCase();
+        const linkedNames = (Array.isArray(d.linkedExams) ? d.linkedExams : []).map(ex => ex.name || '').join(' ');
+        const hay = `${d.fileName || ''} ${d.notes || ''} ${d.doctorName || ''} ${d.specialty || ''} ${linkedNames}`.toLowerCase();
         if (!hay.includes(search)) return false;
       }
       return true;
@@ -8772,8 +9346,26 @@
       left.appendChild(titleLine);
       left.appendChild(metaLine);
 
+      if (Array.isArray(d.linkedExams) && d.linkedExams.length > 0) {
+        const examsLine = document.createElement('div');
+        examsLine.className = 'flex flex-wrap items-center gap-1 pt-0.5';
+        const exLabel = document.createElement('span');
+        exLabel.className = 'text-[10px] font-bold text-slate-500 dark:text-slate-400';
+        exLabel.textContent = `${t.linkedExamsLabel}:`;
+        examsLine.appendChild(exLabel);
+        d.linkedExams.forEach(ex => {
+          const pill = document.createElement('span');
+          pill.className = ex.kind === 'imaging'
+            ? 'px-1.5 py-0.5 rounded bg-cyan-50 dark:bg-cyan-950/50 text-cyan-700 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800 text-[10px] font-bold'
+            : 'px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold';
+          pill.textContent = `${ex.kind === 'imaging' ? '🩻' : '🧪'} ${ex.name}`;
+          examsLine.appendChild(pill);
+        });
+        left.appendChild(examsLine);
+      }
+
       const right = document.createElement('div');
-      right.className = 'flex items-center gap-1.5 shrink-0';
+      right.className = 'flex flex-wrap items-center gap-1.5 shrink-0';
       const btnPreview = document.createElement('button');
       btnPreview.type = 'button';
       btnPreview.className = 'px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-[10px] font-bold hover:bg-blue-100 cursor-pointer';
@@ -8986,6 +9578,7 @@
           notes: notes,
           billing: payload?.billing || { grossAmount: 0, insuranceCovered: false },
           labTests: Array.isArray(payload?.labTests) ? payload.labTests : [],
+          imagingTests: Array.isArray(payload?.imagingTests) ? payload.imagingTests : [],
           prescriptions: Array.isArray(payload?.medications) ? payload.medications.map(m => ({ ...m, source: 'home_stock' })) : [],
           attachments: Array.isArray(payload?.attachments) ? payload.attachments : []
         }];
@@ -9131,6 +9724,13 @@
       return { ok: false, code: 'INSUFFICIENT_STOCK', shortages };
     }
 
+    // Atomic snapshot for clean rollback if localStorage quota is exceeded during save
+    const existingCaseIndex = existingCase ? window.medicalCases.indexOf(existingCase) : -1;
+    const prevExistingCaseClone = existingCase ? JSON.parse(JSON.stringify(existingCase)) : null;
+    const prevPharmacyClone = JSON.parse(JSON.stringify(window.pharmacyData || []));
+    const prevLogsClone = JSON.parse(JSON.stringify(window.medicalDeductionLogs || []));
+    const prevTransactionsClone = JSON.parse(JSON.stringify(window.transactions || []));
+
     const nowIso = new Date().toISOString();
     const primaryVisitDate = normalizedVisitsDraft[0]?.visitDate || fallbackDate;
     const caseObj = existingCase || {
@@ -9141,6 +9741,7 @@
       patientId,
       patientName,
       date: primaryVisitDate,
+      latestVisitDate: primaryVisitDate,
       status,
       notes,
       visits: [],
@@ -9280,8 +9881,9 @@
     normalizedVisitsDraft.sort((a, b) => `${a.visitDate}T${a.visitTime || '00:00'}`.localeCompare(`${b.visitDate}T${b.visitTime || '00:00'}`));
     caseObj.visits = normalizedVisitsDraft;
     caseObj.date = normalizedVisitsDraft[0]?.visitDate || primaryVisitDate;
+    caseObj.latestVisitDate = normalizedVisitsDraft[normalizedVisitsDraft.length - 1]?.visitDate || caseObj.date;
 
-    // Route visit consultation fees, labs, and external purchases to ledger (strictly netOutOfPocket > 0 only)
+    // Route visit consultation fees, labs, imaging, and external purchases to ledger (strictly netOutOfPocket > 0 only)
     window.syncMedicalLedgerTransactionsForCase(caseObj);
 
     caseObj.medications = window.rebuildFlatMedicationsFromVisits(caseObj.visits);
@@ -9291,7 +9893,21 @@
       window.medicalCases.unshift(caseObj);
     }
 
-    window.syncPharmacyAfterMedicalChange(modifiedPharmacyItems);
+    const syncRes = window.syncPharmacyAfterMedicalChange(modifiedPharmacyItems);
+    if (syncRes && syncRes.ok === false) {
+      window.pharmacyData = prevPharmacyClone;
+      window.medicalDeductionLogs = prevLogsClone;
+      window.transactions = prevTransactionsClone;
+      if (existingCaseIndex !== -1 && prevExistingCaseClone) {
+        window.medicalCases[existingCaseIndex] = prevExistingCaseClone;
+      } else {
+        window.medicalCases = window.medicalCases.filter(x => x && x.id !== caseObj.id);
+      }
+      if (typeof window.saveTransactionsDatabase === 'function') {
+        window.saveTransactionsDatabase();
+      }
+      return { ok: false, code: syncRes.code || 'STORAGE_QUOTA_EXCEEDED', error: syncRes.error || t.quotaExceededMsg };
+    }
     return { ok: true, medicalCase: caseObj, modifiedItemsCount: modifiedPharmacyItems.length };
   };
 
@@ -9337,13 +9953,32 @@
           name: lName,
           status: lRow.querySelector('.medvisit-lab-status')?.value || 'ordered',
           approvalRequired: Boolean(lRow.querySelector('.medvisit-lab-approval')?.checked),
-          resultsSummary: lRow.querySelector('.medvisit-lab-results')?.value || '',
+          attachmentIds: window.getRowAttachmentIds(lRow),
           grossAmount: lRow.querySelector('.medvisit-lab-gross')?.value || 0,
           insuranceCovered: true,
           coverageMode: 'amount',
           coverageValue: lRow.querySelector('.medvisit-lab-covered')?.value || 0,
           paymentMethodId: lRow.querySelector('.medvisit-lab-account')?.value || billing.paymentMethodId || '',
           transactionId: lRow.dataset.transactionId || ''
+        });
+      });
+
+      const imagingTests = [];
+      vCard.querySelectorAll('.medvisit-imaging-row').forEach((imRow, imIdx) => {
+        const imName = String(imRow.querySelector('.medvisit-imaging-name')?.value || '').trim();
+        if (!imName) return;
+        imagingTests.push({
+          imagingId: imRow.dataset.imagingId || `img_${visitId}_${imIdx}`,
+          name: imName,
+          status: imRow.querySelector('.medvisit-imaging-status')?.value || 'ordered',
+          approvalRequired: Boolean(imRow.querySelector('.medvisit-imaging-approval')?.checked),
+          attachmentIds: window.getRowAttachmentIds(imRow),
+          grossAmount: imRow.querySelector('.medvisit-imaging-gross')?.value || 0,
+          insuranceCovered: true,
+          coverageMode: 'amount',
+          coverageValue: imRow.querySelector('.medvisit-imaging-covered')?.value || 0,
+          paymentMethodId: imRow.querySelector('.medvisit-imaging-account')?.value || billing.paymentMethodId || '',
+          transactionId: imRow.dataset.transactionId || ''
         });
       });
 
@@ -9411,6 +10046,7 @@
         notes: vNotes,
         billing,
         labTests,
+        imagingTests,
         prescriptions,
         attachments
       });
@@ -10135,8 +10771,8 @@
     const activeCount = cases.filter(c => c && (c.status === 'active' || c.status === 'ongoing')).length;
     const resolvedCount = cases.filter(c => c && c.status === 'resolved').length;
     const activeDeductionMovements = activeLogs.filter(l => l && l.status !== 'restored').length;
-    const totalOutOfPocket = window.roundCurrency2(cases.reduce((sum, c) => sum + (Number(c?.totals?.netOutOfPocket) || 0), 0));
-    const totalInsuranceSaved = window.roundCurrency2(cases.reduce((sum, c) => sum + (Number(c?.totals?.coveredAmount) || 0), 0));
+    const totalOutOfPocket = window.roundCurrency2(cases.reduce((sum, c) => sum + (Number(c?.totals?.totalOutOfPocket ?? c?.totals?.netOutOfPocket) || 0), 0));
+    const totalInsuranceSaved = window.roundCurrency2(cases.reduce((sum, c) => sum + (Number(c?.totals?.totalCovered ?? c?.totals?.coveredAmount) || 0), 0));
 
     const headerStats = document.getElementById('medical-file-header-stats');
     if (headerStats) {
@@ -10224,9 +10860,10 @@
         const medsText = (c.medications || []).map(m => `${m.itemNameSnapshot || ''} ${m.note || ''}`).join(' ');
         const visitsText = (c.visits || []).map(v => {
           const facLabel = window.getMedicalFacilityMeta(v.facilityType).label;
-          const labsText = (v.labTests || []).map(lb => `${lb.name || ''} ${lb.resultsSummary || ''}`).join(' ');
-          const rxText = (v.prescriptions || []).map(rx => `${rx.itemNameSnapshot || ''} ${rx.dosageInstruction || ''} ${rx.note || ''}`).join(' ');
-          return `${v.doctorName || ''} ${v.specialty || ''} ${v.facilityType || ''} ${facLabel} ${v.notes || ''} ${v.billing?.insuranceProvider || ''} ${labsText} ${rxText}`;
+          const labsText = (v.labTests || []).map(lb => `${lb.name || ''}`).join(' ');
+          const imagingText = (v.imagingTests || []).map(im => `${im.name || ''}`).join(' ');
+          const rxText = (v.prescriptions || []).map(rx => `${rx.itemNameSnapshot || ''} ${rx.dosageInstructions || rx.dosageInstruction || ''} ${rx.note || ''}`).join(' ');
+          return `${v.doctorName || ''} ${v.specialty || ''} ${v.facilityType || ''} ${facLabel} ${v.notes || ''} ${v.billing?.insuranceProvider || ''} ${labsText} ${imagingText} ${rxText}`;
         }).join(' ');
         const hay = `${c.title || ''} ${c.patientName || ''} ${c.notes || ''} ${medsText} ${visitsText}`.toLowerCase();
         if (!hay.includes(search)) return false;
@@ -10257,7 +10894,7 @@
       const cov = Number(bill.coveredAmount || 0);
       const net = Number(bill.netOutOfPocket || 0);
       if (gross <= 0 && cov <= 0 && net <= 0) return '';
-      const insTxt = bill.insuranceCovered
+      const insTxt = (bill.insuranceCovered || cov > 0)
         ? `🛡️ ${bill.insuranceProvider ? window.escapeHtml(bill.insuranceProvider) + ': ' : ''}${cov.toFixed(2)} EGP`
         : '';
       const netTxt = net === 0
@@ -10279,35 +10916,69 @@
       const totals = c.totals || window.computeCaseFinancialTotals(visits);
       const allDocs = window.getAllDocumentsForMedicalCase(c);
       const totalLabs = visits.reduce((acc, v) => acc + ((v && Array.isArray(v.labTests)) ? v.labTests.length : 0), 0);
-      const hasFinancials = (Number(totals.grossAmount) > 0 || Number(totals.coveredAmount) > 0 || Number(totals.netOutOfPocket) > 0);
+      const totalImaging = visits.reduce((acc, v) => acc + ((v && Array.isArray(v.imagingTests)) ? v.imagingTests.length : 0), 0);
+      const grossTotal = Number(totals.totalGross ?? totals.grossAmount ?? 0);
+      const coveredTotal = Number(totals.totalCovered ?? totals.coveredAmount ?? 0);
+      const netTotal = Number(totals.totalOutOfPocket ?? totals.netOutOfPocket ?? 0);
+      const hasFinancials = (grossTotal > 0 || coveredTotal > 0 || netTotal > 0);
 
       const visitsHtml = visits.map((v, vIdx) => {
         const facMeta = window.getMedicalFacilityMeta(v.facilityType);
         const labs = Array.isArray(v.labTests) ? v.labTests : [];
+        const imgs = Array.isArray(v.imagingTests) ? v.imagingTests : [];
         const rxs = Array.isArray(v.prescriptions) ? v.prescriptions : [];
         const atts = Array.isArray(v.attachments) ? v.attachments : [];
+        const attMap = new Map(atts.filter(Boolean).map(a => [a.docId, a]));
 
-        const labsHtml = labs.length === 0 ? '' : `
-          <div class="space-y-1 pt-1">
-            <div class="text-[10px] font-extrabold text-indigo-600 dark:text-indigo-400">🧪 ${window.escapeHtml(t.labTestsSectionTitle)} (${labs.length})</div>
-            <div class="space-y-1">
-              ${labs.map(lb => {
-                const stCls = lb.status === 'completed'
+        const allExams = [
+          ...labs.map(lb => ({ ...lb, _examKind: 'lab' })),
+          ...imgs.map(im => ({ ...im, _examKind: 'imaging' }))
+        ];
+
+        const examsHtml = allExams.length === 0 ? '' : `
+          <div class="space-y-1.5 pt-1">
+            <div class="text-[10px] font-extrabold text-indigo-600 dark:text-indigo-400">📋 ${window.escapeHtml(t.fullExamViewTitle)} (${allExams.length})</div>
+            <div class="space-y-1.5">
+              ${allExams.map(ex => {
+                const stCls = ex.status === 'completed'
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
-                  : (lb.status === 'pending'
+                  : (ex.status === 'pending'
                     ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
                     : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700');
+                const typeBadgeCls = ex._examKind === 'imaging'
+                  ? 'bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-950/40 dark:text-cyan-300 dark:border-cyan-800'
+                  : 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800';
+                const typeLabel = ex._examKind === 'imaging' ? `🩻 ${t.examTypeImaging}` : `🧪 ${t.examTypeLab}`;
+                const linkedAtts = (Array.isArray(ex.attachmentIds) ? ex.attachmentIds : [])
+                  .map(docId => attMap.get(docId))
+                  .filter(Boolean);
+                const linkedHtml = linkedAtts.length > 0
+                  ? linkedAtts.map(att => {
+                      const catMeta = window.getMedicalDocCategoryMeta(att.category);
+                      return `
+                        <div class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px]">
+                          <span class="font-bold text-slate-700 dark:text-slate-200 truncate max-w-[140px]">${catMeta.icon} ${window.escapeHtml(att.fileName || 'Document')}</span>
+                          <button type="button" onclick="window.openMedicalDocumentsModal('${window.escapeHtml(c.id)}'); window.previewMedicalAttachment('${window.escapeHtml(c.id)}', '${window.escapeHtml(v.visitId)}', '${window.escapeHtml(att.docId)}')" class="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold hover:bg-blue-100 cursor-pointer">${window.escapeHtml(t.previewBtn)}</button>
+                          <button type="button" onclick="window.downloadMedicalAttachment('${window.escapeHtml(c.id)}', '${window.escapeHtml(v.visitId)}', '${window.escapeHtml(att.docId)}')" class="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold hover:bg-emerald-100 cursor-pointer">${window.escapeHtml(t.downloadBtn)}</button>
+                        </div>
+                      `;
+                    }).join('')
+                  : `<span class="text-[10px] text-slate-400 italic">${window.escapeHtml(t.noLinkedFileTag)}</span>`;
+
                 return `
-                  <div class="p-2 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700 text-[11px] space-y-1">
+                  <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700 text-[11px] space-y-1.5">
                     <div class="flex flex-wrap items-center justify-between gap-1.5">
-                      <span class="font-bold text-slate-800 dark:text-slate-100">${window.escapeHtml(lb.name || 'Lab Test')}</span>
-                      <div class="flex flex-wrap items-center gap-1">
-                        ${lb.insuranceApprovalRequired ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800">🛡️ ${window.escapeHtml(t.labApprovalLabel)}</span>` : ''}
-                        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold border ${stCls}">${window.escapeHtml(window.getMedicalLabStatusLabel(lb.status))}</span>
+                      <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold border ${typeBadgeCls} shrink-0">${window.escapeHtml(typeLabel)}</span>
+                        <span class="font-bold text-slate-800 dark:text-slate-100 break-words">${window.escapeHtml(ex.name || 'Exam')}</span>
+                      </div>
+                      <div class="flex flex-wrap items-center gap-1 shrink-0">
+                        ${(ex.approvalRequired || ex.insuranceApprovalRequired) ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800">🛡️ ${window.escapeHtml(ex._examKind === 'imaging' ? t.imagingApprovalLabel : t.labApprovalLabel)}</span>` : ''}
+                        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold border ${stCls}">${window.escapeHtml(window.getMedicalLabStatusLabel(ex.status))}</span>
                       </div>
                     </div>
-                    ${lb.resultsSummary ? `<div class="text-[10px] text-slate-600 dark:text-slate-300">${window.escapeHtml(lb.resultsSummary)}</div>` : ''}
-                    ${renderBillingBadge(lb.billing)}
+                    ${renderBillingBadge(ex)}
+                    <div class="flex flex-wrap items-center gap-1.5 pt-0.5">${linkedHtml}</div>
                   </div>
                 `;
               }).join('')}
@@ -10320,15 +10991,16 @@
             <div class="text-[10px] font-extrabold text-emerald-700 dark:text-emerald-400">💊 ${window.escapeHtml(t.prescriptionsSectionTitle)} (${rxs.length})</div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-1.5">
               ${rxs.map(rx => {
+                const rxDoseNote = rx.dosageInstructions || rx.dosageInstruction || rx.note || '';
                 if (rx.source === 'external_purchase') {
                   return `
-                    <div class="p-2 rounded-lg bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-800/60 text-[11px] space-y-1">
+                    <div class="p-2 rounded-lg bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-800/60 text-[11px] space-y-1 min-w-0">
                       <div class="flex items-center justify-between gap-1">
                         <span class="font-extrabold text-amber-800 dark:text-amber-300 truncate">🛒 ${window.escapeHtml(rx.itemNameSnapshot || 'Prescription')}</span>
                         <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200 shrink-0">${window.escapeHtml(t.rxSourceExternal)}</span>
                       </div>
-                      ${rx.dosageInstruction ? `<div class="text-[10px] text-slate-600 dark:text-slate-300">${window.escapeHtml(rx.dosageInstruction)}</div>` : ''}
-                      ${renderBillingBadge(rx.billing)}
+                      ${rxDoseNote ? `<div class="text-[10px] text-slate-600 dark:text-slate-300 break-words">${window.escapeHtml(rxDoseNote)}</div>` : ''}
+                      ${renderBillingBadge(rx)}
                     </div>
                   `;
                 }
@@ -10338,15 +11010,15 @@
                   : `-${window.formatStockQty(stockDed)} ${window.escapeHtml(rx.unit || '')}`;
                 const dedKey = rx.deductionId || rx.rxId || '';
                 return `
-                  <div class="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
+                  <div class="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs min-w-0">
                     <div class="min-w-0">
-                      <button type="button" onclick="window.openPharmacyItemFromMedical('${window.escapeHtml(rx.pharmacyItemId || '')}', decodeURIComponent('${encodeURIComponent(rx.itemNameSnapshot || '')}'))" class="font-extrabold text-blue-600 dark:text-blue-400 hover:underline truncate block text-start cursor-pointer">
+                      <button type="button" onclick="window.openPharmacyItemFromMedical('${window.escapeHtml(rx.pharmacyItemId || '')}', decodeURIComponent('${encodeURIComponent(rx.itemNameSnapshot || '')}'))" class="font-extrabold text-blue-600 dark:text-blue-400 hover:underline truncate block text-start cursor-pointer max-w-full">
                         🏠 ${window.escapeHtml(rx.itemNameSnapshot || 'Medication')}
                       </button>
-                      <div class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      <div class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 break-words">
                         <strong>${doseText}</strong>
                         ${rx.stockBefore !== undefined && rx.stockAfter !== undefined ? ` • ${window.formatStockQty(rx.stockBefore)} → ${window.formatStockQty(rx.stockAfter)}` : ''}
-                        ${rx.dosageInstruction ? ` • ${window.escapeHtml(rx.dosageInstruction)}` : (rx.note ? ` • ${window.escapeHtml(rx.note)}` : '')}
+                        ${rxDoseNote ? ` • ${window.escapeHtml(rxDoseNote)}` : ''}
                       </div>
                     </div>
                     ${dedKey ? `<button type="button" onclick="window.requestRemoveCaseMedication('${window.escapeHtml(c.id)}', '${window.escapeHtml(dedKey)}')" class="text-[10px] font-bold text-rose-600 hover:underline shrink-0 cursor-pointer">${window.escapeHtml(t.removeMedRowBtn)}</button>` : ''}
@@ -10362,7 +11034,7 @@
             ${atts.map(att => {
               const catMeta = window.getMedicalDocCategoryMeta(att.category);
               return `
-                <button type="button" onclick="window.openMedicalDocumentsModal('${window.escapeHtml(c.id)}'); window.previewMedicalAttachment('${window.escapeHtml(c.id)}', '${window.escapeHtml(v.visitId)}', '${window.escapeHtml(att.docId)}')" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/40 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer transition">
+                <button type="button" onclick="window.openMedicalDocumentsModal('${window.escapeHtml(c.id)}'); window.previewMedicalAttachment('${window.escapeHtml(c.id)}', '${window.escapeHtml(v.visitId)}', '${window.escapeHtml(att.docId)}')" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/40 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer transition max-w-full">
                   <span>${catMeta.icon}</span>
                   <span class="truncate max-w-[160px]">${window.escapeHtml(att.fileName || 'Document')}</span>
                 </button>
@@ -10372,9 +11044,9 @@
         `;
 
         return `
-          <div class="p-3 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 space-y-2">
+          <div class="p-3 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 space-y-2 min-w-0">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px] min-w-0">
                 <span class="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-black">#${vIdx + 1}</span>
                 <span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold">${facMeta.icon} ${window.escapeHtml(facMeta.label)}</span>
                 <span class="font-bold text-slate-600 dark:text-slate-300">📅 ${window.escapeHtml(v.visitDate || '—')}${v.visitTime ? ` ${window.escapeHtml(v.visitTime)}` : ''}</span>
@@ -10384,9 +11056,9 @@
                 ${v.specialty ? `<span class="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">${window.escapeHtml(v.specialty)}</span>` : ''}
               </div>
             </div>
-            ${v.notes ? `<p class="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-900/50 px-2.5 py-1.5 rounded-lg">${window.escapeHtml(v.notes)}</p>` : ''}
+            ${v.notes ? `<p class="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-900/50 px-2.5 py-1.5 rounded-lg break-words">${window.escapeHtml(v.notes)}</p>` : ''}
             ${renderBillingBadge(v.billing, t.billingSectionTitle)}
-            ${labsHtml}
+            ${examsHtml}
             ${rxsHtml}
             ${attsHtml}
           </div>
@@ -10394,18 +11066,19 @@
       }).join('');
 
       return `
-        <div id="medcase-card-${window.escapeHtml(c.id)}" class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 space-y-3 transition">
+        <div id="medcase-card-${window.escapeHtml(c.id)}" class="p-3 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 space-y-3 transition min-w-0">
           <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-            <div>
+            <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
-                <h4 class="text-sm font-black text-slate-900 dark:text-white">🩺 ${window.escapeHtml(c.title)}</h4>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badge.cls}">${window.escapeHtml(badge.label)}</span>
+                <h4 class="text-sm font-black text-slate-900 dark:text-white break-words">🩺 ${window.escapeHtml(c.title)}</h4>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badge.cls} shrink-0">${window.escapeHtml(badge.label)}</span>
               </div>
-              <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap gap-3">
+              <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap gap-2 sm:gap-3">
                 <span>👤 ${window.escapeHtml(c.patientName || '—')}</span>
                 <span>📅 ${window.escapeHtml(c.latestVisitDate || c.date || '—')}</span>
                 <span>🏥 ${visits.length} ${window.escapeHtml(t.visitsCountWord)}</span>
                 ${totalLabs > 0 ? `<span>🧪 ${totalLabs} ${window.escapeHtml(t.labsCountWord)}</span>` : ''}
+                ${totalImaging > 0 ? `<span>🩻 ${totalImaging} ${window.escapeHtml(t.imagingCountWord)}</span>` : ''}
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
@@ -10417,13 +11090,13 @@
             </div>
           </div>
           ${hasFinancials ? `
-            <div class="flex flex-wrap items-center gap-3 px-3 py-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 text-[11px] font-bold">
-              <span data-privacy-field="money" class="text-slate-600 dark:text-slate-300">${window.escapeHtml(t.totalsGross)}: EGP ${Number(totals.grossAmount || 0).toFixed(2)}</span>
-              <span data-privacy-field="money" class="text-emerald-600 dark:text-emerald-400">🛡️ ${window.escapeHtml(t.totalsCovered)}: EGP ${Number(totals.coveredAmount || 0).toFixed(2)}</span>
-              <span data-privacy-field="money" class="text-indigo-600 dark:text-indigo-400">💳 ${window.escapeHtml(t.totalsNet)}: EGP ${Number(totals.netOutOfPocket || 0).toFixed(2)}</span>
+            <div class="flex flex-wrap items-center gap-2 sm:gap-3 px-3 py-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 text-[11px] font-bold">
+              <span data-privacy-field="money" class="text-slate-600 dark:text-slate-300">${window.escapeHtml(t.totalsGross)}: EGP ${grossTotal.toFixed(2)}</span>
+              <span data-privacy-field="money" class="text-emerald-600 dark:text-emerald-400">🛡️ ${window.escapeHtml(t.totalsCovered)}: EGP ${coveredTotal.toFixed(2)}</span>
+              <span data-privacy-field="money" class="text-indigo-600 dark:text-indigo-400">💳 ${window.escapeHtml(t.totalsNet)}: EGP ${netTotal.toFixed(2)}</span>
             </div>
           ` : ''}
-          ${c.notes ? `<p class="text-xs text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800/80 p-2.5 rounded-xl border border-slate-100 dark:border-slate-700">${window.escapeHtml(c.notes)}</p>` : ''}
+          ${c.notes ? `<p class="text-xs text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800/80 p-2.5 rounded-xl border border-slate-100 dark:border-slate-700 break-words">${window.escapeHtml(c.notes)}</p>` : ''}
           <div class="space-y-2">${visitsHtml}</div>
         </div>
       `;
@@ -10483,7 +11156,7 @@
       const cancelTs = isCancelled && l.cancelledAt ? ` • ${t.logStatusCancelled}: ${new Date(l.cancelledAt).toLocaleString()}` : '';
       return `
         <div class="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
-          <div class="space-y-1">
+          <div class="space-y-1 min-w-0">
             <div class="flex flex-wrap items-center gap-2">
               <span class="px-2 py-0.5 rounded-full text-[10px] font-black border ${badgeCls}">
                 ${window.escapeHtml(statusTxt)} (${qtySign}${window.formatStockQty(stockAmt)} ${window.escapeHtml(l.unit || '')}${window.escapeHtml(pillInfo)})

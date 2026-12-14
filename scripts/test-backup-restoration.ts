@@ -2120,18 +2120,25 @@ async function runTests() {
     `txnsAfterEdit=${txnsAfterEdit}, txnsAfterDel=${medSandbox.transactions.length}, restoredStock=${medSandbox.pharmacyData[0].currentStock}`
   );
 
-  // 16.3 Attachment Validator Rejects SVG/HTML/Oversize and Accepts Safe Types
+  // 16.3 Attachment Validator Enforces 5.00 MB Limit, Reports Actual vs Max MB, and Rejects SVG/HTML
   const svgCheck = medSandbox.validateMedicalAttachmentFile({ name: 'hack.svg', type: 'image/svg+xml', size: 200 });
   const htmlCheck = medSandbox.validateMedicalAttachmentFile({ name: 'index.html', type: 'text/html', size: 200 });
-  const bigCheck = medSandbox.validateMedicalAttachmentFile({ name: 'scan.pdf', type: 'application/pdf', size: 2 * 1024 * 1024 });
+  const exact5MbCheck = medSandbox.validateMedicalAttachmentFile({ name: 'exact5mb.pdf', type: 'application/pdf', size: 5 * 1024 * 1024 });
+  const over5MbCheck = medSandbox.validateMedicalAttachmentFile({ name: 'huge.pdf', type: 'application/pdf', size: 6 * 1024 * 1024 });
   const pngCheck = medSandbox.validateMedicalAttachmentFile({ name: 'rx.png', type: 'image/png', size: 4096 }, 'data:image/png;base64,iVBORw0KGgo=');
   assert(
-    !svgCheck.ok && !htmlCheck.ok && !bigCheck.ok && pngCheck.ok,
-    'Attachment Security Allowlist Enforced',
-    `svg=${svgCheck.ok}, html=${htmlCheck.ok}, big=${bigCheck.ok}, png=${pngCheck.ok}`
+    !svgCheck.ok &&
+    !htmlCheck.ok &&
+    exact5MbCheck.ok &&
+    !over5MbCheck.ok &&
+    /6\.00\s*MB/i.test(over5MbCheck.error || '') &&
+    /5\.00\s*MB/i.test(over5MbCheck.error || '') &&
+    pngCheck.ok,
+    'Attachment Security Allowlist & 5.00 MB Limit Enforced With Actual vs Max MB Message',
+    `svg=${svgCheck.ok}, html=${htmlCheck.ok}, exact5=${exact5MbCheck.ok}, over5=${over5MbCheck.ok}, msg=${over5MbCheck.error}, png=${pngCheck.ok}`
   );
 
-  // 16.4 Server v2.0.0 Cloud Sync, RBAC, Backup Export/Validate/Restore Round-Trip for Multi-Visit + Family Members
+  // 16.4 Server v2.0.0 Cloud Sync, RBAC, Backup Export/Validate/Restore Round-Trip for Multi-Visit, Imaging, File Links & Family Members
   const prePullRes = await request(`/api/cloud-sync/vault/${testVaultId}`, { headers: testHeaders });
   const curVault = prePullRes.body?.vault;
   const multiVisitServerCase = {
@@ -2140,6 +2147,7 @@ async function runTests() {
     patientId: 'fam_srv_1',
     patientName: 'Spouse Member',
     date: '2026-11-15',
+    latestVisitDate: '2026-11-15',
     status: 'ongoing',
     visits: [
       {
@@ -2147,15 +2155,16 @@ async function runTests() {
         visitDate: '2026-11-15',
         facilityType: 'clinic',
         doctorName: 'Dr. Hany',
-        specialty: 'Orthopedics',
+        specialty: 'Orthopedics & Arthrology',
         billing: { grossAmount: 450, insuranceCovered: true, coverageMode: 'percent', coverageValue: 80, coveredAmount: 360, netOutOfPocket: 90, paymentMethodId: 'acc_seed_1' },
-        labTests: [{ labId: 'lab_srv_1', name: 'Knee X-Ray', status: 'completed', grossAmount: 300, coveredAmount: 0, netOutOfPocket: 300 }],
-        prescriptions: [{ rxId: 'rx_srv_1', source: 'external_purchase', itemNameSnapshot: 'Voltaren Gel', grossAmount: 120, coveredAmount: 0, netOutOfPocket: 120 }],
-        attachments: [{ docId: 'doc_srv_1', fileName: 'xray.png', mimeType: 'image/png', sizeBytes: 64, category: 'imaging', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }]
+        labTests: [{ labId: 'lab_srv_1', name: 'Vitamin D Panel', status: 'completed', approvalRequired: true, attachmentIds: ['doc_srv_1'], grossAmount: 200, coveredAmount: 0, netOutOfPocket: 200 }],
+        imagingTests: [{ imagingId: 'img_srv_1', name: 'رنين مغناطيسي / Raneen (MRI)', status: 'completed', approvalRequired: true, attachmentIds: ['doc_srv_1'], grossAmount: 1000, coveredAmount: 700, netOutOfPocket: 300 }],
+        prescriptions: [{ rxId: 'rx_srv_1', source: 'external_purchase', itemNameSnapshot: 'Voltaren Gel', dosageInstructions: 'Apply twice daily', grossAmount: 120, coveredAmount: 0, netOutOfPocket: 120 }],
+        attachments: [{ docId: 'doc_srv_1', fileName: 'mri-knee.png', mimeType: 'image/png', sizeBytes: 64, category: 'imaging', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }]
       }
     ],
     medications: [],
-    totals: { totalGross: 870, totalCovered: 360, totalOutOfPocket: 510, totalVisitsCount: 1, totalLabsCount: 1, totalDocsCount: 1 }
+    totals: { totalGross: 1770, totalCovered: 1060, totalOutOfPocket: 710, totalVisitsCount: 1, totalLabsCount: 1, totalImagingCount: 1, totalDocsCount: 1 }
   };
   const srvFamilyList = [{ id: 'fam_srv_1', name: 'Spouse Member', relationship: 'spouse', note: 'Covered under corporate plan' }];
 
@@ -2204,13 +2213,314 @@ async function runTests() {
     validateMvRes.body?.checksumVerified === true &&
     restoreMvRes.status === 200 &&
     restoredCase?.visits?.length === 1 &&
-    restoredCase?.visits?.[0]?.labTests?.[0]?.name === 'Knee X-Ray' &&
-    restoredCase?.visits?.[0]?.attachments?.[0]?.fileName === 'xray.png' &&
+    restoredCase?.visits?.[0]?.labTests?.[0]?.name === 'Vitamin D Panel' &&
+    restoredCase?.visits?.[0]?.imagingTests?.[0]?.name === 'رنين مغناطيسي / Raneen (MRI)' &&
+    restoredCase?.visits?.[0]?.imagingTests?.[0]?.attachmentIds?.[0] === 'doc_srv_1' &&
+    restoredCase?.visits?.[0]?.attachments?.[0]?.fileName === 'mri-knee.png' &&
     Array.isArray(restoredFamily) &&
     restoredFamily.length === 1 &&
     restoredFamily[0].id === 'fam_srv_1',
-    'Server Cloud Sync & v2.0.0 Backup Round-Trip Preserves Multi-Visit Cases & Family Members',
-    `push=${pushMvRes.status}, valid=${validateMvRes.body?.valid}, restoredVisits=${restoredCase?.visits?.length}, restoredFamily=${restoredFamily?.length}`
+    'Server Cloud Sync & v2.0.0 Backup Round-Trip Preserves Multi-Visit Cases, Imaging Tests, File Links & Family Members',
+    `push=${pushMvRes.status}, valid=${validateMvRes.body?.valid}, restoredImaging=${restoredCase?.visits?.[0]?.imagingTests?.[0]?.name}, restoredFamily=${restoredFamily?.length}`
+  );
+
+  // 16.5 Imaging Ledger Routing, Exam-to-File Linking & Pruning, Examination View Rendering & Quota Rollback
+  medSandbox.accounts = [{ id: 'acc_visa_1', type: 'card', label: 'Visa Medical', initialBalance: 5000 }];
+  medSandbox.transactions = [];
+  medSandbox.medicalCases = [];
+  medSandbox.medicalDeductionLogs = [];
+  medSandbox.pharmacyData = [
+    { id: 'phm_box_1', name: 'Amoxil 500mg', currentStock: 3, quantity: 3, unit: 'boxes', tabletsPerUnit: 20, consumptionLogs: [] }
+  ];
+
+  const imgCaseSave = medSandbox.saveMedicalCaseData({
+    title: 'Knee Injury & Imaging',
+    patientName: 'Primary Parent',
+    status: 'active',
+    visits: [{
+      visitId: 'vis_img_1',
+      visitDate: '2026-11-20',
+      facilityType: 'hospital_outpatient',
+      doctorName: 'Dr. Tarek',
+      specialty: 'Orthopedics & Arthrology',
+      notes: 'Knee effusion; ordered MRI + CBC',
+      billing: { grossAmount: 400, insuranceCovered: false, paymentMethodId: 'acc_visa_1' },
+      labTests: [{
+        labId: 'lab_crp_1',
+        name: 'CRP Quantitative',
+        status: 'completed',
+        approvalRequired: true,
+        attachmentIds: ['doc_lab_1', 'doc_missing_stale'],
+        grossAmount: 150,
+        insuranceCovered: false,
+        paymentMethodId: 'acc_visa_1'
+      }],
+      imagingTests: [{
+        imagingId: 'img_mri_1',
+        name: 'رنين مغناطيسي / Raneen (MRI)',
+        status: 'completed',
+        approvalRequired: true,
+        attachmentIds: ['doc_mri_1'],
+        grossAmount: 1200,
+        insuranceCovered: true,
+        coverageMode: 'amount',
+        coverageValue: 800,
+        paymentMethodId: 'acc_visa_1'
+      }],
+      prescriptions: [
+        { source: 'home_stock', pharmacyItemId: 'phm_box_1', dosageRequested: 10, deductionUnit: 'tablet', note: '1 pill twice daily' },
+        { rxId: 'rx_ext_pain', source: 'external_purchase', itemNameSnapshot: 'Celebrex 200mg', dosageInstructions: '1 cap after dinner', grossAmount: 180, insuranceCovered: false, paymentMethodId: 'acc_visa_1' }
+      ],
+      attachments: [
+        { docId: 'doc_lab_1', fileName: 'crp.pdf', mimeType: 'application/pdf', sizeBytes: 2048, category: 'lab_results', dataUrl: 'data:application/pdf;base64,JVBERi0xLjQ=' },
+        { docId: 'doc_mri_1', fileName: 'knee-mri.png', mimeType: 'image/png', sizeBytes: 4096, category: 'imaging', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }
+      ]
+    }]
+  });
+
+  const savedImgCase = imgCaseSave.medicalCase;
+  const imgTx = medSandbox.transactions.find((tx: any) => tx.medicalItemType === 'imaging_test');
+  const docsWithLinks = medSandbox.getAllDocumentsForMedicalCase(savedImgCase);
+  const mriDoc = docsWithLinks.find((d: any) => d.docId === 'doc_mri_1');
+
+  // Verify deleting doc_mri_1 prunes attachmentIds on img_mri_1 automatically
+  medSandbox.deleteMedicalAttachmentFromCase(savedImgCase.id, 'vis_img_1', 'doc_mri_1');
+  const remainingImgAttIds = savedImgCase.visits[0].imagingTests[0].attachmentIds;
+
+  // Verify renderMedicalFileViews & renderMedicalCasesList compute totals, approvalRequired, billing, Rx dosage & Full Exam View accurately
+  const mockElements: Record<string, any> = {
+    'medical-file-kpis': { innerHTML: '' },
+    'medical-file-header-stats': { innerHTML: '' },
+    'medical-cases-list': { innerHTML: '' }
+  };
+  const origGetEl = medSandbox.document.getElementById;
+  medSandbox.document.getElementById = (id: string) => mockElements[id] || null;
+  medSandbox.renderMedicalFileViews();
+  medSandbox.document.getElementById = origGetEl;
+
+  const kpiHtml = String(mockElements['medical-file-kpis'].innerHTML || '');
+  const listHtml = String(mockElements['medical-cases-list'].innerHTML || '');
+
+  // Verify localStorage quota exceedance triggers atomic rollback (pharmacy stock, transactions, medicalCases remain unchanged)
+  medSandbox.__forecasterLocalStorageQuotaChars = 600;
+  const preQuotaCasesLen = medSandbox.medicalCases.length;
+  const preQuotaStock = medSandbox.pharmacyData[0].currentStock;
+  const preQuotaTxLen = medSandbox.transactions.length;
+  const quotaFailRes = medSandbox.saveMedicalCaseData({
+    title: 'Should Rollback On Quota',
+    patientName: 'Primary Parent',
+    status: 'active',
+    visits: [{
+      visitId: 'vis_q_1',
+      visitDate: '2026-11-22',
+      facilityType: 'clinic',
+      billing: { grossAmount: 300, insuranceCovered: false, paymentMethodId: 'acc_visa_1' },
+      prescriptions: [{ source: 'home_stock', pharmacyItemId: 'phm_box_1', dosageRequested: 1, deductionUnit: 'native' }],
+      attachments: [{ docId: 'doc_big', fileName: 'big.png', mimeType: 'image/png', sizeBytes: 1024, category: 'other', dataUrl: 'data:image/png;base64,' + 'A'.repeat(1200) }]
+    }]
+  });
+  delete medSandbox.__forecasterLocalStorageQuotaChars;
+
+  assert(
+    imgCaseSave.ok === true &&
+    imgTx?.subcategory === 'Imaging & Radiology' &&
+    imgTx?.amount === 400 &&
+    savedImgCase.totals.totalGross === 1930 &&
+    savedImgCase.totals.totalCovered === 800 &&
+    savedImgCase.totals.totalOutOfPocket === 1130 &&
+    savedImgCase.totals.totalImagingCount === 1 &&
+    savedImgCase.visits[0].labTests[0].attachmentIds.length === 1 &&
+    mriDoc?.linkedExams?.length === 1 &&
+    mriDoc.linkedExams[0].kind === 'imaging' &&
+    remainingImgAttIds.length === 0 &&
+    kpiHtml.includes('EGP 1130.00') &&
+    kpiHtml.includes('EGP 800.00') &&
+    listHtml.includes('Visit Examinations (Labs &amp; Imaging)') &&
+    listHtml.includes('CRP Quantitative') &&
+    listHtml.includes('Raneen (MRI)') &&
+    listHtml.includes('Approval / Referral') &&
+    listHtml.includes('1 cap after dinner') &&
+    !listHtml.includes('medvisit-lab-results') &&
+    quotaFailRes.ok === false &&
+    quotaFailRes.code === 'STORAGE_QUOTA_EXCEEDED' &&
+    medSandbox.medicalCases.length === preQuotaCasesLen &&
+    medSandbox.pharmacyData[0].currentStock === preQuotaStock &&
+    medSandbox.transactions.length === preQuotaTxLen,
+    'Imaging Ledger Routing, Exam-to-File Linking & Pruning, Examination View Rendering & Quota Rollback Verified',
+    `imgTxAmt=${imgTx?.amount}, oop=${savedImgCase.totals.totalOutOfPocket}, mriLinks=${mriDoc?.linkedExams?.length}, pruned=${remainingImgAttIds.length}, quotaCode=${quotaFailRes.code}, stockPreserved=${medSandbox.pharmacyData[0].currentStock === preQuotaStock}`
+  );
+
+  // 16.6 Multi-File Upload Append, Upload & Link Category, Non-Double-Counted Edit Quota, Docs Modal EN/AR & Legacy Hospital Mapping
+  const normHospitalVisit = medSandbox.normalizeMedicalVisitRecord({ visitId: 'vis_hosp_legacy', visitDate: '2026-11-25', facilityType: 'hospital' });
+  const uploadToasts: string[] = [];
+  medSandbox.triggerToast = (msg: string) => { uploadToasts.push(String(msg || '')); };
+  medSandbox.FileReader = class MockFileReader {
+    result: string = '';
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    readAsDataURL(file: any) {
+      this.result = file?.name === 'big.pdf'
+        ? 'data:application/pdf;base64,' + 'A'.repeat(4000)
+        : `data:${file.type};base64,JVBERi0xLjQ=`;
+      if (this.onload) this.onload();
+    }
+  };
+  const visitDomId = 'medvisit-block-test-1';
+  const imgRowDomId = 'mv-img-test-1';
+  const docModalChildren: any[] = [];
+  const docListEl: any = {
+    innerHTML: '',
+    appendChild: (el: any) => { docModalChildren.push(el); }
+  };
+  const previewPaneEl: any = {
+    innerHTML: '',
+    dataset: { previewDocId: '' },
+    classList: {
+      _set: new Set(['hidden']),
+      add(c: string) { this._set.add(c); },
+      remove(c: string) { this._set.delete(c); },
+      contains(c: string) { return this._set.has(c); }
+    },
+    appendChild: () => {}
+  };
+  const docsModalWrap: any = {
+    classList: {
+      _set: new Set(['hidden']),
+      add(c: string) { this._set.add(c); },
+      remove(c: string) { this._set.delete(c); },
+      contains(c: string) { return this._set.has(c); }
+    },
+    style: {}
+  };
+  const imgRowEl: any = {
+    id: imgRowDomId,
+    dataset: { attachmentIds: '[]' },
+    querySelector: () => null,
+    querySelectorAll: () => []
+  };
+  const visitBlockEl: any = {
+    id: visitDomId,
+    dataset: { visitId: 'vis_img_1' },
+    querySelector: (sel: string) => {
+      if (sel === '.medvisit-att-cat') return { value: 'prescription' };
+      if (sel === '.medvisit-att-note') return { value: 'Chest X-Ray note' };
+      return null;
+    },
+    querySelectorAll: (sel: string) => sel.includes('.medvisit-imaging-row') ? [imgRowEl] : []
+  };
+  const docsMetaEl: any = { textContent: '' };
+  const docsSearchEl: any = { value: '', placeholder: '' };
+  const docsTitleEl: any = { textContent: '' };
+  const docsCaseIdEl: any = { value: savedImgCase.id };
+  const customModalEl: any = { classList: { add: () => {}, remove: () => {} }, style: {} };
+  const editIdInputEl: any = { value: savedImgCase.id };
+  const richElements: Record<string, any> = {
+    'custom-modal': customModalEl,
+    'medical-documents-modal': docsModalWrap,
+    'meddocs-case-id': docsCaseIdEl,
+    'meddocs-case-title': docsTitleEl,
+    'meddocs-case-meta': docsMetaEl,
+    'meddocs-filter-search': docsSearchEl,
+    'meddocs-filter-category': { value: 'all' },
+    'meddocs-filter-facility': { value: 'all' },
+    'meddocs-preview-pane': previewPaneEl,
+    'meddocs-list-container': docListEl,
+    'medcase-edit-id': editIdInputEl,
+    [visitDomId]: visitBlockEl,
+    [imgRowDomId]: imgRowEl
+  };
+  const createMockNode = (tag: string): any => {
+    const el: any = {
+      tagName: tag.toUpperCase(),
+      id: '',
+      className: '',
+      innerHTML: '',
+      textContent: '',
+      type: '',
+      multiple: false,
+      accept: '',
+      dataset: {},
+      style: {},
+      children: [],
+      classList: { add: () => {}, remove: () => {}, toggle: () => {} },
+      appendChild(child: any) { this.children.push(child); return child; },
+      remove() {}
+    };
+    return el;
+  };
+  const prevDocGetEl = medSandbox.document.getElementById;
+  const prevDocQuerySel = medSandbox.document.querySelector;
+  const prevDocQueryAll = medSandbox.document.querySelectorAll;
+  const prevDocCreate = medSandbox.document.createElement;
+  medSandbox.document.getElementById = (id: string) => richElements[id] || null;
+  medSandbox.document.querySelector = () => null;
+  medSandbox.document.querySelectorAll = (sel: string) => {
+    if (sel === '#medcase-visits-builder .medcase-visit-block') return [visitBlockEl];
+    return [];
+  };
+  medSandbox.document.createElement = createMockNode;
+
+  // Seed existing attachment in draft (from saved case) & upload 2 more files via Upload & Link on imaging row
+  medSandbox._draftVisitAttachments[visitDomId] = [
+    { docId: 'doc_lab_1', fileName: 'crp.pdf', mimeType: 'application/pdf', sizeBytes: 2048, category: 'lab_results', dataUrl: 'data:application/pdf;base64,JVBERi0xLjQ=' }
+  ];
+  const fileInputMock: any = {
+    value: 'C:\\fakepath\\scan1.png',
+    files: [
+      { name: 'scan1.png', type: 'image/png', size: 1024 },
+      { name: 'scan2.webp', type: 'image/webp', size: 2048 }
+    ]
+  };
+  const uploadedBatch = await medSandbox.handleDraftVisitAttachmentUpload(visitDomId, fileInputMock, imgRowDomId);
+  const draftLenAfterUpload = medSandbox._draftVisitAttachments[visitDomId].length;
+  const linkedToImgRow = medSandbox.getRowAttachmentIds(imgRowEl);
+
+  // Verify edit-mode quota guard reports MB/MB and rejects oversized batch when quota tight
+  medSandbox.__forecasterLocalStorageQuotaChars = 1200;
+  const quotaBatchInput: any = {
+    value: 'C:\\fakepath\\big.pdf',
+    files: [{ name: 'big.pdf', type: 'application/pdf', size: 4500 }]
+  };
+  const quotaRejectedBatch = await medSandbox.handleDraftVisitAttachmentUpload(visitDomId, quotaBatchInput, '');
+  const quotaMsgSample = medSandbox.formatMedicalQuotaExceededError({ projectedChars: 6 * 1024 * 1024, quotaChars: 5 * 1024 * 1024 });
+  delete medSandbox.__forecasterLocalStorageQuotaChars;
+
+  // Verify Arabic Docs modal i18n + deleteMedicalAttachmentFromCase syncs draft & preview pane
+  medSandbox.ForecasterI18n = { getLang: () => 'ar' };
+  medSandbox.openMedicalDocumentsModal(savedImgCase.id);
+  const arMetaText = docsMetaEl.textContent;
+  const arDocsPlaceholder = docsSearchEl.placeholder;
+  medSandbox.previewMedicalAttachment(savedImgCase.id, 'vis_img_1', 'doc_lab_1');
+  const previewWasVisible = !previewPaneEl.classList.contains('hidden');
+  medSandbox.deleteMedicalAttachmentFromCase(savedImgCase.id, 'vis_img_1', 'doc_lab_1');
+  const previewHiddenAfterDelete = previewPaneEl.classList.contains('hidden');
+  const draftAfterModalDelete = medSandbox._draftVisitAttachments[visitDomId];
+
+  medSandbox.document.getElementById = prevDocGetEl;
+  medSandbox.document.querySelector = prevDocQuerySel;
+  medSandbox.document.querySelectorAll = prevDocQueryAll;
+  medSandbox.document.createElement = prevDocCreate;
+  delete medSandbox.ForecasterI18n;
+
+  assert(
+    normHospitalVisit.facilityType === 'hospital_outpatient' &&
+    uploadedBatch.length === 2 &&
+    uploadedBatch.every((a: any) => a.category === 'imaging') &&
+    draftLenAfterUpload === 3 &&
+    linkedToImgRow.length === 2 &&
+    fileInputMock.value === '' &&
+    quotaRejectedBatch.length === 0 &&
+    quotaBatchInput.value === '' &&
+    /6\.00\s*MB\s*\/\s*5\.00\s*MB/i.test(quotaMsgSample) &&
+    !arMetaText.includes('visit(s)') &&
+    arMetaText.includes('زيارات') &&
+    arDocsPlaceholder.includes('بحث') &&
+    previewWasVisible &&
+    previewHiddenAfterDelete &&
+    draftAfterModalDelete.length === 2 &&
+    !draftAfterModalDelete.some((a: any) => a.docId === 'doc_lab_1'),
+    'Multi-File Append, Upload & Link Category, Quota MB Reporting, Arabic Docs Modal & Edit Draft Sync Verified',
+    `fac=${normHospitalVisit.facilityType}, batch=${uploadedBatch.length}, draftAfterUpload=${draftLenAfterUpload}, quotaRej=${quotaRejectedBatch.length}, links=${linkedToImgRow.length}, arMeta="${arMetaText}", previewCleared=${previewHiddenAfterDelete}`
   );
 
   // ============================================================================

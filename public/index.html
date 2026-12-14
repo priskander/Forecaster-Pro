@@ -1661,8 +1661,8 @@
 
       <!-- MEDICAL FILE SUB-PANEL (BILINGUAL EN/AR + RTL) -->
       <div class="hidden" id="pharmacy-medical-subpanel">
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm h-fit space-y-4" id="medical-case-form-card">
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
+          <div class="bg-white dark:bg-slate-800 p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm h-fit space-y-4 min-w-0" id="medical-case-form-card">
             <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-700">
               <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2" id="medfile-form-heading">
                 <span>🩺</span>
@@ -1707,11 +1707,12 @@
                     <span>🏥</span>
                     <span data-med-i18n="visitsSectionLabel">Medical Visits &amp; Billing</span>
                   </label>
-                  <button class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-extrabold hover:bg-blue-100 transition cursor-pointer" id="btn-medcase-add-visit" onclick="if (typeof window.addMedicalCaseVisitBlock === 'function') window.addMedicalCaseVisitBlock()" type="button">
+                  <button class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-extrabold hover:bg-blue-100 transition cursor-pointer shrink-0" id="btn-medcase-add-visit" onclick="if (typeof window.addMedicalCaseVisitBlock === 'function') window.addMedicalCaseVisitBlock()" type="button">
                     + <span data-med-i18n="addVisitBtn">Add Visit</span>
                   </button>
                 </div>
                 <datalist id="medical-specialties-datalist"></datalist>
+                <datalist id="medical-imaging-datalist"></datalist>
                 <div class="space-y-3" id="medcase-visits-builder"></div>
                 <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 text-[11px] font-bold flex flex-wrap items-center justify-between gap-2" id="medcase-form-totals-preview"></div>
               </div>
@@ -1721,12 +1722,12 @@
             </form>
           </div>
 
-          <div class="lg:col-span-2 space-y-4">
+          <div class="lg:col-span-2 min-w-0 space-y-4">
             <!-- MEDICAL FILE SUMMARY KPIS -->
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3" id="medical-file-kpis"></div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3" id="medical-file-kpis"></div>
 
             <!-- MEDICAL CASES FILTERS & REGISTRY -->
-            <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
+            <div class="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
               <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700 pb-3">
                 <h3 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <span>📋</span>
@@ -1737,19 +1738,19 @@
                 </button>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                <input class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="medcase-search" oninput="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()" placeholder="Search cases, notes, meds..." type="text"/>
-                <select class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="medcase-filter-status" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()">
+                <input class="min-w-0 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="medcase-search" oninput="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()" placeholder="Search cases, notes, meds..." type="text"/>
+                <select class="min-w-0 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="medcase-filter-status" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()">
                   <option data-med-i18n="allStatuses" value="all">All Statuses</option>
                   <option data-med-i18n="statusActive" value="active">Active</option>
                   <option data-med-i18n="statusOngoing" value="ongoing">Ongoing / Follow-up</option>
                   <option data-med-i18n="statusResolved" value="resolved">Resolved</option>
                 </select>
-                <select class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="medcase-filter-patient" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()">
+                <select class="min-w-0 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="medcase-filter-patient" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()">
                   <option data-med-i18n="allPatients" value="all">All Patients</option>
                 </select>
-                <div class="grid grid-cols-2 gap-1.5">
-                  <input class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-[11px] font-semibold" id="medcase-filter-from" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()" title="From Date" type="date"/>
-                  <input class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-[11px] font-semibold" id="medcase-filter-to" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()" title="To Date" type="date"/>
+                <div class="grid grid-cols-2 gap-1.5 min-w-0">
+                  <input class="min-w-0 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-[11px] font-semibold" id="medcase-filter-from" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()" title="From Date" type="date"/>
+                  <input class="min-w-0 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-[11px] font-semibold" id="medcase-filter-to" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()" title="To Date" type="date"/>
                 </div>
               </div>
               <div class="space-y-3" id="medical-cases-list"></div>
@@ -3366,13 +3367,13 @@
     </div>
 
     <!-- QUICK DISPENSE MEDICATION ONTO MEDICAL CASE MODAL -->
-    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl relative text-slate-900 dark:text-white" id="medical-dispense-modal">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
-        <div>
+    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-4 sm:p-6 shadow-2xl relative text-slate-900 dark:text-white max-h-[88vh] overflow-y-auto" id="medical-dispense-modal">
+      <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
+        <div class="min-w-0">
           <span class="text-[10px] uppercase font-black tracking-wider text-emerald-600 dark:text-emerald-400" data-med-i18n="quickDispenseBadge">Medical Case Dispensing</span>
           <h4 class="text-base font-black flex items-center gap-2"><span>💊</span> <span data-med-i18n="quickDispenseTitle">Dispense Medication</span></h4>
         </div>
-        <button class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xl leading-none" onclick="window.closeModal()" type="button">&times;</button>
+        <button class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xl leading-none shrink-0" onclick="window.closeModal()" type="button">&times;</button>
       </div>
       <div class="mt-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-700 text-xs space-y-1">
         <div class="font-extrabold text-slate-900 dark:text-white" id="med-dispense-case-title">—</div>
@@ -3420,7 +3421,7 @@
     </div>
 
     <!-- MEDICAL STOCK RECONCILIATION / INSUFFICIENT STOCK DIALOG MODAL -->
-    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl relative text-slate-900 dark:text-white" id="medical-reconcile-modal">
+    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-4 sm:p-6 shadow-2xl relative text-slate-900 dark:text-white" id="medical-reconcile-modal">
       <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
         <h4 class="text-base font-black flex items-center gap-2" id="med-reconcile-title">
           <span>⚠️</span>
@@ -3436,7 +3437,7 @@
     </div>
 
     <!-- MANAGE FAMILY / UMBRELLA PATIENTS MODAL -->
-    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-lg w-full p-6 shadow-2xl relative text-slate-900 dark:text-white max-h-[85vh] overflow-y-auto" id="medical-family-modal">
+    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-lg w-full p-4 sm:p-6 shadow-2xl relative text-slate-900 dark:text-white max-h-[85vh] overflow-y-auto" id="medical-family-modal">
       <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
         <div>
           <span class="text-[10px] uppercase font-black tracking-wider text-blue-600 dark:text-blue-400" data-med-i18n="familyModalBadge">Family &amp; Organization Umbrella</span>
@@ -3461,9 +3462,9 @@
               </select>
             </div>
           </div>
-          <div class="flex items-center justify-between gap-2">
-            <input class="flex-grow bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-medium" id="medfamily-note" placeholder="Insurance / birth year note (optional)" type="text"/>
-            <button class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition cursor-pointer shrink-0" type="submit">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <input class="w-full sm:flex-grow bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-medium" id="medfamily-note" placeholder="Insurance / birth year note (optional)" type="text"/>
+            <button class="px-4 py-2 sm:py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition cursor-pointer shrink-0 w-full sm:w-auto" type="submit">
               + <span data-med-i18n="addFamilyMemberBtn">Add Member</span>
             </button>
           </div>
@@ -3473,20 +3474,20 @@
     </div>
 
     <!-- CASE-LEVEL MEDICAL DOCUMENTS VIEWER MODAL ("VIEW ALL DOCUMENTS") -->
-    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-3xl w-full p-6 shadow-2xl relative text-slate-900 dark:text-white max-h-[88vh] overflow-y-auto" id="medical-documents-modal">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
-        <div>
+    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-3xl w-full p-4 sm:p-6 shadow-2xl relative text-slate-900 dark:text-white max-h-[88vh] overflow-y-auto" id="medical-documents-modal">
+      <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
+        <div class="min-w-0">
           <span class="text-[10px] uppercase font-black tracking-wider text-indigo-600 dark:text-indigo-400" data-med-i18n="docsModalBadge">Case Documents Repository</span>
-          <h4 class="text-base font-black flex items-center gap-2"><span>📂</span> <span id="meddocs-case-title">—</span></h4>
-          <p class="text-[11px] text-slate-500 dark:text-slate-400" id="meddocs-case-meta">—</p>
+          <h4 class="text-base font-black flex items-center gap-2 min-w-0"><span>📂</span> <span class="truncate" id="meddocs-case-title">—</span></h4>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" id="meddocs-case-meta">—</p>
         </div>
-        <button class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xl leading-none cursor-pointer" onclick="window.closeModal()" type="button">&times;</button>
+        <button class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xl leading-none cursor-pointer shrink-0" onclick="window.closeModal()" type="button">&times;</button>
       </div>
       <div class="pt-4 space-y-4">
         <input id="meddocs-case-id" type="hidden" value=""/>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <input class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="meddocs-filter-search" oninput="if (typeof window.renderMedicalDocumentsModalList === 'function') window.renderMedicalDocumentsModalList()" placeholder="Search filename or notes..." type="text"/>
-          <select class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="meddocs-filter-category" onchange="if (typeof window.renderMedicalDocumentsModalList === 'function') window.renderMedicalDocumentsModalList()">
+          <input class="min-w-0 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="meddocs-filter-search" oninput="if (typeof window.renderMedicalDocumentsModalList === 'function') window.renderMedicalDocumentsModalList()" placeholder="Search filename, linked exam, or notes..." type="text"/>
+          <select class="min-w-0 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="meddocs-filter-category" onchange="if (typeof window.renderMedicalDocumentsModalList === 'function') window.renderMedicalDocumentsModalList()">
             <option data-med-i18n="allDocCategories" value="all">All Categories</option>
             <option data-med-i18n="docCatPrescription" value="prescription">Prescription</option>
             <option data-med-i18n="docCatLabResults" value="lab_results">Lab Results</option>
@@ -3495,7 +3496,7 @@
             <option data-med-i18n="docCatInsuranceApproval" value="insurance_approval">Insurance Approval</option>
             <option data-med-i18n="docCatOther" value="other">Other</option>
           </select>
-          <select class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="meddocs-filter-facility" onchange="if (typeof window.renderMedicalDocumentsModalList === 'function') window.renderMedicalDocumentsModalList()">
+          <select class="min-w-0 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="meddocs-filter-facility" onchange="if (typeof window.renderMedicalDocumentsModalList === 'function') window.renderMedicalDocumentsModalList()">
             <option data-med-i18n="allFacilityTypes" value="all">All Facilities</option>
             <option data-med-i18n="facClinic" value="clinic">Doctor's Clinic</option>
             <option data-med-i18n="facHospitalOutpatient" value="hospital_outpatient">Hospital Outpatient</option>
