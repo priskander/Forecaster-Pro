@@ -144,7 +144,7 @@
 
   function clearIndexedDbBestEffort() {
     if (typeof window === 'undefined' || !window.indexedDB) return;
-    const knownNames = ['forecaster_pro', 'forecaster_db', 'forecaster-pro', 'firebaseLocalStorageDb', 'keyval-store'];
+    const knownNames = ['forecaster_pro', 'forecaster_db', 'forecaster-pro', 'firebaseLocalStorageDb', 'keyval-store', 'forecaster_attachment_stage_v1'];
     try {
       if (typeof window.indexedDB.databases === 'function') {
         window.indexedDB.databases().then((dbs) => {

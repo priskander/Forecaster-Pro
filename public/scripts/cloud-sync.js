@@ -799,7 +799,7 @@
             localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
 
             window.medicalCases = Array.isArray(remote.medicalCases) ? remote.medicalCases : [];
-            localStorage.setItem('pro_medical_cases_v1', JSON.stringify(window.medicalCases));
+            localStorage.setItem('pro_medical_cases_v1', (window.ForecasterAttachmentStaging && window.ForecasterAttachmentStaging.casesToLocalJson) ? window.ForecasterAttachmentStaging.casesToLocalJson(window.medicalCases) : JSON.stringify(window.medicalCases));
 
             window.medicalDeductionLogs = Array.isArray(remote.medicalDeductionLogs) ? remote.medicalDeductionLogs : [];
             localStorage.setItem('pro_medical_deduction_logs_v1', JSON.stringify(window.medicalDeductionLogs));
@@ -1159,7 +1159,7 @@
         const targetCases = mergePendingArray(curCases, remoteVault.medicalCases);
         if (isDiff(window.medicalCases, targetCases)) {
           window.medicalCases = targetCases;
-          localStorage.setItem('pro_medical_cases_v1', JSON.stringify(window.medicalCases));
+          localStorage.setItem('pro_medical_cases_v1', (window.ForecasterAttachmentStaging && window.ForecasterAttachmentStaging.casesToLocalJson) ? window.ForecasterAttachmentStaging.casesToLocalJson(window.medicalCases) : JSON.stringify(window.medicalCases));
           changed = true;
         }
       }
@@ -1373,6 +1373,9 @@
             }
             return false;
           }
+          if (window.ForecasterAttachmentStaging && typeof window.ForecasterAttachmentStaging.flushPending === 'function') {
+            try { await window.ForecasterAttachmentStaging.flushPending(); } catch (_) {}
+          }
           const changeSeqAtStart = this._changeSeq || 0;
           if (typeof window.ForecasterSupabase.syncWorkspaceToSupabase === 'function') {
             const sbRes = await window.ForecasterSupabase.syncWorkspaceToSupabase();
@@ -1408,6 +1411,12 @@
           }
           return true;
         }
+
+        // Step 0: upload staged/pending attachment binaries first so the vault JSON carries cloud references only
+        if (window.ForecasterAttachmentStaging && typeof window.ForecasterAttachmentStaging.flushPending === 'function') {
+          try { await window.ForecasterAttachmentStaging.flushPending(); } catch (_) {}
+        }
+        const legacyChangeSeqAtStart = this._changeSeq || 0;
 
         // Step 1: Build RBAC-safe payload from local state to push/merge
         const fullLocal = this.getLocalData();
@@ -1483,14 +1492,21 @@
           this.applyRemoteData(data.vault);
           const syncTime = new Date().toISOString();
           localStorage.setItem(LAST_SYNC_KEY, syncTime);
-          try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
+          const legacyNoNewEdits = (this._changeSeq || 0) === legacyChangeSeqAtStart;
+          if (legacyNoNewEdits) {
+            try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
+          } else {
+            // Edits landed while the push was in flight: keep them flagged pending and re-sync
+            try { localStorage.setItem(DIRTY_KEY, 'true'); } catch (_) {}
+            setTimeout(() => this.syncNow(false), 1500);
+          }
           this._lastSyncError = null;
 
           if (window.ForecasterSupabase && typeof window.ForecasterSupabase.syncWorkspaceToSupabase === 'function') {
             window.ForecasterSupabase.syncWorkspaceToSupabase();
           }
 
-          if (!this._preservedPendingLocal && !this.getUploadError() && window.ForecasterStorageLifecycle) {
+          if (legacyNoNewEdits && !this._preservedPendingLocal && !this.getUploadError() && window.ForecasterStorageLifecycle) {
             if (typeof window.ForecasterStorageLifecycle.clearPendingReversals === 'function') {
               window.ForecasterStorageLifecycle.clearPendingReversals();
             }
@@ -1828,14 +1844,17 @@
     return Array.isArray(memFallback) ? memFallback : [];
   }
 
-  function _stripConfirmedCaseAttachments(caseObj, protectedAttId, protectedCaseIds) {
+  function _stripConfirmedCaseAttachments(caseObj, protectedAttId, protectedCaseIds, protectedAttIds) {
     if (!caseObj || typeof caseObj !== 'object') return caseObj;
     const isCaseProtected = protectedCaseIds.has(String(caseObj.id || ''));
     const clone = JSON.parse(JSON.stringify(caseObj));
     const cleanAtt = (att) => {
       if (!att || typeof att !== 'object') return att;
       const attId = String(att.docId || att.id || '');
-      const keepPayload = _isPendingRecordStatus(att) || (protectedAttId && attId === protectedAttId);
+      const keepPayload = _isPendingRecordStatus(att) ||
+        att.stagedIn === 'idb' ||
+        (protectedAttId && attId === protectedAttId) ||
+        Boolean(protectedAttIds && protectedAttIds.has(attId));
       if (!keepPayload) {
         if ('dataUrl' in att) delete att.dataUrl;
         if ('thumbnailDataUrl' in att) delete att.thumbnailDataUrl;
@@ -1889,6 +1908,24 @@
       return out;
     },
 
+    // Per-module view of what is still unsynchronized (flags, dirty state, reversals, staged binaries)
+    getPendingSummary: function() {
+      const countPending = (key, mem) => _safeReadJsonArray(key, mem).filter((i) => i && typeof i === 'object' && _isPendingRecordStatus(i)).length;
+      const reversals = this.getPendingReversals();
+      let dirty = false;
+      try { dirty = localStorage.getItem(DIRTY_KEY) === 'true'; } catch (_) {}
+      return {
+        dirty,
+        medical: countPending('pro_medical_cases_v1', window.medicalCases) + (reversals.case || []).length,
+        pendingAttachments: (window.ForecasterAttachmentStaging && typeof window.ForecasterAttachmentStaging.getPendingAttachmentCount === 'function')
+          ? window.ForecasterAttachmentStaging.getPendingAttachmentCount() : 0,
+        inventory: countPending('pro_stock', window.stockData) + countPending('pro_pharmacy', window.pharmacyData) + countPending('pro_spare_parts', null) + (reversals.stock || []).length + (reversals.pharmacy || []).length,
+        vehicles: countPending('pro_vehicles', window.vehicles) + countPending('pro_vehicle_fuel', window.fuels) + countPending('pro_vehicle_maintenance', window.maint) + (reversals.maint || []).length,
+        property: countPending('pro_rental_properties_v1', null) + countPending('pro_rental_contracts_v1', null) + (reversals.rental || []).length,
+        transactions: countPending('pro_transactions', window.transactions) + countPending('pro_account_transfers', window.accountTransfers) + (reversals.txn || []).length
+      };
+    },
+
     getProtectedLocalState: function() {
       const protectedCaseIds = new Set(_pendingReversals.case);
       const medEditId = _readInputVal('medcase-edit-id');
@@ -1932,13 +1969,24 @@
       const rpmEditId = _readInputVal('rpm-edit-property-id');
       if (rpmEditId) protectedPropIds.add(rpmEditId);
 
-      const hasDraftAttachments = Boolean(
-        Array.isArray(window._draftVisitAttachments) && window._draftVisitAttachments.length > 0
-      );
+      // _draftVisitAttachments is a map { visitDomId: [attachments] } for open edit forms
+      const protectedAttIds = new Set();
+      try {
+        const drafts = window._draftVisitAttachments;
+        if (drafts && typeof drafts === 'object') {
+          Object.values(drafts).forEach((arr) => {
+            (Array.isArray(arr) ? arr : []).forEach((a) => {
+              if (a && (a.docId || a.id)) protectedAttIds.add(String(a.docId || a.id));
+            });
+          });
+        }
+      } catch (_) {}
+      const hasDraftAttachments = protectedAttIds.size > 0;
 
       return {
         protectedCaseIds,
         previewAttId,
+        protectedAttIds,
         hasDraftAttachments,
         protectedTxnIds,
         protectedPharmacyIds,
@@ -1995,6 +2043,15 @@
       const prot = this.getProtectedLocalState();
       const removedKeys = [];
       const retainedKeys = [];
+      window.__forecasterLifecyclePersisting = true;
+      try {
+        return this._runPrune(options, prot, removedKeys, retainedKeys);
+      } finally {
+        window.__forecasterLifecyclePersisting = false;
+      }
+    },
+
+    _runPrune: function(options, prot, removedKeys, retainedKeys) {
 
       const pruneArrayKey = (key, memList, shouldKeepFn) => {
         const currentRaw = (() => { try { return localStorage.getItem(key); } catch (_) { return null; } })();
@@ -2062,13 +2119,17 @@
         const cid = String(c.id || '');
         const hasPendingAtt = (arr) => Array.isArray(arr) && arr.some((att) => _isPendingRecordStatus(att));
         const hasPendingVisitAtt = Array.isArray(c.visits) && c.visits.some((v) => _isPendingRecordStatus(v) || hasPendingAtt(v && v.attachments));
+        const hasStagedAtt = (arr) => Array.isArray(arr) && arr.some((att) => att && att.stagedIn === 'idb');
+        const hasStagedVisitAtt = Array.isArray(c.visits) && c.visits.some((v) => v && hasStagedAtt(v.attachments));
         const isProtected = _isPendingRecordStatus(c) ||
+          hasStagedAtt(c.attachments) ||
+          hasStagedVisitAtt ||
           prot.protectedCaseIds.has(cid) ||
           hasPendingAtt(c.attachments) ||
           hasPendingVisitAtt;
         if (isProtected) {
           retainedCaseIds.add(cid);
-          retainedCases.push(_stripConfirmedCaseAttachments(c, prot.previewAttId, prot.protectedCaseIds));
+          retainedCases.push(_stripConfirmedCaseAttachments(c, prot.previewAttId, prot.protectedCaseIds, prot.protectedAttIds));
         }
       });
       if (retainedCases.length === 0) {
@@ -2094,6 +2155,9 @@
         if (typeof window.estimateLocalStorageUsage === 'function') {
           usageStats = window.estimateLocalStorageUsage();
         }
+      } catch (_) {}
+      try {
+        window.dispatchEvent(new CustomEvent('forecaster:storage-pruned', { detail: { removedKeys, retainedKeys, usageStats, source: options.source || 'sync' } }));
       } catch (_) {}
 
       return {
