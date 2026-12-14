@@ -46,9 +46,60 @@
       : 5242880;
     const remainingChars = Math.max(0, quotaChars - usedChars);
     const usagePercent = quotaChars > 0 ? Math.min(100, Math.round((usedChars / quotaChars) * 1000) / 10) : 0;
-    return { usedChars, quotaChars, remainingChars, usagePercent };
+    const stats = { usedChars, quotaChars, remainingChars, usagePercent, updatedAt: new Date().toISOString() };
+    if (typeof window !== 'undefined') window.lastLocalStorageUsageStats = stats;
+    return stats;
   }
   window.estimateLocalStorageUsage = estimateLocalStorageUsage;
+
+  const _forecasterDomMeta = new WeakMap();
+  const _medicalPatientNameById = new Map();
+
+  function _hashMedDomId(str) {
+    const s = String(str || '');
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return 'med-card-' + (h >>> 0).toString(36);
+  }
+
+  function _getDomMeta(el, key) {
+    if (!el || typeof el !== 'object') return undefined;
+    const store = _forecasterDomMeta.get(el);
+    if (store && Object.prototype.hasOwnProperty.call(store, key)) {
+      return store[key];
+    }
+    if (!el.nodeType && el.dataset && Object.prototype.hasOwnProperty.call(el.dataset, key)) {
+      return el.dataset[key];
+    }
+    return undefined;
+  }
+
+  function _setDomMeta(el, patch) {
+    if (!el || typeof el !== 'object' || !patch || typeof patch !== 'object') return;
+    let store = _forecasterDomMeta.get(el);
+    if (!store) {
+      store = {};
+      _forecasterDomMeta.set(el, store);
+    }
+    Object.keys(patch).forEach(k => {
+      if (patch[k] === undefined) delete store[k];
+      else store[k] = patch[k];
+      if (!el.nodeType && el.dataset) {
+        if (patch[k] === undefined) delete el.dataset[k];
+        else el.dataset[k] = String(patch[k]);
+      }
+    });
+  }
+
+  function _clearDomMetaKey(el, key) {
+    if (!el || typeof el !== 'object') return;
+    const store = _forecasterDomMeta.get(el);
+    if (store) delete store[key];
+    if (!el.nodeType && el.dataset) delete el.dataset[key];
+  }
 
   function checkLocalStorageCapacityForWrite(key, serializedValue, extraBytes = 0) {
     if (typeof window.isDemoUser === 'function' && window.isDemoUser()) {
@@ -513,33 +564,70 @@
       return;
     }
 
-    window.stockData = JSON.parse(localStorage.getItem('pro_stock') || '[]');
-    window.pharmacyData = JSON.parse(localStorage.getItem('pro_pharmacy') || '[]');
-    try {
-      const parsedCases = JSON.parse(localStorage.getItem('pro_medical_cases_v1') || '[]');
-      window.medicalCases = Array.isArray(parsedCases) ? parsedCases : [];
-    } catch (_) {
+    const isHydrated = Boolean(window._forecasterHydratedFromCloud);
+    const rawStock = localStorage.getItem('pro_stock');
+    if (rawStock !== null) {
+      try { window.stockData = JSON.parse(rawStock || '[]'); } catch (_) { window.stockData = []; }
+    } else if (!isHydrated || !Array.isArray(window.stockData)) {
+      window.stockData = [];
+    }
+
+    const rawPharm = localStorage.getItem('pro_pharmacy');
+    if (rawPharm !== null) {
+      try { window.pharmacyData = JSON.parse(rawPharm || '[]'); } catch (_) { window.pharmacyData = []; }
+    } else if (!isHydrated || !Array.isArray(window.pharmacyData)) {
+      window.pharmacyData = [];
+    }
+
+    const rawCases = localStorage.getItem('pro_medical_cases_v1');
+    if (rawCases !== null) {
+      try {
+        const parsedCases = JSON.parse(rawCases || '[]');
+        window.medicalCases = Array.isArray(parsedCases) ? parsedCases : [];
+      } catch (_) {
+        window.medicalCases = [];
+      }
+    } else if (!isHydrated || !Array.isArray(window.medicalCases)) {
       window.medicalCases = [];
     }
-    try {
-      const parsedMedLogs = JSON.parse(localStorage.getItem('pro_medical_deduction_logs_v1') || '[]');
-      window.medicalDeductionLogs = Array.isArray(parsedMedLogs) ? parsedMedLogs : [];
-    } catch (_) {
+
+    const rawMedLogs = localStorage.getItem('pro_medical_deduction_logs_v1');
+    if (rawMedLogs !== null) {
+      try {
+        const parsedMedLogs = JSON.parse(rawMedLogs || '[]');
+        window.medicalDeductionLogs = Array.isArray(parsedMedLogs) ? parsedMedLogs : [];
+      } catch (_) {
+        window.medicalDeductionLogs = [];
+      }
+    } else if (!isHydrated || !Array.isArray(window.medicalDeductionLogs)) {
       window.medicalDeductionLogs = [];
     }
-    try {
-      const parsedFamily = JSON.parse(localStorage.getItem('pro_family_members_v1') || '[]');
-      window.medicalFamilyMembers = Array.isArray(parsedFamily) ? parsedFamily : [];
-    } catch (_) {
+
+    const rawFamily = localStorage.getItem('pro_family_members_v1');
+    if (rawFamily !== null) {
+      try {
+        const parsedFamily = JSON.parse(rawFamily || '[]');
+        window.medicalFamilyMembers = Array.isArray(parsedFamily) ? parsedFamily : [];
+      } catch (_) {
+        window.medicalFamilyMembers = [];
+      }
+    } else if (!isHydrated || !Array.isArray(window.medicalFamilyMembers)) {
       window.medicalFamilyMembers = [];
     }
+
     if (typeof window.normalizeAllMedicalCases === 'function') {
       window.normalizeAllMedicalCases();
     }
     
     const savedTxns = localStorage.getItem('pro_transactions');
-    if (savedTxns) {
-      window.transactions = JSON.parse(savedTxns);
+    if (savedTxns !== null) {
+      try {
+        window.transactions = JSON.parse(savedTxns);
+      } catch (_) {
+        window.transactions = [];
+      }
+    } else if (isHydrated && Array.isArray(window.transactions) && window.transactions.length > 0) {
+      // Preserve in-memory cloud-hydrated transactions when localStorage was pruned post-sync
     } else {
       window.transactions = [];
       const oldExpenses = JSON.parse(localStorage.getItem('pro_expenses') || '[]');
@@ -629,32 +717,32 @@
 
     // Load Payment Accounts
     const savedAccounts = localStorage.getItem('pro_accounts');
-    if (savedAccounts) {
+    if (savedAccounts !== null) {
       try {
         const parsedAcc = JSON.parse(savedAccounts);
         window.accounts = Array.isArray(parsedAcc) ? parsedAcc.map(sanitizeAccPci).filter(Boolean) : [];
       } catch (e) {
         window.accounts = [];
       }
-    } else {
+    } else if (!isHydrated || !Array.isArray(window.accounts)) {
       window.accounts = [];
     }
     if (!Array.isArray(window.accounts) || window.accounts.length === 0) {
       window.accounts = [];
       try {
-        if (savedAccounts === null) safePersistLocalKey('pro_accounts', JSON.stringify([]));
+        if (savedAccounts === null && !isHydrated) safePersistLocalKey('pro_accounts', JSON.stringify([]));
       } catch (_) {}
     }
 
     // Load Account Transfers
     const savedTransfers = localStorage.getItem('pro_account_transfers');
-    if (savedTransfers) {
+    if (savedTransfers !== null) {
       try {
         window.accountTransfers = JSON.parse(savedTransfers);
       } catch (e) {
         window.accountTransfers = [];
       }
-    } else {
+    } else if (!isHydrated || !Array.isArray(window.accountTransfers)) {
       window.accountTransfers = [];
     }
 
@@ -682,11 +770,15 @@
     }
 
     // Load Installment Plans
-    try {
-      const rawPlans = localStorage.getItem('pro_installment_plans_v1');
-      const parsedPlans = rawPlans ? JSON.parse(rawPlans) : [];
-      window.installmentPlans = Array.isArray(parsedPlans) ? parsedPlans : [];
-    } catch (_) {
+    const rawPlans = localStorage.getItem('pro_installment_plans_v1');
+    if (rawPlans !== null) {
+      try {
+        const parsedPlans = JSON.parse(rawPlans || '[]');
+        window.installmentPlans = Array.isArray(parsedPlans) ? parsedPlans : [];
+      } catch (_) {
+        window.installmentPlans = [];
+      }
+    } else if (!isHydrated || !Array.isArray(window.installmentPlans)) {
       window.installmentPlans = [];
     }
 
@@ -782,7 +874,7 @@
       safePersistLocalKey('pro_accounts', JSON.stringify(sanitized));
       safePersistLocalKey('pro_account_transfers', JSON.stringify(window.accountTransfers || []));
     } catch (storageErr) {
-      console.error('[saveAccountsDatabase Storage Error]', storageErr);
+      console.error('[saveAccountsDatabase Storage Error]', storageErr?.name || 'STORAGE_ERROR');
       if (typeof window.triggerToast === 'function') {
         window.triggerToast('Unable to save payment account locally: storage limit reached or unavailable.', 'error');
       }
@@ -863,7 +955,7 @@
       activeView.classList.add('active');
       activeView.style.display = 'block';
     } else {
-      console.warn('[Forecaster] View section not found for id: view-' + cleanId);
+      console.warn('[Forecaster] Target view unavailable.');
       const fallback = document.getElementById('view-dashboard');
       if (fallback) {
         fallback.classList.remove('hidden');
@@ -920,7 +1012,7 @@
         window.renderAllViews();
       }
     } catch(err) {
-      console.error('[Forecaster] renderAllViews error during switchView:', err);
+      console.error('[Forecaster] renderAllViews error during switchView:', err?.name || 'RENDER_ERROR');
     }
 
     if (cleanId === 'vehicles' && typeof window.renderVehicleManagement === 'function') {
@@ -931,7 +1023,7 @@
       try {
         window.setStockPharmacyModule(requestedStockModule);
       } catch(err) {
-        console.error('[Forecaster] setStockPharmacyModule error during switchView:', err);
+        console.error('[Forecaster] setStockPharmacyModule error during switchView:', err?.name || 'MODULE_ERROR');
       }
     }
 
@@ -939,7 +1031,7 @@
       try {
         window.selectInsight(requestedInsightsReport);
       } catch(err) {
-        console.error('[Forecaster] selectInsight error during switchView:', err);
+        console.error('[Forecaster] selectInsight error during switchView:', err?.name || 'INSIGHT_ERROR');
       }
     }
 
@@ -3381,6 +3473,8 @@
   };
 
   window.closeModal = function() {
+    window._activeMedicalDocsPreviewCaseId = '';
+    window._activeMedicalDocsPreviewAttId = '';
     const modal = document.getElementById('custom-modal');
     if (modal) {
       modal.classList.add('hidden');
@@ -3697,6 +3791,9 @@
       }
     }
 
+    if (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.markPendingReversal === 'function') {
+      idsToDelete.forEach((delId) => window.ForecasterStorageLifecycle.markPendingReversal('txn', delId));
+    }
     window.transactions = (window.transactions || []).filter(t => t && !idsToDelete.has(t.id));
     window.saveTransactionsDatabase();
 
@@ -3732,13 +3829,13 @@
         }).then(async (res) => {
           if (!res.ok) {
             const errBody = await res.json().catch(() => ({}));
-            console.warn('[Delete Transaction Cloud Notice]', errBody.error || `HTTP ${res.status}`);
+            console.warn('[Delete Transaction Cloud Notice]', `HTTP_${res.status}`);
             if (res.status === 403 && typeof window.triggerToast === 'function') {
               window.triggerToast(errBody.error || 'Deleted locally; cloud deletion restricted for this role.', 'warning');
             }
           }
         }).catch((err) => {
-          console.warn('[Delete Transaction Offline Notice]', err?.message || err);
+          console.warn('[Delete Transaction Offline Notice]', err?.name || 'NETWORK_ERROR');
         });
       }
     });
@@ -4553,32 +4650,32 @@
 
   /* MAIN ORCHESTRATOR */
   window.renderAllViews = function() {
-    try { window.reconcilePharmacyAndStockTransactions(); } catch(e) { console.warn('reconcile error:', e); }
-    try { window.populateAllocationsMonthFilter(); } catch(e) { console.warn('populateAllocationsMonthFilter error:', e); }
-    try { window.autoCalculateAllocations(false); } catch(e) { console.warn('autoCalculateAllocations error:', e); }
-    try { window.calculateOverallDashboardAggregates(); } catch(e) { console.warn('calculateOverallDashboardAggregates error:', e); }
-    try { window.renderDashboardBlueprintItems(); } catch(e) { console.warn('renderDashboardBlueprintItems error:', e); }
-    try { window.renderHouseholdFinancialFootprint(); } catch(e) { console.warn('renderHouseholdFinancialFootprint error:', e); }
-    try { window.renderInstallmentPlansLedger(); } catch(e) { console.warn('renderInstallmentPlansLedger error:', e); }
-    try { window.renderConsolidatedTableRegistry(); } catch(e) { console.warn('renderConsolidatedTableRegistry error:', e); }
-    try { window.renderStockInventoryLedger(); } catch(e) { console.warn('renderStockInventoryLedger error:', e); }
-    try { window.renderPharmacyLedger(); } catch(e) { console.warn('renderPharmacyLedger error:', e); }
-    try { window.renderPharmacyScheduleManager(); } catch(e) { console.warn('renderPharmacyScheduleManager error:', e); }
+    try { window.reconcilePharmacyAndStockTransactions(); } catch(e) { console.warn('reconcile error:', e?.name || 'WARN'); }
+    try { window.populateAllocationsMonthFilter(); } catch(e) { console.warn('populateAllocationsMonthFilter error:', e?.name || 'WARN'); }
+    try { window.autoCalculateAllocations(false); } catch(e) { console.warn('autoCalculateAllocations error:', e?.name || 'WARN'); }
+    try { window.calculateOverallDashboardAggregates(); } catch(e) { console.warn('calculateOverallDashboardAggregates error:', e?.name || 'WARN'); }
+    try { window.renderDashboardBlueprintItems(); } catch(e) { console.warn('renderDashboardBlueprintItems error:', e?.name || 'WARN'); }
+    try { window.renderHouseholdFinancialFootprint(); } catch(e) { console.warn('renderHouseholdFinancialFootprint error:', e?.name || 'WARN'); }
+    try { window.renderInstallmentPlansLedger(); } catch(e) { console.warn('renderInstallmentPlansLedger error:', e?.name || 'WARN'); }
+    try { window.renderConsolidatedTableRegistry(); } catch(e) { console.warn('renderConsolidatedTableRegistry error:', e?.name || 'WARN'); }
+    try { window.renderStockInventoryLedger(); } catch(e) { console.warn('renderStockInventoryLedger error:', e?.name || 'WARN'); }
+    try { window.renderPharmacyLedger(); } catch(e) { console.warn('renderPharmacyLedger error:', e?.name || 'WARN'); }
+    try { window.renderPharmacyScheduleManager(); } catch(e) { console.warn('renderPharmacyScheduleManager error:', e?.name || 'WARN'); }
     if (typeof window.applyMedicalFileI18n === 'function') {
-      try { window.applyMedicalFileI18n(); } catch(e) { console.warn('applyMedicalFileI18n error:', e); }
+      try { window.applyMedicalFileI18n(); } catch(e) { console.warn('applyMedicalFileI18n error:', e?.name || 'WARN'); }
     }
     if (typeof window.renderMedicalFileViews === 'function') {
-      try { window.renderMedicalFileViews(); } catch(e) { console.warn('renderMedicalFileViews error:', e); }
+      try { window.renderMedicalFileViews(); } catch(e) { console.warn('renderMedicalFileViews error:', e?.name || 'WARN'); }
     }
     if (typeof window.renderSparePartsLedger === 'function') {
-      try { window.renderSparePartsLedger(); } catch(e) { console.warn('renderSparePartsLedger error:', e); }
+      try { window.renderSparePartsLedger(); } catch(e) { console.warn('renderSparePartsLedger error:', e?.name || 'WARN'); }
     }
-    try { window.renderShoppingPlannerDetails(); } catch(e) { console.warn('renderShoppingPlannerDetails error:', e); }
-    try { window.renderImmediateSystemAlerts(); } catch(e) { console.warn('renderImmediateSystemAlerts error:', e); }
-    try { window.renderMedicationSafetyDashboard(); } catch(e) { console.warn('renderMedicationSafetyDashboard error:', e); }
-    try { window.renderChartsPerformanceTrend(); } catch(e) { console.warn('renderChartsPerformanceTrend error:', e); }
-    try { window.renderInsightsTab(); } catch(e) { console.warn('renderInsightsTab error:', e); }
-    try { window.renderInteractiveReportsDashboard(); } catch(e) { console.warn('renderInteractiveReportsDashboard error:', e); }
+    try { window.renderShoppingPlannerDetails(); } catch(e) { console.warn('renderShoppingPlannerDetails error:', e?.name || 'WARN'); }
+    try { window.renderImmediateSystemAlerts(); } catch(e) { console.warn('renderImmediateSystemAlerts error:', e?.name || 'WARN'); }
+    try { window.renderMedicationSafetyDashboard(); } catch(e) { console.warn('renderMedicationSafetyDashboard error:', e?.name || 'WARN'); }
+    try { window.renderChartsPerformanceTrend(); } catch(e) { console.warn('renderChartsPerformanceTrend error:', e?.name || 'WARN'); }
+    try { window.renderInsightsTab(); } catch(e) { console.warn('renderInsightsTab error:', e?.name || 'WARN'); }
+    try { window.renderInteractiveReportsDashboard(); } catch(e) { console.warn('renderInteractiveReportsDashboard error:', e?.name || 'WARN'); }
   };
 
   window.autoCalculateAllocations = function(forceSync = false) {
@@ -4709,7 +4806,7 @@
         }
       }
     } catch(err) {
-      console.error('[autoCalculateAllocations] Calculation error:', err);
+      console.error('[autoCalculateAllocations] Calculation error:', err?.name || 'CALC_ERROR');
     }
   };
 
@@ -5152,7 +5249,7 @@
     }
     window.ForecasterPrivacy?.applyMasking?.();
     } catch(err) {
-      console.error('[renderDashboardBlueprintItems] Error:', err);
+      console.error('[renderDashboardBlueprintItems] Error:', err?.name || 'RENDER_ERROR');
     }
   };
 
@@ -5278,7 +5375,7 @@
     }
     window.ForecasterPrivacy?.applyMasking?.();
     } catch(err) {
-      console.error('[renderHouseholdFinancialFootprint] Error:', err);
+      console.error('[renderHouseholdFinancialFootprint] Error:', err?.name || 'RENDER_ERROR');
     }
   };
 
@@ -5496,7 +5593,7 @@
     }
     window.ForecasterPrivacy?.applyMasking?.();
     } catch(err) {
-      console.error('[renderConsolidatedTableRegistry] Error:', err);
+      console.error('[renderConsolidatedTableRegistry] Error:', err?.name || 'RENDER_ERROR');
     }
   };
 
@@ -5991,7 +6088,7 @@
       return `
         <label class="flex items-start justify-between gap-3 p-3 rounded-xl border ${isDeficient ? 'border-rose-300 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40' : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60'} cursor-pointer hover:border-blue-400 transition">
           <div class="flex items-start gap-2.5">
-            <input type="checkbox" id="sched-check-${idx}" data-name="${encodeURIComponent(m.name)}" data-dose="${m.doseQty}" checked class="mt-0.5 rounded text-blue-600 focus:ring-blue-500 w-4 h-4"/>
+            <input type="checkbox" id="sched-check-${idx}" data-sched-idx="${idx}" checked class="mt-0.5 rounded text-blue-600 focus:ring-blue-500 w-4 h-4"/>
             <div>
               <div class="font-bold text-xs text-slate-900 dark:text-white flex items-center gap-1.5">
                 <span>💊</span>
@@ -6035,9 +6132,11 @@
 
     checkboxes.forEach(cb => {
       if (!cb.checked) return;
-      const rawName = cb.getAttribute('data-name');
-      const medName = rawName ? decodeURIComponent(rawName) : '';
-      const doseQty = parseFloat(cb.getAttribute('data-dose')) || 1;
+      const idx = parseInt(cb.getAttribute('data-sched-idx') || '', 10);
+      const medEntry = Array.isArray(meds) && Number.isInteger(idx) ? meds[idx] : null;
+      const medName = medEntry?.name || '';
+      const doseQty = parseFloat(medEntry?.doseQty) || 1;
+      if (!medName) return;
       const result = window.deductMedicineStock(medName, doseQty, scheduleLabel);
       if (result.success) {
         consumedCount++;
@@ -6292,10 +6391,10 @@
       const linkedCases = (typeof window.getLinkedMedicalCasesForMedication === 'function')
         ? window.getLinkedMedicalCasesForMedication(batches, name)
         : [];
-      const safeDomMedId = 'med-card-' + encodeURIComponent(name).replace(/%/g, '_');
+      const safeDomMedId = _hashMedDomId(name);
 
       let cardHTML = `
-        <div id="${safeDomMedId}" data-med-name="${encodeURIComponent(name)}" class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between space-y-4 transition">
+        <div id="${safeDomMedId}" class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between space-y-4 transition">
           <div class="flex items-start justify-between font-medium gap-2">
             <div>
               <h3 class="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5">
@@ -7086,12 +7185,14 @@
     const cur = selectedVal || sel.value || '';
 
     const htmlParts = [];
+    _medicalPatientNameById.clear();
     if (options.length === 0) {
       htmlParts.push(`<option value="">${window.escapeHtml(t.patientPlaceholder)}</option>`);
     } else {
       options.forEach(opt => {
         const label = `${opt.name} (${opt.relationshipLabel})`;
-        htmlParts.push(`<option value="${window.escapeHtml(opt.id)}" data-patient-name="${window.escapeHtml(opt.name)}">${window.escapeHtml(label)}</option>`);
+        _medicalPatientNameById.set(String(opt.id), opt.name);
+        htmlParts.push(`<option value="${window.escapeHtml(opt.id)}">${window.escapeHtml(label)}</option>`);
       });
     }
 
@@ -7110,7 +7211,8 @@
       if (byFallback) matchedId = byFallback.id;
       else {
         const legacyId = `legacy:${fallbackName}`;
-        htmlParts.push(`<option value="${window.escapeHtml(legacyId)}" data-patient-name="${window.escapeHtml(fallbackName)}">${window.escapeHtml(fallbackName)}</option>`);
+        _medicalPatientNameById.set(legacyId, fallbackName);
+        htmlParts.push(`<option value="${window.escapeHtml(legacyId)}">${window.escapeHtml(fallbackName)}</option>`);
         matchedId = legacyId;
       }
     }
@@ -7821,6 +7923,9 @@
       return true;
     });
     if (window.transactions.length !== before) {
+      if (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.markPendingReversal === 'function') {
+        deletedIds.forEach(id => window.ForecasterStorageLifecycle.markPendingReversal('txn', id));
+      }
       if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
       if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
         deletedIds.forEach(id => window.ForecasterSupabase.deleteTransaction(id));
@@ -8317,9 +8422,10 @@
    * MULTI-VISIT FORM BUILDER (VISITS, BILLING, LABS, IMAGING, PRESCRIPTIONS, ATTACHMENTS)
    * -------------------------------------------------------------------------- */
   window.getRowAttachmentIds = function(rowEl) {
-    if (!rowEl || !rowEl.dataset) return [];
+    if (!rowEl) return [];
+    const metaVal = _getDomMeta(rowEl, 'attachmentIds');
     try {
-      const parsed = JSON.parse(rowEl.dataset.attachmentIds || '[]');
+      const parsed = Array.isArray(metaVal) ? metaVal : JSON.parse(metaVal || '[]');
       if (!Array.isArray(parsed)) return [];
       const seen = new Set();
       return parsed.map(x => String(x || '').trim()).filter(id => {
@@ -8333,7 +8439,7 @@
   };
 
   window.setRowAttachmentIds = function(rowEl, ids) {
-    if (!rowEl || !rowEl.dataset) return;
+    if (!rowEl) return;
     const seen = new Set();
     const clean = (Array.isArray(ids) ? ids : [])
       .map(x => String(x || '').trim())
@@ -8342,7 +8448,7 @@
         seen.add(id);
         return true;
       });
-    rowEl.dataset.attachmentIds = JSON.stringify(clean);
+    _setDomMeta(rowEl, { attachmentIds: JSON.stringify(clean) });
   };
 
   window.toggleRowAttachmentLink = function(rowId, docId, visitDomId) {
@@ -8433,8 +8539,10 @@
     const row = document.createElement('div');
     row.id = rowId;
     row.className = 'medvisit-lab-row p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2';
-    if (lb.labId) row.dataset.labId = lb.labId;
-    if (lb.transactionId) row.dataset.transactionId = lb.transactionId;
+    _setDomMeta(row, {
+      labId: lb.labId || undefined,
+      transactionId: lb.transactionId || undefined
+    });
     window.setRowAttachmentIds(row, Array.isArray(lb.attachmentIds) ? lb.attachmentIds : []);
 
     const statusOpts = MEDICAL_LAB_STATUSES.map(s =>
@@ -8478,8 +8586,10 @@
     const row = document.createElement('div');
     row.id = rowId;
     row.className = 'medvisit-imaging-row p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2';
-    if (im.imagingId) row.dataset.imagingId = im.imagingId;
-    if (im.transactionId) row.dataset.transactionId = im.transactionId;
+    _setDomMeta(row, {
+      imagingId: im.imagingId || undefined,
+      transactionId: im.transactionId || undefined
+    });
     window.setRowAttachmentIds(row, Array.isArray(im.attachmentIds) ? im.attachmentIds : []);
 
     const statusOpts = MEDICAL_LAB_STATUSES.map(s =>
@@ -8523,8 +8633,10 @@
       const row = document.createElement('div');
       row.id = rowId;
       row.className = 'medvisit-rx-ext-row p-2.5 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 space-y-2';
-      if (rx.rxId) row.dataset.rxId = rx.rxId;
-      if (rx.transactionId) row.dataset.transactionId = rx.transactionId;
+      _setDomMeta(row, {
+        rxId: rx.rxId || undefined,
+        transactionId: rx.transactionId || undefined
+      });
       row.innerHTML = `
         <div class="flex items-center justify-between gap-2">
           <span class="text-[10px] font-black text-amber-700 dark:text-amber-300">🛍️ ${window.escapeHtml(t.rxSourceExternal)}</span>
@@ -8558,10 +8670,12 @@
     const row = document.createElement('div');
     row.id = rowId;
     row.className = 'p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2 medcase-med-row';
-    if (deductionId) row.dataset.deductionId = deductionId;
-    if (rx.rxId) row.dataset.rxId = rx.rxId;
-    if (rx.itemNameSnapshot) row.dataset.itemNameSnapshot = rx.itemNameSnapshot;
-    if (initialUnit) row.dataset.prefillUnitPending = initialUnit;
+    _setDomMeta(row, {
+      deductionId: deductionId || undefined,
+      rxId: rx.rxId || undefined,
+      itemNameSnapshot: rx.itemNameSnapshot || undefined,
+      prefillUnitPending: initialUnit || undefined
+    });
 
     row.innerHTML = `
       <div class="flex flex-wrap sm:flex-nowrap items-center gap-2">
@@ -8823,8 +8937,10 @@
     const card = document.createElement('div');
     card.id = visitDomId;
     card.className = 'medcase-visit-block p-3 sm:p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 space-y-3 min-w-0';
-    if (v.visitId) card.dataset.visitId = v.visitId;
-    if (billing.transactionId) card.dataset.billingTxId = billing.transactionId;
+    _setDomMeta(card, {
+      visitId: v.visitId || undefined,
+      billingTxId: billing.transactionId || undefined
+    });
 
     const facilityOpts = MEDICAL_FACILITY_TYPES.map(f =>
       `<option value="${f.value}"${(v.facilityType || 'clinic') === f.value ? ' selected' : ''}>${f.icon} ${window.escapeHtml(f[lang] || f.en)}</option>`
@@ -8980,7 +9096,7 @@
     const hintEl = row.querySelector('.medcase-row-hint');
     if (!sel || !qtyEl || !hintEl) return;
 
-    const item = window.findPharmacyItemForMedicalEntry(sel.value, row.dataset.itemNameSnapshot || '');
+    const item = window.findPharmacyItemForMedicalEntry(sel.value, _getDomMeta(row, 'itemNameSnapshot') || '');
     if (!item) {
       if (unitSel) unitSel.classList.add('hidden');
       if (noteEl) noteEl.classList.add('sm:col-span-2');
@@ -8991,12 +9107,13 @@
 
     const tabletsPerUnit = window.getPharmacyTabletsPerUnit(item);
     const showUnitSelect = tabletsPerUnit > 1;
-    if (row.dataset.lastItemId !== item.id) {
-      row.dataset.lastItemId = item.id;
+    if (_getDomMeta(row, 'lastItemId') !== item.id) {
+      _setDomMeta(row, { lastItemId: item.id });
       if (unitSel) {
-        if (row.dataset.prefillUnitPending) {
-          unitSel.value = (showUnitSelect && row.dataset.prefillUnitPending === 'tablet') ? 'tablet' : 'native';
-          delete row.dataset.prefillUnitPending;
+        const pendingUnit = _getDomMeta(row, 'prefillUnitPending');
+        if (pendingUnit) {
+          unitSel.value = (showUnitSelect && pendingUnit === 'tablet') ? 'tablet' : 'native';
+          _clearDomMetaKey(row, 'prefillUnitPending');
         } else {
           unitSel.value = showUnitSelect ? 'tablet' : 'native';
         }
@@ -9011,7 +9128,7 @@
     const conv = window.computeStockDeductionFromDosage(item, Number.isFinite(rawReq) && rawReq > 0 ? rawReq : 0, unitChoice);
     const reqStock = conv.valid ? conv.stockDeducted : 0;
 
-    const deductionId = row.dataset.deductionId || '';
+    const deductionId = _getDomMeta(row, 'deductionId') || '';
     let existingPriorStock = 0;
     if (deductionId) {
       const editId = document.getElementById('medcase-edit-id')?.value || '';
@@ -9183,11 +9300,13 @@
     const metaEl = document.getElementById('meddocs-case-meta');
     const previewPane = document.getElementById('meddocs-preview-pane');
     if (idEl) idEl.value = c.id;
+    window._activeMedicalDocsPreviewCaseId = c.id;
+    window._activeMedicalDocsPreviewAttId = '';
     if (titleEl) titleEl.textContent = c.title || t.medicalFileHeading;
     if (metaEl) metaEl.textContent = `${c.patientName ? `${c.patientName} • ` : ''}${(c.visits || []).length} ${t.visitsCountWord}`;
     if (previewPane) {
       previewPane.innerHTML = '';
-      delete previewPane.dataset.previewDocId;
+      _clearDomMetaKey(previewPane, 'previewDocId');
       previewPane.classList.add('hidden');
     }
     window.applyMedicalFileI18n();
@@ -9203,7 +9322,9 @@
     if (!/^data:(application\/pdf|image\/jpeg|image\/png|image\/webp);base64,[A-Za-z0-9+/=]+$/i.test(att.dataUrl || '')) return;
 
     pane.innerHTML = '';
-    pane.dataset.previewDocId = docId;
+    _setDomMeta(pane, { previewDocId: docId, previewCaseId: caseId });
+    window._activeMedicalDocsPreviewCaseId = caseId;
+    window._activeMedicalDocsPreviewAttId = docId;
     const hdr = document.createElement('div');
     hdr.className = 'flex items-center justify-between gap-2 text-xs font-extrabold';
     const ttl = document.createElement('span');
@@ -9215,7 +9336,9 @@
     clsBtn.textContent = '×';
     clsBtn.onclick = () => {
       pane.innerHTML = '';
-      delete pane.dataset.previewDocId;
+      _clearDomMetaKey(pane, 'previewDocId');
+      _clearDomMetaKey(pane, 'previewCaseId');
+      window._activeMedicalDocsPreviewAttId = '';
       pane.classList.add('hidden');
     };
     hdr.appendChild(ttl);
@@ -9277,7 +9400,7 @@
     // Sync open edit form draft attachments & exam pickers if this case is currently loaded in the form
     if (document.getElementById('medcase-edit-id')?.value === caseId) {
       document.querySelectorAll('#medcase-visits-builder .medcase-visit-block').forEach(vCard => {
-        if (vCard.dataset?.visitId === visitId && vCard.id) {
+        if (_getDomMeta(vCard, 'visitId') === visitId && vCard.id) {
           if (Array.isArray(window._draftVisitAttachments[vCard.id])) {
             window._draftVisitAttachments[vCard.id] = window._draftVisitAttachments[vCard.id].filter(a => a && a.docId !== docId);
           }
@@ -9288,9 +9411,11 @@
     }
 
     const previewPane = document.getElementById('meddocs-preview-pane');
-    if (previewPane && previewPane.dataset?.previewDocId === docId) {
+    if (previewPane && _getDomMeta(previewPane, 'previewDocId') === docId) {
       previewPane.innerHTML = '';
-      delete previewPane.dataset.previewDocId;
+      _clearDomMetaKey(previewPane, 'previewDocId');
+      _clearDomMetaKey(previewPane, 'previewCaseId');
+      window._activeMedicalDocsPreviewAttId = '';
       previewPane.classList.add('hidden');
     }
 
@@ -9918,14 +10043,14 @@
     const selectedOpt = patientEl && patientEl.selectedIndex >= 0 ? patientEl.options[patientEl.selectedIndex] : null;
     const rawPatVal = patientEl?.value || '';
     const patientId = rawPatVal.startsWith('legacy:') ? '' : rawPatVal;
-    const patientName = selectedOpt?.dataset?.patientName || (rawPatVal.startsWith('legacy:') ? rawPatVal.slice(7) : (selectedOpt?.textContent || ''));
+    const patientName = _medicalPatientNameById.get(rawPatVal) || (rawPatVal.startsWith('legacy:') ? rawPatVal.slice(7) : (selectedOpt?.textContent || ''));
     const status = document.getElementById('medcase-status')?.value || 'active';
     const notes = document.getElementById('medcase-notes')?.value || '';
 
     const visits = [];
     document.querySelectorAll('#medcase-visits-builder .medcase-visit-block').forEach((vCard, vIdx) => {
       const visitDomId = vCard.id;
-      const visitId = vCard.dataset.visitId || ('medvis_' + Date.now() + '_' + vIdx);
+      const visitId = _getDomMeta(vCard, 'visitId') || ('medvis_' + Date.now() + '_' + vIdx);
       const visitDate = vCard.querySelector('.medvisit-date')?.value || new Date().toISOString().split('T')[0];
       const visitTime = vCard.querySelector('.medvisit-time')?.value || '';
       const facilityType = vCard.querySelector('.medvisit-facility')?.value || 'clinic';
@@ -9941,7 +10066,7 @@
         coverageMode: vCard.querySelector('.medvisit-bill-cov-mode')?.value || 'percent',
         coverageValue: vCard.querySelector('.medvisit-bill-cov-val')?.value || 0,
         paymentMethodId: vCard.querySelector('.medvisit-bill-account')?.value || '',
-        transactionId: vCard.dataset.billingTxId || ''
+        transactionId: _getDomMeta(vCard, 'billingTxId') || ''
       };
 
       const labTests = [];
@@ -9949,7 +10074,7 @@
         const lName = String(lRow.querySelector('.medvisit-lab-name')?.value || '').trim();
         if (!lName) return;
         labTests.push({
-          labId: lRow.dataset.labId || `lab_${visitId}_${lIdx}`,
+          labId: _getDomMeta(lRow, 'labId') || `lab_${visitId}_${lIdx}`,
           name: lName,
           status: lRow.querySelector('.medvisit-lab-status')?.value || 'ordered',
           approvalRequired: Boolean(lRow.querySelector('.medvisit-lab-approval')?.checked),
@@ -9959,7 +10084,7 @@
           coverageMode: 'amount',
           coverageValue: lRow.querySelector('.medvisit-lab-covered')?.value || 0,
           paymentMethodId: lRow.querySelector('.medvisit-lab-account')?.value || billing.paymentMethodId || '',
-          transactionId: lRow.dataset.transactionId || ''
+          transactionId: _getDomMeta(lRow, 'transactionId') || ''
         });
       });
 
@@ -9968,7 +10093,7 @@
         const imName = String(imRow.querySelector('.medvisit-imaging-name')?.value || '').trim();
         if (!imName) return;
         imagingTests.push({
-          imagingId: imRow.dataset.imagingId || `img_${visitId}_${imIdx}`,
+          imagingId: _getDomMeta(imRow, 'imagingId') || `img_${visitId}_${imIdx}`,
           name: imName,
           status: imRow.querySelector('.medvisit-imaging-status')?.value || 'ordered',
           approvalRequired: Boolean(imRow.querySelector('.medvisit-imaging-approval')?.checked),
@@ -9978,7 +10103,7 @@
           coverageMode: 'amount',
           coverageValue: imRow.querySelector('.medvisit-imaging-covered')?.value || 0,
           paymentMethodId: imRow.querySelector('.medvisit-imaging-account')?.value || billing.paymentMethodId || '',
-          transactionId: imRow.dataset.transactionId || ''
+          transactionId: _getDomMeta(imRow, 'transactionId') || ''
         });
       });
 
@@ -9995,17 +10120,18 @@
           prescriptions.push({ source: 'home_stock', pharmacyItemId: itemId, invalidDose: true });
           return;
         }
-        const item = window.findPharmacyItemForMedicalEntry(itemId, row.dataset.itemNameSnapshot || '');
+        const snapName = _getDomMeta(row, 'itemNameSnapshot') || '';
+        const item = window.findPharmacyItemForMedicalEntry(itemId, snapName);
         const unitChoice = unitSel ? unitSel.value : 'native';
         const conv = item
           ? window.computeStockDeductionFromDosage(item, rawDose, unitChoice)
           : { dosageRequested: window.roundStock6(rawDose), deductionUnit: unitChoice, tabletsPerUnitUsed: 1, stockDeducted: window.roundStock6(rawDose) };
         prescriptions.push({
-          rxId: row.dataset.rxId || '',
+          rxId: _getDomMeta(row, 'rxId') || '',
           source: 'home_stock',
-          deductionId: row.dataset.deductionId || '',
+          deductionId: _getDomMeta(row, 'deductionId') || '',
           pharmacyItemId: item ? item.id : itemId,
-          itemNameSnapshot: item ? item.name : (row.dataset.itemNameSnapshot || ''),
+          itemNameSnapshot: item ? item.name : snapName,
           dosageRequested: conv.dosageRequested,
           deductionUnit: conv.deductionUnit,
           tabletsPerUnitUsed: conv.tabletsPerUnitUsed,
@@ -10019,7 +10145,7 @@
         const rName = String(rRow.querySelector('.medvisit-rx-ext-name')?.value || '').trim();
         if (!rName) return;
         prescriptions.push({
-          rxId: rRow.dataset.rxId || `rx_ext_${visitId}_${rIdx}`,
+          rxId: _getDomMeta(rRow, 'rxId') || `rx_ext_${visitId}_${rIdx}`,
           source: 'external_purchase',
           itemNameSnapshot: rName,
           dosageInstructions: rRow.querySelector('.medvisit-rx-ext-dose')?.value || '',
@@ -10028,7 +10154,7 @@
           coverageMode: 'amount',
           coverageValue: rRow.querySelector('.medvisit-rx-ext-covered')?.value || 0,
           paymentMethodId: rRow.querySelector('.medvisit-rx-ext-account')?.value || billing.paymentMethodId || '',
-          transactionId: rRow.dataset.transactionId || ''
+          transactionId: _getDomMeta(rRow, 'transactionId') || ''
         });
       });
 
@@ -10261,7 +10387,7 @@
     if (selEl) selEl.innerHTML = window.buildPharmacySelectOptionsHtml('');
     if (qtyEl) qtyEl.value = '1';
     if (unitEl) {
-      unitEl.dataset.lastItemId = '';
+      _setDomMeta(unitEl, { lastItemId: '' });
       unitEl.value = 'tablet';
     }
     if (noteEl) noteEl.value = '';
@@ -10292,8 +10418,8 @@
     const tabletsPerUnit = window.getPharmacyTabletsPerUnit(item);
     const showUnitSelect = tabletsPerUnit > 1;
     if (unitEl) {
-      if (unitEl.dataset.lastItemId !== item.id) {
-        unitEl.dataset.lastItemId = item.id;
+      if (_getDomMeta(unitEl, 'lastItemId') !== item.id) {
+        _setDomMeta(unitEl, { lastItemId: item.id });
         unitEl.value = showUnitSelect ? 'tablet' : 'native';
       }
       unitEl.classList.toggle('hidden', !showUnitSelect);
@@ -10500,6 +10626,12 @@
       }
     }
 
+    if (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.markPendingReversal === 'function') {
+      window.ForecasterStorageLifecycle.markPendingReversal('case', caseObj.id);
+      if (targetItem && targetItem.id) window.ForecasterStorageLifecycle.markPendingReversal('pharmacy', targetItem.id);
+      if (removed && removed.deductionId) window.ForecasterStorageLifecycle.markPendingReversal('medlog', removed.deductionId);
+    }
+
     window.syncPharmacyAfterMedicalChange(modified);
     return {
       ok: true,
@@ -10653,6 +10785,15 @@
     // Remove all linked expense transactions (consultation fees, labs, external Rx)
     window.removeMedicalLedgerTransactionsForCase(target);
 
+    if (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.markPendingReversal === 'function') {
+      window.ForecasterStorageLifecycle.markPendingReversal('case', caseId);
+      modified.forEach(it => { if (it && it.id) window.ForecasterStorageLifecycle.markPendingReversal('pharmacy', it.id); });
+      preLinkedLogs.forEach(l => {
+        const lid = l && (l.id || l.deductionId);
+        if (lid) window.ForecasterStorageLifecycle.markPendingReversal('medlog', lid);
+      });
+    }
+
     if (document.getElementById('medcase-edit-id')?.value === caseId) {
       window.resetMedicalCaseForm();
     }
@@ -10717,7 +10858,7 @@
     window.setPharmacySubTab('stock');
     if (typeof window.renderPharmacyLedger === 'function') window.renderPharmacyLedger();
     if (item && item.name) {
-      const domId = 'med-card-' + encodeURIComponent(item.name).replace(/%/g, '_');
+      const domId = _hashMedDomId(item.name);
       const card = document.getElementById(domId);
       if (card) {
         card.classList.add('ring-2', 'ring-blue-500');
@@ -12617,7 +12758,7 @@
       XLSX.writeFile(wb, `Forecaster_Pro_Report_${activeId}_${new Date().toISOString().split('T')[0]}.xlsx`);
       window.triggerToast("Active report spreadsheet downloaded successfully!", "success");
     } catch (err) {
-      console.error(err);
+      console.error('[Spreadsheet Export Error]', err?.name || 'EXPORT_ERROR');
       window.triggerToast("Spreadsheet compilation failure.", "error");
     }
   };
@@ -12680,7 +12821,7 @@
       doc.save(`Forecaster_Pro_${activeId}_${new Date().toISOString().split('T')[0]}.pdf`);
       window.triggerToast("Dynamic PDF report compiled and saved!", "success");
     } catch (err) {
-      console.error(err);
+      console.error('[PDF Export Error]', err?.name || 'PDF_ERROR');
       window.triggerToast("PDF generation failed.", "error");
     }
   };
@@ -12702,7 +12843,7 @@
       XLSX.writeFile(wb, `Forecaster_Pro_Full_Spreadsheet_${new Date().toISOString().split('T')[0]}.xlsx`);
       window.triggerToast("Full spreadsheet downloaded!", "success");
     } catch (err) {
-      console.error(err);
+      console.error('[Full Excel Export Error]', err?.name || 'EXPORT_ERROR');
       window.triggerToast("Export failed.", "error");
     }
   };
@@ -12731,7 +12872,7 @@
       doc.save(`Forecaster_Pro_Status_Digest_${new Date().toISOString().split('T')[0]}.pdf`);
       window.triggerToast("PDF status digest downloaded!", "success");
     } catch (err) {
-      console.error(err);
+      console.error('[PDF Digest Error]', err?.name || 'PDF_ERROR');
       window.triggerToast("PDF generation failed.", "error");
     }
   };
@@ -12761,7 +12902,7 @@
         try {
           backupData = await window.ForecasterCloudSync.exportBackup(moduleFilter || 'all');
         } catch (e) {
-          console.warn('[Forecaster Backup Export] Cloud endpoint fallback to local generator:', e);
+          console.warn('[Forecaster Backup Export] Cloud endpoint fallback to local generator:', e?.name || 'FALLBACK');
         }
       }
 
@@ -12982,7 +13123,7 @@
         window.triggerToast(`Backup JSON (${modTag.toUpperCase()}) exported successfully!`, 'success');
       }
     } catch (err) {
-      console.error('[Forecaster Backup Export Error]', err);
+      console.error('[Forecaster Backup Export Error]', err?.name || 'BACKUP_EXPORT_ERROR');
       if (typeof window.triggerToast === 'function') {
         window.triggerToast('Failed to export backup: ' + err.message, 'error');
       }
@@ -13194,7 +13335,7 @@
         }
 
       } catch (err) {
-        console.error('[Forecaster Backup Import Error]', err);
+        console.error('[Forecaster Backup Import Error]', err?.name || 'BACKUP_IMPORT_ERROR');
         window._pendingBackupData = null;
         window._pendingValidationReport = null;
         if (confirmBtn) {
@@ -13282,7 +13423,7 @@
       }, 400);
 
     } catch (err) {
-      console.error('[Execute Restore Error]', err);
+      console.error('[Execute Restore Error]', err?.name || 'RESTORE_ERROR');
       if (typeof window.triggerToast === 'function') {
         window.triggerToast('Failed to restore backup: ' + err.message, 'error');
       }
@@ -13336,7 +13477,7 @@
         window.triggerToast(`Payment accounts backup (${accounts.length} accounts, ${transfers.length} transfers) exported!`, 'success');
       }
     } catch (err) {
-      console.error('[Payment Accounts Backup Export Error]', err);
+      console.error('[Payment Accounts Backup Export Error]', err?.name || 'ACCOUNTS_EXPORT_ERROR');
       if (typeof window.triggerToast === 'function') {
         window.triggerToast('Failed to export payment accounts: ' + err.message, 'error');
       }
@@ -13409,7 +13550,7 @@
           window.triggerToast(`Successfully uploaded payment accounts backup! (${restoredCount} accounts restored)`, 'success');
         }
       } catch (err) {
-        console.error('[Payment Accounts Backup Upload Error]', err);
+        console.error('[Payment Accounts Backup Upload Error]', err?.name || 'ACCOUNTS_UPLOAD_ERROR');
         fileInput.value = '';
         if (typeof window.triggerToast === 'function') {
           window.triggerToast('Failed to upload backup: ' + err.message, 'error');

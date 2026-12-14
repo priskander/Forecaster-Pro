@@ -2523,6 +2523,116 @@ async function runTests() {
     `fac=${normHospitalVisit.facilityType}, batch=${uploadedBatch.length}, draftAfterUpload=${draftLenAfterUpload}, quotaRej=${quotaRejectedBatch.length}, links=${linkedToImgRow.length}, arMeta="${arMetaText}", previewCleared=${previewHiddenAfterDelete}`
   );
 
+  // 16.7 Post-Sync Automatic localStorage Cleanup Preserves In-Memory State, Hydrated Reloads & Full v2.0.0 Backup Export
+  const postSyncStore = new Map<string, string>();
+  postSyncStore.set('forecaster_auth_token', testHeaders.Authorization.replace('Bearer ', ''));
+  postSyncStore.set('forecaster_auth_user', JSON.stringify({ id: 'usr_ps_1', email: 'ps@test.local', vaultId: testVaultId, role: 'owner' }));
+  const psDocElMap: Record<string, any> = {};
+  const psSandbox: any = {
+    window: null as any,
+    document: {
+      readyState: 'complete',
+      activeElement: null,
+      getElementById: (id: string) => psDocElMap[id] || null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => ({ style: {}, classList: { add: () => {}, remove: () => {}, contains: () => false }, appendChild: () => {}, setAttribute: () => {}, remove: () => {}, click: () => {} }),
+      body: { appendChild: () => {} }
+    },
+    localStorage: {
+      getItem: (k: string) => (postSyncStore.has(k) ? postSyncStore.get(k)! : null),
+      setItem: (k: string, v: string) => postSyncStore.set(k, String(v)),
+      removeItem: (k: string) => postSyncStore.delete(k),
+      clear: () => postSyncStore.clear(),
+      key: (i: number) => Array.from(postSyncStore.keys())[i] ?? null,
+      get length() { return postSyncStore.size; }
+    },
+    fetch: async () => ({ ok: false, status: 503, json: async () => ({}) }),
+    URL: { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} },
+    Blob: class { constructor(parts: any[]) { (this as any).parts = parts; } },
+    crypto: globalThis.crypto,
+    TextEncoder: globalThis.TextEncoder,
+    CustomEvent: class { constructor(public type: string, public detail?: any) {} },
+    console,
+    Date, Math, JSON, Number, String, Array, Object, Set, Map, RegExp, Error, Promise, parseFloat, parseInt, isNaN,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    setInterval: () => 0,
+    clearInterval: () => {},
+    addEventListener: () => {}
+  };
+  psSandbox.window = psSandbox;
+  psSandbox.window.addEventListener = () => {};
+
+  const appCoreCodePs = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/app-core.js'), 'utf-8');
+  const extFeatCodePs = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/extended-features.js'), 'utf-8');
+  const cloudSyncCodePs = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/cloud-sync.js'), 'utf-8');
+  vm.runInNewContext(appCoreCodePs, psSandbox);
+  vm.runInNewContext(extFeatCodePs, psSandbox);
+  vm.runInNewContext(cloudSyncCodePs, psSandbox);
+
+  // Seed synced workspace via applyRemoteData
+  psSandbox.ForecasterCloudSync.applyRemoteData({
+    transactions: [{ id: 'tx_ps_1', date: '2026-12-01', category: 'Medical', amount: 300, description: 'Clinic', type: 'expense' }],
+    accounts: [{ id: 'acc_ps_1', type: 'cash', label: 'Cash', initialBalance: 1000 }],
+    stockData: [{ id: 'stk_ps_1', name: 'Brake Pad', category: 'Spare Parts', itemType: 'vehicle-spare-part', quantity: 2, price: 450 }],
+    pharmacyData: [{ id: 'phm_ps_1', name: 'Amoxil', category: 'Medical', quantity: 4, unit: 'boxes', tabletsPerUnit: 20 }],
+    medicalCases: [{
+      id: 'case_ps_1',
+      title: 'Post-Sync Case',
+      patientName: 'Member One',
+      visits: [{
+        visitId: 'vis_ps_1',
+        visitDate: '2026-12-01',
+        attachments: [{ docId: 'doc_ps_1', fileName: 'lab.pdf', mimeType: 'application/pdf', sizeBytes: 1024, category: 'lab_results', dataUrl: 'data:application/pdf;base64,JVBERi0x' }]
+      }]
+    }],
+    medicalDeductionLogs: [{ id: 'log_ps_1', medicalCaseId: 'case_ps_1', itemNameSnapshot: 'Amoxil' }],
+    vehicles: [{ id: 'veh_ps_1', make: 'Maker', model: 'Sedan', plate: 'PLT 999', odometer: 12000 }],
+    fuels: [{ id: 'fuel_ps_1', vehicleId: 'veh_ps_1', cost: 250, liters: 20 }],
+    maint: [{ id: 'mnt_ps_1', vehicleId: 'veh_ps_1', totalCost: 600, description: 'Oil Service' }],
+    rentalProperties: [{ id: 'prop_ps_1', name: 'Unit PS-1', monthlyRent: 5000 }],
+    rentalContracts: [{ id: 'rc_ps_1', propertyId: 'prop_ps_1', property: 'Unit PS-1', tenantName: 'Tenant PS', rentAmount: 5000 }]
+  });
+
+  const pruneOut = psSandbox.ForecasterStorageLifecycle.pruneSyncedLocalStorage({ confirmed: true, source: 'backup_suite_test' });
+  // Re-run loaders after pruning to verify hydrated memory is NEVER wiped by null localStorage
+  psSandbox.loadIntegratedDatabases();
+  psSandbox.loadVehicleDatabase();
+  psSandbox.loadRentalDatabase();
+  psSandbox.rpmLoad();
+
+  const localBackupSnap = psSandbox.ForecasterCloudSync.getLocalData();
+  let capturedDownloadBlob: any = null;
+  psSandbox.URL.createObjectURL = (b: any) => { capturedDownloadBlob = b; return 'blob:ps'; };
+  await psSandbox.downloadBackupJSON('all');
+  const parsedExportedJson = capturedDownloadBlob ? JSON.parse(capturedDownloadBlob.parts.join('')) : null;
+
+  assert(
+    pruneOut.pruned === true &&
+    !postSyncStore.has('pro_transactions') &&
+    !postSyncStore.has('pro_medical_cases_v1') &&
+    !postSyncStore.has('pro_pharmacy') &&
+    !postSyncStore.has('pro_vehicles') &&
+    !postSyncStore.has('pro_rental_contracts_v1') &&
+    !postSyncStore.has('pro_rental_properties_v1') &&
+    Boolean(psSandbox.lastLocalStorageUsageStats) &&
+    psSandbox.medicalCases.length === 1 &&
+    psSandbox.medicalCases[0].visits[0].attachments[0].dataUrl === 'data:application/pdf;base64,JVBERi0x' &&
+    psSandbox.transactions.some((t: any) => t.id === 'tx_ps_1') &&
+    psSandbox.getRentalContracts().length === 1 &&
+    psSandbox.rpmGetProperties().length === 1 &&
+    localBackupSnap.rentalProperties.length === 1 &&
+    localBackupSnap.rentalContracts.length === 1 &&
+    parsedExportedJson?.schemaVersion === '2.0.0' &&
+    parsedExportedJson?.modules?.inventory?.medicalCases?.[0]?.visits?.[0]?.attachments?.[0]?.dataUrl === 'data:application/pdf;base64,JVBERi0x' &&
+    parsedExportedJson?.modules?.rentals?.contracts?.[0]?.id === 'rc_ps_1' &&
+    parsedExportedJson?.modules?.rentals?.properties?.[0]?.id === 'prop_ps_1' &&
+    parsedExportedJson?.modules?.fleet?.maint?.[0]?.id === 'mnt_ps_1',
+    'Post-Sync localStorage Pruning Preserves Live Memory Across Loaders & Full v2.0.0 JSON Backup Export',
+    `pruned=${pruneOut.pruned} hasTx=${postSyncStore.has('pro_transactions')} hasCases=${postSyncStore.has('pro_medical_cases_v1')} hasPhm=${postSyncStore.has('pro_pharmacy')} hasVeh=${postSyncStore.has('pro_vehicles')} hasRc=${postSyncStore.has('pro_rental_contracts_v1')} hasRpm=${postSyncStore.has('pro_rental_properties_v1')} stats=${Boolean(psSandbox.lastLocalStorageUsageStats)} casesMem=${psSandbox.medicalCases.length} attUrl=${psSandbox.medicalCases?.[0]?.visits?.[0]?.attachments?.[0]?.dataUrl} txMem=${psSandbox.transactions.length} rcMem=${psSandbox.getRentalContracts().length} rpmMem=${psSandbox.rpmGetProperties().length} snapRpm=${localBackupSnap.rentalProperties.length} snapRc=${localBackupSnap.rentalContracts.length} expVer=${parsedExportedJson?.schemaVersion} expAtt=${parsedExportedJson?.modules?.inventory?.medicalCases?.[0]?.visits?.[0]?.attachments?.[0]?.dataUrl} expRc=${parsedExportedJson?.modules?.rentals?.contracts?.[0]?.id} expProp=${parsedExportedJson?.modules?.rentals?.properties?.[0]?.id} expMaint=${parsedExportedJson?.modules?.fleet?.maint?.[0]?.id}`
+  );
+
   // ============================================================================
   // Summary & Evaluation
   // ============================================================================

@@ -5,9 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Forecaster Pro — Unified Household Ledger & Asset Operating System</title>
   <meta name="description" content="The complete operating system for household wealth, intelligent supply chains, clinical medication vaults, rental contracts, and commercial vehicle fleet management." />
+  <meta name="keywords" content="personal finance, household ledger, budget allocations, inventory forecasting, pharmacy stock, fleet maintenance, rental management" />
   <meta property="og:title" content="Forecaster Pro — Unified Household Ledger & Asset Operating System" />
   <meta property="og:description" content="Unified financial ledger, automated budget allocations, intelligent depletion curves, and vehicle fleet management PWA." />
   <meta property="og:type" content="website" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="Forecaster Pro — Unified Household Ledger & Asset Operating System" />
+  <meta name="twitter:description" content="Unified financial ledger, automated budget allocations, intelligent depletion curves, and vehicle fleet management PWA." />
   <meta name="theme-color" content="#2563eb" />
 
   <!-- Icons & Fonts -->
@@ -882,7 +886,7 @@
 
         window.location.href = '/';
       } catch (err) {
-        console.error('Demo launch error:', err);
+        console.error('Demo launch error:', err?.name || 'DEMO_LAUNCH_ERROR');
         const btn = window.event ? window.event.currentTarget : null;
         if (btn && btn.dataset.origHtml) {
           btn.innerHTML = btn.dataset.origHtml;

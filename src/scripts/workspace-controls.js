@@ -190,6 +190,8 @@
   // ---------------------------------------------------------------------------
   // 1. GLOBAL PRIVACY MASKING ENGINE (Alt + H / Header Pill)
   // ---------------------------------------------------------------------------
+  const PRIVACY_RAW_MAP = new WeakMap();
+
   const ForecasterPrivacy = {
     isMasked: function () {
       return safeGet(PRIVACY_KEY) === 'true';
@@ -225,28 +227,30 @@
       const maskLabel = explicitMaskText || el.getAttribute('data-privacy-mask') || this.maskForType(el.getAttribute('data-privacy-field'));
 
       if (typeof explicitRawText === 'string') {
-        el.dataset.privacyRaw = explicitRawText;
-      } else if (el.dataset.privacyRaw === undefined) {
-        el.dataset.privacyRaw = el.textContent || '';
+        PRIVACY_RAW_MAP.set(el, explicitRawText);
+      } else if (!PRIVACY_RAW_MAP.has(el)) {
+        PRIVACY_RAW_MAP.set(el, el.textContent || '');
       }
+      const storedRaw = PRIVACY_RAW_MAP.get(el) || '';
 
       if (masked) {
         if (el.dataset.privacyMasked !== 'true') {
-          el.dataset.privacyRaw = typeof explicitRawText === 'string' ? explicitRawText : (el.textContent || el.dataset.privacyRaw || '');
+          const nextRaw = typeof explicitRawText === 'string' ? explicitRawText : (el.textContent || storedRaw || '');
+          PRIVACY_RAW_MAP.set(el, nextRaw);
           el.textContent = maskLabel;
           el.dataset.privacyMasked = 'true';
           el.setAttribute('aria-label', 'Masked for privacy');
         } else if (typeof explicitRawText === 'string') {
-          el.dataset.privacyRaw = explicitRawText;
+          PRIVACY_RAW_MAP.set(el, explicitRawText);
           el.textContent = maskLabel;
         }
       } else {
         if (el.dataset.privacyMasked === 'true') {
-          el.textContent = el.dataset.privacyRaw || '';
+          el.textContent = storedRaw;
           el.dataset.privacyMasked = 'false';
           el.removeAttribute('aria-label');
         } else if (typeof explicitRawText === 'string') {
-          el.dataset.privacyRaw = explicitRawText;
+          PRIVACY_RAW_MAP.set(el, explicitRawText);
           el.textContent = explicitRawText;
         }
       }
@@ -271,18 +275,18 @@
             el.setAttribute('data-privacy-mask', item.mask);
           }
           if (el.dataset.privacyMasked !== 'true') {
-            el.dataset.privacyRaw = el.textContent || '';
+            PRIVACY_RAW_MAP.set(el, el.textContent || '');
           }
-          this.syncNode(el, el.dataset.privacyRaw, item.mask);
+          this.syncNode(el, PRIVACY_RAW_MAP.get(el), item.mask);
         });
       }
 
       const nodes = scope.querySelectorAll('[data-privacy-field]');
       nodes.forEach(node => {
         if (node.dataset.privacyMasked !== 'true') {
-          node.dataset.privacyRaw = node.textContent || '';
+          PRIVACY_RAW_MAP.set(node, node.textContent || '');
         }
-        this.syncNode(node, node.dataset.privacyRaw, node.getAttribute('data-privacy-mask') || this.maskForType(node.getAttribute('data-privacy-field')));
+        this.syncNode(node, PRIVACY_RAW_MAP.get(node), node.getAttribute('data-privacy-mask') || this.maskForType(node.getAttribute('data-privacy-field')));
       });
     },
 

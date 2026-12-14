@@ -45,7 +45,7 @@ export class ReceiptErrorBoundary extends React.Component<
   componentDidCatch(error: unknown) {
     // Handled gracefully by fallback UI without crashing the workspace
     try {
-      console.error('[ReceiptErrorBoundary]', error);
+      console.error('[ReceiptErrorBoundary]', (error as any)?.name || 'RENDER_ERROR');
     } catch {}
   }
 

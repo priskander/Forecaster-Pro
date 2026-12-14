@@ -350,6 +350,7 @@
   const LEGACY_READ_KEY = 'pro_notification_read_signatures';
   const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
   let notificationReadMap = {}; // { [signature]: readTimestamp }
+  const NOTIFICATION_SIG_MAP = new Map();
 
   function loadNotificationReadState() {
     try {
@@ -403,7 +404,10 @@
   window.reviewNotification = function(event, element) {
     if (event) event.stopPropagation();
     if (!element) return;
-    const signature = decodeURIComponent(element.dataset.signature || '');
+    const notifIdx = element.dataset?.notifIdx;
+    const signature = (notifIdx !== undefined && NOTIFICATION_SIG_MAP.has(notifIdx))
+      ? NOTIFICATION_SIG_MAP.get(notifIdx)
+      : '';
     if (signature) {
       notificationReadMap[signature] = Date.now();
       saveNotificationReadState();
@@ -417,7 +421,10 @@
     if (event) event.stopPropagation();
     const now = Date.now();
     document.querySelectorAll('#notification-list .notification-item').forEach(element => {
-      const signature = decodeURIComponent(element.dataset.signature || '');
+      const notifIdx = element.dataset?.notifIdx;
+      const signature = (notifIdx !== undefined && NOTIFICATION_SIG_MAP.has(notifIdx))
+        ? NOTIFICATION_SIG_MAP.get(notifIdx)
+        : '';
       if (signature) notificationReadMap[signature] = now;
       element.classList.add('notification-read');
       element.classList.add('opacity-60');
@@ -496,12 +503,15 @@
     }
 
     let unreadCount = 0;
-    list.innerHTML = activeAlerts.map(html => {
+    NOTIFICATION_SIG_MAP.clear();
+    list.innerHTML = activeAlerts.map((html, idx) => {
       const temp = document.createElement('div');
       temp.innerHTML = html;
       const title = temp.querySelector('h5')?.innerText?.trim() || temp.querySelector('.font-extrabold')?.innerText?.trim() || 'System Alert';
       const desc = temp.querySelector('p')?.innerText?.trim() || temp.querySelector('.font-medium')?.innerText?.trim() || temp.innerText?.slice(0, 90) || '';
       const signature = `${title}::${desc}`;
+      const notifKey = String(idx);
+      NOTIFICATION_SIG_MAP.set(notifKey, signature);
       const readAt = notificationReadMap[signature];
       const isRead = !!readAt;
       if (!isRead) unreadCount++;
@@ -515,7 +525,7 @@
       }
 
       return `
-        <div class="notification-item ${isRead ? 'notification-read opacity-65 bg-slate-50/80 dark:bg-slate-700/40' : 'bg-slate-50 dark:bg-slate-700/70 border-l-4 border-blue-500'} p-3 rounded-xl transition hover:shadow-sm cursor-pointer" data-signature="${encodeURIComponent(signature)}" onclick="reviewNotification(event, this)">
+        <div class="notification-item ${isRead ? 'notification-read opacity-65 bg-slate-50/80 dark:bg-slate-700/40' : 'bg-slate-50 dark:bg-slate-700/70 border-l-4 border-blue-500'} p-3 rounded-xl transition hover:shadow-sm cursor-pointer" data-notif-idx="${notifKey}" onclick="reviewNotification(event, this)">
           <div class="flex items-center justify-between pb-1 mb-1 border-b border-slate-200/50 dark:border-slate-600/50">
             ${readMeta}
             <span class="text-[9px] text-slate-400 font-semibold">${isRead ? 'Marked Read' : 'Tap to mark read'}</span>
@@ -1605,11 +1615,10 @@
       }
     }).then(async (res) => {
       if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        console.warn('[Delete Account Cloud Notice]', errBody.error || `HTTP ${res.status}`);
+        console.warn('[Delete Account Cloud Notice]', `HTTP_${res.status}`);
       }
     }).catch((err) => {
-      console.warn('[Delete Account Offline Notice]', err?.message || err);
+      console.warn('[Delete Account Offline Notice]', err?.name || 'NETWORK_ERROR');
     });
 
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deletePaymentAccount === 'function') {
@@ -1946,7 +1955,7 @@
     _isRenderingAllViews = true;
     try {
       if (typeof originalRenderAllViews === 'function') {
-        try { originalRenderAllViews(); } catch(err) { console.error(err); }
+        try { originalRenderAllViews(); } catch(err) { console.error('[Forecaster Core] render error:', err?.name || 'RENDER_ERROR'); }
       }
 
       try {
@@ -1961,7 +1970,7 @@
           window.ForecasterPrivacy.applyMasking();
         }
       } catch(err) {
-        console.error('[Forecaster Modules] render error:', err);
+        console.error('[Forecaster Modules] render error:', err?.name || 'RENDER_ERROR');
       }
 
       // Merge financial alerts, immediate reorders & predictive alerts into notification center
@@ -1989,7 +1998,7 @@
 
         renderNotificationCenter(combinedAlerts);
       } catch(err) {
-        console.warn('[Forecaster Modules] alerts extraction error:', err);
+        console.warn('[Forecaster Modules] alerts extraction error:', err?.name || 'ALERTS_WARN');
       }
     } finally {
       _isRenderingAllViews = false;

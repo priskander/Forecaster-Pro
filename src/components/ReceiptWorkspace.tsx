@@ -413,8 +413,6 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     try {
       const res = await propertyApi.dispatchReceipt(token, receipt.id, channel, receipt.tenantName);
       onReceiptUpdated(res.receipt);
-      const prevTitle = document.title;
-      document.title = `${receipt.receiptNumber}-${receipt.tenantName}`;
       document.body.dataset.printTarget = 'receipt';
       const cleanupPrint = () => {
         delete document.body.dataset.printTarget;
@@ -423,7 +421,6 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       window.addEventListener('afterprint', cleanupPrint);
       window.print();
       window.setTimeout(() => {
-        document.title = prevTitle;
         cleanupPrint();
       }, 1500);
       onNotify('success', `${channel} dispatch recorded for ${receipt.receiptNumber}.`);

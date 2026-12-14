@@ -299,7 +299,7 @@
           localStorage.removeItem(key);
           return true;
         } catch (cleanupErr) {
-          console.warn(`[Forecaster CloudSync] Could not clean up invalid recovery key "${key}":`, cleanupErr);
+          console.warn('[Forecaster CloudSync] Could not clean up invalid recovery key:', cleanupErr?.name || 'STORAGE_CLEANUP_WARN');
           return false;
         }
       };
@@ -320,7 +320,7 @@
           localStorage.removeItem(key);
           return true;
         } catch (cleanupErr) {
-          console.warn(`[Forecaster CloudSync] Could not clean up temporary key "${key}":`, cleanupErr);
+          console.warn('[Forecaster CloudSync] Could not clean up temporary recovery key:', cleanupErr?.name || 'STORAGE_CLEANUP_WARN');
           return false;
         }
       };
@@ -530,7 +530,7 @@
         }
       } catch (err) {
         this._lastSnapshotError = err?.message || 'Unable to store or verify pre-pull local snapshot.';
-        console.warn('[Forecaster CloudSync] Could not store pre-pull local snapshot:', err);
+        console.warn('[Forecaster CloudSync] Could not store pre-pull local snapshot:', err?.name || 'SNAPSHOT_WARN');
         return null;
       }
     },
@@ -676,6 +676,11 @@
           this._lastSyncError = readError;
           if (typeof window.ForecasterSupabase.disableOfflineMode === 'function') {
             window.ForecasterSupabase.disableOfflineMode();
+          }
+          if (!forceReplace && !this._preservedPendingLocal && !readError && !this.getUploadError() && localStorage.getItem(DIRTY_KEY) !== 'true') {
+            if (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.pruneSyncedLocalStorage === 'function') {
+              window.ForecasterStorageLifecycle.pruneSyncedLocalStorage({ confirmed: true, source: 'supabase_pull' });
+            }
           }
           this.updateUI(false);
           return true;
@@ -846,6 +851,9 @@
             localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
             try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
             this._lastSyncError = null;
+            window._forecasterHydratedFromCloud = true;
+            if (typeof window.hydrateRentalMemoryFromCloud === 'function') window.hydrateRentalMemoryFromCloud(remote);
+            if (typeof window.hydrateRpmMemoryFromCloud === 'function' && Array.isArray(remote.rentalProperties)) window.hydrateRpmMemoryFromCloud(remote.rentalProperties);
 
             if (typeof window.loadIntegratedDatabases === 'function') window.loadIntegratedDatabases();
             if (typeof window.loadVehicleDatabase === 'function') window.loadVehicleDatabase();
@@ -862,11 +870,19 @@
           this.updateUI();
           return true;
         } else {
-          return this.applyRemoteData(remote);
+          const appliedChanged = this.applyRemoteData(remote);
+          if (!this._preservedPendingLocal && !this.getUploadError() && localStorage.getItem(DIRTY_KEY) !== 'true') {
+            try { localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString()); } catch (_) {}
+            this._lastSyncError = null;
+            if (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.pruneSyncedLocalStorage === 'function') {
+              window.ForecasterStorageLifecycle.pruneSyncedLocalStorage({ confirmed: true, source: 'cloud_pull' });
+            }
+          }
+          return appliedChanged;
         }
       } catch (err) {
         if (!this._lastPullError) this._lastPullError = err?.message || 'Network error';
-        console.warn('[Forecaster CloudSync] pullVault notice:', err);
+        console.warn('[Forecaster CloudSync] pullVault notice:', err?.name || 'PULL_VAULT_WARN');
         return false;
       }
     },
@@ -907,6 +923,9 @@
       const hiddenFromStock = stockItems.filter((p) => p && p.isHidden === true);
       const hiddenFromPharm = pharmacyItems.filter((p) => p && p.isHidden === true);
 
+      const rentalMem = (typeof window.getRentalInMemoryState === 'function') ? window.getRentalInMemoryState() : null;
+      const rpmPropsMem = (typeof window.rpmGetProperties === 'function') ? window.rpmGetProperties() : null;
+
       return {
         // 1. Financial
         transactions: Array.isArray(window.transactions) ? window.transactions : A('pro_transactions'),
@@ -933,15 +952,15 @@
         fuels: Array.isArray(window.fuels) ? window.fuels : A('pro_vehicle_fuel'),
         maint: Array.isArray(window.maint) ? window.maint : A('pro_vehicle_maintenance'),
         // 8. Rental properties, contracts, tenants, receipts, deductions & suite config
-        rentalProperties: A('pro_rental_properties_v1'),
-        rentalContracts: A('pro_rental_contracts_v1'),
+        rentalProperties: (Array.isArray(rpmPropsMem) && (rpmPropsMem.length > 0 || localStorage.getItem('pro_rental_properties_v1') === null)) ? rpmPropsMem : A('pro_rental_properties_v1'),
+        rentalContracts: (rentalMem && Array.isArray(rentalMem.rentalContracts) && (rentalMem.rentalContracts.length > 0 || localStorage.getItem('pro_rental_contracts_v1') === null)) ? rentalMem.rentalContracts : A('pro_rental_contracts_v1'),
         rentalTenants: A('pro_rental_tenants_v1'),
         rentalReceipts: A('pro_rental_receipts_v1'),
         rentalDepositDeductions: A('pro_rental_deposit_deductions_v1'),
         rentalSuiteConfig: O('pro_rental_suite_config_v1', null),
         // 9. Notifications and user settings
-        rentalNotifications: A('pro_rental_notifications_v1'),
-        rentalNotificationConfig: O('pro_rental_notification_config_v1', {}),
+        rentalNotifications: (rentalMem && Array.isArray(rentalMem.rentalNotifications) && (rentalMem.rentalNotifications.length > 0 || localStorage.getItem('pro_rental_notifications_v1') === null)) ? rentalMem.rentalNotifications : A('pro_rental_notifications_v1'),
+        rentalNotificationConfig: (rentalMem && rentalMem.rentalNotificationConfig && localStorage.getItem('pro_rental_notification_config_v1') === null) ? rentalMem.rentalNotificationConfig : O('pro_rental_notification_config_v1', {}),
         userSettings: {
           theme: localStorage.getItem('pro_theme') || 'system',
           autoSync: this.isAutoSync()
@@ -1202,6 +1221,10 @@
         }
       }
 
+      window._forecasterHydratedFromCloud = true;
+      if (typeof window.hydrateRentalMemoryFromCloud === 'function') window.hydrateRentalMemoryFromCloud(remoteVault);
+      if (typeof window.hydrateRpmMemoryFromCloud === 'function' && Array.isArray(remoteVault.rentalProperties)) window.hydrateRpmMemoryFromCloud(remoteVault.rentalProperties);
+
       if (changed) {
         this._isApplyingRemote = true;
         try {
@@ -1362,7 +1385,8 @@
             }
           }
           localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
-          if ((this._changeSeq || 0) === changeSeqAtStart) {
+          const noNewEditsDuringSync = (this._changeSeq || 0) === changeSeqAtStart;
+          if (noNewEditsDuringSync) {
             try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
           } else {
             setTimeout(() => this.syncNow(false), 1500);
@@ -1370,6 +1394,14 @@
           this._lastSyncError = null;
           if (typeof window.ForecasterSupabase.disableOfflineMode === 'function') {
             window.ForecasterSupabase.disableOfflineMode();
+          }
+          if (noNewEditsDuringSync && window.ForecasterStorageLifecycle) {
+            if (typeof window.ForecasterStorageLifecycle.clearPendingReversals === 'function') {
+              window.ForecasterStorageLifecycle.clearPendingReversals();
+            }
+            if (typeof window.ForecasterStorageLifecycle.pruneSyncedLocalStorage === 'function') {
+              window.ForecasterStorageLifecycle.pruneSyncedLocalStorage({ confirmed: true, source: 'supabase_sync' });
+            }
           }
           if (showFeedback && typeof window.triggerToast === 'function') {
             window.triggerToast('Supabase cloud sync complete!', 'success');
@@ -1458,6 +1490,15 @@
             window.ForecasterSupabase.syncWorkspaceToSupabase();
           }
 
+          if (!this._preservedPendingLocal && !this.getUploadError() && window.ForecasterStorageLifecycle) {
+            if (typeof window.ForecasterStorageLifecycle.clearPendingReversals === 'function') {
+              window.ForecasterStorageLifecycle.clearPendingReversals();
+            }
+            if (typeof window.ForecasterStorageLifecycle.pruneSyncedLocalStorage === 'function') {
+              window.ForecasterStorageLifecycle.pruneSyncedLocalStorage({ confirmed: true, source: 'cloud_sync_push' });
+            }
+          }
+
           if (showFeedback && typeof window.triggerToast === 'function') {
             window.triggerToast(`Cloud sync complete! (${data.transactionCount || 0} txns, ${data.accountCount || 0} accounts)`, 'success');
           }
@@ -1466,7 +1507,7 @@
         return false;
       } catch (err) {
         this._lastSyncError = err?.message || 'Cloud sync failed.';
-        console.warn('[Forecaster CloudSync] Background sync notice:', err.message);
+        console.warn('[Forecaster CloudSync] Background sync notice:', err?.name || 'BACKGROUND_SYNC_WARN');
         const now = Date.now();
         const isAuthOrPermError = /401|403|forbidden|session|auth/i.test(String(err?.message || ''));
         if (showFeedback && typeof window.triggerToast === 'function') {
@@ -1671,7 +1712,7 @@
         return true;
       } catch (err) {
         this._lastPullError = err?.message || 'Unable to restore cloud snapshot.';
-        console.warn('[Forecaster CloudSync] restoreHistory notice:', err);
+        console.warn('[Forecaster CloudSync] restoreHistory notice:', err?.name || 'RESTORE_HISTORY_WARN');
         if (showFeedback && typeof window.triggerToast === 'function') {
           window.triggerToast('Unable to pull cloud snapshot. Check connection.', 'error');
         }
@@ -1719,6 +1760,350 @@
         }
       }, 800);
       this.scheduleAutoSync();
+    }
+  };
+
+  const _pendingReversals = {
+    case: new Set(),
+    medlog: new Set(),
+    pharmacy: new Set(),
+    stock: new Set(),
+    maint: new Set(),
+    txn: new Set(),
+    rental: new Set()
+  };
+
+  function _readInputVal(id) {
+    try {
+      if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return '';
+      const el = document.getElementById(id);
+      return el && typeof el.value === 'string' ? el.value.trim() : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function _isPreviewOpen() {
+    try {
+      if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return false;
+      const pane = document.getElementById('meddocs-preview-pane');
+      const modal = document.getElementById('medical-documents-modal');
+      const modalOpen = Boolean(modal && !modal.classList.contains('hidden') && (!modal.style || modal.style.display !== 'none'));
+      const paneOpen = Boolean(pane && !pane.classList.contains('hidden'));
+      return modalOpen || paneOpen;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function _isPendingRecordStatus(rec) {
+    if (!rec || typeof rec !== 'object') return false;
+    if (rec.pendingSync === true || rec.syncPending === true || rec.localOnly === true || rec.syncFailed === true || rec.offline === true) {
+      return true;
+    }
+    const st = String(rec.syncStatus || rec._syncStatus || '').trim().toLowerCase();
+    return st === 'pending' || st === 'failed' || st === 'retry' || st === 'queued' || st === 'offline';
+  }
+
+  function _safeLifecyclePersist(key, val) {
+    if (typeof window !== 'undefined' && typeof window.safePersistLocalKey === 'function') {
+      return window.safePersistLocalKey(key, val);
+    }
+    try {
+      localStorage.setItem(key, val);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function _safeReadJsonArray(key, memFallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw !== null) {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+      }
+    } catch (_) {}
+    return Array.isArray(memFallback) ? memFallback : [];
+  }
+
+  function _stripConfirmedCaseAttachments(caseObj, protectedAttId, protectedCaseIds) {
+    if (!caseObj || typeof caseObj !== 'object') return caseObj;
+    const isCaseProtected = protectedCaseIds.has(String(caseObj.id || ''));
+    const clone = JSON.parse(JSON.stringify(caseObj));
+    const cleanAtt = (att) => {
+      if (!att || typeof att !== 'object') return att;
+      const attId = String(att.docId || att.id || '');
+      const keepPayload = _isPendingRecordStatus(att) || (protectedAttId && attId === protectedAttId);
+      if (!keepPayload) {
+        if ('dataUrl' in att) delete att.dataUrl;
+        if ('thumbnailDataUrl' in att) delete att.thumbnailDataUrl;
+        att.storagePruned = true;
+      }
+      return att;
+    };
+    if (Array.isArray(clone.attachments)) {
+      clone.attachments = clone.attachments.map(cleanAtt);
+    }
+    if (Array.isArray(clone.visits)) {
+      clone.visits = clone.visits.map((v) => {
+        if (!v || typeof v !== 'object') return v;
+        if (Array.isArray(v.attachments)) v.attachments = v.attachments.map(cleanAtt);
+        return v;
+      });
+    }
+    if (!isCaseProtected) return clone;
+    return clone;
+  }
+
+  window.ForecasterStorageLifecycle = {
+    markPendingReversal: function(kind, id) {
+      if (!kind || !id) return;
+      const bucket = _pendingReversals[String(kind)];
+      if (bucket) bucket.add(String(id));
+    },
+
+    clearPendingReversals: function(kind) {
+      if (kind && _pendingReversals[String(kind)]) {
+        _pendingReversals[String(kind)].clear();
+        return;
+      }
+      Object.keys(_pendingReversals).forEach((k) => _pendingReversals[k].clear());
+    },
+
+    hasPendingReversal: function(kind, id) {
+      if (!kind) {
+        return Object.keys(_pendingReversals).some((k) => _pendingReversals[k].size > 0);
+      }
+      const bucket = _pendingReversals[String(kind)];
+      if (!bucket) return false;
+      return id ? bucket.has(String(id)) : bucket.size > 0;
+    },
+
+    getPendingReversals: function() {
+      const out = {};
+      Object.keys(_pendingReversals).forEach((k) => {
+        out[k] = Array.from(_pendingReversals[k]);
+      });
+      return out;
+    },
+
+    getProtectedLocalState: function() {
+      const protectedCaseIds = new Set(_pendingReversals.case);
+      const medEditId = _readInputVal('medcase-edit-id');
+      if (medEditId) protectedCaseIds.add(medEditId);
+
+      const previewCaseId = _isPreviewOpen()
+        ? String(window._activeMedicalDocsPreviewCaseId || _readInputVal('meddocs-case-id') || '').trim()
+        : '';
+      if (previewCaseId) protectedCaseIds.add(previewCaseId);
+
+      const previewAttId = _isPreviewOpen() && window._activeMedicalDocsPreviewAttId
+        ? String(window._activeMedicalDocsPreviewAttId).trim()
+        : '';
+
+      const protectedTxnIds = new Set(_pendingReversals.txn);
+      [_readInputVal('edit-expense-id'), _readInputVal('edit-income-id'), _readInputVal('edit-transfer-id')].forEach((id) => {
+        if (id) protectedTxnIds.add(id);
+      });
+
+      const protectedPharmacyIds = new Set(_pendingReversals.pharmacy);
+      const phmEditId = _readInputVal('edit-pharmacy-id');
+      if (phmEditId) protectedPharmacyIds.add(phmEditId);
+
+      const protectedStockIds = new Set(_pendingReversals.stock);
+      const stkEditId = _readInputVal('edit-stock-id');
+      if (stkEditId) protectedStockIds.add(stkEditId);
+
+      const protectedVehicleIds = new Set();
+      const vehEditId = _readInputVal('vehicle-edit-id');
+      if (vehEditId) protectedVehicleIds.add(vehEditId);
+
+      const protectedFuelIds = new Set();
+      const fuelEditId = _readInputVal('vehicle-fuel-edit-id');
+      if (fuelEditId) protectedFuelIds.add(fuelEditId);
+
+      const protectedRentalIds = new Set(_pendingReversals.rental);
+      const rentEditId = _readInputVal('rental-edit-id');
+      if (rentEditId) protectedRentalIds.add(rentEditId);
+
+      const protectedPropIds = new Set();
+      const rpmEditId = _readInputVal('rpm-edit-property-id');
+      if (rpmEditId) protectedPropIds.add(rpmEditId);
+
+      const hasDraftAttachments = Boolean(
+        Array.isArray(window._draftVisitAttachments) && window._draftVisitAttachments.length > 0
+      );
+
+      return {
+        protectedCaseIds,
+        previewAttId,
+        hasDraftAttachments,
+        protectedTxnIds,
+        protectedPharmacyIds,
+        protectedStockIds,
+        protectedVehicleIds,
+        protectedFuelIds,
+        protectedMaintIds: new Set(_pendingReversals.maint),
+        protectedMedLogIds: new Set(_pendingReversals.medlog),
+        protectedRentalIds,
+        protectedPropIds
+      };
+    },
+
+    canPruneStorage: function(options = {}) {
+      if (!options || options.confirmed !== true) {
+        return { ok: false, reason: 'unconfirmed_sync' };
+      }
+      if (isCloudSyncDemoMode()) {
+        return { ok: false, reason: 'demo_mode' };
+      }
+      const token = (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function')
+        ? window.ForecasterAuth.getToken()
+        : (localStorage.getItem('forecaster_auth_token') || '');
+      const hasSession = Boolean(token || (window.ForecasterAuth && typeof window.ForecasterAuth.isLoggedIn === 'function' && window.ForecasterAuth.isLoggedIn()));
+      if (!hasSession) {
+        return { ok: false, reason: 'no_active_session' };
+      }
+      try {
+        if (localStorage.getItem(DIRTY_KEY) === 'true') {
+          return { ok: false, reason: 'pending_dirty_changes' };
+        }
+      } catch (_) {}
+      if (window.ForecasterCloudSync) {
+        if (window.ForecasterCloudSync._preservedPendingLocal) {
+          return { ok: false, reason: 'preserved_pending_local' };
+        }
+        if (window.ForecasterCloudSync.getSyncError && window.ForecasterCloudSync.getSyncError()) {
+          return { ok: false, reason: 'sync_error_present' };
+        }
+      }
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.isOfflineMode === 'function' && window.ForecasterSupabase.isOfflineMode()) {
+        return { ok: false, reason: 'offline_mode' };
+      }
+      return { ok: true };
+    },
+
+    pruneSyncedLocalStorage: function(options = {}) {
+      const guard = this.canPruneStorage(options);
+      if (!guard.ok) {
+        try { if (typeof window.estimateLocalStorageUsage === 'function') window.estimateLocalStorageUsage(); } catch (_) {}
+        return { ok: false, pruned: false, reason: guard.reason, removedKeys: [], retainedKeys: [] };
+      }
+
+      const prot = this.getProtectedLocalState();
+      const removedKeys = [];
+      const retainedKeys = [];
+
+      const pruneArrayKey = (key, memList, shouldKeepFn) => {
+        const currentRaw = (() => { try { return localStorage.getItem(key); } catch (_) { return null; } })();
+        const sourceList = _safeReadJsonArray(key, memList);
+        const kept = sourceList.filter((item) => {
+          if (!item || typeof item !== 'object') return false;
+          if (_isPendingRecordStatus(item)) return true;
+          return Boolean(shouldKeepFn && shouldKeepFn(item));
+        });
+        if (kept.length === 0) {
+          if (currentRaw !== null) {
+            try { localStorage.removeItem(key); } catch (_) {}
+          }
+          removedKeys.push(key);
+        } else {
+          _safeLifecyclePersist(key, JSON.stringify(kept));
+          retainedKeys.push(key);
+        }
+      };
+
+      window._forecasterHydratedFromCloud = true;
+
+      // 1. Transactions & legacy aliases
+      pruneArrayKey('pro_transactions', window.transactions, (t) => prot.protectedTxnIds.has(String(t.id || '')));
+      try {
+        if (localStorage.getItem('pro_expenses') !== null) {
+          localStorage.removeItem('pro_expenses');
+          removedKeys.push('pro_expenses');
+        }
+        if (localStorage.getItem('pro_income') !== null) {
+          localStorage.removeItem('pro_income');
+          removedKeys.push('pro_income');
+        }
+      } catch (_) {}
+      pruneArrayKey('pro_account_transfers', window.accountTransfers, (tr) => prot.protectedTxnIds.has(String(tr.id || '')));
+      pruneArrayKey('pro_installment_plans_v1', window.installmentPlans, () => false);
+
+      // 2. Pharmacy, Inventory & Spare Parts
+      pruneArrayKey('pro_pharmacy', window.pharmacyData, (m) => prot.protectedPharmacyIds.has(String(m.id || '')));
+      pruneArrayKey('pro_stock', window.stockData, (s) => prot.protectedStockIds.has(String(s.id || '')));
+      pruneArrayKey('pro_spare_parts', null, (p) => prot.protectedStockIds.has(String(p.id || '')));
+      pruneArrayKey('pro_hidden_items', null, () => false);
+
+      // 3. Vehicles, Fuel & Maintenance
+      pruneArrayKey('pro_vehicles', window.vehicles, (v) => prot.protectedVehicleIds.has(String(v.id || '')));
+      pruneArrayKey('pro_vehicle_fuel', window.fuels, (f) => prot.protectedFuelIds.has(String(f.id || '')));
+      pruneArrayKey('pro_vehicle_maintenance', window.maint, (m) => prot.protectedMaintIds.has(String(m.id || '')));
+
+      // 4. Rentals & Property Management
+      const rentalMem = (typeof window.getRentalInMemoryState === 'function') ? window.getRentalInMemoryState() : null;
+      const rpmPropsMem = (typeof window.rpmGetProperties === 'function') ? window.rpmGetProperties() : null;
+      pruneArrayKey('pro_rental_properties_v1', rpmPropsMem, (p) => prot.protectedPropIds.has(String(p.id || '')));
+      pruneArrayKey('pro_rental_contracts_v1', rentalMem && rentalMem.rentalContracts, (c) => prot.protectedRentalIds.has(String(c.id || '')));
+      pruneArrayKey('pro_rental_tenants_v1', null, () => false);
+      pruneArrayKey('pro_rental_receipts_v1', null, () => false);
+      pruneArrayKey('pro_rental_deposit_deductions_v1', null, () => false);
+      pruneArrayKey('pro_rental_notifications_v1', rentalMem && rentalMem.rentalNotifications, () => false);
+
+      // 5. Medical Cases & Attachments + Deduction Logs
+      const caseSource = _safeReadJsonArray('pro_medical_cases_v1', window.medicalCases);
+      const retainedCases = [];
+      const retainedCaseIds = new Set();
+      caseSource.forEach((c) => {
+        if (!c || typeof c !== 'object') return;
+        const cid = String(c.id || '');
+        const hasPendingAtt = (arr) => Array.isArray(arr) && arr.some((att) => _isPendingRecordStatus(att));
+        const hasPendingVisitAtt = Array.isArray(c.visits) && c.visits.some((v) => _isPendingRecordStatus(v) || hasPendingAtt(v && v.attachments));
+        const isProtected = _isPendingRecordStatus(c) ||
+          prot.protectedCaseIds.has(cid) ||
+          hasPendingAtt(c.attachments) ||
+          hasPendingVisitAtt;
+        if (isProtected) {
+          retainedCaseIds.add(cid);
+          retainedCases.push(_stripConfirmedCaseAttachments(c, prot.previewAttId, prot.protectedCaseIds));
+        }
+      });
+      if (retainedCases.length === 0) {
+        try {
+          if (localStorage.getItem('pro_medical_cases_v1') !== null) {
+            localStorage.removeItem('pro_medical_cases_v1');
+          }
+        } catch (_) {}
+        removedKeys.push('pro_medical_cases_v1');
+      } else {
+        _safeLifecyclePersist('pro_medical_cases_v1', JSON.stringify(retainedCases));
+        retainedKeys.push('pro_medical_cases_v1');
+      }
+
+      pruneArrayKey('pro_medical_deduction_logs_v1', window.medicalDeductionLogs, (l) => {
+        const lid = String(l.id || l.deductionId || '');
+        const lCaseId = String(l.medicalCaseId || l.caseId || '');
+        return prot.protectedMedLogIds.has(lid) || (lCaseId && retainedCaseIds.has(lCaseId));
+      });
+
+      let usageStats = null;
+      try {
+        if (typeof window.estimateLocalStorageUsage === 'function') {
+          usageStats = window.estimateLocalStorageUsage();
+        }
+      } catch (_) {}
+
+      return {
+        ok: true,
+        pruned: true,
+        source: options.source || 'sync',
+        removedKeys,
+        retainedKeys,
+        usageStats
+      };
     }
   };
 

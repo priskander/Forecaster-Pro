@@ -76,7 +76,7 @@ export async function mountRentalSuiteEmbed(target?: HTMLElement | null): Promis
     mountedRoot.render(<RentalSuiteEmbed />);
     return true;
   } catch (error: unknown) {
-    console.error('[rental-embed] Failed to mount Property Suite embed:', error);
+    console.error('[rental-embed] Failed to mount Property Suite embed:', (error as any)?.name || 'MOUNT_ERROR');
     renderEmbedFallback(mountedRoot, error, el);
     return false;
   }

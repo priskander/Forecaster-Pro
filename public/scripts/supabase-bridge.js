@@ -327,7 +327,7 @@
         return sb;
       }
     } catch (err) {
-      console.warn('[ForecasterSupabase] Client initialization fallback:', err?.message || err);
+      console.warn('[ForecasterSupabase] Client initialization fallback:', err?.code || err?.name || 'SUPABASE_INIT_FALLBACK');
     }
     return null;
   }
@@ -670,7 +670,7 @@
         .eq('id', userId)
         .maybeSingle();
       if (error) {
-        console.warn('[ForecasterSupabase] fetchUserProfile warning:', error.message);
+        console.warn('[ForecasterSupabase] fetchUserProfile warning:', error?.code || error?.name || 'SUPABASE_WARN');
         return { data: null, error };
       }
       if (data) _cachedProfile = data;
@@ -1576,7 +1576,7 @@
       const row = toPaymentAccountRow(acc, ctx.orgId, ctx.userId);
       const { error } = await ctx.sbClient.from('accounts').upsert(row, { onConflict: 'id' });
       if (error) {
-        console.warn('[ForecasterSupabase] upsertPaymentAccount warning:', error.message);
+        console.warn('[ForecasterSupabase] upsertPaymentAccount warning:', error?.code || error?.name || 'SUPABASE_WARN');
         return { ok: false, error: `accounts: ${error.message}` };
       }
       return { ok: true, id: row.id };
@@ -1588,7 +1588,7 @@
       if (!ctx) return { ok: false, skipped: true };
       const { error } = await ctx.sbClient.from('accounts').delete().eq('id', String(id)).eq('organization_id', ctx.orgId);
       if (error) {
-        console.warn('[ForecasterSupabase] deletePaymentAccount warning:', error.message);
+        console.warn('[ForecasterSupabase] deletePaymentAccount warning:', error?.code || error?.name || 'SUPABASE_WARN');
         return { ok: false, error: `accounts: ${error.message}` };
       }
       return { ok: true, deletedId: String(id) };
@@ -1601,7 +1601,7 @@
       const row = toTransactionRow(txn, ctx.orgId, ctx.userId);
       const { error } = await ctx.sbClient.from('transactions').upsert(row, { onConflict: 'id' });
       if (error) {
-        console.warn('[ForecasterSupabase] upsertTransaction warning:', error.message);
+        console.warn('[ForecasterSupabase] upsertTransaction warning:', error?.code || error?.name || 'SUPABASE_WARN');
         return { ok: false, error: error.message };
       }
       return { ok: true, id: row.id };
@@ -1625,7 +1625,7 @@
         .eq('id', String(id))
         .eq('organization_id', ctx.orgId);
       if (error) {
-        console.warn('[ForecasterSupabase] deleteTransaction warning:', error.message);
+        console.warn('[ForecasterSupabase] deleteTransaction warning:', error?.code || error?.name || 'SUPABASE_WARN');
         return { ok: false, error: error.message };
       }
       return { ok: true, deletedId: String(id) };
@@ -1638,7 +1638,7 @@
       const row = toStockItemRow(item, explicitKind, ctx.orgId, ctx.userId);
       const { error } = await ctx.sbClient.from('stock_items').upsert(row, { onConflict: 'id' });
       if (error) {
-        console.warn('[ForecasterSupabase] upsertStockItem warning:', error.message);
+        console.warn('[ForecasterSupabase] upsertStockItem warning:', error?.code || error?.name || 'SUPABASE_WARN');
         return { ok: false, error: error.message };
       }
       return { ok: true, id: row.id, item_type: row.item_type };
@@ -1662,7 +1662,7 @@
         .eq('id', String(id))
         .eq('organization_id', ctx.orgId);
       if (error) {
-        console.warn('[ForecasterSupabase] deleteStockItem warning:', error.message);
+        console.warn('[ForecasterSupabase] deleteStockItem warning:', error?.code || error?.name || 'SUPABASE_WARN');
         return { ok: false, error: error.message };
       }
       return { ok: true, deletedId: String(id) };
@@ -1735,7 +1735,7 @@
           .select()
           .maybeSingle();
         if (error) {
-          console.warn('[ForecasterSupabase] incrementStockItemQuantity update warning:', error.message);
+          console.warn('[ForecasterSupabase] incrementStockItemQuantity update warning:', error?.code || error?.name || 'SUPABASE_WARN');
           return { ok: false, error: error.message };
         }
         return { ok: true, id: existing.id, quantity: nextQty, item: updated };
@@ -1763,7 +1763,7 @@
         .select()
         .maybeSingle();
       if (insertErr) {
-        console.warn('[ForecasterSupabase] incrementStockItemQuantity insert warning:', insertErr.message);
+        console.warn('[ForecasterSupabase] incrementStockItemQuantity insert warning:', insertErr?.code || insertErr?.name || 'SUPABASE_WARN');
         return { ok: false, error: insertErr.message };
       }
       return { ok: true, id: row.id, quantity: qtyDelta, item: inserted };
@@ -1776,7 +1776,7 @@
       const row = toVehicleRow(vehicle, ctx.orgId, ctx.userId);
       const { error } = await ctx.sbClient.from('vehicles').upsert(row, { onConflict: 'id' });
       if (error) {
-        console.warn('[ForecasterSupabase] upsertVehicle warning:', error.message);
+        console.warn('[ForecasterSupabase] upsertVehicle warning:', error?.code || error?.name || 'SUPABASE_WARN');
         return { ok: false, error: error.message };
       }
       return { ok: true, id: row.id };
@@ -1792,7 +1792,7 @@
         .eq('id', String(id))
         .eq('organization_id', ctx.orgId);
       if (error) {
-        console.warn('[ForecasterSupabase] deleteVehicle warning:', error.message);
+        console.warn('[ForecasterSupabase] deleteVehicle warning:', error?.code || error?.name || 'SUPABASE_WARN');
         return { ok: false, error: error.message };
       }
       return { ok: true, deletedId: String(id) };
@@ -1845,7 +1845,7 @@
       const row = toRentalContractRow(contract, ctx.orgId);
       const { error } = await ctx.sbClient.from('rental_contracts').upsert(row, { onConflict: 'id' });
       if (error) {
-        console.warn('[ForecasterSupabase] upsertRentalContract warning:', error.message);
+        console.warn('[ForecasterSupabase] upsertRentalContract warning:', error?.code || error?.name || 'SUPABASE_WARN');
         return { ok: false, error: error.message };
       }
       return { ok: true, id: row.id };
@@ -1861,7 +1861,7 @@
         .eq('id', String(id))
         .eq('organization_id', ctx.orgId);
       if (error) {
-        console.warn('[ForecasterSupabase] deleteRentalContract warning:', error.message);
+        console.warn('[ForecasterSupabase] deleteRentalContract warning:', error?.code || error?.name || 'SUPABASE_WARN');
         return { ok: false, error: error.message };
       }
       return { ok: true, deletedId: String(id) };
@@ -2077,6 +2077,8 @@
         try { const v = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; }
       };
 
+      const rentalMem = (typeof window.getRentalInMemoryState === 'function') ? window.getRentalInMemoryState() : null;
+      const rpmPropsMem = (typeof window.rpmGetProperties === 'function') ? window.rpmGetProperties() : null;
       const dataSrc = overrideData || {
         accounts: getArr('pro_accounts', window.accounts),
         transactions: getArr('pro_transactions', window.transactions),
@@ -2088,8 +2090,8 @@
         vehicles: getArr('pro_vehicles', window.vehicles),
         fuels: getArr('pro_vehicle_fuel', window.fuels),
         maint: getArr('pro_vehicle_maintenance', window.maint),
-        rentalProperties: getArr('pro_rental_properties_v1'),
-        rentalContracts: getArr('pro_rental_contracts_v1'),
+        rentalProperties: getArr('pro_rental_properties_v1', rpmPropsMem),
+        rentalContracts: getArr('pro_rental_contracts_v1', rentalMem && rentalMem.rentalContracts),
         rentalTenants: getArr('pro_rental_tenants_v1'),
         rentalReceipts: getArr('pro_rental_receipts_v1'),
         depositDeductions: getArr('pro_rental_deposit_deductions_v1')
@@ -2145,7 +2147,7 @@
         }
       } catch (_) {}
       if (failures.length > 0) {
-        console.warn('[ForecasterSupabase] syncWorkspaceToSupabase partial failure:', failures.join('; '));
+        console.warn('[ForecasterSupabase] syncWorkspaceToSupabase partial failure:', `TABLES_FAILED:${failures.length}`);
         return { ok: false, error: failures.join('; ') };
       }
       return { ok: true };
@@ -2323,7 +2325,7 @@
             }
           }
         } catch (err) {
-          console.warn('[ForecasterSupabase] Checklist cloud save notice:', err?.message || err);
+          console.warn('[ForecasterSupabase] Checklist cloud save notice:', err?.code || err?.name || 'SUPABASE_WARN');
         }
       }
 
@@ -2427,7 +2429,7 @@
             checklist = data[0];
           }
         } catch (err) {
-          console.warn('[ForecasterSupabase] Public checklist RPC notice:', err?.message || err);
+          console.warn('[ForecasterSupabase] Public checklist RPC notice:', err?.code || err?.name || 'SUPABASE_WARN');
         }
       }
 
@@ -2565,7 +2567,7 @@
             rpcSuccess = true;
           }
         } catch (err) {
-          console.warn('[ForecasterSupabase] RPC submit notice:', err?.message || err);
+          console.warn('[ForecasterSupabase] RPC submit notice:', err?.code || err?.name || 'SUPABASE_WARN');
         }
       }
 
@@ -2771,7 +2773,11 @@
           };
           window.pharmacyData.push(targetStockRecord);
         }
-        localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+        if (typeof window.safePersistLocalKey === 'function') {
+          window.safePersistLocalKey('pro_pharmacy', JSON.stringify(window.pharmacyData));
+        } else {
+          try { localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData)); } catch (_) {}
+        }
       } else {
         if (!Array.isArray(window.stockData)) window.stockData = [];
         const match = window.stockData.find(
@@ -2797,7 +2803,11 @@
           };
           window.stockData.push(targetStockRecord);
         }
-        localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+        if (typeof window.safePersistLocalKey === 'function') {
+          window.safePersistLocalKey('pro_stock', JSON.stringify(window.stockData));
+        } else {
+          try { localStorage.setItem('pro_stock', JSON.stringify(window.stockData)); } catch (_) {}
+        }
       }
 
       // 2. Log Verified Expense Transaction
@@ -2814,7 +2824,11 @@
         accountId
       };
       window.transactions.unshift(txn);
-      localStorage.setItem('pro_transactions', JSON.stringify(window.transactions));
+      if (typeof window.safePersistLocalKey === 'function') {
+        window.safePersistLocalKey('pro_transactions', JSON.stringify(window.transactions));
+      } else {
+        try { localStorage.setItem('pro_transactions', JSON.stringify(window.transactions)); } catch (_) {}
+      }
 
       // 3. Mark item & restock_checklist row status as 'approved'
       const nowIso = new Date().toISOString();
@@ -2826,6 +2840,10 @@
 
       const updatedLocal = readLocalChecklists().map((c) => (c.share_token === shareToken ? checklist : c));
       writeLocalChecklists(updatedLocal);
+
+      if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
+        window.ForecasterCloudSync.notifyDataChanged();
+      }
 
       // 4. Persist directly to Supabase tables (restock_checklist, stock_items, transactions)
       const sbClient = getClient();
@@ -2855,7 +2873,7 @@
             await this.upsertTransaction(txn);
           }
         } catch (err) {
-          console.warn('[ForecasterSupabase] approveRestockChecklistItem warning:', err?.message || err);
+          console.warn('[ForecasterSupabase] approveRestockChecklistItem warning:', err?.code || err?.name || 'SUPABASE_WARN');
         }
       }
 
@@ -2941,7 +2959,7 @@
             );
           }
         } catch (err) {
-          console.warn('[ForecasterSupabase] Feedback cloud save notice:', err?.message || err);
+          console.warn('[ForecasterSupabase] Feedback cloud save notice:', err?.code || err?.name || 'SUPABASE_WARN');
         }
       }
 

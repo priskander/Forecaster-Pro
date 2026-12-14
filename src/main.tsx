@@ -17,7 +17,7 @@ if (rootEl) {
       root.render(<App />);
     })
     .catch((error: unknown) => {
-      console.error('[startup] Failed to load application modules:', error);
+      console.error('[startup] Module initialization failed:', (error as any)?.name || 'LOAD_ERROR');
       root.render(
         <AppErrorFallback error={error} onReset={() => window.location.reload()} resetLabel="Reload" />
       );

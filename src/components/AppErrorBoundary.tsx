@@ -136,11 +136,11 @@ export class AppErrorBoundary extends React.Component<{ children: React.ReactNod
     return { error, hasError: true };
   }
 
-  componentDidCatch(error: unknown, info: React.ErrorInfo) {
+  componentDidCatch(error: unknown) {
     try {
-      console.error('[AppErrorBoundary] Unhandled render error:', error, info?.componentStack);
+      console.error('[AppErrorBoundary] Unhandled render error:', (error as any)?.name || 'RENDER_ERROR');
     } catch {}
-    this.setState({ componentStack: String(info?.componentStack || '') });
+    this.setState({ componentStack: '' });
   }
 
   private reset = () => {

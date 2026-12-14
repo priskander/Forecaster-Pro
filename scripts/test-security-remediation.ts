@@ -3582,10 +3582,8 @@ async function runSecurityTestSuite() {
     // =========================================================================
     console.log('\n--- Test Category 16: Client XSS, Cloud Sync Transaction Hardening & Snapshot Pull ---');
 
-    const p1123Srv = await startIsolatedTestServer();
-    try {
-      // Lightweight DOM + Storage harness to execute real auth-manager.js and cloud-sync.js
-      function createMockDomEnv(initialStorage: Record<string, string> = {}) {
+    // Lightweight DOM + Storage harness to execute real auth-manager.js and cloud-sync.js
+    function createMockDomEnv(initialStorage: Record<string, string> = {}) {
         const storage = new Map<string, string>(Object.entries(initialStorage));
         const localStorageMock = {
           getItem: (k: string) => (storage.has(k) ? storage.get(k)! : null),
@@ -3849,6 +3847,8 @@ async function runSecurityTestSuite() {
         };
       }
 
+    const p1123Srv = await startIsolatedTestServer();
+    try {
       // 16.1 Execute real src/scripts/auth-manager.js against malicious XSS payloads
       const xssPayloadName = `<img src=x onerror="window.__xss=1">' onclick="alert(9)"`;
       const xssPayloadEmail = `bad+<script>window.__xss=2</script>@example.com`;
@@ -6560,6 +6560,177 @@ async function runSecurityTestSuite() {
       detectedCredHits.length === 0,
       'CredScan 13.10: Zero hardcoded privileged/demo credentials or legacy IDs in server, frontend, or .env.example',
       detectedCredHits.join('; ')
+    );
+
+    // =========================================================================
+    // 18. Metadata Security, Leak Prevention, Parity & Post-Sync Storage Lifecycle
+    // =========================================================================
+    console.log('\n--- Test Category 18: Metadata Security, Leak Prevention & Post-Sync Storage Lifecycle ---');
+    const idxHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
+    const landHtml = fs.readFileSync(path.resolve(process.cwd(), 'landing.html'), 'utf-8');
+    const manifestJsonRaw = fs.readFileSync(path.resolve(process.cwd(), 'public/manifest.json'), 'utf-8');
+    const manifestWebRaw = fs.readFileSync(path.resolve(process.cwd(), 'public/manifest.webmanifest'), 'utf-8');
+    const receiptTsx = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ReceiptWorkspace.tsx'), 'utf-8');
+    const appCoreCodeSec = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/app-core.js'), 'utf-8');
+    const appModCodeSec = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/app-modules.js'), 'utf-8');
+    const extFeatCodeSec = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/extended-features.js'), 'utf-8');
+    const wkCtrlCodeSec = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/workspace-controls.js'), 'utf-8');
+    const cloudSyncCodeSec = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/cloud-sync.js'), 'utf-8');
+
+    const hasGenericMeta =
+      idxHtml.includes('<meta name="keywords"') &&
+      idxHtml.includes('<meta name="twitter:card"') &&
+      landHtml.includes('<meta name="keywords"') &&
+      landHtml.includes('<meta name="twitter:card"') &&
+      manifestJsonRaw.includes('"Forecaster Pro"') &&
+      manifestWebRaw.includes('"Forecaster Pro"');
+    const noDocTitleMutation = !/document\.title\s*=/.test(receiptTsx) && !/document\.title\s*=/.test(appCoreCodeSec);
+    const noDomAttributeLeaks =
+      !wkCtrlCodeSec.includes('dataset.privacyRaw') &&
+      !appModCodeSec.includes('data-signature=') &&
+      !extFeatCodeSec.includes('data-rental-url=');
+    assert(
+      hasGenericMeta && noDocTitleMutation && noDomAttributeLeaks,
+      'MetaSec 18.1: Static generic metadata/manifests present, zero dynamic document.title leaks, and zero sensitive DOM attribute leaks',
+      `genericMeta=${hasGenericMeta} noDocTitle=${noDocTitleMutation} noDomAttrs=${noDomAttributeLeaks}`
+    );
+
+    const fullMirrorPairs: Array<[string, string]> = [
+      ['index.html', 'public/index.html'],
+      ['landing.html', 'public/landing.html'],
+      ['src/scripts/app-core.js', 'public/scripts/app-core.js'],
+      ['src/scripts/app-modules.js', 'public/scripts/app-modules.js'],
+      ['src/scripts/auth-manager.js', 'public/scripts/auth-manager.js'],
+      ['src/scripts/cloud-sync.js', 'public/scripts/cloud-sync.js'],
+      ['src/scripts/extended-features.js', 'public/scripts/extended-features.js'],
+      ['src/scripts/github-sync.js', 'public/scripts/github-sync.js'],
+      ['src/scripts/supabase-bridge.js', 'public/scripts/supabase-bridge.js'],
+      ['src/scripts/workspace-controls.js', 'public/scripts/workspace-controls.js']
+    ];
+    const fullMismatches = fullMirrorPairs.filter(([a, b]) => {
+      const aBuf = fs.readFileSync(path.resolve(process.cwd(), a));
+      const bBuf = fs.readFileSync(path.resolve(process.cwd(), b));
+      return !aBuf.equals(bBuf);
+    });
+    assert(
+      fullMismatches.length === 0,
+      'SyncParity 18.2: All HTML & src/scripts/* files match public/ mirrors byte-for-byte',
+      fullMismatches.map(([a, b]) => `${a} !== ${b}`).join(', ')
+    );
+
+    // 18.3 ForecasterStorageLifecycle post-sync cleanup + protection guards
+    const lifecycleDom = createMockDomEnv({
+      forecaster_auth_token: 'tok_lifecycle_test',
+      forecaster_auth_user: JSON.stringify({ id: 'usr_life_1', vaultId: 'life-vault', role: 'owner' }),
+      pro_transactions: JSON.stringify([
+        { id: 'tx_synced_1', amount: 150, type: 'expense', date: '2026-12-01' },
+        { id: 'tx_pending_1', amount: 250, type: 'expense', date: '2026-12-01', syncStatus: 'pending' },
+        { id: 'tx_edit_1', amount: 350, type: 'expense', date: '2026-12-01' }
+      ]),
+      pro_expenses: JSON.stringify([{ id: 'leg_1', amount: 10 }]),
+      pro_income: JSON.stringify([{ id: 'leg_2', amount: 20 }]),
+      pro_pharmacy: JSON.stringify([{ id: 'phm_synced_1', name: 'Panadol', quantity: 2 }]),
+      pro_stock: JSON.stringify([{ id: 'stk_synced_1', name: 'Filter', quantity: 3 }]),
+      pro_vehicles: JSON.stringify([{ id: 'veh_1', make: 'Maker', model: 'Sedan', plate: 'ABC 123' }]),
+      pro_vehicle_fuel: JSON.stringify([{ id: 'fuel_1', vehicleId: 'veh_1', cost: 200 }]),
+      pro_vehicle_maintenance: JSON.stringify([{ id: 'mnt_1', vehicleId: 'veh_1', totalCost: 400 }]),
+      pro_rental_properties_v1: JSON.stringify([{ id: 'prop_1', name: 'Unit 1' }]),
+      pro_rental_contracts_v1: JSON.stringify([{ id: 'rc_1', property: 'Unit 1' }]),
+      pro_medical_cases_v1: JSON.stringify([
+        {
+          id: 'case_synced_1',
+          title: 'Synced Case',
+          visits: [{ visitId: 'v1', attachments: [{ docId: 'doc_1', fileName: 'a.pdf', dataUrl: 'data:application/pdf;base64,AAAA' }] }]
+        },
+        {
+          id: 'case_edit_1',
+          title: 'Editing Case',
+          visits: [
+            {
+              visitId: 'v2',
+              attachments: [
+                { docId: 'doc_synced_in_edit', fileName: 'old.pdf', dataUrl: 'data:application/pdf;base64,OLD_B64' },
+                { docId: 'doc_pending_in_edit', fileName: 'new.pdf', syncStatus: 'pending', dataUrl: 'data:application/pdf;base64,NEW_B64' }
+              ]
+            }
+          ]
+        }
+      ]),
+      pro_medical_deduction_logs_v1: JSON.stringify([
+        { id: 'log_1', medicalCaseId: 'case_synced_1', itemNameSnapshot: 'Panadol' }
+      ])
+    });
+    const editExpenseEl = lifecycleDom.getOrCreateEl('edit-expense-id', 'input');
+    editExpenseEl.value = 'tx_edit_1';
+    const medEditEl = lifecycleDom.getOrCreateEl('medcase-edit-id', 'input');
+    medEditEl.value = 'case_edit_1';
+
+    let usageRecalcCalls = 0;
+    lifecycleDom.sandbox.window.estimateLocalStorageUsage = () => {
+      usageRecalcCalls++;
+      const stats = { usedChars: 123, quotaChars: 5242880, remainingChars: 5242757, pct: 0.01 };
+      lifecycleDom.sandbox.window.lastLocalStorageUsageStats = stats;
+      return stats;
+    };
+    lifecycleDom.sandbox.window.transactions = JSON.parse(lifecycleDom.storage.get('pro_transactions') || '[]');
+    lifecycleDom.sandbox.window.pharmacyData = JSON.parse(lifecycleDom.storage.get('pro_pharmacy') || '[]');
+    lifecycleDom.sandbox.window.stockData = JSON.parse(lifecycleDom.storage.get('pro_stock') || '[]');
+    lifecycleDom.sandbox.window.medicalCases = JSON.parse(lifecycleDom.storage.get('pro_medical_cases_v1') || '[]');
+    lifecycleDom.sandbox.window.medicalDeductionLogs = JSON.parse(lifecycleDom.storage.get('pro_medical_deduction_logs_v1') || '[]');
+
+    vm.runInNewContext(cloudSyncCodeSec, lifecycleDom.sandbox);
+
+    const lifecycleApi = lifecycleDom.sandbox.window.ForecasterStorageLifecycle;
+    const unconfirmedPrune = lifecycleApi.pruneSyncedLocalStorage({ confirmed: false });
+    lifecycleDom.storage.set('forecaster_cloud_pending_changes', 'true');
+    const dirtyPrune = lifecycleApi.pruneSyncedLocalStorage({ confirmed: true });
+    lifecycleDom.storage.delete('forecaster_cloud_pending_changes');
+
+    lifecycleApi.markPendingReversal('maint', 'mnt_1');
+    const confirmedPrune = lifecycleApi.pruneSyncedLocalStorage({ confirmed: true, source: 'unit_test' });
+    const retainedTxns = JSON.parse(lifecycleDom.storage.get('pro_transactions') || '[]');
+    const retainedCases = JSON.parse(lifecycleDom.storage.get('pro_medical_cases_v1') || '[]');
+    const retainedMaint = JSON.parse(lifecycleDom.storage.get('pro_vehicle_maintenance') || '[]');
+    const keptEditAttSynced = retainedCases[0]?.visits?.[0]?.attachments?.find((a: any) => a.docId === 'doc_synced_in_edit');
+    const keptEditAttPending = retainedCases[0]?.visits?.[0]?.attachments?.find((a: any) => a.docId === 'doc_pending_in_edit');
+
+    // Clear reversal and edit guards, then prune remaining confirmed items
+    lifecycleApi.clearPendingReversals();
+    editExpenseEl.value = '';
+    medEditEl.value = '';
+    lifecycleDom.sandbox.window.transactions = [{ id: 'tx_synced_1', amount: 150 }];
+    lifecycleDom.sandbox.window.medicalCases = [{ id: 'case_synced_1', visits: [{ visitId: 'v1', attachments: [{ docId: 'doc_1', dataUrl: 'data:application/pdf;base64,AAAA' }] }] }];
+    lifecycleDom.storage.set('pro_transactions', JSON.stringify(lifecycleDom.sandbox.window.transactions));
+    lifecycleDom.storage.set('pro_medical_cases_v1', JSON.stringify(lifecycleDom.sandbox.window.medicalCases));
+    const finalPrune = lifecycleApi.pruneSyncedLocalStorage({ confirmed: true, source: 'unit_test_final' });
+
+    assert(
+      unconfirmedPrune.pruned === false &&
+      dirtyPrune.pruned === false &&
+      confirmedPrune.pruned === true &&
+      !lifecycleDom.storage.has('pro_pharmacy') &&
+      !lifecycleDom.storage.has('pro_stock') &&
+      !lifecycleDom.storage.has('pro_expenses') &&
+      !lifecycleDom.storage.has('pro_income') &&
+      !lifecycleDom.storage.has('pro_vehicles') &&
+      !lifecycleDom.storage.has('pro_vehicle_fuel') &&
+      !lifecycleDom.storage.has('pro_rental_contracts_v1') &&
+      retainedMaint.length === 1 && retainedMaint[0].id === 'mnt_1' &&
+      retainedTxns.length === 2 &&
+      retainedTxns.some((t: any) => t.id === 'tx_pending_1') &&
+      retainedTxns.some((t: any) => t.id === 'tx_edit_1') &&
+      retainedCases.length === 1 && retainedCases[0].id === 'case_edit_1' &&
+      !keptEditAttSynced?.dataUrl && keptEditAttSynced?.storagePruned === true &&
+      keptEditAttPending?.dataUrl === 'data:application/pdf;base64,NEW_B64' &&
+      usageRecalcCalls >= 1 &&
+      finalPrune.pruned === true &&
+      !lifecycleDom.storage.has('pro_transactions') &&
+      !lifecycleDom.storage.has('pro_medical_cases_v1') &&
+      !lifecycleDom.storage.has('pro_vehicle_maintenance') &&
+      lifecycleDom.sandbox.window.medicalCases.length === 1 &&
+      lifecycleDom.sandbox.window.medicalCases[0].visits[0].attachments[0].dataUrl === 'data:application/pdf;base64,AAAA',
+      'StorageLifecycle 18.3: Post-sync pruning removes confirmed keys, preserves pending/active-edit/reversal items, strips synced attachment base64, recalculates quota, and keeps memory live',
+      `unconf=${unconfirmedPrune.pruned} dirty=${dirtyPrune.pruned} txns=${retainedTxns.length} maint=${retainedMaint.length} finalRem=${finalPrune.removedKeys.length}`
     );
 
     console.log('\n======================================================');

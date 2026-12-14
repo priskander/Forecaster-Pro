@@ -292,6 +292,18 @@
     dispatchRentalWorkspaceRefresh();
   };
 
+  function safeExtPersist(key, val) {
+    if (typeof window !== 'undefined' && typeof window.safePersistLocalKey === 'function') {
+      return window.safePersistLocalKey(key, val);
+    }
+    try {
+      localStorage.setItem(key, val);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function loadRentalDatabase() {
     if (rentalIsDemo()) {
       if (!Array.isArray(rentalContracts) || rentalContracts.length === 0) {
@@ -303,15 +315,51 @@
       window.resetRentalInMemory();
       return;
     }
-    try { rentalContracts = JSON.parse(localStorage.getItem(RENTAL_DB_KEY) || '[]'); } catch (e) { rentalContracts = []; }
-    try { rentalNotificationLog = JSON.parse(localStorage.getItem(RENTAL_LOG_KEY) || '[]'); } catch (e) { rentalNotificationLog = []; }
-    try { rentalNotificationConfig = Object.assign({ emailWebhook: '', smsWebhook: '' }, JSON.parse(localStorage.getItem(RENTAL_CONFIG_KEY) || '{}')); } catch (e) { rentalNotificationConfig = { emailWebhook: '', smsWebhook: '' }; }
+    const rawContracts = localStorage.getItem(RENTAL_DB_KEY);
+    if (rawContracts !== null) {
+      try { rentalContracts = JSON.parse(rawContracts || '[]'); } catch (e) { rentalContracts = []; }
+    } else if (!window._forecasterHydratedFromCloud || !Array.isArray(rentalContracts)) {
+      rentalContracts = [];
+    }
+    const rawLogs = localStorage.getItem(RENTAL_LOG_KEY);
+    if (rawLogs !== null) {
+      try { rentalNotificationLog = JSON.parse(rawLogs || '[]'); } catch (e) { rentalNotificationLog = []; }
+    } else if (!window._forecasterHydratedFromCloud || !Array.isArray(rentalNotificationLog)) {
+      rentalNotificationLog = [];
+    }
+    const rawCfg = localStorage.getItem(RENTAL_CONFIG_KEY);
+    if (rawCfg !== null) {
+      try { rentalNotificationConfig = Object.assign({ emailWebhook: '', smsWebhook: '' }, JSON.parse(rawCfg || '{}')); } catch (e) { rentalNotificationConfig = { emailWebhook: '', smsWebhook: '' }; }
+    } else if (!window._forecasterHydratedFromCloud || !rentalNotificationConfig) {
+      rentalNotificationConfig = { emailWebhook: '', smsWebhook: '' };
+    }
     const email = document.getElementById('rental-email-webhook');
     const sms = document.getElementById('rental-sms-webhook');
     if (email) email.value = rentalNotificationConfig.emailWebhook || '';
     if (sms) sms.value = rentalNotificationConfig.smsWebhook || '';
   }
   window.loadRentalDatabase = loadRentalDatabase;
+
+  window.getRentalInMemoryState = function () {
+    return {
+      rentalContracts: Array.isArray(rentalContracts) ? rentalContracts.slice() : [],
+      rentalNotifications: Array.isArray(rentalNotificationLog) ? rentalNotificationLog.slice() : [],
+      rentalNotificationConfig: rentalNotificationConfig ? { ...rentalNotificationConfig } : { emailWebhook: '', smsWebhook: '' }
+    };
+  };
+
+  window.hydrateRentalMemoryFromCloud = function (vault) {
+    if (!vault || typeof vault !== 'object') return;
+    if (Array.isArray(vault.rentalContracts)) {
+      rentalContracts = scrubSensitiveRentalRecord(vault.rentalContracts);
+    }
+    if (Array.isArray(vault.rentalNotifications)) {
+      rentalNotificationLog = vault.rentalNotifications.slice();
+    }
+    if (vault.rentalNotificationConfig && typeof vault.rentalNotificationConfig === 'object') {
+      rentalNotificationConfig = Object.assign({ emailWebhook: '', smsWebhook: '' }, vault.rentalNotificationConfig);
+    }
+  };
 
   function notifyCloudChange() {
     if (rentalIsDemo()) return;
@@ -322,18 +370,18 @@
 
   function saveRentalDatabase() {
     if (rentalIsDemo()) return;
-    localStorage.setItem(RENTAL_DB_KEY, JSON.stringify(scrubSensitiveRentalRecord(rentalContracts)));
+    safeExtPersist(RENTAL_DB_KEY, JSON.stringify(scrubSensitiveRentalRecord(rentalContracts)));
     notifyCloudChange();
   }
 
   function saveRentalLog() {
     if (rentalIsDemo()) return;
-    localStorage.setItem(RENTAL_LOG_KEY, JSON.stringify(rentalNotificationLog.slice(0, 300)));
+    safeExtPersist(RENTAL_LOG_KEY, JSON.stringify(rentalNotificationLog.slice(0, 300)));
   }
 
   function saveRentalConfig() {
     if (rentalIsDemo()) return;
-    localStorage.setItem(RENTAL_CONFIG_KEY, JSON.stringify(rentalNotificationConfig));
+    safeExtPersist(RENTAL_CONFIG_KEY, JSON.stringify(rentalNotificationConfig));
     notifyCloudChange();
   }
 
@@ -680,7 +728,23 @@
     if (typeof window.triggerToast === 'function') window.triggerToast('Contract flagged for non-renewal.', 'info');
   };
 
-  window.openRentalDocument = function (url) { if (url) window.open(url, '_blank', 'noopener,noreferrer'); };
+  window.openRentalDocument = function (url) {
+    if (!url) return;
+    try {
+      const a = document.createElement('a');
+      a.href = String(url);
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (_) {}
+  };
+  window.openRentalDocumentById = function (contractId) {
+    const c = Array.isArray(rentalContracts) ? rentalContracts.find(x => x && x.id === contractId) : null;
+    if (c && c.documentLink) window.openRentalDocument(c.documentLink);
+  };
 
   let _rentalPayContext = null;
 
@@ -1417,7 +1481,7 @@
           ${isViewer ? '' : `<button onclick="flagRentalNonRenewal('${safeId}')" class="text-[10px] text-amber-600 font-bold hover:underline cursor-pointer">Non-Renew</button>`}
           <button onclick="sendRentalReminder('${safeId}','email')" class="text-[10px] text-indigo-600 font-bold hover:underline cursor-pointer">Email</button>
           <button onclick="sendRentalReminder('${safeId}','sms')" class="text-[10px] text-sky-600 font-bold hover:underline cursor-pointer">SMS</button>
-          ${c.documentLink ? `<button data-rental-url="${rentalEscape(c.documentLink)}" onclick="openRentalDocument(this.dataset.rentalUrl)" class="text-[10px] text-slate-600 font-bold hover:underline cursor-pointer">Doc</button>` : ''}
+          ${c.documentLink ? `<button onclick="openRentalDocumentById('${safeId}')" class="text-[10px] text-slate-600 font-bold hover:underline cursor-pointer">Doc</button>` : ''}
           ${isViewer ? '' : `<button onclick="deleteRentalContract('${safeId}')" class="text-[10px] text-rose-600 font-bold hover:underline cursor-pointer">Delete</button>`}
         </div></td>
       </tr>`;
@@ -1847,11 +1911,23 @@
     });
   };
 
+  const safeVehPersist = (key, val) => {
+    if (typeof window !== 'undefined' && typeof window.safePersistLocalKey === 'function') {
+      return window.safePersistLocalKey(key, val);
+    }
+    try {
+      localStorage.setItem(key, val);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
   const save=(skipCloudNotify = false)=>{
     if (isDemoUser()) return;
-    localStorage.setItem(VDB,JSON.stringify(scrubVehicleSensitiveForStorage(vehicles)));
-    localStorage.setItem(VFU,JSON.stringify(fuels));
-    localStorage.setItem(VMN,JSON.stringify(maint));
+    safeVehPersist(VDB,JSON.stringify(scrubVehicleSensitiveForStorage(vehicles)));
+    safeVehPersist(VFU,JSON.stringify(fuels));
+    safeVehPersist(VMN,JSON.stringify(maint));
     if (!skipCloudNotify && window.ForecasterCloudSync && !window.ForecasterCloudSync._isApplyingRemote && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
@@ -1913,7 +1989,7 @@
       }
     });
     if (!isDemoUser()) {
-      localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+      safeVehPersist('pro_stock', JSON.stringify(window.stockData));
     }
 
     save();
@@ -2019,43 +2095,45 @@
 
     if (Array.isArray(window.stockData) && window.stockData.some(p => p && demoPartIds.has(p.id))) {
       window.stockData = window.stockData.filter(p => p && !demoPartIds.has(p.id));
-      localStorage.setItem('pro_stock', JSON.stringify(window.stockData));
+      if (localStorage.getItem('pro_stock') !== null) safeVehPersist('pro_stock', JSON.stringify(window.stockData));
       anyChanged = true;
     }
 
     if (Array.isArray(window.pharmacyData) && window.pharmacyData.some(p => p && demoPharmacyIds.has(p.id))) {
       window.pharmacyData = window.pharmacyData.filter(p => p && !demoPharmacyIds.has(p.id));
-      localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
+      if (localStorage.getItem('pro_pharmacy') !== null) safeVehPersist('pro_pharmacy', JSON.stringify(window.pharmacyData));
       anyChanged = true;
     }
 
     if (Array.isArray(window.transactions) && window.transactions.some(t => t && (demoTxnIds.has(t.id) || demoVehIds.has(t.refId) || t.refId === 'mnt_toyota_40k' || t.refId === 'fuel_toyota_1' || t.refId === 'fuel_toyota_2' || t.refId === 'fuel_elantra_1' || t.refId === 'mnt_sedan_1' || t.refId === 'fuel_sedan_1' || t.refId === 'fuel_sedan_2'))) {
       window.transactions = window.transactions.filter(t => t && !demoTxnIds.has(t.id) && !demoVehIds.has(t.refId) && t.refId !== 'mnt_toyota_40k' && t.refId !== 'fuel_toyota_1' && t.refId !== 'fuel_toyota_2' && t.refId !== 'fuel_elantra_1' && t.refId !== 'mnt_sedan_1' && t.refId !== 'fuel_sedan_1' && t.refId !== 'fuel_sedan_2');
-      localStorage.setItem('pro_transactions', JSON.stringify(window.transactions));
+      if (localStorage.getItem('pro_transactions') !== null) safeVehPersist('pro_transactions', JSON.stringify(window.transactions));
       anyChanged = true;
     }
 
     if (Array.isArray(window.accounts) && window.accounts.some(a => a && demoAccIds.has(a.id))) {
       window.accounts = window.accounts.filter(a => a && !demoAccIds.has(a.id));
-      localStorage.setItem('pro_accounts', JSON.stringify(window.accounts));
+      if (localStorage.getItem('pro_accounts') !== null) safeVehPersist('pro_accounts', JSON.stringify(window.accounts));
       anyChanged = true;
     }
 
     const demoRentalPropIds = new Set(['prop_pi_101', 'prop_pi_102', 'prop_pi_103']);
     const demoRentalContractIds = new Set(['rc_demo_101', 'rc_demo_102']);
     try {
-      const curRentalProps = JSON.parse(localStorage.getItem('pro_rental_properties_v1') || '[]');
+      const rawRentalProps = localStorage.getItem('pro_rental_properties_v1');
+      const curRentalProps = rawRentalProps !== null ? JSON.parse(rawRentalProps || '[]') : [];
       if (Array.isArray(curRentalProps) && curRentalProps.some(p => p && demoRentalPropIds.has(p.id))) {
         const cleanedProps = curRentalProps.filter(p => p && !demoRentalPropIds.has(p.id));
-        localStorage.setItem('pro_rental_properties_v1', JSON.stringify(cleanedProps));
+        safeVehPersist('pro_rental_properties_v1', JSON.stringify(cleanedProps));
         if (typeof window.rpmLoad === 'function') window.rpmLoad();
         if (typeof window.rpmRenderDropdown === 'function') window.rpmRenderDropdown();
         anyChanged = true;
       }
-      const curRentalContracts = JSON.parse(localStorage.getItem('pro_rental_contracts_v1') || '[]');
+      const rawRentalContracts = localStorage.getItem('pro_rental_contracts_v1');
+      const curRentalContracts = rawRentalContracts !== null ? JSON.parse(rawRentalContracts || '[]') : [];
       if (Array.isArray(curRentalContracts) && curRentalContracts.some(c => c && demoRentalContractIds.has(c.id))) {
         const cleanedContracts = curRentalContracts.filter(c => c && !demoRentalContractIds.has(c.id));
-        localStorage.setItem('pro_rental_contracts_v1', JSON.stringify(cleanedContracts));
+        safeVehPersist('pro_rental_contracts_v1', JSON.stringify(cleanedContracts));
         if (typeof window.loadRentalDatabase === 'function') window.loadRentalDatabase();
         if (typeof window.renderRentalManagement === 'function') window.renderRentalManagement();
         anyChanged = true;
@@ -2101,9 +2179,24 @@
       return;
     }
 
-    try { vehicles = JSON.parse(localStorage.getItem(VDB) || '[]'); } catch (e) { vehicles = []; }
-    try { fuels = JSON.parse(localStorage.getItem(VFU) || '[]'); } catch (e) { fuels = []; }
-    try { maint = JSON.parse(localStorage.getItem(VMN) || '[]'); } catch (e) { maint = []; }
+    const rawVeh = localStorage.getItem(VDB);
+    if (rawVeh !== null) {
+      try { vehicles = JSON.parse(rawVeh || '[]'); } catch (e) { vehicles = []; }
+    } else if (!window._forecasterHydratedFromCloud || !Array.isArray(vehicles)) {
+      vehicles = [];
+    }
+    const rawFuel = localStorage.getItem(VFU);
+    if (rawFuel !== null) {
+      try { fuels = JSON.parse(rawFuel || '[]'); } catch (e) { fuels = []; }
+    } else if (!window._forecasterHydratedFromCloud || !Array.isArray(fuels)) {
+      fuels = [];
+    }
+    const rawMaint = localStorage.getItem(VMN);
+    if (rawMaint !== null) {
+      try { maint = JSON.parse(rawMaint || '[]'); } catch (e) { maint = []; }
+    } else if (!window._forecasterHydratedFromCloud || !Array.isArray(maint)) {
+      maint = [];
+    }
     window.cleanDemoDataIfNonDemo();
   };
   window.loadVehicleDatabase = load;
@@ -2656,7 +2749,7 @@
     maint.unshift(maintRecord);
 
     v.odometer=Math.max(Number(v.odometer||0),od);
-    if (!isDemoUser()) localStorage.setItem('pro_stock',JSON.stringify(window.stockData));
+    if (!isDemoUser()) safeVehPersist('pro_stock',JSON.stringify(window.stockData));
     save();
     if (window.ForecasterSupabase) {
       if (typeof window.ForecasterSupabase.upsertVehicleMaintenance === 'function') window.ForecasterSupabase.upsertVehicleMaintenance(maintRecord);
@@ -2716,7 +2809,11 @@
     }
 
     maint=maint.filter(x=>x.id!==id);
-    if (!isDemoUser()) localStorage.setItem('pro_stock',JSON.stringify(window.stockData));
+    if (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.markPendingReversal === 'function') {
+      window.ForecasterStorageLifecycle.markPendingReversal('maint', id);
+      restoredParts.forEach(p => { if (p && p.id) window.ForecasterStorageLifecycle.markPendingReversal('stock', p.id); });
+    }
+    if (!isDemoUser()) safeVehPersist('pro_stock',JSON.stringify(window.stockData));
     save();
     if (window.ForecasterSupabase) {
       if (typeof window.ForecasterSupabase.deleteVehicleMaintenance === 'function') window.ForecasterSupabase.deleteVehicleMaintenance(id);
@@ -2992,7 +3089,7 @@
       window.updateVehiclePartsTotal();
       window.ForecasterPrivacy?.applyMasking?.();
     } catch(err) {
-      console.error('[Forecaster] renderVehicleManagement error:', err);
+      console.error('[Forecaster] renderVehicleManagement error:', err?.name || 'RENDER_ERROR');
     }
   };
 
@@ -3070,10 +3167,20 @@
       rpmProperties = [];
       return;
     }
-    try { rpmProperties = JSON.parse(localStorage.getItem(RPM_DB_KEY) || '[]'); }
-    catch (e) { rpmProperties = []; }
+    const rawRpm = localStorage.getItem(RPM_DB_KEY);
+    if (rawRpm !== null) {
+      try { rpmProperties = JSON.parse(rawRpm || '[]'); }
+      catch (e) { rpmProperties = []; }
+    } else if (!window._forecasterHydratedFromCloud || !Array.isArray(rpmProperties)) {
+      rpmProperties = [];
+    }
   }
   window.rpmLoad = rpmLoad;
+
+  window.hydrateRpmMemoryFromCloud = function(list) {
+    if (!Array.isArray(list)) return;
+    rpmProperties = list.slice();
+  };
 
   function rpmEscape(v) {
     return String(v ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
@@ -3084,7 +3191,11 @@
     const cleaned = (typeof window !== 'undefined' && window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.scrubSensitiveForStorage === 'function')
       ? window.ForecasterStorageSecurity.scrubSensitiveForStorage(rpmProperties)
       : rpmProperties;
-    localStorage.setItem(RPM_DB_KEY, JSON.stringify(cleaned));
+    if (typeof window !== 'undefined' && typeof window.safePersistLocalKey === 'function') {
+      window.safePersistLocalKey(RPM_DB_KEY, JSON.stringify(cleaned));
+    } else {
+      try { localStorage.setItem(RPM_DB_KEY, JSON.stringify(cleaned)); } catch (_) {}
+    }
     if (window.ForecasterCloudSync && !window.ForecasterCloudSync._isApplyingRemote && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }

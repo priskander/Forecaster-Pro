@@ -2483,7 +2483,7 @@
         }
 
       } catch (err) {
-        console.error('[Admin Dashboard Error]', err);
+        console.error('[Admin Dashboard Error]', err?.name || 'ADMIN_DASHBOARD_ERROR');
         if (typeof window.triggerToast === 'function') {
           window.triggerToast(err.message, 'error');
         }
@@ -3344,7 +3344,7 @@
         if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
         this.loadAdminDashboard();
       } catch (err) {
-        console.error('assignDemoTrainingData error:', err);
+        console.error('assignDemoTrainingData error:', err?.name || 'DEMO_ASSIGN_ERROR');
         if (typeof window.triggerToast === 'function') window.triggerToast(err.message, 'error');
       }
     },
@@ -3411,7 +3411,7 @@
         if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
         this.loadAdminDashboard();
       } catch (err) {
-        console.error('clearToCleanSlate error:', err);
+        console.error('clearToCleanSlate error:', err?.name || 'CLEAN_SLATE_ERROR');
         if (typeof window.triggerToast === 'function') window.triggerToast(err.message, 'error');
       }
     },

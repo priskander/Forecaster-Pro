@@ -5,9 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
   <title>Forecaster Pro V. 01.06.12 - Financial &amp; Operations Workspace</title>
   <meta name="description" content="Unified financial ledger, intelligent depletion & expiry guard, rental contracts, and vehicle fleet management PWA." />
+  <meta name="keywords" content="personal finance, household ledger, budget allocations, inventory forecasting, pharmacy stock, fleet maintenance, rental management" />
   <meta property="og:title" content="Forecaster Pro - Unified Financial Ledger" />
   <meta property="og:description" content="Unified financial ledger, intelligent depletion & expiry guard, rental contracts, and vehicle fleet management PWA." />
   <meta property="og:type" content="website" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="Forecaster Pro - Unified Financial Ledger" />
+  <meta name="twitter:description" content="Unified financial ledger, intelligent depletion & expiry guard, rental contracts, and vehicle fleet management PWA." />
   <meta name="theme-color" content="#2563eb" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -108,7 +112,7 @@
           window.renderAllViews();
         }
       } catch(err) {
-        console.warn('[Forecaster] renderAllViews during switchView:', err);
+        console.warn('[Forecaster] renderAllViews during switchView:', err?.name || 'RENDER_WARN');
       }
 
       if (cleanId === 'vehicles' && typeof window.renderVehicleManagement === 'function') {
@@ -5585,7 +5589,7 @@
             })
             .catch(function (err) {
               mountPromise = null;
-              console.error('[rental-embed] Lazy load failed:', err);
+              console.error('[rental-embed] Lazy load failed:', err?.name || 'LOAD_ERROR');
               return false;
             });
         }
