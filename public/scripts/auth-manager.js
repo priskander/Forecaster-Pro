@@ -1251,6 +1251,7 @@
         window.pharmacyData = [];
         window.medicalCases = [];
         window.medicalDeductionLogs = [];
+        window.medicalFamilyMembers = [];
         window.vehicles = [];
         window.fuels = [];
         window.maint = [];
@@ -1262,6 +1263,7 @@
         localStorage.setItem('pro_pharmacy', JSON.stringify([]));
         localStorage.setItem('pro_medical_cases_v1', JSON.stringify([]));
         localStorage.setItem('pro_medical_deduction_logs_v1', JSON.stringify([]));
+        localStorage.setItem('pro_family_members_v1', JSON.stringify([]));
         localStorage.setItem('pro_vehicles', JSON.stringify([]));
         localStorage.setItem('pro_vehicle_fuel', JSON.stringify([]));
         localStorage.setItem('pro_vehicle_maintenance', JSON.stringify([]));
@@ -1322,6 +1324,7 @@
           window.pharmacyData = [];
           window.medicalCases = [];
           window.medicalDeductionLogs = [];
+          window.medicalFamilyMembers = [];
           window.vehicles = [];
           window.fuels = [];
           window.maint = [];
@@ -1371,6 +1374,7 @@
         window.pharmacyData = [];
         window.medicalCases = [];
         window.medicalDeductionLogs = [];
+        window.medicalFamilyMembers = [];
         window.vehicles = [];
         window.fuels = [];
         window.maint = [];
@@ -1435,7 +1439,7 @@
           'pro_transactions', 'pro_expenses', 'pro_income', 'pro_accounts', 'pro_account_transfers',
           'pro_budget_limits', 'pro_allocations_mode', 'pro_allocations_month',
           'pro_custom_categories', 'pro_custom_subcategories', 'pro_installment_plans_v1', 'pro_category_icon_overrides_v1', 'pro_stock', 'pro_pharmacy',
-          'pro_medical_cases_v1', 'pro_medical_deduction_logs_v1',
+          'pro_medical_cases_v1', 'pro_medical_deduction_logs_v1', 'pro_family_members_v1',
           'pro_spare_parts', 'pro_hidden_items', 'pro_vehicles', 'pro_vehicle_fuel', 'pro_vehicle_maintenance',
           'pro_rental_properties_v1', 'pro_rental_contracts_v1', 'pro_rental_tenants_v1',
           'pro_rental_receipts_v1', 'pro_rental_deposit_deductions_v1', 'pro_rental_notifications_v1',
@@ -1484,6 +1488,7 @@
         window.pharmacyData = [];
         window.medicalCases = [];
         window.medicalDeductionLogs = [];
+        window.medicalFamilyMembers = [];
         window.vehicles = [];
         window.fuels = [];
         window.maint = [];
@@ -3317,6 +3322,7 @@
           window.pharmacyData = data.vault.pharmacyData || [];
           window.medicalCases = data.vault.medicalCases || [];
           window.medicalDeductionLogs = data.vault.medicalDeductionLogs || [];
+          window.medicalFamilyMembers = data.vault.medicalFamilyMembers || [];
           if (data.vault.budgetLimits) window.budgetLimits = data.vault.budgetLimits;
 
           localStorage.setItem('pro_transactions', JSON.stringify(window.transactions));
@@ -3325,6 +3331,7 @@
           localStorage.setItem('pro_pharmacy', JSON.stringify(window.pharmacyData));
           localStorage.setItem('pro_medical_cases_v1', JSON.stringify(window.medicalCases));
           localStorage.setItem('pro_medical_deduction_logs_v1', JSON.stringify(window.medicalDeductionLogs));
+          localStorage.setItem('pro_family_members_v1', JSON.stringify(window.medicalFamilyMembers));
           localStorage.setItem('pro_budget_limits', JSON.stringify(window.budgetLimits));
         }
 
@@ -3378,6 +3385,7 @@
         window.pharmacyData = [];
         window.medicalCases = [];
         window.medicalDeductionLogs = [];
+        window.medicalFamilyMembers = [];
         window.budgetLimits = { income: 0, expense: 0 };
 
         localStorage.setItem('pro_transactions', JSON.stringify([]));
@@ -3387,6 +3395,7 @@
         localStorage.setItem('pro_pharmacy', JSON.stringify([]));
         localStorage.setItem('pro_medical_cases_v1', JSON.stringify([]));
         localStorage.setItem('pro_medical_deduction_logs_v1', JSON.stringify([]));
+        localStorage.setItem('pro_family_members_v1', JSON.stringify([]));
         localStorage.setItem('pro_budget_limits', JSON.stringify(window.budgetLimits));
 
         if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
@@ -4373,6 +4382,7 @@
           window.pharmacyData = [];
           window.medicalCases = [];
           window.medicalDeductionLogs = [];
+          window.medicalFamilyMembers = [];
           window.vehicles = [];
           window.fuels = [];
           window.maint = [];

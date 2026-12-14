@@ -202,6 +202,7 @@
       'pro_pharmacy',
       'pro_medical_cases_v1',
       'pro_medical_deduction_logs_v1',
+      'pro_family_members_v1',
       'pro_spare_parts',
       'pro_hidden_items',
       'pro_vehicles',
@@ -265,6 +266,7 @@
       window.pharmacyData = [];
       window.medicalCases = [];
       window.medicalDeductionLogs = [];
+      window.medicalFamilyMembers = [];
       window.vehicles = [];
       window.fuels = [];
       window.maint = [];

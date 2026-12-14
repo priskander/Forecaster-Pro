@@ -1901,6 +1901,319 @@ async function runTests() {
   );
 
   // ============================================================================
+  // 16. Multi-Visit Medical Cases, Umbrella Patients, Insurance Routing & Attachments
+  // ============================================================================
+  console.log('\n[Test Category 16] Multi-Visit Medical Cases, Family Umbrella, Ledger Routing & Security...');
+
+  // 16.1 Demo Mode Zero-LocalStorage Isolation & Umbrella Options
+  const mvDemoStore = new Map<string, string>();
+  const mvDemoSandbox: any = {
+    console, Math, Number, parseFloat, parseInt, isNaN, isFinite,
+    Date, JSON, Array, Object, Set, Map, String, RegExp, Error, Promise,
+    encodeURIComponent, decodeURIComponent,
+    setTimeout: () => 0, clearTimeout: () => {},
+    scrollTo: () => {},
+    localStorage: {
+      getItem: (k: string) => mvDemoStore.has(k) ? mvDemoStore.get(k)! : null,
+      setItem: (k: string, v: string) => { mvDemoStore.set(k, String(v)); },
+      removeItem: (k: string) => { mvDemoStore.delete(k); }
+    },
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    document: {
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => ({ id: '', className: '', innerHTML: '', dataset: {}, appendChild: () => {}, remove: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} }, style: {} }),
+      body: { appendChild: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} } },
+      addEventListener: () => {}
+    },
+    addEventListener: () => {},
+    triggerToast: () => {},
+    isDemoUser: () => true,
+    ForecasterAuth: {
+      getUser: () => ({ id: 'usr_demo_primary', name: 'Demo Primary Holder', email: 'demo@forecaster.invalid' }),
+      canEdit: () => true,
+      canDeleteOrRestore: () => true
+    }
+  };
+  mvDemoSandbox.window = mvDemoSandbox;
+  mvDemoSandbox.globalThis = mvDemoSandbox;
+  vm.runInNewContext(appCoreCode, mvDemoSandbox);
+  mvDemoSandbox.medicalFamilyMembers = [{ id: 'fam_demo_1', name: 'Child Demo', relationship: 'child', note: 'Pediatric' }];
+  mvDemoSandbox.__forecasterOrgMembersCache = [{ id: 'org_u2', name: 'Org Partner', email: 'partner@org.invalid' }];
+  mvDemoSandbox.saveMedicalFamilyMembersDatabase();
+  const umbrellaOpts = mvDemoSandbox.getMedicalPatientOptions();
+
+  assert(
+    umbrellaOpts.some((o: any) => o.source === 'primary' && o.name === 'Demo Primary Holder') &&
+    umbrellaOpts.some((o: any) => o.source === 'family' && o.name === 'Child Demo') &&
+    umbrellaOpts.some((o: any) => o.source === 'organization' && o.name === 'Org Partner') &&
+    mvDemoStore.size === 0,
+    'Umbrella Patient Options & Demo Zero-Storage Isolation',
+    `Options count=${umbrellaOpts.length}, mvDemoStoreKeys=${mvDemoStore.size}`
+  );
+
+  // 16.2 Legacy Auto-Migration, Insurance 100%-Covered Zero-Tx Guard, Partial Co-Pay Routing & Cleanup
+  const medStore = new Map<string, string>();
+  medStore.set('forecaster_auth_token', 'tok_non_demo');
+  medStore.set('forecaster_auth_user', JSON.stringify({ id: 'usr_med_1', name: 'Primary Parent', email: 'parent@med.local' }));
+  const medSandbox: any = {
+    console, Math, Number, parseFloat, parseInt, isNaN, isFinite,
+    Date, JSON, Array, Object, Set, Map, String, RegExp, Error, Promise,
+    encodeURIComponent, decodeURIComponent,
+    setTimeout: () => 0, clearTimeout: () => {},
+    scrollTo: () => {},
+    localStorage: {
+      getItem: (k: string) => medStore.has(k) ? medStore.get(k)! : null,
+      setItem: (k: string, v: string) => { medStore.set(k, String(v)); },
+      removeItem: (k: string) => { medStore.delete(k); }
+    },
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    document: {
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => ({ id: '', className: '', innerHTML: '', dataset: {}, appendChild: () => {}, remove: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} }, style: {} }),
+      body: { appendChild: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} } },
+      addEventListener: () => {}
+    },
+    addEventListener: () => {},
+    triggerToast: () => {},
+    ForecasterAuth: {
+      getUser: () => ({ id: 'usr_med_1', name: 'Primary Parent', email: 'parent@med.local' }),
+      isLoggedIn: () => true,
+      canEdit: () => true,
+      canDeleteOrRestore: () => true
+    }
+  };
+  medSandbox.window = medSandbox;
+  medSandbox.globalThis = medSandbox;
+  vm.runInNewContext(appCoreCode, medSandbox);
+
+  // Legacy migration check
+  const migratedLegacy = medSandbox.normalizeMedicalCaseRecord({
+    id: 'medcase_legacy_1',
+    title: 'Legacy Fever',
+    patientName: 'Primary Parent',
+    date: '2026-09-10',
+    status: 'resolved',
+    notes: 'Single-visit legacy notes',
+    medications: [
+      { deductionId: 'medded_leg_1', pharmacyItemId: 'phm_box_1', itemNameSnapshot: 'Panadol Box', quantityDeducted: 0.25, unit: 'boxes' }
+    ]
+  });
+  assert(
+    Array.isArray(migratedLegacy.visits) &&
+    migratedLegacy.visits.length === 1 &&
+    migratedLegacy.visits[0].visitDate === '2026-09-10' &&
+    migratedLegacy.visits[0].prescriptions.length === 1 &&
+    migratedLegacy.visits[0].prescriptions[0].source === 'home_stock' &&
+    migratedLegacy.medications.length === 1,
+    'Legacy Single-Visit Case Auto-Migrates to visits[]',
+    `visits=${migratedLegacy.visits?.length}, meds=${migratedLegacy.medications?.length}`
+  );
+
+  // Seed accounts, pharmacy stock & clean transactions
+  medSandbox.accounts = [{ id: 'acc_visa_1', type: 'card', label: 'Visa Medical', initialBalance: 5000 }];
+  medSandbox.transactions = [];
+  medSandbox.medicalCases = [];
+  medSandbox.medicalDeductionLogs = [];
+  medSandbox.pharmacyData = [
+    { id: 'phm_box_1', name: 'Amoxil 500mg', currentStock: 2, quantity: 2, unit: 'boxes', tabletsPerUnit: 20, consumptionLogs: [] }
+  ];
+
+  // Step A: Save multi-visit case with 100% insurance coverage (netOutOfPocket === 0) => ZERO ledger txns
+  const fullInsSave = medSandbox.saveMedicalCaseData({
+    title: 'Annual Checkup',
+    patientName: 'Primary Parent',
+    status: 'active',
+    visits: [{
+      visitId: 'vis_100pct',
+      visitDate: '2026-11-10',
+      facilityType: 'clinic',
+      doctorName: 'Dr. Nadia',
+      specialty: 'Internal Medicine',
+      billing: { grossAmount: 500, insuranceCovered: true, insuranceProvider: 'AXA', coverageMode: 'percent', coverageValue: 100, paymentMethodId: 'acc_visa_1' },
+      labTests: [{ labId: 'lab_100pct', name: 'CBC', status: 'completed', grossAmount: 200, insuranceCovered: true, coverageMode: 'amount', coverageValue: 200, paymentMethodId: 'acc_visa_1' }],
+      prescriptions: [
+        { source: 'home_stock', pharmacyItemId: 'phm_box_1', dosageRequested: 5, deductionUnit: 'tablet', note: '1 pill every 8h' }
+      ],
+      attachments: [
+        { docId: 'doc_ok_pdf', fileName: 'cbc.pdf', mimeType: 'application/pdf', sizeBytes: 1024, category: 'lab_result', dataUrl: 'data:application/pdf;base64,JVBERi0xLjQ=' },
+        { docId: 'doc_bad_svg', fileName: 'xss.svg', mimeType: 'image/svg+xml', sizeBytes: 120, category: 'other', dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' }
+      ]
+    }]
+  });
+
+  const docsAfterNorm = medSandbox.getAllDocumentsForMedicalCase(fullInsSave.medicalCase);
+  assert(
+    fullInsSave.ok === true &&
+    medSandbox.transactions.length === 0 &&
+    medSandbox.pharmacyData[0].currentStock === 1.75 &&
+    docsAfterNorm.length === 1 &&
+    docsAfterNorm[0].docId === 'doc_ok_pdf' &&
+    fullInsSave.medicalCase.totals.totalCovered === 700 &&
+    fullInsSave.medicalCase.totals.totalOutOfPocket === 0,
+    '100% Covered Case Creates Zero Ledger Transactions & Strips SVG Attachments',
+    `txns=${medSandbox.transactions.length}, stock=${medSandbox.pharmacyData[0].currentStock}, docs=${docsAfterNorm.length}`
+  );
+
+  // Step B: Edit case to add Visit 2 with partial co-pay (80% covered of 600 => 120), uninsured lab (250), external Rx (300 gross, 200 covered => 100)
+  const existingCase = fullInsSave.medicalCase;
+  const homeRxBefore = existingCase.visits[0].prescriptions[0];
+  const partialSave = medSandbox.saveMedicalCaseData({
+    id: existingCase.id,
+    title: 'Annual Checkup',
+    patientName: 'Primary Parent',
+    status: 'ongoing',
+    visits: [
+      { ...existingCase.visits[0], prescriptions: [homeRxBefore] },
+      {
+        visitId: 'vis_partial',
+        visitDate: '2026-11-12',
+        facilityType: 'hospital',
+        doctorName: 'Dr. Kareem',
+        specialty: 'Cardiology',
+        billing: { grossAmount: 600, insuranceCovered: true, coverageMode: 'percent', coverageValue: 80, paymentMethodId: 'acc_visa_1' },
+        labTests: [{ labId: 'lab_echo', name: 'Echo', status: 'ordered', approvalRequired: true, grossAmount: 250, insuranceCovered: false, paymentMethodId: 'acc_visa_1' }],
+        prescriptions: [{ rxId: 'rx_ext_1', source: 'external_purchase', itemNameSnapshot: 'Concor 5mg', grossAmount: 300, insuranceCovered: true, coverageMode: 'amount', coverageValue: 200, paymentMethodId: 'acc_visa_1' }]
+      }
+    ]
+  }, { reconcileChoice: 'keep' });
+
+  const sumMedTxns = medSandbox.transactions.reduce((acc: number, tx: any) => acc + Number(tx.amount || 0), 0);
+  assert(
+    partialSave.ok === true &&
+    medSandbox.transactions.length === 3 &&
+    sumMedTxns === 470 &&
+    medSandbox.transactions.every((tx: any) => tx.category === 'Medical' && tx.paymentMethodId === 'acc_visa_1') &&
+    partialSave.medicalCase.totals.totalOutOfPocket === 470 &&
+    partialSave.medicalCase.totals.totalCovered === 1380 &&
+    medSandbox.pharmacyData[0].currentStock === 1.75,
+    'Partial Coverage & External Rx Route Idempotently to Medical Ledger',
+    `txns=${medSandbox.transactions.length}, sum=${sumMedTxns}, totalOOP=${partialSave.medicalCase.totals.totalOutOfPocket}, covered=${partialSave.medicalCase.totals.totalCovered}`
+  );
+
+  // Step C: Update Visit 2 consultation to 100% covered => removes stale consultation txn idempotently; then delete case => restores stock & cleans txns
+  const updatedV2 = {
+    ...partialSave.medicalCase.visits[1],
+    billing: { ...partialSave.medicalCase.visits[1].billing, coverageValue: 100 }
+  };
+  const postEdit100 = medSandbox.saveMedicalCaseData({
+    id: existingCase.id,
+    title: 'Annual Checkup',
+    patientName: 'Primary Parent',
+    status: 'ongoing',
+    visits: [partialSave.medicalCase.visits[0], updatedV2]
+  }, { reconcileChoice: 'keep' });
+
+  const txnsAfterEdit = medSandbox.transactions.length;
+  const delRes = medSandbox.deleteMedicalCaseById(existingCase.id, { restoreStock: true });
+
+  assert(
+    postEdit100.ok === true &&
+    txnsAfterEdit === 2 &&
+    delRes.ok === true &&
+    medSandbox.transactions.length === 0 &&
+    medSandbox.pharmacyData[0].currentStock === 2,
+    'Editing Coverage to 100% & Deleting Case Reconcile Transactions & Restore Stock',
+    `txnsAfterEdit=${txnsAfterEdit}, txnsAfterDel=${medSandbox.transactions.length}, restoredStock=${medSandbox.pharmacyData[0].currentStock}`
+  );
+
+  // 16.3 Attachment Validator Rejects SVG/HTML/Oversize and Accepts Safe Types
+  const svgCheck = medSandbox.validateMedicalAttachmentFile({ name: 'hack.svg', type: 'image/svg+xml', size: 200 });
+  const htmlCheck = medSandbox.validateMedicalAttachmentFile({ name: 'index.html', type: 'text/html', size: 200 });
+  const bigCheck = medSandbox.validateMedicalAttachmentFile({ name: 'scan.pdf', type: 'application/pdf', size: 2 * 1024 * 1024 });
+  const pngCheck = medSandbox.validateMedicalAttachmentFile({ name: 'rx.png', type: 'image/png', size: 4096 }, 'data:image/png;base64,iVBORw0KGgo=');
+  assert(
+    !svgCheck.ok && !htmlCheck.ok && !bigCheck.ok && pngCheck.ok,
+    'Attachment Security Allowlist Enforced',
+    `svg=${svgCheck.ok}, html=${htmlCheck.ok}, big=${bigCheck.ok}, png=${pngCheck.ok}`
+  );
+
+  // 16.4 Server v2.0.0 Cloud Sync, RBAC, Backup Export/Validate/Restore Round-Trip for Multi-Visit + Family Members
+  const prePullRes = await request(`/api/cloud-sync/vault/${testVaultId}`, { headers: testHeaders });
+  const curVault = prePullRes.body?.vault;
+  const multiVisitServerCase = {
+    id: 'medcase_mv_srv_1',
+    title: 'Multi-Visit Ortho Followup',
+    patientId: 'fam_srv_1',
+    patientName: 'Spouse Member',
+    date: '2026-11-15',
+    status: 'ongoing',
+    visits: [
+      {
+        visitId: 'vis_srv_1',
+        visitDate: '2026-11-15',
+        facilityType: 'clinic',
+        doctorName: 'Dr. Hany',
+        specialty: 'Orthopedics',
+        billing: { grossAmount: 450, insuranceCovered: true, coverageMode: 'percent', coverageValue: 80, coveredAmount: 360, netOutOfPocket: 90, paymentMethodId: 'acc_seed_1' },
+        labTests: [{ labId: 'lab_srv_1', name: 'Knee X-Ray', status: 'completed', grossAmount: 300, coveredAmount: 0, netOutOfPocket: 300 }],
+        prescriptions: [{ rxId: 'rx_srv_1', source: 'external_purchase', itemNameSnapshot: 'Voltaren Gel', grossAmount: 120, coveredAmount: 0, netOutOfPocket: 120 }],
+        attachments: [{ docId: 'doc_srv_1', fileName: 'xray.png', mimeType: 'image/png', sizeBytes: 64, category: 'imaging', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }]
+      }
+    ],
+    medications: [],
+    totals: { totalGross: 870, totalCovered: 360, totalOutOfPocket: 510, totalVisitsCount: 1, totalLabsCount: 1, totalDocsCount: 1 }
+  };
+  const srvFamilyList = [{ id: 'fam_srv_1', name: 'Spouse Member', relationship: 'spouse', note: 'Covered under corporate plan' }];
+
+  const pushMvRes = await request(`/api/cloud-sync/vault/${testVaultId}`, {
+    method: 'POST',
+    headers: testHeaders,
+    body: JSON.stringify({
+      ...curVault,
+      baseRevision: prePullRes.body?.revision,
+      medicalCases: [multiVisitServerCase],
+      medicalFamilyMembers: srvFamilyList
+    })
+  });
+
+  const exportMvRes = await request(`/api/backup/export?vaultId=${testVaultId}&module=all`, { headers: testHeaders });
+  const exportedEnvelope = exportMvRes.body?.backup;
+  const validateMvRes = await request('/api/backup/validate', {
+    method: 'POST',
+    headers: testHeaders,
+    body: JSON.stringify({ vaultId: testVaultId, backupData: exportedEnvelope })
+  });
+
+  // Restore into a second isolated clean synthetic vault to verify full round-trip
+  const synthTargetReg = await request('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Synthetic Medical Restore Target',
+      email: `synth_med_target_${Date.now()}@backup-test.local`,
+      password: 'StrongBackupPass#2026!'
+    })
+  });
+  const targetHeaders = { Authorization: `Bearer ${synthTargetReg.body?.token}` };
+  const targetVaultId = synthTargetReg.body?.user?.vaultId;
+  const restoreMvRes = await request('/api/backup/restore', {
+    method: 'POST',
+    headers: targetHeaders,
+    body: JSON.stringify({ vaultId: targetVaultId, backupData: exportedEnvelope, mode: 'replace', selectedModules: ['all'] })
+  });
+  const restoredCase = restoreMvRes.body?.vault?.medicalCases?.[0];
+  const restoredFamily = restoreMvRes.body?.vault?.medicalFamilyMembers;
+
+  assert(
+    pushMvRes.status === 200 &&
+    exportMvRes.status === 200 &&
+    validateMvRes.body?.valid === true &&
+    validateMvRes.body?.checksumVerified === true &&
+    restoreMvRes.status === 200 &&
+    restoredCase?.visits?.length === 1 &&
+    restoredCase?.visits?.[0]?.labTests?.[0]?.name === 'Knee X-Ray' &&
+    restoredCase?.visits?.[0]?.attachments?.[0]?.fileName === 'xray.png' &&
+    Array.isArray(restoredFamily) &&
+    restoredFamily.length === 1 &&
+    restoredFamily[0].id === 'fam_srv_1',
+    'Server Cloud Sync & v2.0.0 Backup Round-Trip Preserves Multi-Visit Cases & Family Members',
+    `push=${pushMvRes.status}, valid=${validateMvRes.body?.valid}, restoredVisits=${restoredCase?.visits?.length}, restoredFamily=${restoredFamily?.length}`
+  );
+
+  // ============================================================================
   // Summary & Evaluation
   // ============================================================================
   const passed = results.filter(r => r.passed).length;

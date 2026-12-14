@@ -57,6 +57,7 @@
     'pro_pharmacy',
     'pro_medical_cases_v1',
     'pro_medical_deduction_logs_v1',
+    'pro_family_members_v1',
     'pro_spare_parts',
     'pro_hidden_items',
     'pro_vehicles',
@@ -602,6 +603,9 @@
         window.budgetLimits = parseObj('pro_budget_limits', snapData.budgetLimits);
         window.stockData = parseArr('pro_stock', snapData.stockData);
         window.pharmacyData = parseArr('pro_pharmacy', snapData.pharmacyData);
+        window.medicalCases = parseArr('pro_medical_cases_v1', snapData.medicalCases);
+        window.medicalDeductionLogs = parseArr('pro_medical_deduction_logs_v1', snapData.medicalDeductionLogs);
+        window.medicalFamilyMembers = parseArr('pro_family_members_v1', snapData.medicalFamilyMembers);
 
         if (typeof window.loadIntegratedDatabases === 'function') window.loadIntegratedDatabases();
         if (typeof window.loadVehicleDatabase === 'function') window.loadVehicleDatabase();
@@ -795,6 +799,9 @@
             window.medicalDeductionLogs = Array.isArray(remote.medicalDeductionLogs) ? remote.medicalDeductionLogs : [];
             localStorage.setItem('pro_medical_deduction_logs_v1', JSON.stringify(window.medicalDeductionLogs));
 
+            window.medicalFamilyMembers = Array.isArray(remote.medicalFamilyMembers) ? remote.medicalFamilyMembers : [];
+            localStorage.setItem('pro_family_members_v1', JSON.stringify(window.medicalFamilyMembers));
+
             localStorage.setItem('pro_spare_parts', JSON.stringify(Array.isArray(remote.spareParts) ? remote.spareParts : []));
             localStorage.setItem('pro_hidden_items', JSON.stringify(Array.isArray(remote.hiddenItems) ? remote.hiddenItems : []));
 
@@ -918,6 +925,7 @@
         pharmacyData: pharmacyItems,
         medicalCases: Array.isArray(window.medicalCases) ? window.medicalCases : A('pro_medical_cases_v1'),
         medicalDeductionLogs: Array.isArray(window.medicalDeductionLogs) ? window.medicalDeductionLogs : A('pro_medical_deduction_logs_v1'),
+        medicalFamilyMembers: Array.isArray(window.medicalFamilyMembers) ? window.medicalFamilyMembers : A('pro_family_members_v1'),
         spareParts: mergeByKey(A('pro_spare_parts'), spareFromStock),
         hiddenItems: mergeByKey(A('pro_hidden_items'), [...hiddenFromStock, ...hiddenFromPharm]),
         // 5, 6 & 7. Vehicles, Fuel, Maintenance
@@ -1142,6 +1150,15 @@
         if (isDiff(window.medicalDeductionLogs, targetLogs)) {
           window.medicalDeductionLogs = targetLogs;
           localStorage.setItem('pro_medical_deduction_logs_v1', JSON.stringify(window.medicalDeductionLogs));
+          changed = true;
+        }
+      }
+      if (Array.isArray(remoteVault.medicalFamilyMembers)) {
+        const curFamily = Array.isArray(window.medicalFamilyMembers) ? window.medicalFamilyMembers : [];
+        const targetFamily = mergePendingArray(curFamily, remoteVault.medicalFamilyMembers);
+        if (isDiff(window.medicalFamilyMembers, targetFamily)) {
+          window.medicalFamilyMembers = targetFamily;
+          localStorage.setItem('pro_family_members_v1', JSON.stringify(window.medicalFamilyMembers));
           changed = true;
         }
       }

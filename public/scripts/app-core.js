@@ -62,6 +62,7 @@
   window.pharmacyData = [];
   window.medicalCases = [];
   window.medicalDeductionLogs = [];
+  window.medicalFamilyMembers = [];
   window.installmentPlans = [];
   window.categoryIconOverrides = {};
 
@@ -272,22 +273,81 @@
     { id: 'acc_wallet_default', type: 'wallet', label: '📱 Sample Mobile Wallet', kind: 'Digital', provider: 'Sample Pay', initialBalance: 4200, createdAt: new Date().toISOString() }
   ];
 
+  const DEFAULT_MASTER_FAMILY_MEMBERS = [
+    { id: 'fam_demo_spouse', name: 'Demo Spouse', relationship: 'spouse', note: 'Family Umbrella Member' },
+    { id: 'fam_demo_child', name: 'Demo Child', relationship: 'child', note: 'Dependent' }
+  ];
+
   const DEFAULT_MASTER_MEDICAL_CASES = [
     {
       id: 'medcase_demo_1',
       createdAt: '2026-10-12T09:00:00.000Z',
       updatedAt: '2026-10-12T09:00:00.000Z',
       title: 'Seasonal Tension Headache (Demo)',
+      patientId: 'holder_demo',
       patientName: 'Demo Family Member',
       date: '2026-10-12',
       status: 'ongoing',
       notes: 'Demo clinic follow-up; 1 tablet after breakfast as needed.',
+      visits: [
+        {
+          id: 'visit_demo_1',
+          visitDate: '2026-10-12',
+          visitTime: '09:00',
+          facilityType: 'clinic',
+          doctorName: 'Dr. Demo Neurologist',
+          specialty: 'Neurology',
+          notes: 'Demo clinic follow-up; 1 tablet after breakfast as needed.',
+          billing: {
+            consultationGross: 0,
+            insuranceEnabled: false,
+            insuranceProvider: '',
+            policyNumber: '',
+            coverageMode: 'percent',
+            coverageValue: 0,
+            insuranceCovered: 0,
+            netOutOfPocket: 0,
+            paymentMethodId: '',
+            transactionId: ''
+          },
+          labTests: [],
+          prescriptions: [
+            {
+              id: 'medded_demo_1',
+              deductionId: 'medded_demo_1',
+              source: 'home_stock',
+              pharmacyItemId: 'phm_med_panadol',
+              itemNameSnapshot: 'Panadol Extra 500mg',
+              dosageRequested: 2,
+              deductionUnit: 'native',
+              tabletsPerUnitUsed: 1,
+              stockDeducted: 2,
+              quantityDeducted: 2,
+              unit: 'tablets',
+              deductedAt: '2026-10-12T09:05:00.000Z',
+              frequency: 'As needed',
+              duration: '3 days',
+              note: 'Initial relief dose',
+              stockBefore: 26,
+              stockAfter: 24,
+              grossPrice: 0,
+              insuranceCovered: 0,
+              netCost: 0,
+              paymentMethodId: '',
+              transactionId: ''
+            }
+          ],
+          attachments: []
+        }
+      ],
       medications: [
         {
           deductionId: 'medded_demo_1',
+          visitId: 'visit_demo_1',
           pharmacyItemId: 'phm_med_panadol',
           itemNameSnapshot: 'Panadol Extra 500mg',
           quantityDeducted: 2,
+          stockDeducted: 2,
           unit: 'tablets',
           deductedAt: '2026-10-12T09:05:00.000Z',
           note: 'Initial relief dose',
@@ -326,6 +386,7 @@
       window.pharmacyData = [];
       window.medicalCases = [];
       window.medicalDeductionLogs = [];
+      window.medicalFamilyMembers = [];
       window.transactions = [];
       window.budgetLimits = { income: 0, expense: 0 };
       window.accounts = [];
@@ -351,6 +412,9 @@
       if (!Array.isArray(window.medicalDeductionLogs) || window.medicalDeductionLogs.length === 0) {
         window.medicalDeductionLogs = JSON.parse(JSON.stringify(DEFAULT_MASTER_MEDICAL_DEDUCTION_LOGS));
       }
+      if (!Array.isArray(window.medicalFamilyMembers) || window.medicalFamilyMembers.length === 0) {
+        window.medicalFamilyMembers = JSON.parse(JSON.stringify(DEFAULT_MASTER_FAMILY_MEMBERS));
+      }
       if (!Array.isArray(window.transactions) || window.transactions.length === 0) {
         window.transactions = JSON.parse(JSON.stringify(DEFAULT_MASTER_TRANSACTIONS));
       }
@@ -369,6 +433,9 @@
       }
       if (!window.budgetLimits || (!window.budgetLimits.income && !window.budgetLimits.expense)) {
         window.budgetLimits = { income: 4500, expense: 2500 };
+      }
+      if (typeof window.normalizeAllMedicalCases === 'function') {
+        window.normalizeAllMedicalCases();
       }
       if (typeof window.recalculateAllInstallmentPlans === 'function') {
         window.recalculateAllInstallmentPlans({ silent: true });
@@ -392,6 +459,15 @@
       window.medicalDeductionLogs = Array.isArray(parsedMedLogs) ? parsedMedLogs : [];
     } catch (_) {
       window.medicalDeductionLogs = [];
+    }
+    try {
+      const parsedFamily = JSON.parse(localStorage.getItem('pro_family_members_v1') || '[]');
+      window.medicalFamilyMembers = Array.isArray(parsedFamily) ? parsedFamily : [];
+    } catch (_) {
+      window.medicalFamilyMembers = [];
+    }
+    if (typeof window.normalizeAllMedicalCases === 'function') {
+      window.normalizeAllMedicalCases();
     }
     
     const savedTxns = localStorage.getItem('pro_transactions');
@@ -2457,7 +2533,7 @@
       customModalEl.classList.remove('hidden');
       if (customModalEl.style) customModalEl.style.display = 'flex';
     }
-    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'medical-dispense-modal', 'medical-reconcile-modal'].forEach(mid => {
+    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'medical-dispense-modal', 'medical-reconcile-modal', 'medical-family-modal', 'medical-documents-modal'].forEach(mid => {
       const mEl = document.getElementById(mid);
       if (mEl) mEl.classList.add('hidden');
     });
@@ -3243,7 +3319,7 @@
       modal.classList.add('hidden');
       if (modal.style) modal.style.display = 'none';
     }
-    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'pay-installment-modal', 'medical-dispense-modal', 'medical-reconcile-modal'].forEach(id => {
+    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'pay-installment-modal', 'medical-dispense-modal', 'medical-reconcile-modal', 'medical-family-modal', 'medical-documents-modal'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('hidden');
     });
@@ -6308,10 +6384,58 @@
   };
 
   /* ============================================================================
-   * MEDICAL FILE (الملف الطبي) & LINKED PHARMACY DEDUCTION / RECONCILIATION
+   * MEDICAL FILE (الملف الطبي) & MULTI-VISIT / INSURANCE / PHARMACY ENGINE
    * ============================================================================ */
   window.activePharmacySubTab = 'stock';
   window._medicalReconcileCallback = null;
+
+  const MEDICAL_FACILITY_TYPES = [
+    { value: 'clinic', icon: '🩺', en: "Doctor's Clinic", ar: 'عيادة طبيب' },
+    { value: 'hospital_outpatient', icon: '🏥', en: 'Hospital Outpatient', ar: 'عيادات خارجية بمستشفى' },
+    { value: 'er', icon: '🚑', en: 'Emergency Room (ER)', ar: 'قسم الطوارئ' },
+    { value: 'urgent_care', icon: '⚡', en: 'Urgent Care', ar: 'رعاية عاجلة' }
+  ];
+
+  const MEDICAL_SPECIALTIES = [
+    { en: 'General Practice / Family Medicine', ar: 'طب عام / طب الأسرة' },
+    { en: 'Internal Medicine', ar: 'باطنة' },
+    { en: 'Pediatrics', ar: 'طب الأطفال' },
+    { en: 'Cardiology', ar: 'قلب وأوعية دموية' },
+    { en: 'Orthopedics', ar: 'عظام' },
+    { en: 'Ophthalmology', ar: 'رمد وعيون' },
+    { en: 'ENT (Ear, Nose & Throat)', ar: 'أنف وأذن وحنجرة' },
+    { en: 'Dermatology', ar: 'جلدية' },
+    { en: 'Dentistry', ar: 'أسنان' },
+    { en: 'Obstetrics & Gynecology', ar: 'نساء وتوليد' },
+    { en: 'Neurology', ar: 'مخ وأعصاب' },
+    { en: 'Psychiatry', ar: 'نفسية وعصبية' },
+    { en: 'Emergency Medicine', ar: 'طب الطوارئ' },
+    { en: 'Surgery', ar: 'جراحة عامة' },
+    { en: 'Physical Therapy', ar: 'علاج طبيعي' }
+  ];
+
+  const MEDICAL_DOC_CATEGORIES = [
+    { value: 'prescription', icon: '💊', en: 'Prescription', ar: 'روشتة طبية' },
+    { value: 'lab_results', icon: '🧪', en: 'Lab Results', ar: 'نتائج تحاليل' },
+    { value: 'imaging', icon: '🩻', en: 'Imaging / Radiology', ar: 'أشعة وفحوصات' },
+    { value: 'er_discharge', icon: '🚑', en: 'ER Discharge', ar: 'تقرير خروج طوارئ' },
+    { value: 'insurance_approval', icon: '🛡️', en: 'Insurance Approval', ar: 'موافقة تأمينية' },
+    { value: 'other', icon: '📄', en: 'Other', ar: 'مستند آخر' }
+  ];
+
+  const MEDICAL_LAB_STATUSES = [
+    { value: 'ordered', en: 'Ordered', ar: 'مطلوب' },
+    { value: 'pending', en: 'Pending Results', ar: 'بانتظار النتيجة' },
+    { value: 'completed', en: 'Completed', ar: 'مكتمل' }
+  ];
+
+  const ALLOWED_MEDICAL_ATTACHMENT_MIME = new Set([
+    'application/pdf',
+    'image/jpeg',
+    'image/png',
+    'image/webp'
+  ]);
+  const MAX_MEDICAL_ATTACHMENT_BYTES = 1572864; // 1.5 MB
 
   const MEDICAL_FILE_I18N = {
     en: {
@@ -6324,14 +6448,91 @@
       caseTitleLabel: 'Case Title / Symptoms',
       caseTitlePlaceholder: 'E.g., Seasonal Flu, Migraine',
       patientLabel: 'Patient / Family Member',
-      patientPlaceholder: 'E.g., Self, Child, Parent',
+      patientPlaceholder: 'Select Patient',
+      manageFamilyBtn: 'Manage Family',
+      familyModalBadge: 'Family & Organization Umbrella',
+      familyModalTitle: 'Manage Family & Dependents',
+      familyNameLabel: 'Full Name',
+      familyNamePlaceholder: 'E.g., Sara Ahmed',
+      familyRelLabel: 'Relationship / Role',
+      familyNotePlaceholder: 'Insurance / birth year note (optional)',
+      addFamilyMemberBtn: 'Add Member',
+      relPrimary: 'Primary Account Holder',
+      relSpouse: 'Spouse',
+      relChild: 'Child / Dependent',
+      relParent: 'Parent',
+      relOrgMember: 'Workspace Member',
+      relOther: 'Other Dependent',
+      noDependentsEmpty: 'No additional dependents added yet. Add a spouse, child, or parent above.',
       visitDateLabel: 'Visit / Onset Date',
+      visitTimeLabel: 'Visit Time',
+      facilityTypeLabel: 'Facility Type',
+      doctorNameLabel: 'Doctor / Physician',
+      doctorNamePlaceholder: 'Dr. Name',
+      specialtyLabel: 'Medical Specialty',
+      specialtyPlaceholder: 'Type or choose specialty...',
+      visitNotesLabel: 'Diagnosis & Clinical Notes',
+      visitNotesPlaceholder: 'Clinical findings, diagnosis, follow-up plan...',
+      caseOverviewNotesLabel: 'Case Overview / Notes',
+      notesLabel: 'Case Overview / Notes',
+      notesPlaceholder: 'Overall case background, chronic context, or summary...',
       statusLabel: 'Status',
       statusActive: 'Active',
       statusOngoing: 'Ongoing / Follow-up',
       statusResolved: 'Resolved',
-      notesLabel: 'Doctor / Clinic / Notes',
-      notesPlaceholder: 'Doctor name, clinic diagnosis, dosage follow-up...',
+      visitsSectionLabel: 'Medical Visits & Billing',
+      addVisitBtn: 'Add Visit',
+      removeVisitBtn: 'Remove Visit',
+      visitHeadingPrefix: 'Visit',
+      billingSectionTitle: 'Visit Fee & Insurance',
+      grossFeeLabel: 'Consultation Gross',
+      insuranceCoveredToggle: 'Insurance Covered',
+      insuranceProviderLabel: 'Insurance Provider',
+      insuranceProviderPlaceholder: 'E.g., AXA, Bupa, MetLife',
+      policyNumberLabel: 'Policy / Member #',
+      policyNumberPlaceholder: 'Policy ID',
+      coverageModePercent: '% Covered',
+      coverageModeAmount: 'Fixed EGP',
+      coverageValLabel: 'Coverage',
+      coveredAmountLabel: 'Insurer Pays',
+      netOutOfPocketLabel: 'Out-of-Pocket',
+      paymentAccountLabel: 'Payment Account',
+      zeroOutOfPocketHint: '100% covered — no wallet/account deduction',
+      labTestsSectionTitle: 'Lab Tests & Diagnostics',
+      addLabBtn: 'Add Lab Test',
+      labNamePlaceholder: 'Lab test / panel name (e.g., CBC, CRP)',
+      labResultsPlaceholder: 'Results summary / notes',
+      labApprovalLabel: 'Insurance Approval Required',
+      prescriptionsSectionTitle: 'Prescriptions & Medications',
+      addRxHomeBtn: '+ Home Pharmacy Stock',
+      addRxExternalBtn: '+ External Purchase',
+      rxSourceHome: 'Home Pharmacy Stock',
+      rxSourceExternal: 'External Pharmacy Purchase',
+      rxExternalNamePlaceholder: 'Medicine / prescription name',
+      rxDosagePlaceholder: 'Dosage / instructions (e.g., 1 tab twice daily)',
+      attachmentsSectionTitle: 'Visit Documents & Reports',
+      uploadDocBtn: 'Attach File (PDF / JPG / PNG / WEBP)',
+      docNotePlaceholder: 'Document note (optional)',
+      invalidFileTypeMsg: 'Unsupported or unsafe file type. Only PDF, JPG, PNG, and WEBP images up to 1.5 MB are allowed.',
+      fileTooLargeMsg: 'File exceeds the 1.5 MB size limit.',
+      viewAllDocsBtn: 'View All Documents',
+      docsModalBadge: 'Case Documents Repository',
+      allDocCategories: 'All Categories',
+      allFacilityTypes: 'All Facilities',
+      docCatPrescription: 'Prescription',
+      docCatLabResults: 'Lab Results',
+      docCatImaging: 'Imaging / Radiology',
+      docCatErDischarge: 'ER Discharge',
+      docCatInsuranceApproval: 'Insurance Approval',
+      docCatOther: 'Other',
+      facClinic: "Doctor's Clinic",
+      facHospitalOutpatient: 'Hospital Outpatient',
+      facEr: 'Emergency Room (ER)',
+      facUrgentCare: 'Urgent Care',
+      previewBtn: 'Preview',
+      downloadBtn: 'Download',
+      noDocsEmpty: 'No documents match your filters for this case.',
+      targetVisitLabel: 'Target Visit',
       dispensedMedsLabel: 'Dispensed Medications',
       addMedicationRow: 'Add Medication',
       dispensedMedsHint: 'Select medicines from your active Pharmacy Stock to deduct automatically when saving.',
@@ -6339,7 +6540,7 @@
       updateCaseBtn: 'Update Medical Case',
       medicalFileHeading: 'Medical File',
       resetFilters: 'Reset Filters',
-      searchCasesPlaceholder: 'Search cases, notes, meds...',
+      searchCasesPlaceholder: 'Search cases, doctors, labs, meds...',
       allStatuses: 'All Statuses',
       allPatients: 'All Patients',
       deductionHistoryHeading: 'Stock Deduction History',
@@ -6369,7 +6570,14 @@
       kpiActiveOngoing: 'Active / Follow-up',
       kpiResolved: 'Resolved',
       kpiTotalDeductions: 'Stock Deductions',
-      noCasesEmpty: 'No medical cases match your filters. Create a new medical case on the left to track visits and dispense pharmacy stock automatically.',
+      kpiOutOfPocket: 'Net Out-of-Pocket',
+      kpiInsuranceSaved: 'Insurance Covered',
+      totalsGross: 'Gross',
+      totalsCovered: 'Insurance',
+      totalsNet: 'Out-of-Pocket',
+      visitsCountWord: 'Visits',
+      labsCountWord: 'Labs',
+      noCasesEmpty: 'No medical cases match your filters. Create a new medical case on the left to track visits, billing, labs, documents, and pharmacy stock automatically.',
       noHistoryEmpty: 'No pharmacy stock deductions or restorations recorded from the Medical File yet.',
       noMedsInStockOption: 'No medications available in Pharmacy Stock',
       selectMedicineOption: '-- Select Medicine --',
@@ -6400,7 +6608,7 @@
       beforeAfterLabel: 'Stock Before → After',
       viewerBlockedMsg: 'Read-only access: Viewer role cannot modify Medical File records.',
       deleteBlockedMsg: 'Restricted: only Owners, Managers, or Admins can delete Medical File cases.',
-      invalidCaseInput: 'Please provide a Case Title, Patient Name, and Visit Date.'
+      invalidCaseInput: 'Please provide a Case Title and select a Patient.'
     },
     ar: {
       tabStock: 'مخزون الصيدلية',
@@ -6412,14 +6620,91 @@
       caseTitleLabel: 'عنوان الحالة / الأعراض',
       caseTitlePlaceholder: 'مثال: نزلة برد موسمية، صداع نصفي',
       patientLabel: 'المريض / فرد الأسرة',
-      patientPlaceholder: 'مثال: أنا، طفل، الوالد',
-      visitDateLabel: 'تاريخ الحالة / الكشف',
+      patientPlaceholder: 'اختر المريض',
+      manageFamilyBtn: 'إدارة الأسرة',
+      familyModalBadge: 'مظلة الأسرة والمؤسسة',
+      familyModalTitle: 'إدارة أفراد الأسرة والتابعين',
+      familyNameLabel: 'الاسم الكامل',
+      familyNamePlaceholder: 'مثال: سارة أحمد',
+      familyRelLabel: 'صلة القرابة / الدور',
+      familyNotePlaceholder: 'ملاحظة التأمين / سنة الميلاد (اختياري)',
+      addFamilyMemberBtn: 'إضافة فرد',
+      relPrimary: 'صاحب الحساب الرئيسي',
+      relSpouse: 'الزوج / الزوجة',
+      relChild: 'ابن / ابنة / تابع',
+      relParent: 'الوالد / الوالدة',
+      relOrgMember: 'عضو مساحة العمل',
+      relOther: 'تابع آخر',
+      noDependentsEmpty: 'لم يتم إضافة أفراد أسرة بعد. أضف فرداً أعلاه.',
+      visitDateLabel: 'تاريخ الزيارة / الكشف',
+      visitTimeLabel: 'وقت الزيارة',
+      facilityTypeLabel: 'نوع المنشأة الطبية',
+      doctorNameLabel: 'اسم الطبيب',
+      doctorNamePlaceholder: 'د. الاسم',
+      specialtyLabel: 'التخصص الطبي',
+      specialtyPlaceholder: 'اكتب أو اختر التخصص...',
+      visitNotesLabel: 'التشخيص والملاحظات السريرية',
+      visitNotesPlaceholder: 'التشخيص، الفحص الطبي، خطة المتابعة...',
+      caseOverviewNotesLabel: 'نظرة عامة / ملاحظات الحالة',
+      notesLabel: 'نظرة عامة / ملاحظات الحالة',
+      notesPlaceholder: 'خلفية الحالة الصحية أو ملخص المتابعة...',
       statusLabel: 'الحالة',
       statusActive: 'نشطة',
       statusOngoing: 'متابعة مستمرة',
       statusResolved: 'تم الشفاء',
-      notesLabel: 'الطبيب / العيادة / ملاحظات',
-      notesPlaceholder: 'اسم الطبيب، التشخيص، تعليمات الجرعة والمتابعة...',
+      visitsSectionLabel: 'الزيارات الطبية والفواتير',
+      addVisitBtn: 'إضافة زيارة',
+      removeVisitBtn: 'حذف الزيارة',
+      visitHeadingPrefix: 'زيارة',
+      billingSectionTitle: 'رسوم الكشف والتأمين الطبي',
+      grossFeeLabel: 'إجمالي الكشف',
+      insuranceCoveredToggle: 'مغطى بالتأمين',
+      insuranceProviderLabel: 'شركة التأمين',
+      insuranceProviderPlaceholder: 'مثال: أكسا، بوبا، ميتلايف',
+      policyNumberLabel: 'رقم البوليصة / العضوية',
+      policyNumberPlaceholder: 'رقم البوليصة',
+      coverageModePercent: 'نسبة تغطية %',
+      coverageModeAmount: 'مبلغ ثابت ج.م',
+      coverageValLabel: 'التغطية',
+      coveredAmountLabel: 'تحمل التأمين',
+      netOutOfPocketLabel: 'المدفوع فعلياً',
+      paymentAccountLabel: 'حساب الدفع',
+      zeroOutOfPocketHint: 'تغطية تأمينية 100% — لن يتم خصم أي مبلغ من الحساب',
+      labTestsSectionTitle: 'التحاليل والأشعة والفحوصات',
+      addLabBtn: 'إضافة تحليل',
+      labNamePlaceholder: 'اسم التحليل / الفحص (مثال: صورة دم كاملة)',
+      labResultsPlaceholder: 'ملخص النتيجة / ملاحظات',
+      labApprovalLabel: 'يتطلب موافقة تأمينية',
+      prescriptionsSectionTitle: 'الأدوية والروشتات',
+      addRxHomeBtn: '+ من مخزون الصيدلية',
+      addRxExternalBtn: '+ شراء خارجي',
+      rxSourceHome: 'مخزون الصيدلية المنزلية',
+      rxSourceExternal: 'شراء من صيدلية خارجية',
+      rxExternalNamePlaceholder: 'اسم الدواء / المستحضر',
+      rxDosagePlaceholder: 'الجرعة / التعليمات (مثال: قرص مرتين يومياً)',
+      attachmentsSectionTitle: 'مستندات وتقارير الزيارة',
+      uploadDocBtn: 'إرفاق ملف (PDF / JPG / PNG / WEBP)',
+      docNotePlaceholder: 'ملاحظة المستند (اختياري)',
+      invalidFileTypeMsg: 'نوع ملف غير مدعوم أو غير آمن. يُسمح فقط بملفات PDF و JPG و PNG و WEBP بحد أقصى 1.5 ميجابايت.',
+      fileTooLargeMsg: 'حجم الملف يتجاوز الحد الأقصى 1.5 ميجابايت.',
+      viewAllDocsBtn: 'عرض كل المستندات',
+      docsModalBadge: 'أرشيف مستندات الحالة الطبية',
+      allDocCategories: 'كل التصنيفات',
+      allFacilityTypes: 'كل المنشآت',
+      docCatPrescription: 'روشتة طبية',
+      docCatLabResults: 'نتائج تحاليل',
+      docCatImaging: 'أشعة وفحوصات',
+      docCatErDischarge: 'تقرير خروج طوارئ',
+      docCatInsuranceApproval: 'موافقة تأمينية',
+      docCatOther: 'مستند آخر',
+      facClinic: 'عيادة طبيب',
+      facHospitalOutpatient: 'عيادات خارجية بمستشفى',
+      facEr: 'قسم الطوارئ',
+      facUrgentCare: 'رعاية عاجلة',
+      previewBtn: 'معاينة',
+      downloadBtn: 'تحميل',
+      noDocsEmpty: 'لا توجد مستندات مطابقة للتصفية في هذه الحالة.',
+      targetVisitLabel: 'الزيارة المستهدفة',
       dispensedMedsLabel: 'الأدوية المصروفة',
       addMedicationRow: 'إضافة دواء',
       dispensedMedsHint: 'اختر الأدوية من مخزون الصيدلية النشط ليتم خصمها تلقائياً عند الحفظ.',
@@ -6427,7 +6712,7 @@
       updateCaseBtn: 'تحديث الحالة الطبية',
       medicalFileHeading: 'الملف الطبي',
       resetFilters: 'إعادة تعيين الفلاتر',
-      searchCasesPlaceholder: 'بحث في الحالات، الملاحظات، الأدوية...',
+      searchCasesPlaceholder: 'بحث في الحالات، الأطباء، التحاليل، الأدوية...',
       allStatuses: 'كل الحالات',
       allPatients: 'كل المرضى',
       deductionHistoryHeading: 'سجل خصم المخزون الدوائي',
@@ -6457,7 +6742,14 @@
       kpiActiveOngoing: 'نشطة / متابعة',
       kpiResolved: 'تم الشفاء',
       kpiTotalDeductions: 'حركات الخصم',
-      noCasesEmpty: 'لا توجد حالات طبية مطابقة للبحث. أضف حالة طبية جديدة لمتابعة الكشف وخصم الأدوية تلقائياً من الصيدلية.',
+      kpiOutOfPocket: 'صافي المدفوع',
+      kpiInsuranceSaved: 'تغطية التأمين',
+      totalsGross: 'الإجمالي',
+      totalsCovered: 'التأمين',
+      totalsNet: 'الصافي',
+      visitsCountWord: 'زيارات',
+      labsCountWord: 'تحاليل',
+      noCasesEmpty: 'لا توجد حالات طبية مطابقة للبحث. أضف حالة طبية جديدة لمتابعة الزيارات والفواتير والتحاليل والمستندات وخصم الصيدلية تلقائياً.',
       noHistoryEmpty: 'لا توجد حركات خصم أو استرجاع مسجلة من الملف الطبي حتى الآن.',
       noMedsInStockOption: 'لا توجد أدوية مسجلة في مخزون الصيدلية',
       selectMedicineOption: '-- اختر الدواء --',
@@ -6488,7 +6780,7 @@
       beforeAfterLabel: 'الرصيد قبل ← بعد',
       viewerBlockedMsg: 'وصول للقراءة فقط: دور المشاهد لا يمكنه تعديل سجلات الملف الطبي.',
       deleteBlockedMsg: 'صلاحية مقيدة: المالك أو المدير فقط يمكنه حذف الحالات الطبية.',
-      invalidCaseInput: 'يرجى إدخال عنوان الحالة واسم المريض وتاريخ الكشف.'
+      invalidCaseInput: 'يرجى إدخال عنوان الحالة واختيار المريض.'
     }
   };
 
@@ -6506,6 +6798,806 @@
   window.getMedicalI18n = function() {
     const lang = window.getMedicalLang();
     return MEDICAL_FILE_I18N[lang] || MEDICAL_FILE_I18N.en;
+  };
+
+  window.roundCurrency2 = function(val) {
+    const n = parseFloat(val);
+    return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+  };
+
+  window.getMedicalFacilityMeta = function(facType) {
+    const found = MEDICAL_FACILITY_TYPES.find(f => f.value === facType) || MEDICAL_FACILITY_TYPES[0];
+    const lang = window.getMedicalLang();
+    return { ...found, label: found[lang] || found.en };
+  };
+
+  window.getMedicalDocCategoryMeta = function(catVal) {
+    const found = MEDICAL_DOC_CATEGORIES.find(c => c.value === catVal) || MEDICAL_DOC_CATEGORIES[MEDICAL_DOC_CATEGORIES.length - 1];
+    const lang = window.getMedicalLang();
+    return { ...found, label: found[lang] || found.en };
+  };
+
+  window.getMedicalLabStatusLabel = function(statusVal) {
+    const found = MEDICAL_LAB_STATUSES.find(s => s.value === statusVal) || MEDICAL_LAB_STATUSES[0];
+    const lang = window.getMedicalLang();
+    return found[lang] || found.en;
+  };
+
+  window.populateMedicalSpecialtiesDatalist = function() {
+    const dl = document.getElementById('medical-specialties-datalist');
+    if (!dl) return;
+    const lang = window.getMedicalLang();
+    dl.innerHTML = MEDICAL_SPECIALTIES.map(s => {
+      const label = lang === 'ar' ? `${s.ar} — ${s.en}` : s.en;
+      return `<option value="${window.escapeHtml(lang === 'ar' ? s.ar : s.en)}">${window.escapeHtml(label)}</option>`;
+    }).join('');
+  };
+
+  /* --------------------------------------------------------------------------
+   * FAMILY / ORGANIZATION UMBRELLA PATIENT DROPDOWN & MODAL
+   * -------------------------------------------------------------------------- */
+  window.saveMedicalFamilyMembersDatabase = function() {
+    if (!Array.isArray(window.medicalFamilyMembers)) window.medicalFamilyMembers = [];
+    if (typeof window.isDemoUser === 'function' && window.isDemoUser()) return true;
+    const ok = safePersistLocalKey('pro_family_members_v1', JSON.stringify(window.medicalFamilyMembers));
+    if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
+      window.ForecasterCloudSync.notifyDataChanged();
+    }
+    return ok;
+  };
+
+  window.getMedicalPatientOptions = function() {
+    const t = window.getMedicalI18n();
+    const list = [];
+    const seenKeys = new Set();
+    const pushUnique = (opt) => {
+      if (!opt || !opt.name) return;
+      const key = `${String(opt.id || '').trim().toLowerCase()}|${String(opt.name).trim().toLowerCase()}`;
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+      list.push(opt);
+    };
+
+    // 1. Primary Account Holder
+    let primaryName = '';
+    let primaryId = 'primary_holder';
+    try {
+      const u = (window.ForecasterAuth && typeof window.ForecasterAuth.getUser === 'function')
+        ? window.ForecasterAuth.getUser()
+        : null;
+      const prof = (!u && typeof localStorage !== 'undefined' && hasActiveClientSession())
+        ? JSON.parse(localStorage.getItem('forecaster_profile_user') || 'null')
+        : null;
+      const src = u || prof;
+      if (src) {
+        primaryName = String(src.name || src.fullName || src.email || '').trim();
+        if (src.id) primaryId = `user_${src.id}`;
+      }
+    } catch (_) {}
+    if (!primaryName) {
+      primaryName = window.getMedicalLang() === 'ar' ? 'الحساب الرئيسي' : 'Primary Account Holder';
+    }
+    pushUnique({
+      id: primaryId,
+      name: primaryName,
+      relationship: 'primary',
+      relationshipLabel: t.relPrimary,
+      source: 'primary'
+    });
+
+    // 2. Family Dependents
+    const relLabelMap = {
+      primary: t.relPrimary,
+      spouse: t.relSpouse,
+      child: t.relChild,
+      parent: t.relParent,
+      dependent: t.relOther,
+      org_member: t.relOrgMember
+    };
+    (Array.isArray(window.medicalFamilyMembers) ? window.medicalFamilyMembers : []).forEach(m => {
+      if (!m || !m.name) return;
+      const rel = String(m.relationship || 'dependent').trim().toLowerCase();
+      pushUnique({
+        id: String(m.id || `fam_${m.name}`),
+        name: String(m.name).trim(),
+        relationship: rel,
+        relationshipLabel: relLabelMap[rel] || m.relationship || t.relOther,
+        note: String(m.note || '').trim(),
+        source: 'family'
+      });
+    });
+
+    // 3. Cached Organization Members (when present)
+    try {
+      const orgRoster = Array.isArray(window.__forecasterOrgMembersCache)
+        ? window.__forecasterOrgMembersCache
+        : (hasActiveClientSession() && !window.isDemoUser()
+          ? JSON.parse(localStorage.getItem('forecaster_org_members_cache') || '[]')
+          : []);
+      if (Array.isArray(orgRoster)) {
+        orgRoster.forEach(om => {
+          if (!om) return;
+          const omName = String(om.name || om.full_name || om.email || '').trim();
+          if (!omName) return;
+          if (omName.toLowerCase() === primaryName.toLowerCase()) return;
+          pushUnique({
+            id: `org_${om.user_id || om.id || omName}`,
+            name: omName,
+            relationship: 'org_member',
+            relationshipLabel: t.relOrgMember,
+            source: 'organization'
+          });
+        });
+      }
+    } catch (_) {}
+
+    return list;
+  };
+
+  window.renderMedicalPatientSelect = function(selectedVal = '', fallbackName = '') {
+    const sel = document.getElementById('medcase-patient');
+    if (!sel) return;
+    const t = window.getMedicalI18n();
+    const options = window.getMedicalPatientOptions();
+    const cur = selectedVal || sel.value || '';
+
+    const htmlParts = [];
+    if (options.length === 0) {
+      htmlParts.push(`<option value="">${window.escapeHtml(t.patientPlaceholder)}</option>`);
+    } else {
+      options.forEach(opt => {
+        const label = `${opt.name} (${opt.relationshipLabel})`;
+        htmlParts.push(`<option value="${window.escapeHtml(opt.id)}" data-patient-name="${window.escapeHtml(opt.name)}">${window.escapeHtml(label)}</option>`);
+      });
+    }
+
+    // Preserve legacy unmatched patientName when editing older case
+    let matchedId = '';
+    if (cur) {
+      const byId = options.find(o => o.id === cur);
+      if (byId) matchedId = byId.id;
+      else {
+        const byName = options.find(o => o.name.toLowerCase() === String(cur).trim().toLowerCase());
+        if (byName) matchedId = byName.id;
+      }
+    }
+    if (!matchedId && fallbackName) {
+      const byFallback = options.find(o => o.name.toLowerCase() === String(fallbackName).trim().toLowerCase());
+      if (byFallback) matchedId = byFallback.id;
+      else {
+        const legacyId = `legacy:${fallbackName}`;
+        htmlParts.push(`<option value="${window.escapeHtml(legacyId)}" data-patient-name="${window.escapeHtml(fallbackName)}">${window.escapeHtml(fallbackName)}</option>`);
+        matchedId = legacyId;
+      }
+    }
+
+    sel.innerHTML = htmlParts.join('');
+    if (matchedId) {
+      sel.value = matchedId;
+    } else if (options.length > 0 && !sel.value) {
+      sel.value = options[0].id;
+    }
+  };
+
+  window.openFamilyMembersModal = function() {
+    const t = window.getMedicalI18n();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast(t.viewerBlockedMsg, 'error');
+      return;
+    }
+    if (typeof window.closeModal === 'function') window.closeModal();
+    const customModal = document.getElementById('custom-modal');
+    const modal = document.getElementById('medical-family-modal');
+    if (!customModal || !modal) return;
+    customModal.classList.remove('hidden');
+    if (customModal.style) customModal.style.display = 'flex';
+    modal.classList.remove('hidden');
+    window.applyMedicalFileI18n();
+    window.renderFamilyMembersModalList();
+  };
+
+  window.renderFamilyMembersModalList = function() {
+    const container = document.getElementById('medical-family-list');
+    if (!container) return;
+    const t = window.getMedicalI18n();
+    const allOpts = window.getMedicalPatientOptions();
+    const familyOnly = Array.isArray(window.medicalFamilyMembers) ? window.medicalFamilyMembers : [];
+
+    const primaryAndOrg = allOpts.filter(o => o.source !== 'family');
+    const parts = [];
+
+    primaryAndOrg.forEach(o => {
+      parts.push(`
+        <div class="p-2.5 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 flex items-center justify-between gap-2 text-xs">
+          <div>
+            <div class="font-extrabold text-slate-900 dark:text-white">👤 ${window.escapeHtml(o.name)}</div>
+            <div class="text-[10px] font-bold text-blue-600 dark:text-blue-400">${window.escapeHtml(o.relationshipLabel)}</div>
+          </div>
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300">Auto</span>
+        </div>
+      `);
+    });
+
+    if (familyOnly.length === 0) {
+      parts.push(`<div class="p-4 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl">${window.escapeHtml(t.noDependentsEmpty)}</div>`);
+    } else {
+      const relLabelMap = { spouse: t.relSpouse, child: t.relChild, parent: t.relParent, dependent: t.relOther };
+      familyOnly.forEach(m => {
+        if (!m) return;
+        const relLabel = relLabelMap[m.relationship] || m.relationship || t.relOther;
+        parts.push(`
+          <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
+            <div class="min-w-0">
+              <div class="font-extrabold text-slate-900 dark:text-white truncate">👥 ${window.escapeHtml(m.name)}</div>
+              <div class="text-[10px] text-slate-500 dark:text-slate-400">${window.escapeHtml(relLabel)}${m.note ? ` • ${window.escapeHtml(m.note)}` : ''}</div>
+            </div>
+            <button type="button" onclick="window.deleteFamilyMember('${window.escapeHtml(m.id)}')" class="px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 text-[10px] font-bold hover:bg-rose-100 transition cursor-pointer shrink-0">${window.escapeHtml(t.deleteBtn)}</button>
+          </div>
+        `);
+      });
+    }
+    container.innerHTML = parts.join('');
+  };
+
+  window.handleAddFamilyMemberSubmit = function(e) {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    const t = window.getMedicalI18n();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast(t.viewerBlockedMsg, 'error');
+      return;
+    }
+    const nameEl = document.getElementById('medfamily-name');
+    const relEl = document.getElementById('medfamily-rel');
+    const noteEl = document.getElementById('medfamily-note');
+    const name = String(nameEl?.value || '').trim();
+    const relationship = String(relEl?.value || 'dependent').trim();
+    const note = String(noteEl?.value || '').trim();
+    if (!name) return;
+
+    if (!Array.isArray(window.medicalFamilyMembers)) window.medicalFamilyMembers = [];
+    const newMember = {
+      id: 'fam_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+      name,
+      relationship,
+      note,
+      createdAt: new Date().toISOString()
+    };
+    window.medicalFamilyMembers.push(newMember);
+    window.saveMedicalFamilyMembersDatabase();
+
+    if (nameEl) nameEl.value = '';
+    if (noteEl) noteEl.value = '';
+    window.renderFamilyMembersModalList();
+    window.renderMedicalPatientSelect(newMember.id, newMember.name);
+    if (typeof window.triggerToast === 'function') window.triggerToast(`${t.addFamilyMemberBtn}: ${name}`, 'success');
+  };
+
+  window.deleteFamilyMember = function(memberId) {
+    const t = window.getMedicalI18n();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast(t.viewerBlockedMsg, 'error');
+      return;
+    }
+    if (!Array.isArray(window.medicalFamilyMembers)) return;
+    const prevSel = document.getElementById('medcase-patient')?.value || '';
+    window.medicalFamilyMembers = window.medicalFamilyMembers.filter(m => m && m.id !== memberId);
+    window.saveMedicalFamilyMembersDatabase();
+    window.renderFamilyMembersModalList();
+    window.renderMedicalPatientSelect(prevSel === memberId ? '' : prevSel);
+  };
+
+  /* --------------------------------------------------------------------------
+   * MULTI-VISIT BILLING / INSURANCE / NORMALIZATION & TRANSACTION SYNC
+   * -------------------------------------------------------------------------- */
+  window.computeBillingNetAndCovered = function(rawBilling = {}) {
+    const b = rawBilling && typeof rawBilling === 'object' ? rawBilling : {};
+    const gross = Math.max(0, window.roundCurrency2(b.grossAmount !== undefined ? b.grossAmount : b.cost));
+    const insuranceCovered = Boolean(b.insuranceCovered);
+    const coverageMode = b.coverageMode === 'amount' ? 'amount' : 'percent';
+    let coverageValue = Math.max(0, parseFloat(b.coverageValue !== undefined ? b.coverageValue : (coverageMode === 'percent' ? (b.coveragePct || 0) : (b.coveredAmount || 0))) || 0);
+
+    let coveredAmount = 0;
+    if (insuranceCovered && gross > 0) {
+      if (coverageMode === 'percent') {
+        coverageValue = Math.min(100, Math.max(0, coverageValue));
+        coveredAmount = window.roundCurrency2((gross * coverageValue) / 100);
+      } else {
+        coverageValue = Math.min(gross, Math.max(0, coverageValue));
+        coveredAmount = window.roundCurrency2(coverageValue);
+      }
+    } else if (!insuranceCovered) {
+      coveredAmount = 0;
+    }
+    const netOutOfPocket = window.roundCurrency2(Math.max(0, gross - coveredAmount));
+
+    return {
+      grossAmount: gross,
+      insuranceCovered,
+      insuranceProvider: String(b.insuranceProvider || '').trim(),
+      policyNumber: String(b.policyNumber || '').trim(),
+      coverageMode,
+      coverageValue: window.roundCurrency2(coverageValue),
+      coveredAmount,
+      netOutOfPocket,
+      paymentMethodId: String(b.paymentMethodId || b.accountId || '').trim(),
+      transactionId: String(b.transactionId || '').trim()
+    };
+  };
+
+  window.computeCaseFinancialTotals = function(visits = []) {
+    let totalGross = 0;
+    let totalCovered = 0;
+    let totalOutOfPocket = 0;
+    let totalConsultNet = 0;
+    let totalLabsNet = 0;
+    let totalRxExternalNet = 0;
+    let totalLabsCount = 0;
+    let totalDocsCount = 0;
+
+    (Array.isArray(visits) ? visits : []).forEach(v => {
+      if (!v) return;
+      const b = window.computeBillingNetAndCovered(v.billing);
+      totalGross += b.grossAmount;
+      totalCovered += b.coveredAmount;
+      totalOutOfPocket += b.netOutOfPocket;
+      totalConsultNet += b.netOutOfPocket;
+
+      (Array.isArray(v.labTests) ? v.labTests : []).forEach(lb => {
+        if (!lb) return;
+        totalLabsCount++;
+        const lbFin = window.computeBillingNetAndCovered(lb);
+        totalGross += lbFin.grossAmount;
+        totalCovered += lbFin.coveredAmount;
+        totalOutOfPocket += lbFin.netOutOfPocket;
+        totalLabsNet += lbFin.netOutOfPocket;
+      });
+
+      (Array.isArray(v.prescriptions) ? v.prescriptions : []).forEach(rx => {
+        if (!rx) return;
+        if (rx.source === 'external_purchase' || Number(rx.grossAmount) > 0 || Number(rx.netOutOfPocket) > 0) {
+          const rxFin = window.computeBillingNetAndCovered(rx);
+          totalGross += rxFin.grossAmount;
+          totalCovered += rxFin.coveredAmount;
+          totalOutOfPocket += rxFin.netOutOfPocket;
+          totalRxExternalNet += rxFin.netOutOfPocket;
+        }
+      });
+
+      totalDocsCount += Array.isArray(v.attachments) ? v.attachments.length : 0;
+    });
+
+    return {
+      totalGross: window.roundCurrency2(totalGross),
+      totalCovered: window.roundCurrency2(totalCovered),
+      totalOutOfPocket: window.roundCurrency2(totalOutOfPocket),
+      totalConsultNet: window.roundCurrency2(totalConsultNet),
+      totalLabsNet: window.roundCurrency2(totalLabsNet),
+      totalRxExternalNet: window.roundCurrency2(totalRxExternalNet),
+      totalVisitsCount: Array.isArray(visits) ? visits.length : 0,
+      totalLabsCount,
+      totalDocsCount
+    };
+  };
+
+  window.normalizeMedicalVisitRecord = function(rawVisit = {}, fallbackCase = {}) {
+    const v = rawVisit && typeof rawVisit === 'object' ? rawVisit : {};
+    const visitId = String(v.visitId || v.id || ('medvis_' + Date.now() + '_' + Math.floor(Math.random() * 10000))).trim();
+    const visitDate = String(v.visitDate || v.date || fallbackCase.date || new Date().toISOString().split('T')[0]).trim();
+    const validFacilities = new Set(MEDICAL_FACILITY_TYPES.map(f => f.value));
+    const facilityType = validFacilities.has(v.facilityType) ? v.facilityType : 'clinic';
+
+    const billing = window.computeBillingNetAndCovered(v.billing);
+
+    const labTests = (Array.isArray(v.labTests) ? v.labTests : []).map((lb, idx) => {
+      if (!lb || typeof lb !== 'object') return null;
+      const fin = window.computeBillingNetAndCovered({
+        grossAmount: lb.grossAmount !== undefined ? lb.grossAmount : lb.cost,
+        insuranceCovered: lb.insuranceCovered !== undefined ? lb.insuranceCovered : billing.insuranceCovered,
+        coverageMode: lb.coverageMode || 'amount',
+        coverageValue: lb.coverageValue !== undefined ? lb.coverageValue : (lb.coveredAmount || 0),
+        coveredAmount: lb.coveredAmount,
+        paymentMethodId: lb.paymentMethodId || lb.accountId || billing.paymentMethodId,
+        transactionId: lb.transactionId
+      });
+      const validSt = new Set(MEDICAL_LAB_STATUSES.map(s => s.value));
+      return {
+        labId: String(lb.labId || lb.id || `lab_${visitId}_${idx}`).trim(),
+        name: String(lb.name || '').trim(),
+        status: validSt.has(lb.status) ? lb.status : 'ordered',
+        approvalRequired: Boolean(lb.approvalRequired),
+        resultsSummary: String(lb.resultsSummary || lb.notes || '').trim(),
+        grossAmount: fin.grossAmount,
+        insuranceCovered: fin.insuranceCovered,
+        coverageMode: fin.coverageMode,
+        coverageValue: fin.coverageValue,
+        coveredAmount: fin.coveredAmount,
+        netOutOfPocket: fin.netOutOfPocket,
+        paymentMethodId: fin.paymentMethodId,
+        transactionId: fin.transactionId
+      };
+    }).filter(lb => lb && lb.name);
+
+    const rawRx = Array.isArray(v.prescriptions) ? v.prescriptions : (Array.isArray(v.medications) ? v.medications : []);
+    const prescriptions = rawRx.map((rx, idx) => {
+      if (!rx || typeof rx !== 'object') return null;
+      const isHome = rx.source === 'home_stock' || (!rx.source && (rx.pharmacyItemId || rx.deductionId));
+      const fin = isHome
+        ? { grossAmount: 0, insuranceCovered: false, coverageMode: 'amount', coverageValue: 0, coveredAmount: 0, netOutOfPocket: 0, paymentMethodId: '', transactionId: '' }
+        : window.computeBillingNetAndCovered({
+            grossAmount: rx.grossAmount !== undefined ? rx.grossAmount : rx.cost,
+            insuranceCovered: rx.insuranceCovered !== undefined ? rx.insuranceCovered : billing.insuranceCovered,
+            coverageMode: rx.coverageMode || 'amount',
+            coverageValue: rx.coverageValue !== undefined ? rx.coverageValue : (rx.coveredAmount || 0),
+            coveredAmount: rx.coveredAmount,
+            paymentMethodId: rx.paymentMethodId || rx.accountId || billing.paymentMethodId,
+            transactionId: rx.transactionId
+          });
+      const stockDed = rx.stockDeducted !== undefined ? rx.stockDeducted : rx.quantityDeducted;
+      return {
+        rxId: String(rx.rxId || rx.deductionId || rx.id || `rx_${visitId}_${idx}`).trim(),
+        source: isHome ? 'home_stock' : 'external_purchase',
+        deductionId: String(rx.deductionId || '').trim(),
+        pharmacyItemId: String(rx.pharmacyItemId || '').trim(),
+        itemNameSnapshot: String(rx.itemNameSnapshot || rx.name || 'Medication').trim(),
+        dosageRequested: rx.dosageRequested !== undefined ? Number(rx.dosageRequested) : (stockDed !== undefined ? Number(stockDed) : 1),
+        deductionUnit: rx.deductionUnit === 'tablet' ? 'tablet' : 'native',
+        tabletsPerUnitUsed: Number(rx.tabletsPerUnitUsed) >= 1 ? Number(rx.tabletsPerUnitUsed) : 1,
+        stockDeducted: stockDed !== undefined ? window.roundStock6(stockDed) : 0,
+        quantityDeducted: stockDed !== undefined ? window.roundStock6(stockDed) : 0,
+        unit: String(rx.unit || 'units'),
+        deductedAt: rx.deductedAt || '',
+        stockBefore: rx.stockBefore,
+        stockAfter: rx.stockAfter,
+        dosageInstructions: String(rx.dosageInstructions || rx.note || '').trim(),
+        note: String(rx.note || rx.dosageInstructions || '').trim(),
+        grossAmount: fin.grossAmount,
+        insuranceCovered: fin.insuranceCovered,
+        coverageMode: fin.coverageMode,
+        coverageValue: fin.coverageValue,
+        coveredAmount: fin.coveredAmount,
+        netOutOfPocket: fin.netOutOfPocket,
+        paymentMethodId: fin.paymentMethodId,
+        transactionId: fin.transactionId
+      };
+    }).filter(Boolean);
+
+    const attachments = (Array.isArray(v.attachments) ? v.attachments : []).map((att, idx) => {
+      if (!att || typeof att !== 'object') return null;
+      const mimeType = String(att.mimeType || '').toLowerCase().trim();
+      const dataUrl = String(att.dataUrl || '').trim();
+      const safeMime = ALLOWED_MEDICAL_ATTACHMENT_MIME.has(mimeType);
+      const safeDataUrl = /^data:(application\/pdf|image\/jpeg|image\/png|image\/webp);base64,[A-Za-z0-9+/=]+$/i.test(dataUrl);
+      if (!safeMime || !safeDataUrl) return null;
+      return {
+        docId: String(att.docId || att.id || `doc_${visitId}_${idx}`).trim(),
+        fileName: String(att.fileName || 'document').trim(),
+        mimeType,
+        sizeBytes: Number(att.sizeBytes) || 0,
+        category: MEDICAL_DOC_CATEGORIES.some(c => c.value === att.category) ? att.category : 'other',
+        notes: String(att.notes || '').trim(),
+        uploadedAt: att.uploadedAt || new Date().toISOString(),
+        dataUrl
+      };
+    }).filter(Boolean);
+
+    return {
+      visitId,
+      visitDate,
+      visitTime: String(v.visitTime || '').trim(),
+      facilityType,
+      doctorName: String(v.doctorName || '').trim(),
+      specialty: String(v.specialty || '').trim(),
+      notes: String(v.notes || '').trim(),
+      billing,
+      labTests,
+      prescriptions,
+      attachments
+    };
+  };
+
+  window.rebuildFlatMedicationsFromVisits = function(visits = []) {
+    const flat = [];
+    const seenDed = new Set();
+    (Array.isArray(visits) ? visits : []).forEach(v => {
+      if (!v || !Array.isArray(v.prescriptions)) return;
+      v.prescriptions.forEach(rx => {
+        if (!rx || rx.source !== 'home_stock') return;
+        const dKey = rx.deductionId || rx.rxId;
+        if (dKey && seenDed.has(dKey)) return;
+        if (dKey) seenDed.add(dKey);
+        const stockDed = window.roundStock6(parseFloat(rx.stockDeducted !== undefined ? rx.stockDeducted : rx.quantityDeducted) || 0);
+        flat.push({
+          deductionId: rx.deductionId || '',
+          visitId: v.visitId,
+          pharmacyItemId: rx.pharmacyItemId || '',
+          itemNameSnapshot: rx.itemNameSnapshot || 'Medication',
+          dosageRequested: rx.dosageRequested !== undefined ? rx.dosageRequested : stockDed,
+          deductionUnit: rx.deductionUnit === 'tablet' ? 'tablet' : 'native',
+          tabletsPerUnitUsed: Number(rx.tabletsPerUnitUsed) >= 1 ? Number(rx.tabletsPerUnitUsed) : 1,
+          stockDeducted: stockDed,
+          quantityDeducted: stockDed,
+          unit: rx.unit || 'units',
+          deductedAt: rx.deductedAt || '',
+          note: rx.note || rx.dosageInstructions || '',
+          stockBefore: rx.stockBefore,
+          stockAfter: rx.stockAfter
+        });
+      });
+    });
+    return flat;
+  };
+
+  window.normalizeMedicalCaseRecord = function(rawCase) {
+    if (!rawCase || typeof rawCase !== 'object') return rawCase;
+    const nowIso = new Date().toISOString();
+    const today = nowIso.split('T')[0];
+
+    let visits = Array.isArray(rawCase.visits) ? rawCase.visits : null;
+    if (!visits || visits.length === 0) {
+      // Auto-migrate legacy single-visit medical case cleanly
+      const legacyMeds = Array.isArray(rawCase.medications) ? rawCase.medications : [];
+      visits = [{
+        visitId: `medvis_${rawCase.id || Date.now()}_0`,
+        visitDate: rawCase.date || today,
+        visitTime: '',
+        facilityType: 'clinic',
+        doctorName: '',
+        specialty: '',
+        notes: rawCase.notes || '',
+        billing: { grossAmount: 0, insuranceCovered: false, coverageMode: 'percent', coverageValue: 0, coveredAmount: 0, netOutOfPocket: 0, paymentMethodId: '', transactionId: '' },
+        labTests: [],
+        prescriptions: legacyMeds.map(m => ({ ...m, source: 'home_stock' })),
+        attachments: []
+      }];
+    }
+
+    const normalizedVisits = visits
+      .map(v => window.normalizeMedicalVisitRecord(v, rawCase))
+      .sort((a, b) => `${a.visitDate}T${a.visitTime || '00:00'}`.localeCompare(`${b.visitDate}T${b.visitTime || '00:00'}`));
+
+    const flatMeds = window.rebuildFlatMedicationsFromVisits(normalizedVisits);
+    const totals = window.computeCaseFinancialTotals(normalizedVisits);
+    const primaryDate = normalizedVisits[0]?.visitDate || rawCase.date || today;
+
+    let patientName = String(rawCase.patientName || '').trim();
+    let patientId = String(rawCase.patientId || '').trim();
+    const opts = typeof window.getMedicalPatientOptions === 'function' ? window.getMedicalPatientOptions() : [];
+    if (patientId && !patientName) {
+      const hit = opts.find(o => o.id === patientId);
+      if (hit) patientName = hit.name;
+    } else if (patientName && !patientId) {
+      const hit = opts.find(o => o.name.toLowerCase() === patientName.toLowerCase());
+      if (hit) patientId = hit.id;
+    }
+
+    rawCase.id = rawCase.id || ('medcase_' + Date.now() + '_' + Math.floor(Math.random() * 1000));
+    rawCase.title = String(rawCase.title || '').trim();
+    rawCase.patientId = patientId;
+    rawCase.patientName = patientName;
+    rawCase.date = primaryDate;
+    rawCase.status = ['active', 'ongoing', 'resolved'].includes(rawCase.status) ? rawCase.status : 'active';
+    rawCase.notes = String(rawCase.notes || '').trim();
+    rawCase.visits = normalizedVisits;
+    rawCase.medications = flatMeds;
+    rawCase.totals = totals;
+    rawCase.createdAt = rawCase.createdAt || nowIso;
+    rawCase.updatedAt = rawCase.updatedAt || nowIso;
+    return rawCase;
+  };
+
+  window.normalizeAllMedicalCases = function() {
+    if (!Array.isArray(window.medicalCases)) window.medicalCases = [];
+    window.medicalCases = window.medicalCases.map(c => window.normalizeMedicalCaseRecord(c)).filter(Boolean);
+    return window.medicalCases;
+  };
+
+  window.upsertMedicalLinkedExpenseTxn = function({ existingTxId, amount, accountId, date, subcategory, description, caseObj, visitId, itemType, itemId }) {
+    if (!Array.isArray(window.transactions)) window.transactions = [];
+    const cleanAmt = window.roundCurrency2(amount);
+    const cleanAcc = String(accountId || '').trim();
+    const cleanTxId = String(existingTxId || '').trim();
+
+    if (!(cleanAmt > 0)) {
+      if (cleanTxId) {
+        const idx = window.transactions.findIndex(t => t && t.id === cleanTxId);
+        if (idx !== -1) {
+          window.transactions.splice(idx, 1);
+          if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+            window.ForecasterSupabase.deleteTransaction(cleanTxId);
+          }
+          return { changed: true, transactionId: '' };
+        }
+      }
+      return { changed: false, transactionId: '' };
+    }
+
+    const icon = typeof window.getCategoryIcon === 'function' ? window.getCategoryIcon('Medical') : '🏥';
+    const existingIdx = cleanTxId ? window.transactions.findIndex(t => t && t.id === cleanTxId) : -1;
+
+    if (existingIdx !== -1) {
+      const tx = window.transactions[existingIdx];
+      tx.date = date || tx.date;
+      tx.category = 'Medical';
+      tx.subcategory = subcategory || 'Doctor Consultation';
+      tx.icon = icon;
+      tx.amount = cleanAmt;
+      tx.description = description;
+      tx.type = 'expense';
+      tx.accountId = cleanAcc;
+      tx.paymentMethodId = cleanAcc;
+      tx.medicalCaseId = caseObj.id;
+      tx.medicalVisitId = visitId;
+      tx.medicalItemType = itemType;
+      tx.medicalItemId = itemId;
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+        window.ForecasterSupabase.upsertTransaction(tx);
+      }
+      return { changed: true, transactionId: tx.id };
+    }
+
+    const newId = cleanTxId || ('tx_med_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7));
+    const newTx = window.normalizeTransactionPaymentAccount({
+      id: newId,
+      date: date || new Date().toISOString().split('T')[0],
+      category: 'Medical',
+      subcategory: subcategory || 'Doctor Consultation',
+      icon,
+      amount: cleanAmt,
+      description,
+      type: 'expense',
+      accountId: cleanAcc,
+      paymentMethodId: cleanAcc,
+      medicalCaseId: caseObj.id,
+      medicalVisitId: visitId,
+      medicalItemType: itemType,
+      medicalItemId: itemId
+    });
+    window.transactions.unshift(newTx);
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+      window.ForecasterSupabase.upsertTransaction(newTx);
+    }
+    return { changed: true, transactionId: newTx.id };
+  };
+
+  window.syncMedicalLedgerTransactionsForCase = function(caseObj, removedTxIds = []) {
+    if (!caseObj || !Array.isArray(caseObj.visits)) return false;
+    if (!Array.isArray(window.transactions)) window.transactions = [];
+    let anyChanged = false;
+
+    const activeLinkedTxIds = new Set();
+    caseObj.visits.forEach((v, vIdx) => {
+      if (!v) return;
+      const facMeta = window.getMedicalFacilityMeta(v.facilityType);
+      const visitPrefix = `${caseObj.title}${v.doctorName ? ` — ${v.doctorName}` : ''} (${facMeta.en})`;
+
+      // 1. Visit consultation fee
+      v.billing = window.computeBillingNetAndCovered(v.billing);
+      const billRes = window.upsertMedicalLinkedExpenseTxn({
+        existingTxId: v.billing.transactionId,
+        amount: v.billing.netOutOfPocket,
+        accountId: v.billing.paymentMethodId,
+        date: v.visitDate,
+        subcategory: 'Doctor Consultation',
+        description: `Medical Visit #${vIdx + 1}: ${visitPrefix}`,
+        caseObj,
+        visitId: v.visitId,
+        itemType: 'visit_consultation',
+        itemId: v.visitId
+      });
+      if (billRes.changed) anyChanged = true;
+      v.billing.transactionId = billRes.transactionId;
+      if (billRes.transactionId) activeLinkedTxIds.add(billRes.transactionId);
+
+      // 2. Lab tests
+      (v.labTests || []).forEach(lb => {
+        if (!lb) return;
+        const lbFin = window.computeBillingNetAndCovered(lb);
+        lb.grossAmount = lbFin.grossAmount;
+        lb.coveredAmount = lbFin.coveredAmount;
+        lb.netOutOfPocket = lbFin.netOutOfPocket;
+        lb.paymentMethodId = lbFin.paymentMethodId;
+        const lbRes = window.upsertMedicalLinkedExpenseTxn({
+          existingTxId: lb.transactionId,
+          amount: lb.netOutOfPocket,
+          accountId: lb.paymentMethodId || v.billing.paymentMethodId,
+          date: v.visitDate,
+          subcategory: 'Lab & Diagnostics',
+          description: `Medical Lab (${lb.name}): ${caseObj.title}`,
+          caseObj,
+          visitId: v.visitId,
+          itemType: 'lab_test',
+          itemId: lb.labId
+        });
+        if (lbRes.changed) anyChanged = true;
+        lb.transactionId = lbRes.transactionId;
+        if (lbRes.transactionId) activeLinkedTxIds.add(lbRes.transactionId);
+      });
+
+      // 3. External pharmacy prescriptions
+      (v.prescriptions || []).forEach(rx => {
+        if (!rx) return;
+        if (rx.source === 'home_stock') {
+          if (rx.transactionId) {
+            const clr = window.upsertMedicalLinkedExpenseTxn({ existingTxId: rx.transactionId, amount: 0, caseObj });
+            if (clr.changed) anyChanged = true;
+            rx.transactionId = '';
+          }
+          return;
+        }
+        const rxFin = window.computeBillingNetAndCovered(rx);
+        rx.grossAmount = rxFin.grossAmount;
+        rx.coveredAmount = rxFin.coveredAmount;
+        rx.netOutOfPocket = rxFin.netOutOfPocket;
+        rx.paymentMethodId = rxFin.paymentMethodId;
+        const rxRes = window.upsertMedicalLinkedExpenseTxn({
+          existingTxId: rx.transactionId,
+          amount: rx.netOutOfPocket,
+          accountId: rx.paymentMethodId || v.billing.paymentMethodId,
+          date: v.visitDate,
+          subcategory: 'Prescription Drugs',
+          description: `External Rx (${rx.itemNameSnapshot}): ${caseObj.title}`,
+          caseObj,
+          visitId: v.visitId,
+          itemType: 'external_prescription',
+          itemId: rx.rxId
+        });
+        if (rxRes.changed) anyChanged = true;
+        rx.transactionId = rxRes.transactionId;
+        if (rxRes.transactionId) activeLinkedTxIds.add(rxRes.transactionId);
+      });
+    });
+
+    // Clean up any orphaned transactions previously owned by this case (removed visits/labs/rx)
+    const explicitSet = new Set((removedTxIds || []).filter(Boolean));
+    for (let i = window.transactions.length - 1; i >= 0; i--) {
+      const tx = window.transactions[i];
+      if (!tx) continue;
+      const belongsToCase = tx.medicalCaseId === caseObj.id;
+      const isStale = (belongsToCase && !activeLinkedTxIds.has(tx.id)) || explicitSet.has(tx.id);
+      if (isStale) {
+        window.transactions.splice(i, 1);
+        anyChanged = true;
+        if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+          window.ForecasterSupabase.deleteTransaction(tx.id);
+        }
+      }
+    }
+
+    if (anyChanged && typeof window.saveTransactionsDatabase === 'function') {
+      window.saveTransactionsDatabase();
+    }
+    return anyChanged;
+  };
+
+  window.removeMedicalLedgerTransactionsForCase = function(caseObj) {
+    if (!caseObj || !Array.isArray(window.transactions)) return false;
+    const idsToDelete = new Set();
+    if (Array.isArray(caseObj.visits)) {
+      caseObj.visits.forEach(v => {
+        if (!v) return;
+        if (v.billing?.transactionId) idsToDelete.add(v.billing.transactionId);
+        (v.labTests || []).forEach(lb => { if (lb?.transactionId) idsToDelete.add(lb.transactionId); });
+        (v.prescriptions || []).forEach(rx => { if (rx?.transactionId) idsToDelete.add(rx.transactionId); });
+      });
+    }
+    const before = window.transactions.length;
+    const deletedIds = [];
+    window.transactions = window.transactions.filter(tx => {
+      if (!tx) return false;
+      if (tx.medicalCaseId === caseObj.id || idsToDelete.has(tx.id)) {
+        deletedIds.push(tx.id);
+        return false;
+      }
+      return true;
+    });
+    if (window.transactions.length !== before) {
+      if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+        deletedIds.forEach(id => window.ForecasterSupabase.deleteTransaction(id));
+      }
+      return true;
+    }
+    return false;
   };
 
   window.applyMedicalFileI18n = function() {
@@ -6528,22 +7620,26 @@
 
     const phMap = [
       ['medcase-title', t.caseTitlePlaceholder],
-      ['medcase-patient', t.patientPlaceholder],
       ['medcase-notes', t.notesPlaceholder],
       ['medcase-search', t.searchCasesPlaceholder],
       ['medhistory-search', t.searchHistoryPlaceholder],
-      ['med-dispense-note', t.dispenseNotePlaceholder]
+      ['med-dispense-note', t.dispenseNotePlaceholder],
+      ['medfamily-name', t.familyNamePlaceholder],
+      ['medfamily-note', t.familyNotePlaceholder]
     ];
     phMap.forEach(([id, txt]) => {
       const el = document.getElementById(id);
       if (el) el.placeholder = txt;
     });
 
+    if (typeof window.populateMedicalSpecialtiesDatalist === 'function') {
+      window.populateMedicalSpecialtiesDatalist();
+    }
     if (typeof window.togglePharmacyPackUnitField === 'function') {
       window.togglePharmacyPackUnitField('pharmacy');
       window.togglePharmacyPackUnitField('edit-pharmacy');
     }
-    document.querySelectorAll('#medcase-meds-builder .medcase-med-row').forEach(row => {
+    document.querySelectorAll('#medcase-visits-builder .medcase-med-row').forEach(row => {
       const rmBtn = row.querySelector('.medcase-row-remove');
       if (rmBtn) rmBtn.textContent = t.removeMedRowBtn;
       const qtyEl = row.querySelector('.medcase-row-qty');
@@ -6773,6 +7869,47 @@
     window.saveMedicalFileDatabases();
   };
 
+  window._draftVisitAttachments = {};
+
+  window.validateMedicalAttachmentFile = function(fileObj, dataUrl = '') {
+    const t = window.getMedicalI18n();
+    if (!fileObj || typeof fileObj !== 'object') {
+      return { ok: false, error: t.invalidFileTypeMsg };
+    }
+    const name = String(fileObj.name || fileObj.fileName || '').trim();
+    const mime = String(fileObj.type || fileObj.mimeType || '').toLowerCase().trim();
+    const size = Number(fileObj.size !== undefined ? fileObj.size : fileObj.sizeBytes) || 0;
+    if (/\.(svg|html|htm|xhtml|xml|js|mjs|cjs|php|exe|bat|sh)$/i.test(name)) {
+      return { ok: false, error: t.invalidFileTypeMsg };
+    }
+    if (!ALLOWED_MEDICAL_ATTACHMENT_MIME.has(mime)) {
+      return { ok: false, error: t.invalidFileTypeMsg };
+    }
+    if (size <= 0 || size > MAX_MEDICAL_ATTACHMENT_BYTES) {
+      return { ok: false, error: t.fileTooLargeMsg };
+    }
+    if (dataUrl) {
+      const validUrl = /^data:(application\/pdf|image\/jpeg|image\/png|image\/webp);base64,[A-Za-z0-9+/=]+$/i.test(String(dataUrl).trim());
+      if (!validUrl) return { ok: false, error: t.invalidFileTypeMsg };
+    }
+    return { ok: true };
+  };
+
+  window.buildMedicalAccountSelectOptionsHtml = function(selectedId = '') {
+    const t = window.getMedicalI18n();
+    const accounts = Array.isArray(window.accounts) ? window.accounts : [];
+    const defaultLabel = `-- ${t.paymentAccountLabel} --`;
+    const opts = [`<option value="">${window.escapeHtml(defaultLabel)}</option>`];
+    accounts.forEach(a => {
+      if (!a) return;
+      const sel = a.id === selectedId ? ' selected' : '';
+      const icon = typeof window.accountIcon === 'function' ? window.accountIcon(a.type) : '💳';
+      const l4 = (a.last4 && /^\d{4}$/.test(String(a.last4))) ? ` (•••• ${a.last4})` : '';
+      opts.push(`<option value="${window.escapeHtml(a.id)}"${sel}>${icon} ${window.escapeHtml(a.label || a.name || a.id)}${window.escapeHtml(l4)}</option>`);
+    });
+    return opts.join('');
+  };
+
   window.setPharmacySubTab = function(subTab) {
     const tab = (subTab === 'medical' || subTab === 'history') ? subTab : 'stock';
     window.activePharmacySubTab = tab;
@@ -6797,8 +7934,11 @@
 
     window.applyMedicalFileI18n();
     if (tab === 'medical') {
-      const dateInput = document.getElementById('medcase-date');
-      if (dateInput && !dateInput.value) dateInput.value = new Date().toISOString().split('T')[0];
+      if (typeof window.renderMedicalPatientSelect === 'function') window.renderMedicalPatientSelect();
+      const builder = document.getElementById('medcase-visits-builder');
+      if (builder && builder.children.length === 0) {
+        window.addMedicalCaseVisitBlock();
+      }
       if (typeof window.syncMedicalCaseBuilderOptions === 'function') window.syncMedicalCaseBuilderOptions();
       window.renderMedicalFileViews();
     } else if (tab === 'history') {
@@ -6871,45 +8011,439 @@
     ].join('');
   };
 
-  window.addMedicalCaseMedRow = function(prefill = null) {
-    const builder = document.getElementById('medcase-meds-builder');
-    if (!builder) return;
+  /* --------------------------------------------------------------------------
+   * MULTI-VISIT FORM BUILDER (VISITS, BILLING, LABS, PRESCRIPTIONS, ATTACHMENTS)
+   * -------------------------------------------------------------------------- */
+  window.addVisitLabRow = function(visitDomId, prefill = null) {
+    const list = document.querySelector(`#${visitDomId} .medvisit-labs-list`);
+    if (!list) return;
     const t = window.getMedicalI18n();
-    const rowId = 'mc-row-' + Date.now() + '-' + Math.floor(Math.random() * 10000);
-    const deductionId = prefill?.deductionId || '';
-    const pharmacyItemId = prefill?.pharmacyItemId || '';
-    const qty = prefill?.dosageRequested !== undefined
-      ? prefill.dosageRequested
-      : (prefill?.quantityDeducted !== undefined ? prefill.quantityDeducted : 1);
-    const note = prefill?.note || '';
-    const initialUnit = prefill?.deductionUnit || '';
+    const lang = window.getMedicalLang();
+    const rowId = 'mv-lab-' + Date.now() + '-' + Math.floor(Math.random() * 10000);
+    const lb = prefill && typeof prefill === 'object' ? prefill : {};
 
     const row = document.createElement('div');
     row.id = rowId;
-    row.className = 'p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 space-y-2 medcase-med-row';
+    row.className = 'medvisit-lab-row p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2';
+    if (lb.labId) row.dataset.labId = lb.labId;
+    if (lb.transactionId) row.dataset.transactionId = lb.transactionId;
+
+    const statusOpts = MEDICAL_LAB_STATUSES.map(s =>
+      `<option value="${s.value}"${(lb.status || 'ordered') === s.value ? ' selected' : ''}>${window.escapeHtml(s[lang] || s.en)}</option>`
+    ).join('');
+
+    row.innerHTML = `
+      <div class="flex items-center gap-1.5">
+        <input type="text" value="${window.escapeHtml(lb.name || '')}" placeholder="${window.escapeHtml(t.labNamePlaceholder)}" class="medvisit-lab-name flex-grow bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-semibold"/>
+        <select class="medvisit-lab-status bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold">${statusOpts}</select>
+        <button type="button" onclick="document.getElementById('${rowId}')?.remove(); window.updateCaseFormTotalsPreview();" class="px-1.5 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer">&times;</button>
+      </div>
+      <div class="grid grid-cols-3 gap-1.5 items-center">
+        <input type="number" min="0" step="0.01" value="${lb.grossAmount !== undefined ? lb.grossAmount : ''}" placeholder="${window.escapeHtml(t.totalsGross)}" oninput="window.updateCaseFormTotalsPreview()" class="medvisit-lab-gross bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
+        <input type="number" min="0" step="0.01" value="${lb.coveredAmount !== undefined ? lb.coveredAmount : ''}" placeholder="${window.escapeHtml(t.totalsCovered)}" oninput="window.updateCaseFormTotalsPreview()" class="medvisit-lab-covered bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
+        <select class="medvisit-lab-account medvisit-account-select bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-1.5 py-1 text-[10px] font-semibold">
+          ${window.buildMedicalAccountSelectOptionsHtml(lb.paymentMethodId || '')}
+        </select>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer">
+          <input type="checkbox" class="medvisit-lab-approval rounded"${lb.approvalRequired ? ' checked' : ''}/>
+          <span>${window.escapeHtml(t.labApprovalLabel)}</span>
+        </label>
+        <input type="text" value="${window.escapeHtml(lb.resultsSummary || '')}" placeholder="${window.escapeHtml(t.labResultsPlaceholder)}" class="medvisit-lab-results flex-grow bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-medium"/>
+      </div>
+    `;
+    list.appendChild(row);
+    window.updateCaseFormTotalsPreview();
+  };
+
+  window.addVisitPrescriptionRow = function(visitDomId, source = 'home_stock', prefill = null) {
+    const list = document.querySelector(`#${visitDomId} .medvisit-rx-list`);
+    if (!list) return;
+    const t = window.getMedicalI18n();
+    const rx = prefill && typeof prefill === 'object' ? prefill : {};
+    const rowId = 'mc-row-' + Date.now() + '-' + Math.floor(Math.random() * 10000);
+
+    if (source === 'external_purchase') {
+      const row = document.createElement('div');
+      row.id = rowId;
+      row.className = 'medvisit-rx-ext-row p-2.5 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 space-y-2';
+      if (rx.rxId) row.dataset.rxId = rx.rxId;
+      if (rx.transactionId) row.dataset.transactionId = rx.transactionId;
+      row.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[10px] font-black text-amber-700 dark:text-amber-300">🛍️ ${window.escapeHtml(t.rxSourceExternal)}</span>
+          <button type="button" onclick="document.getElementById('${rowId}')?.remove(); window.updateCaseFormTotalsPreview();" class="px-2 py-0.5 text-[10px] font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer">&times;</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          <input type="text" value="${window.escapeHtml(rx.itemNameSnapshot || '')}" placeholder="${window.escapeHtml(t.rxExternalNamePlaceholder)}" class="medvisit-rx-ext-name bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-semibold"/>
+          <input type="text" value="${window.escapeHtml(rx.dosageInstructions || rx.note || '')}" placeholder="${window.escapeHtml(t.rxDosagePlaceholder)}" class="medvisit-rx-ext-dose bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-medium"/>
+        </div>
+        <div class="grid grid-cols-3 gap-1.5 items-center">
+          <input type="number" min="0" step="0.01" value="${rx.grossAmount !== undefined ? rx.grossAmount : ''}" placeholder="${window.escapeHtml(t.totalsGross)}" oninput="window.updateCaseFormTotalsPreview()" class="medvisit-rx-ext-gross bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
+          <input type="number" min="0" step="0.01" value="${rx.coveredAmount !== undefined ? rx.coveredAmount : ''}" placeholder="${window.escapeHtml(t.totalsCovered)}" oninput="window.updateCaseFormTotalsPreview()" class="medvisit-rx-ext-covered bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
+          <select class="medvisit-rx-ext-account medvisit-account-select bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-1.5 py-1 text-[10px] font-semibold">
+            ${window.buildMedicalAccountSelectOptionsHtml(rx.paymentMethodId || '')}
+          </select>
+        </div>
+      `;
+      list.appendChild(row);
+      window.updateCaseFormTotalsPreview();
+      return;
+    }
+
+    const deductionId = rx.deductionId || '';
+    const pharmacyItemId = rx.pharmacyItemId || '';
+    const qty = rx.dosageRequested !== undefined
+      ? rx.dosageRequested
+      : (rx.quantityDeducted !== undefined ? rx.quantityDeducted : 1);
+    const note = rx.note || rx.dosageInstructions || '';
+    const initialUnit = rx.deductionUnit || '';
+
+    const row = document.createElement('div');
+    row.id = rowId;
+    row.className = 'p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2 medcase-med-row';
     if (deductionId) row.dataset.deductionId = deductionId;
-    if (prefill?.itemNameSnapshot) row.dataset.itemNameSnapshot = prefill.itemNameSnapshot;
+    if (rx.rxId) row.dataset.rxId = rx.rxId;
+    if (rx.itemNameSnapshot) row.dataset.itemNameSnapshot = rx.itemNameSnapshot;
     if (initialUnit) row.dataset.prefillUnitPending = initialUnit;
 
     row.innerHTML = `
       <div class="flex items-center gap-2">
-        <select class="medcase-row-item flex-grow bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold" onchange="window.updateMedicalRowStockHint('${rowId}')">
+        <select class="medcase-row-item flex-grow bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold" onchange="window.updateMedicalRowStockHint('${rowId}')">
           ${window.buildPharmacySelectOptionsHtml(pharmacyItemId)}
         </select>
         <button type="button" onclick="document.getElementById('${rowId}')?.remove()" class="medcase-row-remove px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer">${window.escapeHtml(t.removeMedRowBtn)}</button>
       </div>
       <div class="grid grid-cols-3 gap-2 items-center">
-        <input type="number" min="0.001" step="any" value="${qty}" placeholder="${window.escapeHtml(t.rowQtyPlaceholder)}" class="medcase-row-qty bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold" oninput="window.updateMedicalRowStockHint('${rowId}')"/>
-        <select class="medcase-row-unit hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-semibold" onchange="window.updateMedicalRowStockHint('${rowId}')">
+        <input type="number" min="0.001" step="any" value="${qty}" placeholder="${window.escapeHtml(t.rowQtyPlaceholder)}" class="medcase-row-qty bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold" oninput="window.updateMedicalRowStockHint('${rowId}')"/>
+        <select class="medcase-row-unit hidden bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-semibold" onchange="window.updateMedicalRowStockHint('${rowId}')">
           <option value="tablet"${initialUnit === 'tablet' ? ' selected' : ''}>${window.escapeHtml(t.unitTabletOption)}</option>
           <option value="native"${initialUnit === 'native' ? ' selected' : ''}>${window.escapeHtml(t.unitNativeBoxOption)}</option>
         </select>
-        <input type="text" value="${window.escapeHtml(note)}" placeholder="${window.escapeHtml(t.rowNotePlaceholder)}" class="medcase-row-note col-span-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-medium"/>
+        <input type="text" value="${window.escapeHtml(note)}" placeholder="${window.escapeHtml(t.rowNotePlaceholder)}" class="medcase-row-note col-span-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-medium"/>
       </div>
       <div class="text-[10px] font-bold text-slate-500 dark:text-slate-400 medcase-row-hint"></div>
     `;
-    builder.appendChild(row);
+    list.appendChild(row);
     window.updateMedicalRowStockHint(rowId);
+  };
+
+  window.addMedicalCaseMedRow = function(prefill = null) {
+    const builder = document.getElementById('medcase-visits-builder');
+    if (!builder) return;
+    let firstVisit = builder.querySelector('.medcase-visit-block');
+    if (!firstVisit) {
+      window.addMedicalCaseVisitBlock();
+      firstVisit = builder.querySelector('.medcase-visit-block');
+    }
+    if (firstVisit && firstVisit.id) {
+      window.addVisitPrescriptionRow(firstVisit.id, 'home_stock', prefill);
+    }
+  };
+
+  window.renderDraftVisitAttachmentsList = function(visitDomId) {
+    const container = document.querySelector(`#${visitDomId} .medvisit-atts-list`);
+    if (!container) return;
+    const list = Array.isArray(window._draftVisitAttachments[visitDomId]) ? window._draftVisitAttachments[visitDomId] : [];
+    container.innerHTML = '';
+    if (list.length === 0) return;
+    list.forEach((att, idx) => {
+      const catMeta = window.getMedicalDocCategoryMeta(att.category);
+      const chip = document.createElement('div');
+      chip.className = 'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px]';
+      const left = document.createElement('div');
+      left.className = 'min-w-0 truncate font-semibold text-slate-700 dark:text-slate-200';
+      left.textContent = `${catMeta.icon} ${att.fileName} (${catMeta.label})`;
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'text-rose-600 font-bold text-xs cursor-pointer shrink-0';
+      rmBtn.textContent = '×';
+      rmBtn.onclick = () => {
+        window._draftVisitAttachments[visitDomId].splice(idx, 1);
+        window.renderDraftVisitAttachmentsList(visitDomId);
+      };
+      chip.appendChild(left);
+      chip.appendChild(rmBtn);
+      container.appendChild(chip);
+    });
+  };
+
+  window.handleDraftVisitAttachmentUpload = function(visitDomId, inputEl) {
+    const t = window.getMedicalI18n();
+    const file = inputEl?.files?.[0];
+    if (!file) return;
+    const check = window.validateMedicalAttachmentFile(file);
+    if (!check.ok) {
+      if (typeof window.triggerToast === 'function') window.triggerToast(check.error || t.invalidFileTypeMsg, 'error');
+      inputEl.value = '';
+      return;
+    }
+    const visitEl = document.getElementById(visitDomId);
+    const catVal = visitEl?.querySelector('.medvisit-att-cat')?.value || 'other';
+    const noteVal = visitEl?.querySelector('.medvisit-att-note')?.value || '';
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const urlCheck = window.validateMedicalAttachmentFile(file, dataUrl);
+      if (!urlCheck.ok) {
+        if (typeof window.triggerToast === 'function') window.triggerToast(urlCheck.error || t.invalidFileTypeMsg, 'error');
+        inputEl.value = '';
+        return;
+      }
+      if (!Array.isArray(window._draftVisitAttachments[visitDomId])) {
+        window._draftVisitAttachments[visitDomId] = [];
+      }
+      window._draftVisitAttachments[visitDomId].push({
+        docId: 'doc_' + Date.now() + '_' + Math.floor(Math.random() * 10000),
+        fileName: file.name,
+        mimeType: String(file.type || '').toLowerCase(),
+        sizeBytes: file.size || 0,
+        category: catVal,
+        notes: String(noteVal || '').trim(),
+        uploadedAt: new Date().toISOString(),
+        dataUrl
+      });
+      if (visitEl?.querySelector('.medvisit-att-note')) {
+        visitEl.querySelector('.medvisit-att-note').value = '';
+      }
+      inputEl.value = '';
+      window.renderDraftVisitAttachmentsList(visitDomId);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  window.updateVisitBillingCalculations = function(visitDomId) {
+    const card = document.getElementById(visitDomId);
+    if (!card) return;
+    const t = window.getMedicalI18n();
+    const gross = parseFloat(card.querySelector('.medvisit-bill-gross')?.value || '0') || 0;
+    const insChecked = Boolean(card.querySelector('.medvisit-bill-ins-toggle')?.checked);
+    const insFields = card.querySelector('.medvisit-bill-ins-fields');
+    if (insFields) insFields.classList.toggle('hidden', !insChecked);
+
+    const covMode = card.querySelector('.medvisit-bill-cov-mode')?.value || 'percent';
+    const covVal = parseFloat(card.querySelector('.medvisit-bill-cov-val')?.value || '0') || 0;
+    const fin = window.computeBillingNetAndCovered({
+      grossAmount: gross,
+      insuranceCovered: insChecked,
+      coverageMode: covMode,
+      coverageValue: covVal
+    });
+
+    const covDisplay = card.querySelector('.medvisit-bill-covered-display');
+    const netDisplay = card.querySelector('.medvisit-bill-net-display');
+    const accWrap = card.querySelector('.medvisit-bill-account-wrap');
+    const zeroHint = card.querySelector('.medvisit-bill-zero-hint');
+
+    if (covDisplay) covDisplay.textContent = `${fin.coveredAmount.toFixed(2)} EGP`;
+    if (netDisplay) netDisplay.textContent = `${fin.netOutOfPocket.toFixed(2)} EGP`;
+    if (accWrap) accWrap.classList.toggle('hidden', !(fin.netOutOfPocket > 0));
+    if (zeroHint) zeroHint.classList.toggle('hidden', !(insChecked && gross > 0 && fin.netOutOfPocket === 0));
+    if (zeroHint && insChecked && gross > 0 && fin.netOutOfPocket === 0) {
+      zeroHint.textContent = t.zeroOutOfPocketHint;
+    }
+
+    window.updateCaseFormTotalsPreview();
+  };
+
+  window.updateCaseFormTotalsPreview = function() {
+    const preview = document.getElementById('medcase-form-totals-preview');
+    if (!preview) return;
+    const t = window.getMedicalI18n();
+    let gross = 0;
+    let covered = 0;
+    let net = 0;
+    document.querySelectorAll('#medcase-visits-builder .medcase-visit-block').forEach(vCard => {
+      const bFin = window.computeBillingNetAndCovered({
+        grossAmount: vCard.querySelector('.medvisit-bill-gross')?.value || 0,
+        insuranceCovered: Boolean(vCard.querySelector('.medvisit-bill-ins-toggle')?.checked),
+        coverageMode: vCard.querySelector('.medvisit-bill-cov-mode')?.value || 'percent',
+        coverageValue: vCard.querySelector('.medvisit-bill-cov-val')?.value || 0
+      });
+      gross += bFin.grossAmount;
+      covered += bFin.coveredAmount;
+      net += bFin.netOutOfPocket;
+
+      vCard.querySelectorAll('.medvisit-lab-row').forEach(lRow => {
+        const lFin = window.computeBillingNetAndCovered({
+          grossAmount: lRow.querySelector('.medvisit-lab-gross')?.value || 0,
+          insuranceCovered: true,
+          coverageMode: 'amount',
+          coverageValue: lRow.querySelector('.medvisit-lab-covered')?.value || 0
+        });
+        gross += lFin.grossAmount;
+        covered += lFin.coveredAmount;
+        net += lFin.netOutOfPocket;
+      });
+
+      vCard.querySelectorAll('.medvisit-rx-ext-row').forEach(rRow => {
+        const rFin = window.computeBillingNetAndCovered({
+          grossAmount: rRow.querySelector('.medvisit-rx-ext-gross')?.value || 0,
+          insuranceCovered: true,
+          coverageMode: 'amount',
+          coverageValue: rRow.querySelector('.medvisit-rx-ext-covered')?.value || 0
+        });
+        gross += rFin.grossAmount;
+        covered += rFin.coveredAmount;
+        net += rFin.netOutOfPocket;
+      });
+    });
+
+    preview.innerHTML = `
+      <span class="text-slate-600 dark:text-slate-300">${window.escapeHtml(t.totalsGross)}: <strong>${window.roundCurrency2(gross).toFixed(2)}</strong></span>
+      <span class="text-emerald-600 dark:text-emerald-400">${window.escapeHtml(t.totalsCovered)}: <strong>${window.roundCurrency2(covered).toFixed(2)}</strong></span>
+      <span class="text-blue-700 dark:text-blue-300">${window.escapeHtml(t.totalsNet)}: <strong>${window.roundCurrency2(net).toFixed(2)}</strong></span>
+    `;
+  };
+
+  window.addMedicalCaseVisitBlock = function(prefill = null) {
+    const builder = document.getElementById('medcase-visits-builder');
+    if (!builder) return null;
+    const t = window.getMedicalI18n();
+    const lang = window.getMedicalLang();
+    const visitDomId = 'medvisit-block-' + Date.now() + '-' + Math.floor(Math.random() * 10000);
+    const v = prefill && typeof prefill === 'object' ? prefill : {};
+    const visitIdx = builder.querySelectorAll('.medcase-visit-block').length + 1;
+    const today = new Date().toISOString().split('T')[0];
+    const billing = window.computeBillingNetAndCovered(v.billing);
+
+    const card = document.createElement('div');
+    card.id = visitDomId;
+    card.className = 'medcase-visit-block p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 space-y-3';
+    if (v.visitId) card.dataset.visitId = v.visitId;
+    if (billing.transactionId) card.dataset.billingTxId = billing.transactionId;
+
+    const facilityOpts = MEDICAL_FACILITY_TYPES.map(f =>
+      `<option value="${f.value}"${(v.facilityType || 'clinic') === f.value ? ' selected' : ''}>${f.icon} ${window.escapeHtml(f[lang] || f.en)}</option>`
+    ).join('');
+    const docCatOpts = MEDICAL_DOC_CATEGORIES.map(c =>
+      `<option value="${c.value}">${c.icon} ${window.escapeHtml(c[lang] || c.en)}</option>`
+    ).join('');
+
+    card.innerHTML = `
+      <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-700">
+        <span class="text-xs font-black text-blue-700 dark:text-blue-300">🏥 ${window.escapeHtml(t.visitHeadingPrefix)} #${visitIdx}</span>
+        <button type="button" onclick="document.getElementById('${visitDomId}')?.remove(); delete window._draftVisitAttachments['${visitDomId}']; window.updateCaseFormTotalsPreview();" class="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer">${window.escapeHtml(t.removeVisitBtn)}</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.visitDateLabel)}</label>
+          <input type="date" value="${window.escapeHtml(v.visitDate || today)}" required class="medvisit-date w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold"/>
+        </div>
+        <div>
+          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.visitTimeLabel)}</label>
+          <input type="time" value="${window.escapeHtml(v.visitTime || '')}" class="medvisit-time w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold"/>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div>
+          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.facilityTypeLabel)}</label>
+          <select class="medvisit-facility w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold">${facilityOpts}</select>
+        </div>
+        <div>
+          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.specialtyLabel)}</label>
+          <input type="text" list="medical-specialties-datalist" value="${window.escapeHtml(v.specialty || '')}" placeholder="${window.escapeHtml(t.specialtyPlaceholder)}" class="medvisit-specialty w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold"/>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div>
+          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.doctorNameLabel)}</label>
+          <input type="text" value="${window.escapeHtml(v.doctorName || '')}" placeholder="${window.escapeHtml(t.doctorNamePlaceholder)}" class="medvisit-doctor w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold"/>
+        </div>
+        <div>
+          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.visitNotesLabel)}</label>
+          <input type="text" value="${window.escapeHtml(v.notes || '')}" placeholder="${window.escapeHtml(t.visitNotesPlaceholder)}" class="medvisit-notes w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-medium"/>
+        </div>
+      </div>
+
+      <!-- Billing & Insurance -->
+      <div class="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] font-black text-slate-700 dark:text-slate-200">💳 ${window.escapeHtml(t.billingSectionTitle)}</span>
+          <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 cursor-pointer">
+            <input type="checkbox" class="medvisit-bill-ins-toggle rounded" onchange="window.updateVisitBillingCalculations('${visitDomId}')"${billing.insuranceCovered ? ' checked' : ''}/>
+            <span>🛡️ ${window.escapeHtml(t.insuranceCoveredToggle)}</span>
+          </label>
+        </div>
+        <div class="grid grid-cols-2 gap-2 items-center">
+          <div>
+            <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.grossFeeLabel)}</label>
+            <input type="number" min="0" step="0.01" value="${billing.grossAmount > 0 ? billing.grossAmount : ''}" placeholder="0.00" oninput="window.updateVisitBillingCalculations('${visitDomId}')" class="medvisit-bill-gross w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold"/>
+          </div>
+          <div class="medvisit-bill-account-wrap">
+            <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.paymentAccountLabel)}</label>
+            <select class="medvisit-bill-account medvisit-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold">
+              ${window.buildMedicalAccountSelectOptionsHtml(billing.paymentMethodId)}
+            </select>
+          </div>
+        </div>
+        <div class="medvisit-bill-ins-fields ${billing.insuranceCovered ? '' : 'hidden'} space-y-2 pt-1 border-t border-slate-100 dark:border-slate-700">
+          <div class="grid grid-cols-2 gap-2">
+            <input type="text" value="${window.escapeHtml(billing.insuranceProvider)}" placeholder="${window.escapeHtml(t.insuranceProviderPlaceholder)}" class="medvisit-bill-provider bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold"/>
+            <input type="text" value="${window.escapeHtml(billing.policyNumber)}" placeholder="${window.escapeHtml(t.policyNumberPlaceholder)}" class="medvisit-bill-policy bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold"/>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <select class="medvisit-bill-cov-mode bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold" onchange="window.updateVisitBillingCalculations('${visitDomId}')">
+              <option value="percent"${billing.coverageMode === 'percent' ? ' selected' : ''}>${window.escapeHtml(t.coverageModePercent)}</option>
+              <option value="amount"${billing.coverageMode === 'amount' ? ' selected' : ''}>${window.escapeHtml(t.coverageModeAmount)}</option>
+            </select>
+            <input type="number" min="0" step="0.01" value="${billing.coverageValue > 0 ? billing.coverageValue : ''}" placeholder="${window.escapeHtml(t.coverageValLabel)}" oninput="window.updateVisitBillingCalculations('${visitDomId}')" class="medvisit-bill-cov-val bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold"/>
+          </div>
+        </div>
+        <div class="flex items-center justify-between text-[10px] font-bold pt-1">
+          <span class="text-emerald-600 dark:text-emerald-400">${window.escapeHtml(t.coveredAmountLabel)}: <strong class="medvisit-bill-covered-display">${billing.coveredAmount.toFixed(2)} EGP</strong></span>
+          <span class="text-blue-600 dark:text-blue-400">${window.escapeHtml(t.netOutOfPocketLabel)}: <strong class="medvisit-bill-net-display">${billing.netOutOfPocket.toFixed(2)} EGP</strong></span>
+        </div>
+        <div class="hidden text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-1 rounded-lg medvisit-bill-zero-hint"></div>
+      </div>
+
+      <!-- Lab Tests -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">🧪 ${window.escapeHtml(t.labTestsSectionTitle)}</span>
+          <button type="button" onclick="window.addVisitLabRow('${visitDomId}')" class="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer">+ ${window.escapeHtml(t.addLabBtn)}</button>
+        </div>
+        <div class="space-y-1.5 medvisit-labs-list"></div>
+      </div>
+
+      <!-- Prescriptions (Home Stock vs External Purchase) -->
+      <div class="space-y-1.5">
+        <div class="flex flex-wrap items-center justify-between gap-1">
+          <span class="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">💊 ${window.escapeHtml(t.prescriptionsSectionTitle)}</span>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="window.addVisitPrescriptionRow('${visitDomId}', 'home_stock')" class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer">${window.escapeHtml(t.addRxHomeBtn)}</button>
+            <button type="button" onclick="window.addVisitPrescriptionRow('${visitDomId}', 'external_purchase')" class="text-[10px] font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer">${window.escapeHtml(t.addRxExternalBtn)}</button>
+          </div>
+        </div>
+        <div class="space-y-1.5 medvisit-rx-list"></div>
+      </div>
+
+      <!-- Attachments -->
+      <div class="space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-700">
+        <span class="block text-[11px] font-extrabold text-slate-600 dark:text-slate-300">📎 ${window.escapeHtml(t.attachmentsSectionTitle)}</span>
+        <div class="grid grid-cols-2 gap-1.5">
+          <select class="medvisit-att-cat bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-semibold">${docCatOpts}</select>
+          <input type="text" placeholder="${window.escapeHtml(t.docNotePlaceholder)}" class="medvisit-att-note bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-medium"/>
+        </div>
+        <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-dashed border-blue-300 dark:border-blue-700 text-[10px] font-bold text-blue-700 dark:text-blue-300 cursor-pointer hover:bg-blue-50 dark:hover:bg-blue-950/30 transition">
+          <span>📁 ${window.escapeHtml(t.uploadDocBtn)}</span>
+          <input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" class="hidden" onchange="window.handleDraftVisitAttachmentUpload('${visitDomId}', this)"/>
+        </label>
+        <div class="space-y-1 medvisit-atts-list"></div>
+      </div>
+    `;
+
+    builder.appendChild(card);
+
+    (Array.isArray(v.labTests) ? v.labTests : []).forEach(lb => window.addVisitLabRow(visitDomId, lb));
+    (Array.isArray(v.prescriptions) ? v.prescriptions : []).forEach(rx => {
+      window.addVisitPrescriptionRow(visitDomId, rx.source === 'external_purchase' ? 'external_purchase' : 'home_stock', rx);
+    });
+    window._draftVisitAttachments[visitDomId] = Array.isArray(v.attachments) ? v.attachments.map(a => ({ ...a })) : [];
+    window.renderDraftVisitAttachmentsList(visitDomId);
+    window.updateVisitBillingCalculations(visitDomId);
+    return card;
   };
 
   window.updateMedicalRowStockHint = function(rowId) {
@@ -6926,9 +8460,7 @@
     const item = window.findPharmacyItemForMedicalEntry(sel.value, row.dataset.itemNameSnapshot || '');
     if (!item) {
       if (unitSel) unitSel.classList.add('hidden');
-      if (noteEl) {
-        noteEl.classList.add('col-span-2');
-      }
+      if (noteEl) noteEl.classList.add('col-span-2');
       hintEl.textContent = '';
       hintEl.className = 'text-[10px] font-bold text-slate-400 medcase-row-hint';
       return;
@@ -6984,7 +8516,10 @@
   };
 
   window.syncMedicalCaseBuilderOptions = function() {
-    const builder = document.getElementById('medcase-meds-builder');
+    if (typeof window.renderMedicalPatientSelect === 'function') {
+      window.renderMedicalPatientSelect();
+    }
+    const builder = document.getElementById('medcase-visits-builder');
     if (!builder) return;
     builder.querySelectorAll('.medcase-med-row').forEach(row => {
       const sel = row.querySelector('.medcase-row-item');
@@ -6993,6 +8528,10 @@
       sel.innerHTML = window.buildPharmacySelectOptionsHtml(cur);
       window.updateMedicalRowStockHint(row.id);
     });
+    builder.querySelectorAll('.medvisit-account-select').forEach(sel => {
+      const cur = sel.value;
+      sel.innerHTML = window.buildMedicalAccountSelectOptionsHtml(cur);
+    });
   };
 
   window.resetMedicalCaseForm = function() {
@@ -7000,50 +8539,267 @@
     if (form) form.reset();
     const editIdEl = document.getElementById('medcase-edit-id');
     if (editIdEl) editIdEl.value = '';
-    const dateEl = document.getElementById('medcase-date');
-    if (dateEl) dateEl.value = new Date().toISOString().split('T')[0];
-    const builder = document.getElementById('medcase-meds-builder');
-    if (builder) builder.innerHTML = '';
+    const builder = document.getElementById('medcase-visits-builder');
+    window._draftVisitAttachments = {};
+    if (builder) {
+      builder.innerHTML = '';
+      window.addMedicalCaseVisitBlock();
+    }
     const cancelBtn = document.getElementById('btn-medcase-cancel-edit');
     if (cancelBtn) cancelBtn.classList.add('hidden');
+    if (typeof window.renderMedicalPatientSelect === 'function') window.renderMedicalPatientSelect();
     window.applyMedicalFileI18n();
+    window.updateCaseFormTotalsPreview();
   };
 
   window.editMedicalCase = function(caseId) {
-    const c = (window.medicalCases || []).find(x => x && x.id === caseId);
-    if (!c) return;
+    const raw = (window.medicalCases || []).find(x => x && x.id === caseId);
+    if (!raw) return;
+    const c = window.normalizeMedicalCaseRecord(raw);
     window.setPharmacySubTab('medical');
 
     const editIdEl = document.getElementById('medcase-edit-id');
     const titleEl = document.getElementById('medcase-title');
-    const patientEl = document.getElementById('medcase-patient');
-    const dateEl = document.getElementById('medcase-date');
     const statusEl = document.getElementById('medcase-status');
     const notesEl = document.getElementById('medcase-notes');
-    const builder = document.getElementById('medcase-meds-builder');
+    const builder = document.getElementById('medcase-visits-builder');
     const cancelBtn = document.getElementById('btn-medcase-cancel-edit');
 
     if (editIdEl) editIdEl.value = c.id;
     if (titleEl) titleEl.value = c.title || '';
-    if (patientEl) patientEl.value = c.patientName || '';
-    if (dateEl) dateEl.value = c.date || new Date().toISOString().split('T')[0];
+    if (typeof window.renderMedicalPatientSelect === 'function') {
+      window.renderMedicalPatientSelect(c.patientId || '', c.patientName || '');
+    }
     if (statusEl) statusEl.value = c.status || 'active';
     if (notesEl) notesEl.value = c.notes || '';
     if (cancelBtn) cancelBtn.classList.remove('hidden');
 
+    window._draftVisitAttachments = {};
     if (builder) {
       builder.innerHTML = '';
-      (c.medications || []).forEach(m => {
-        const resolved = window.findPharmacyItemForMedicalEntry(m.pharmacyItemId, m.itemNameSnapshot);
-        window.addMedicalCaseMedRow({
-          ...m,
-          pharmacyItemId: resolved ? resolved.id : m.pharmacyItemId
-        });
+      (c.visits || []).forEach(v => {
+        const clonedV = {
+          ...v,
+          prescriptions: (v.prescriptions || []).map(rx => {
+            if (rx.source === 'home_stock') {
+              const resolved = window.findPharmacyItemForMedicalEntry(rx.pharmacyItemId, rx.itemNameSnapshot);
+              return { ...rx, pharmacyItemId: resolved ? resolved.id : rx.pharmacyItemId };
+            }
+            return { ...rx };
+          })
+        };
+        window.addMedicalCaseVisitBlock(clonedV);
       });
     }
     window.applyMedicalFileI18n();
+    window.updateCaseFormTotalsPreview();
     const card = document.getElementById('medical-case-form-card');
     if (card && typeof card.scrollIntoView === 'function') card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  window.addVisitToMedicalCase = function(caseId) {
+    window.editMedicalCase(caseId);
+    const newBlock = window.addMedicalCaseVisitBlock();
+    if (newBlock && typeof newBlock.scrollIntoView === 'function') {
+      newBlock.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  };
+
+  /* --------------------------------------------------------------------------
+   * CASE-LEVEL DOCUMENTS VIEWER MODAL ("VIEW ALL DOCUMENTS")
+   * -------------------------------------------------------------------------- */
+  window.getAllDocumentsForMedicalCase = function(caseObj) {
+    if (!caseObj || !Array.isArray(caseObj.visits)) return [];
+    const docs = [];
+    caseObj.visits.forEach((v, idx) => {
+      if (!v || !Array.isArray(v.attachments)) return;
+      v.attachments.forEach(att => {
+        if (!att) return;
+        docs.push({
+          ...att,
+          visitId: v.visitId,
+          visitNumber: idx + 1,
+          visitDate: v.visitDate || '',
+          facilityType: v.facilityType || 'clinic',
+          doctorName: v.doctorName || '',
+          specialty: v.specialty || ''
+        });
+      });
+    });
+    return docs.sort((a, b) => String(b.visitDate || b.uploadedAt || '').localeCompare(String(a.visitDate || a.uploadedAt || '')));
+  };
+
+  window.openMedicalDocumentsModal = function(caseId) {
+    const c = (window.medicalCases || []).find(x => x && x.id === caseId);
+    if (!c) return;
+    if (typeof window.closeModal === 'function') window.closeModal();
+    const customModal = document.getElementById('custom-modal');
+    const modal = document.getElementById('medical-documents-modal');
+    if (!customModal || !modal) return;
+    customModal.classList.remove('hidden');
+    if (customModal.style) customModal.style.display = 'flex';
+    modal.classList.remove('hidden');
+
+    const idEl = document.getElementById('meddocs-case-id');
+    const titleEl = document.getElementById('meddocs-case-title');
+    const metaEl = document.getElementById('meddocs-case-meta');
+    const previewPane = document.getElementById('meddocs-preview-pane');
+    if (idEl) idEl.value = c.id;
+    if (titleEl) titleEl.textContent = c.title || 'Medical Case';
+    if (metaEl) metaEl.textContent = `${c.patientName || ''} • ${(c.visits || []).length} visit(s)`;
+    if (previewPane) {
+      previewPane.innerHTML = '';
+      previewPane.classList.add('hidden');
+    }
+    window.applyMedicalFileI18n();
+    window.renderMedicalDocumentsModalList();
+  };
+
+  window.previewMedicalAttachment = function(caseId, visitId, docId) {
+    const c = (window.medicalCases || []).find(x => x && x.id === caseId);
+    const v = c?.visits?.find(x => x && x.visitId === visitId);
+    const att = v?.attachments?.find(a => a && a.docId === docId);
+    const pane = document.getElementById('meddocs-preview-pane');
+    if (!att || !pane) return;
+    if (!/^data:(application\/pdf|image\/jpeg|image\/png|image\/webp);base64,[A-Za-z0-9+/=]+$/i.test(att.dataUrl || '')) return;
+
+    pane.innerHTML = '';
+    const hdr = document.createElement('div');
+    hdr.className = 'flex items-center justify-between gap-2 text-xs font-extrabold';
+    const ttl = document.createElement('span');
+    ttl.textContent = att.fileName;
+    const clsBtn = document.createElement('button');
+    clsBtn.type = 'button';
+    clsBtn.className = 'text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer text-base';
+    clsBtn.textContent = '×';
+    clsBtn.onclick = () => {
+      pane.innerHTML = '';
+      pane.classList.add('hidden');
+    };
+    hdr.appendChild(ttl);
+    hdr.appendChild(clsBtn);
+    pane.appendChild(hdr);
+
+    if (att.mimeType === 'application/pdf') {
+      const emb = document.createElement('embed');
+      emb.src = att.dataUrl;
+      emb.type = 'application/pdf';
+      emb.className = 'w-full h-96 rounded-xl border border-slate-200 dark:border-slate-700 bg-white';
+      pane.appendChild(emb);
+    } else {
+      const img = document.createElement('img');
+      img.src = att.dataUrl;
+      img.alt = att.fileName;
+      img.className = 'max-h-96 mx-auto rounded-xl border border-slate-200 dark:border-slate-700 object-contain';
+      pane.appendChild(img);
+    }
+    pane.classList.remove('hidden');
+  };
+
+  window.downloadMedicalAttachment = function(caseId, visitId, docId) {
+    const c = (window.medicalCases || []).find(x => x && x.id === caseId);
+    const v = c?.visits?.find(x => x && x.visitId === visitId);
+    const att = v?.attachments?.find(a => a && a.docId === docId);
+    if (!att || !/^data:(application\/pdf|image\/jpeg|image\/png|image\/webp);base64,[A-Za-z0-9+/=]+$/i.test(att.dataUrl || '')) return;
+    const link = document.createElement('a');
+    link.href = att.dataUrl;
+    link.download = att.fileName || 'medical-document';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
+  window.deleteMedicalAttachmentFromCase = function(caseId, visitId, docId) {
+    const t = window.getMedicalI18n();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast(t.viewerBlockedMsg, 'error');
+      return;
+    }
+    const c = (window.medicalCases || []).find(x => x && x.id === caseId);
+    const v = c?.visits?.find(x => x && x.visitId === visitId);
+    if (!v || !Array.isArray(v.attachments)) return;
+    v.attachments = v.attachments.filter(a => a && a.docId !== docId);
+    c.totals = window.computeCaseFinancialTotals(c.visits);
+    c.updatedAt = new Date().toISOString();
+    window.saveMedicalFileDatabases();
+    window.renderMedicalDocumentsModalList();
+    if (typeof window.renderAllViews === 'function') window.renderAllViews();
+  };
+
+  window.renderMedicalDocumentsModalList = function() {
+    const caseId = document.getElementById('meddocs-case-id')?.value || '';
+    const container = document.getElementById('meddocs-list-container');
+    if (!container) return;
+    const t = window.getMedicalI18n();
+    const c = (window.medicalCases || []).find(x => x && x.id === caseId);
+    const docs = c ? window.getAllDocumentsForMedicalCase(c) : [];
+
+    const search = (document.getElementById('meddocs-filter-search')?.value || '').trim().toLowerCase();
+    const catFilter = document.getElementById('meddocs-filter-category')?.value || 'all';
+    const facFilter = document.getElementById('meddocs-filter-facility')?.value || 'all';
+
+    const filtered = docs.filter(d => {
+      if (catFilter !== 'all' && d.category !== catFilter) return false;
+      if (facFilter !== 'all' && d.facilityType !== facFilter) return false;
+      if (search) {
+        const hay = `${d.fileName || ''} ${d.notes || ''} ${d.doctorName || ''} ${d.specialty || ''}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      container.innerHTML = `<div class="p-6 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl">${window.escapeHtml(t.noDocsEmpty)}</div>`;
+      return;
+    }
+
+    container.innerHTML = '';
+    filtered.forEach(d => {
+      const catMeta = window.getMedicalDocCategoryMeta(d.category);
+      const facMeta = window.getMedicalFacilityMeta(d.facilityType);
+      const sizeKb = Math.max(1, Math.round((d.sizeBytes || 0) / 1024));
+      const row = document.createElement('div');
+      row.className = 'p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs';
+
+      const left = document.createElement('div');
+      left.className = 'space-y-1 min-w-0';
+      const titleLine = document.createElement('div');
+      titleLine.className = 'font-extrabold text-slate-900 dark:text-white truncate';
+      titleLine.textContent = `${catMeta.icon} ${d.fileName}`;
+      const metaLine = document.createElement('div');
+      metaLine.className = 'text-[10px] text-slate-500 dark:text-slate-400 flex flex-wrap gap-2';
+      metaLine.textContent = `${catMeta.label} • ${facMeta.icon} ${facMeta.label} (${d.visitDate}) • ${sizeKb} KB${d.notes ? ` • ${d.notes}` : ''}`;
+      left.appendChild(titleLine);
+      left.appendChild(metaLine);
+
+      const right = document.createElement('div');
+      right.className = 'flex items-center gap-1.5 shrink-0';
+      const btnPreview = document.createElement('button');
+      btnPreview.type = 'button';
+      btnPreview.className = 'px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-[10px] font-bold hover:bg-blue-100 cursor-pointer';
+      btnPreview.textContent = t.previewBtn;
+      btnPreview.onclick = () => window.previewMedicalAttachment(caseId, d.visitId, d.docId);
+
+      const btnDown = document.createElement('button');
+      btnDown.type = 'button';
+      btnDown.className = 'px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold hover:bg-emerald-100 cursor-pointer';
+      btnDown.textContent = t.downloadBtn;
+      btnDown.onclick = () => window.downloadMedicalAttachment(caseId, d.visitId, d.docId);
+
+      const btnDel = document.createElement('button');
+      btnDel.type = 'button';
+      btnDel.className = 'px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 text-[10px] font-bold hover:bg-rose-100 cursor-pointer';
+      btnDel.textContent = t.deleteBtn;
+      btnDel.onclick = () => window.deleteMedicalAttachmentFromCase(caseId, d.visitId, d.docId);
+
+      right.appendChild(btnPreview);
+      right.appendChild(btnDown);
+      right.appendChild(btnDel);
+
+      row.appendChild(left);
+      row.appendChild(right);
+      container.appendChild(row);
+    });
   };
 
   window.applyMedicalStockDeduction = function(item, deductStockQty, caseObj, note = '', deductionId = '', unitMeta = null) {
@@ -7190,8 +8946,22 @@
     if (!Array.isArray(window.pharmacyData)) window.pharmacyData = [];
 
     const title = String(payload?.title || '').trim();
-    const patientName = String(payload?.patientName || '').trim();
-    const date = String(payload?.date || '').trim() || new Date().toISOString().split('T')[0];
+    const patientOpts = typeof window.getMedicalPatientOptions === 'function' ? window.getMedicalPatientOptions() : [];
+    let patientId = String(payload?.patientId || '').trim();
+    let patientName = String(payload?.patientName || '').trim();
+    if (patientId.startsWith('legacy:')) {
+      if (!patientName) patientName = patientId.slice('legacy:'.length).trim();
+      patientId = '';
+    }
+    if (patientId && !patientName) {
+      const hit = patientOpts.find(o => o.id === patientId);
+      if (hit) patientName = hit.name;
+    } else if (patientName && !patientId) {
+      const hit = patientOpts.find(o => o.name.toLowerCase() === patientName.toLowerCase());
+      if (hit) patientId = hit.id;
+    }
+
+    const fallbackDate = String(payload?.date || '').trim() || new Date().toISOString().split('T')[0];
     const status = ['active', 'ongoing', 'resolved'].includes(payload?.status) ? payload.status : 'active';
     const notes = String(payload?.notes || '').trim();
     if (!title || !patientName) {
@@ -7200,37 +8970,96 @@
 
     const editId = String(payload?.id || '').trim();
     const existingCase = editId ? window.medicalCases.find(c => c && c.id === editId) : null;
+    if (existingCase) window.normalizeMedicalCaseRecord(existingCase);
     const prevMeds = existingCase && Array.isArray(existingCase.medications) ? existingCase.medications : [];
-    const submittedMeds = Array.isArray(payload?.medications) ? payload.medications : [];
 
-    // Validate submitted medication dosages (allow any positive finite number; reject 0/negative/NaN)
+    // Build visits array (either submitted visits[] or legacy flat { date, notes, medications })
+    const rawVisits = Array.isArray(payload?.visits) && payload.visits.length > 0
+      ? payload.visits
+      : [{
+          visitId: existingCase?.visits?.[0]?.visitId || `medvis_${Date.now()}_0`,
+          visitDate: fallbackDate,
+          visitTime: '',
+          facilityType: 'clinic',
+          doctorName: '',
+          specialty: '',
+          notes: notes,
+          billing: payload?.billing || { grossAmount: 0, insuranceCovered: false },
+          labTests: Array.isArray(payload?.labTests) ? payload.labTests : [],
+          prescriptions: Array.isArray(payload?.medications) ? payload.medications.map(m => ({ ...m, source: 'home_stock' })) : [],
+          attachments: Array.isArray(payload?.attachments) ? payload.attachments : []
+        }];
+
+    // Collect and validate all home_stock prescription rows across visits
     const resolvedSubmitted = [];
-    for (let idx = 0; idx < submittedMeds.length; idx++) {
-      const sm = submittedMeds[idx];
-      if (!sm) continue;
-      if (sm.invalidDose) {
-        return { ok: false, code: 'VALIDATION', error: t.invalidDoseMsg };
+    const normalizedVisitsDraft = [];
+
+    for (let vIdx = 0; vIdx < rawVisits.length; vIdx++) {
+      const rv = rawVisits[vIdx] || {};
+      const normV = window.normalizeMedicalVisitRecord({
+        ...rv,
+        prescriptions: [] // populated below after dosage validation & stock reconciliation
+      }, { date: fallbackDate });
+
+      const rawPrescriptions = Array.isArray(rv.prescriptions)
+        ? rv.prescriptions
+        : (Array.isArray(rv.medications) ? rv.medications : []);
+      const externalRxList = [];
+
+      for (let rIdx = 0; rIdx < rawPrescriptions.length; rIdx++) {
+        const rx = rawPrescriptions[rIdx];
+        if (!rx) continue;
+        const isHome = rx.source === 'home_stock' || (!rx.source && (rx.pharmacyItemId || rx.deductionId || rx.invalidDose));
+        if (!isHome) {
+          const fin = window.computeBillingNetAndCovered({
+            grossAmount: rx.grossAmount !== undefined ? rx.grossAmount : rx.cost,
+            insuranceCovered: rx.insuranceCovered !== undefined ? rx.insuranceCovered : normV.billing.insuranceCovered,
+            coverageMode: rx.coverageMode || 'amount',
+            coverageValue: rx.coverageValue !== undefined ? rx.coverageValue : (rx.coveredAmount || 0),
+            coveredAmount: rx.coveredAmount,
+            paymentMethodId: rx.paymentMethodId || rx.accountId || normV.billing.paymentMethodId,
+            transactionId: rx.transactionId
+          });
+          if (String(rx.itemNameSnapshot || rx.name || '').trim()) {
+            externalRxList.push({
+              rxId: String(rx.rxId || `rx_ext_${normV.visitId}_${rIdx}`),
+              source: 'external_purchase',
+              itemNameSnapshot: String(rx.itemNameSnapshot || rx.name).trim(),
+              dosageInstructions: String(rx.dosageInstructions || rx.note || '').trim(),
+              note: String(rx.note || rx.dosageInstructions || '').trim(),
+              ...fin
+            });
+          }
+          continue;
+        }
+
+        if (rx.invalidDose) {
+          return { ok: false, code: 'VALIDATION', error: t.invalidDoseMsg };
+        }
+        const hasExplicitUnitInput = rx.dosageRequested !== undefined || rx.deductionUnit !== undefined;
+        const rawDoseVal = rx.dosageRequested !== undefined ? rx.dosageRequested : rx.quantityDeducted;
+        const numDose = Number(rawDoseVal);
+        if (!Number.isFinite(numDose) || numDose <= 0) {
+          return { ok: false, code: 'VALIDATION', error: t.invalidDoseMsg };
+        }
+        const item = window.findPharmacyItemForMedicalEntry(rx.pharmacyItemId, rx.itemNameSnapshot);
+        const conv = item
+          ? window.computeStockDeductionFromDosage(item, numDose, hasExplicitUnitInput ? (rx.deductionUnit || 'native') : 'native')
+          : {
+              valid: numDose > 0,
+              dosageRequested: window.roundStock6(numDose),
+              deductionUnit: rx.deductionUnit === 'tablet' ? 'tablet' : 'native',
+              tabletsPerUnitUsed: 1,
+              stockDeducted: window.roundStock6(numDose)
+            };
+        if (!conv.valid || !(conv.stockDeducted > 0)) {
+          return { ok: false, code: 'VALIDATION', error: t.invalidDoseMsg };
+        }
+        resolvedSubmitted.push({ vIdx, idx: resolvedSubmitted.length, sm: rx, item, conv });
       }
-      const hasExplicitUnitInput = sm.dosageRequested !== undefined || sm.deductionUnit !== undefined;
-      const rawDoseVal = sm.dosageRequested !== undefined ? sm.dosageRequested : sm.quantityDeducted;
-      const numDose = Number(rawDoseVal);
-      if (!Number.isFinite(numDose) || numDose <= 0) {
-        return { ok: false, code: 'VALIDATION', error: t.invalidDoseMsg };
-      }
-      const item = window.findPharmacyItemForMedicalEntry(sm.pharmacyItemId, sm.itemNameSnapshot);
-      const conv = item
-        ? window.computeStockDeductionFromDosage(item, numDose, hasExplicitUnitInput ? (sm.deductionUnit || 'native') : 'native')
-        : {
-            valid: numDose > 0,
-            dosageRequested: window.roundStock6(numDose),
-            deductionUnit: sm.deductionUnit === 'tablet' ? 'tablet' : 'native',
-            tabletsPerUnitUsed: 1,
-            stockDeducted: window.roundStock6(numDose)
-          };
-      if (!conv.valid || !(conv.stockDeducted > 0)) {
-        return { ok: false, code: 'VALIDATION', error: t.invalidDoseMsg };
-      }
-      resolvedSubmitted.push({ idx, sm, item, conv });
+
+      normV.prescriptions = externalRxList;
+      normalizedVisitsDraft.push(normV);
     }
 
     // Identify removed and reduced prior deductions
@@ -7266,7 +9095,7 @@
     const neededByItemId = new Map();
     const itemLookup = new Map();
 
-    resolvedSubmitted.forEach(({ idx, sm, item, conv }) => {
+    resolvedSubmitted.forEach(({ vIdx, idx, sm, item, conv }) => {
       if (!item) return;
       const reqStockQty = conv.stockDeducted;
       if (reqStockQty <= 0) return;
@@ -7279,7 +9108,7 @@
       if (delta > 0) {
         neededByItemId.set(item.id, window.roundStock6((neededByItemId.get(item.id) || 0) + delta));
       }
-      plannedOps.push({ idx, sm, pm, item, conv, reqQty: reqStockQty, oldQty: oldStockQty, delta });
+      plannedOps.push({ vIdx, idx, sm, pm, item, conv, reqQty: reqStockQty, oldQty: oldStockQty, delta });
     });
 
     const shortages = [];
@@ -7303,21 +9132,26 @@
     }
 
     const nowIso = new Date().toISOString();
+    const primaryVisitDate = normalizedVisitsDraft[0]?.visitDate || fallbackDate;
     const caseObj = existingCase || {
       id: 'medcase_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
       createdAt: nowIso,
       updatedAt: nowIso,
       title,
+      patientId,
       patientName,
-      date,
+      date: primaryVisitDate,
       status,
       notes,
-      medications: []
+      visits: [],
+      medications: [],
+      totals: {}
     };
 
     caseObj.title = title;
+    caseObj.patientId = patientId;
     caseObj.patientName = patientName;
-    caseObj.date = date;
+    caseObj.date = primaryVisitDate;
     caseObj.status = status;
     caseObj.notes = notes;
     caseObj.updatedAt = nowIso;
@@ -7325,7 +9159,7 @@
     const modifiedPharmacyItems = [];
     const restoreOnReduce = options.reconcileChoice === 'restore';
 
-    // Handle removed rows
+    // Handle removed home_stock rows
     removedMeds.forEach(rm => {
       let restoredItem = null;
       if (restoreOnReduce) {
@@ -7349,8 +9183,11 @@
       remainingAvailByItem.set(id, window.getAvailablePharmacyStockForItem(item));
     });
 
-    const finalMeds = [];
-    plannedOps.forEach(({ idx, sm, pm, item, conv, reqQty, oldQty, delta }) => {
+    plannedOps.forEach(({ vIdx, idx, sm, pm, item, conv, reqQty, oldQty, delta }) => {
+      const targetVisit = normalizedVisitsDraft[vIdx];
+      if (!targetVisit) return;
+      let finalHomeEntry = null;
+
       if (delta > 0) {
         const curAvail = remainingAvailByItem.get(item.id) || 0;
         const deductNow = options.clampInsufficient ? window.roundStock6(Math.min(curAvail, delta)) : delta;
@@ -7377,7 +9214,7 @@
             const finalDosage = (conv.deductionUnit === 'tablet' && conv.tabletsPerUnitUsed > 1)
               ? window.roundStock6(totalStockDeducted * conv.tabletsPerUnitUsed)
               : totalStockDeducted;
-            finalMeds.push({
+            finalHomeEntry = {
               ...pm,
               dosageRequested: finalDosage,
               deductionUnit: conv.deductionUnit,
@@ -7386,9 +9223,9 @@
               quantityDeducted: totalStockDeducted,
               note: String(sm.note !== undefined ? sm.note : (pm.note || '')).trim(),
               stockAfter: addedEntry ? addedEntry.stockAfter : pm.stockAfter
-            });
+            };
           } else {
-            finalMeds.push({ ...pm, note: String(sm.note !== undefined ? sm.note : (pm.note || '')).trim() });
+            finalHomeEntry = { ...pm, note: String(sm.note !== undefined ? sm.note : (pm.note || '')).trim() };
           }
         } else if (deductNow > 0) {
           const entry = window.applyMedicalStockDeduction(
@@ -7401,7 +9238,7 @@
           );
           if (entry) {
             modifiedPharmacyItems.push(item);
-            finalMeds.push(entry);
+            finalHomeEntry = entry;
           }
         }
       } else if (delta < 0 && pm) {
@@ -7410,7 +9247,7 @@
           const restoredItem = window.restoreMedicalStockUnits(pm, restoreQty, caseObj, `Reduced quantity on edit: ${caseObj.title}`);
           if (restoredItem) modifiedPharmacyItems.push(restoredItem);
         }
-        finalMeds.push({
+        finalHomeEntry = {
           ...pm,
           dosageRequested: conv.dosageRequested,
           deductionUnit: conv.deductionUnit,
@@ -7418,19 +9255,38 @@
           stockDeducted: reqQty,
           quantityDeducted: reqQty,
           note: String(sm.note !== undefined ? sm.note : (pm.note || '')).trim()
-        });
+        };
       } else if (pm) {
-        finalMeds.push({
+        finalHomeEntry = {
           ...pm,
           dosageRequested: conv.dosageRequested,
           deductionUnit: conv.deductionUnit,
           tabletsPerUnitUsed: conv.tabletsPerUnitUsed,
           note: String(sm.note !== undefined ? sm.note : (pm.note || '')).trim()
+        };
+      }
+
+      if (finalHomeEntry) {
+        targetVisit.prescriptions.unshift({
+          ...finalHomeEntry,
+          rxId: sm.rxId || finalHomeEntry.deductionId,
+          source: 'home_stock',
+          dosageInstructions: finalHomeEntry.note || sm.dosageInstructions || ''
         });
       }
     });
 
-    caseObj.medications = finalMeds;
+    // Sort visits chronologically & rebuild flat medications + totals
+    normalizedVisitsDraft.sort((a, b) => `${a.visitDate}T${a.visitTime || '00:00'}`.localeCompare(`${b.visitDate}T${b.visitTime || '00:00'}`));
+    caseObj.visits = normalizedVisitsDraft;
+    caseObj.date = normalizedVisitsDraft[0]?.visitDate || primaryVisitDate;
+
+    // Route visit consultation fees, labs, and external purchases to ledger (strictly netOutOfPocket > 0 only)
+    window.syncMedicalLedgerTransactionsForCase(caseObj);
+
+    caseObj.medications = window.rebuildFlatMedicationsFromVisits(caseObj.visits);
+    caseObj.totals = window.computeCaseFinancialTotals(caseObj.visits);
+
     if (!existingCase) {
       window.medicalCases.unshift(caseObj);
     }
@@ -7442,43 +9298,134 @@
   window.collectMedicalCaseFormPayload = function() {
     const id = document.getElementById('medcase-edit-id')?.value || '';
     const title = document.getElementById('medcase-title')?.value || '';
-    const patientName = document.getElementById('medcase-patient')?.value || '';
-    const date = document.getElementById('medcase-date')?.value || '';
+    const patientEl = document.getElementById('medcase-patient');
+    const selectedOpt = patientEl && patientEl.selectedIndex >= 0 ? patientEl.options[patientEl.selectedIndex] : null;
+    const rawPatVal = patientEl?.value || '';
+    const patientId = rawPatVal.startsWith('legacy:') ? '' : rawPatVal;
+    const patientName = selectedOpt?.dataset?.patientName || (rawPatVal.startsWith('legacy:') ? rawPatVal.slice(7) : (selectedOpt?.textContent || ''));
     const status = document.getElementById('medcase-status')?.value || 'active';
     const notes = document.getElementById('medcase-notes')?.value || '';
-    const medications = [];
 
-    document.querySelectorAll('#medcase-meds-builder .medcase-med-row').forEach(row => {
-      const sel = row.querySelector('.medcase-row-item');
-      const qtyEl = row.querySelector('.medcase-row-qty');
-      const unitSel = row.querySelector('.medcase-row-unit');
-      const noteEl = row.querySelector('.medcase-row-note');
-      const itemId = sel?.value || '';
-      if (!itemId) return;
-      const rawDose = Number(qtyEl?.value);
-      if (!Number.isFinite(rawDose) || rawDose <= 0) {
-        medications.push({ pharmacyItemId: itemId, invalidDose: true });
-        return;
-      }
-      const item = window.findPharmacyItemForMedicalEntry(itemId, row.dataset.itemNameSnapshot || '');
-      const unitChoice = unitSel ? unitSel.value : 'native';
-      const conv = item
-        ? window.computeStockDeductionFromDosage(item, rawDose, unitChoice)
-        : { dosageRequested: window.roundStock6(rawDose), deductionUnit: unitChoice, tabletsPerUnitUsed: 1, stockDeducted: window.roundStock6(rawDose) };
-      medications.push({
-        deductionId: row.dataset.deductionId || '',
-        pharmacyItemId: item ? item.id : itemId,
-        itemNameSnapshot: item ? item.name : (row.dataset.itemNameSnapshot || ''),
-        dosageRequested: conv.dosageRequested,
-        deductionUnit: conv.deductionUnit,
-        tabletsPerUnitUsed: conv.tabletsPerUnitUsed,
-        stockDeducted: conv.stockDeducted,
-        quantityDeducted: conv.stockDeducted,
-        note: noteEl?.value || ''
+    const visits = [];
+    document.querySelectorAll('#medcase-visits-builder .medcase-visit-block').forEach((vCard, vIdx) => {
+      const visitDomId = vCard.id;
+      const visitId = vCard.dataset.visitId || ('medvis_' + Date.now() + '_' + vIdx);
+      const visitDate = vCard.querySelector('.medvisit-date')?.value || new Date().toISOString().split('T')[0];
+      const visitTime = vCard.querySelector('.medvisit-time')?.value || '';
+      const facilityType = vCard.querySelector('.medvisit-facility')?.value || 'clinic';
+      const specialty = vCard.querySelector('.medvisit-specialty')?.value || '';
+      const doctorName = vCard.querySelector('.medvisit-doctor')?.value || '';
+      const vNotes = vCard.querySelector('.medvisit-notes')?.value || '';
+
+      const billing = {
+        grossAmount: vCard.querySelector('.medvisit-bill-gross')?.value || 0,
+        insuranceCovered: Boolean(vCard.querySelector('.medvisit-bill-ins-toggle')?.checked),
+        insuranceProvider: vCard.querySelector('.medvisit-bill-provider')?.value || '',
+        policyNumber: vCard.querySelector('.medvisit-bill-policy')?.value || '',
+        coverageMode: vCard.querySelector('.medvisit-bill-cov-mode')?.value || 'percent',
+        coverageValue: vCard.querySelector('.medvisit-bill-cov-val')?.value || 0,
+        paymentMethodId: vCard.querySelector('.medvisit-bill-account')?.value || '',
+        transactionId: vCard.dataset.billingTxId || ''
+      };
+
+      const labTests = [];
+      vCard.querySelectorAll('.medvisit-lab-row').forEach((lRow, lIdx) => {
+        const lName = String(lRow.querySelector('.medvisit-lab-name')?.value || '').trim();
+        if (!lName) return;
+        labTests.push({
+          labId: lRow.dataset.labId || `lab_${visitId}_${lIdx}`,
+          name: lName,
+          status: lRow.querySelector('.medvisit-lab-status')?.value || 'ordered',
+          approvalRequired: Boolean(lRow.querySelector('.medvisit-lab-approval')?.checked),
+          resultsSummary: lRow.querySelector('.medvisit-lab-results')?.value || '',
+          grossAmount: lRow.querySelector('.medvisit-lab-gross')?.value || 0,
+          insuranceCovered: true,
+          coverageMode: 'amount',
+          coverageValue: lRow.querySelector('.medvisit-lab-covered')?.value || 0,
+          paymentMethodId: lRow.querySelector('.medvisit-lab-account')?.value || billing.paymentMethodId || '',
+          transactionId: lRow.dataset.transactionId || ''
+        });
+      });
+
+      const prescriptions = [];
+      vCard.querySelectorAll('.medcase-med-row').forEach(row => {
+        const sel = row.querySelector('.medcase-row-item');
+        const qtyEl = row.querySelector('.medcase-row-qty');
+        const unitSel = row.querySelector('.medcase-row-unit');
+        const noteEl = row.querySelector('.medcase-row-note');
+        const itemId = sel?.value || '';
+        if (!itemId) return;
+        const rawDose = Number(qtyEl?.value);
+        if (!Number.isFinite(rawDose) || rawDose <= 0) {
+          prescriptions.push({ source: 'home_stock', pharmacyItemId: itemId, invalidDose: true });
+          return;
+        }
+        const item = window.findPharmacyItemForMedicalEntry(itemId, row.dataset.itemNameSnapshot || '');
+        const unitChoice = unitSel ? unitSel.value : 'native';
+        const conv = item
+          ? window.computeStockDeductionFromDosage(item, rawDose, unitChoice)
+          : { dosageRequested: window.roundStock6(rawDose), deductionUnit: unitChoice, tabletsPerUnitUsed: 1, stockDeducted: window.roundStock6(rawDose) };
+        prescriptions.push({
+          rxId: row.dataset.rxId || '',
+          source: 'home_stock',
+          deductionId: row.dataset.deductionId || '',
+          pharmacyItemId: item ? item.id : itemId,
+          itemNameSnapshot: item ? item.name : (row.dataset.itemNameSnapshot || ''),
+          dosageRequested: conv.dosageRequested,
+          deductionUnit: conv.deductionUnit,
+          tabletsPerUnitUsed: conv.tabletsPerUnitUsed,
+          stockDeducted: conv.stockDeducted,
+          quantityDeducted: conv.stockDeducted,
+          note: noteEl?.value || ''
+        });
+      });
+
+      vCard.querySelectorAll('.medvisit-rx-ext-row').forEach((rRow, rIdx) => {
+        const rName = String(rRow.querySelector('.medvisit-rx-ext-name')?.value || '').trim();
+        if (!rName) return;
+        prescriptions.push({
+          rxId: rRow.dataset.rxId || `rx_ext_${visitId}_${rIdx}`,
+          source: 'external_purchase',
+          itemNameSnapshot: rName,
+          dosageInstructions: rRow.querySelector('.medvisit-rx-ext-dose')?.value || '',
+          grossAmount: rRow.querySelector('.medvisit-rx-ext-gross')?.value || 0,
+          insuranceCovered: true,
+          coverageMode: 'amount',
+          coverageValue: rRow.querySelector('.medvisit-rx-ext-covered')?.value || 0,
+          paymentMethodId: rRow.querySelector('.medvisit-rx-ext-account')?.value || billing.paymentMethodId || '',
+          transactionId: rRow.dataset.transactionId || ''
+        });
+      });
+
+      const attachments = Array.isArray(window._draftVisitAttachments[visitDomId])
+        ? window._draftVisitAttachments[visitDomId].map(a => ({ ...a }))
+        : [];
+
+      visits.push({
+        visitId,
+        visitDate,
+        visitTime,
+        facilityType,
+        doctorName,
+        specialty,
+        notes: vNotes,
+        billing,
+        labTests,
+        prescriptions,
+        attachments
       });
     });
 
-    return { id, title, patientName, date, status, notes, medications };
+    return {
+      id,
+      title,
+      patientId,
+      patientName,
+      date: visits[0]?.visitDate || new Date().toISOString().split('T')[0],
+      status,
+      notes,
+      visits
+    };
   };
 
   window.handleMedicalCaseSubmit = function(e, extraOptions = {}) {
@@ -7564,6 +9511,7 @@
     }
     const caseObj = (window.medicalCases || []).find(c => c && c.id === caseId);
     if (!caseObj) return { ok: false, code: 'NOT_FOUND', error: 'Medical case not found.' };
+    window.normalizeMedicalCaseRecord(caseObj);
 
     const item = window.findPharmacyItemForMedicalEntry(payload?.pharmacyItemId, payload?.itemNameSnapshot);
     const hasExplicitUnitInput = payload?.dosageRequested !== undefined || payload?.deductionUnit !== undefined;
@@ -7605,15 +9553,33 @@
 
     const entry = window.applyMedicalStockDeduction(item, deductQty, caseObj, payload?.note || '', '', conv);
     if (!entry) return { ok: false, code: 'FAILED', error: 'Unable to deduct stock.' };
-    if (!Array.isArray(caseObj.medications)) caseObj.medications = [];
-    caseObj.medications.push(entry);
+
+    const targetVisitId = String(payload?.visitId || '').trim();
+    let targetVisit = targetVisitId
+      ? caseObj.visits.find(v => v && v.visitId === targetVisitId)
+      : null;
+    if (!targetVisit) {
+      targetVisit = caseObj.visits[caseObj.visits.length - 1];
+    }
+    if (targetVisit) {
+      if (!Array.isArray(targetVisit.prescriptions)) targetVisit.prescriptions = [];
+      targetVisit.prescriptions.push({
+        ...entry,
+        rxId: entry.deductionId,
+        source: 'home_stock',
+        dosageInstructions: entry.note || ''
+      });
+    }
+
+    caseObj.medications = window.rebuildFlatMedicationsFromVisits(caseObj.visits);
+    caseObj.totals = window.computeCaseFinancialTotals(caseObj.visits);
     caseObj.updatedAt = new Date().toISOString();
 
     window.syncPharmacyAfterMedicalChange([item]);
     return { ok: true, entry, medicalCase: caseObj };
   };
 
-  window.openMedicalDispenseModal = function(caseId) {
+  window.openMedicalDispenseModal = function(caseId, preferredVisitId = '') {
     const t = window.getMedicalI18n();
     if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
       if (typeof window.triggerToast === 'function') window.triggerToast(t.viewerBlockedMsg, 'error');
@@ -7621,6 +9587,7 @@
     }
     const c = (window.medicalCases || []).find(x => x && x.id === caseId);
     if (!c) return;
+    window.normalizeMedicalCaseRecord(c);
 
     if (typeof window.closeModal === 'function') window.closeModal();
     const customModal = document.getElementById('custom-modal');
@@ -7631,6 +9598,7 @@
     modal.classList.remove('hidden');
 
     const idEl = document.getElementById('med-dispense-case-id');
+    const visitSelEl = document.getElementById('med-dispense-visit-id');
     const titleEl = document.getElementById('med-dispense-case-title');
     const metaEl = document.getElementById('med-dispense-case-meta');
     const selEl = document.getElementById('med-dispense-item-id');
@@ -7639,6 +9607,19 @@
     const noteEl = document.getElementById('med-dispense-note');
 
     if (idEl) idEl.value = c.id;
+    if (visitSelEl) {
+      const visits = Array.isArray(c.visits) ? c.visits : [];
+      visitSelEl.innerHTML = visits.map((v, idx) => {
+        const facMeta = window.getMedicalFacilityMeta(v.facilityType);
+        const docTxt = v.doctorName ? ` — ${v.doctorName}` : '';
+        return `<option value="${window.escapeHtml(v.visitId)}">${t.visitHeadingPrefix} #${idx + 1}: ${window.escapeHtml(v.visitDate)} • ${facMeta.icon} ${window.escapeHtml(facMeta.label)}${window.escapeHtml(docTxt)}</option>`;
+      }).join('');
+      if (preferredVisitId && visits.some(v => v.visitId === preferredVisitId)) {
+        visitSelEl.value = preferredVisitId;
+      } else if (visits.length > 0) {
+        visitSelEl.value = visits[visits.length - 1].visitId;
+      }
+    }
     if (titleEl) titleEl.textContent = c.title;
     if (metaEl) metaEl.textContent = `${c.patientName || ''} • ${c.date || ''}`;
     if (selEl) selEl.innerHTML = window.buildPharmacySelectOptionsHtml('');
@@ -7715,6 +9696,7 @@
     if (e && typeof e.preventDefault === 'function') e.preventDefault();
     const t = window.getMedicalI18n();
     const caseId = document.getElementById('med-dispense-case-id')?.value || '';
+    const visitId = document.getElementById('med-dispense-visit-id')?.value || '';
     const itemId = document.getElementById('med-dispense-item-id')?.value || '';
     const qty = Number(document.getElementById('med-dispense-qty')?.value);
     const deductionUnit = document.getElementById('med-dispense-unit')?.value || 'native';
@@ -7722,7 +9704,7 @@
 
     const res = window.dispenseMedicationToCase(
       caseId,
-      { pharmacyItemId: itemId, dosageRequested: qty, deductionUnit, note },
+      { visitId, pharmacyItemId: itemId, dosageRequested: qty, deductionUnit, note },
       extraOptions
     );
     if (!res.ok) {
@@ -7731,7 +9713,7 @@
         const detailsHtml = s
           ? `<div class="flex justify-between gap-2 text-rose-700 dark:text-rose-300 font-bold"><span>${window.escapeHtml(s.itemName)}</span><span>Req: ${window.formatStockQty(s.requested)} / Avail: ${window.formatStockQty(s.available)} ${window.escapeHtml(s.unit)}</span></div>`
           : '';
-        const actions = [{ label: t.adjustQtyBtn, className: 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 transition', onSelect: () => window.openMedicalDispenseModal(caseId) }];
+        const actions = [{ label: t.adjustQtyBtn, className: 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 transition', onSelect: () => window.openMedicalDispenseModal(caseId, visitId) }];
         if (s && s.available > 0) {
           actions.push({
             label: `${t.clampAvailBtn} (${window.formatStockQty(s.available)})`,
@@ -7739,7 +9721,7 @@
             onSelect: () => {
               const clampRes = window.dispenseMedicationToCase(
                 caseId,
-                { pharmacyItemId: itemId, dosageRequested: qty, deductionUnit, note },
+                { visitId, pharmacyItemId: itemId, dosageRequested: qty, deductionUnit, note },
                 { clampInsufficient: true }
               );
               if (clampRes.ok && typeof window.triggerToast === 'function') {
@@ -7793,6 +9775,19 @@
     const nowIso = new Date().toISOString();
     const removed = caseObj.medications[idx];
     caseObj.medications.splice(idx, 1);
+    if (Array.isArray(caseObj.visits)) {
+      caseObj.visits.forEach(v => {
+        if (!v || !Array.isArray(v.prescriptions)) return;
+        v.prescriptions = v.prescriptions.filter(rx => {
+          if (!rx || rx.source !== 'home_stock') return true;
+          if (deductionId && (rx.deductionId === deductionId || rx.rxId === deductionId)) return false;
+          if (!deductionId && removed.deductionId && rx.deductionId === removed.deductionId) return false;
+          if (options.pharmacyItemId && rx.pharmacyItemId === options.pharmacyItemId && !deductionId) return false;
+          return true;
+        });
+      });
+      caseObj.totals = window.computeCaseFinancialTotals(caseObj.visits);
+    }
     caseObj.updatedAt = nowIso;
 
     const shouldRestore = options.restoreStock !== false;
@@ -8019,6 +10014,9 @@
       }
     }
 
+    // Remove all linked expense transactions (consultation fees, labs, external Rx)
+    window.removeMedicalLedgerTransactionsForCase(target);
+
     if (document.getElementById('medcase-edit-id')?.value === caseId) {
       window.resetMedicalCaseForm();
     }
@@ -8122,7 +10120,8 @@
     if (typeof window.reconcileOrphanMedicalDeductionLogs === 'function') {
       window.reconcileOrphanMedicalDeductionLogs({ persist: false });
     }
-    const cases = Array.isArray(window.medicalCases) ? window.medicalCases : [];
+    const rawCases = Array.isArray(window.medicalCases) ? window.medicalCases : [];
+    const cases = rawCases.map(c => (c && Array.isArray(c.visits) && c.totals ? c : window.normalizeMedicalCaseRecord(c))).filter(Boolean);
     const activeLogs = typeof window.getActiveMedicalDeductionLogs === 'function'
       ? window.getActiveMedicalDeductionLogs()
       : (Array.isArray(window.medicalDeductionLogs) ? window.medicalDeductionLogs : []);
@@ -8136,11 +10135,15 @@
     const activeCount = cases.filter(c => c && (c.status === 'active' || c.status === 'ongoing')).length;
     const resolvedCount = cases.filter(c => c && c.status === 'resolved').length;
     const activeDeductionMovements = activeLogs.filter(l => l && l.status !== 'restored').length;
+    const totalOutOfPocket = window.roundCurrency2(cases.reduce((sum, c) => sum + (Number(c?.totals?.netOutOfPocket) || 0), 0));
+    const totalInsuranceSaved = window.roundCurrency2(cases.reduce((sum, c) => sum + (Number(c?.totals?.coveredAmount) || 0), 0));
+
     const headerStats = document.getElementById('medical-file-header-stats');
     if (headerStats) {
       headerStats.innerHTML = `
-        <span class="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">${t.kpiActiveOngoing}: ${activeCount}</span>
-        <span class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">${t.kpiTotalDeductions}: ${activeDeductionMovements}</span>
+        <span class="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">${window.escapeHtml(t.kpiActiveOngoing)}: ${activeCount}</span>
+        <span data-privacy-field="money" class="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">${window.escapeHtml(t.kpiOutOfPocket)}: EGP ${totalOutOfPocket.toFixed(2)}</span>
+        <span class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">${window.escapeHtml(t.kpiTotalDeductions)}: ${activeDeductionMovements}</span>
       `;
     }
 
@@ -8150,27 +10153,34 @@
         <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
           <div class="text-[11px] font-bold text-slate-400">${window.escapeHtml(t.kpiTotalCases)}</div>
           <div class="text-xl font-black text-slate-900 dark:text-white mt-0.5">${cases.length}</div>
+          <div class="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">${window.escapeHtml(t.kpiResolved)}: ${resolvedCount}</div>
         </div>
         <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
           <div class="text-[11px] font-bold text-slate-400">${window.escapeHtml(t.kpiActiveOngoing)}</div>
           <div class="text-xl font-black text-amber-600 dark:text-amber-400 mt-0.5">${activeCount}</div>
         </div>
         <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
-          <div class="text-[11px] font-bold text-slate-400">${window.escapeHtml(t.kpiResolved)}</div>
-          <div class="text-xl font-black text-emerald-600 dark:text-emerald-400 mt-0.5">${resolvedCount}</div>
+          <div class="text-[11px] font-bold text-slate-400">${window.escapeHtml(t.kpiOutOfPocket)}</div>
+          <div data-privacy-field="money" class="text-lg font-black text-indigo-600 dark:text-indigo-400 mt-0.5 tabular-nums">EGP ${totalOutOfPocket.toFixed(2)}</div>
+          <div data-privacy-field="money" class="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">🛡️ ${window.escapeHtml(t.kpiInsuranceSaved)}: EGP ${totalInsuranceSaved.toFixed(2)}</div>
         </div>
         <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
           <div class="text-[11px] font-bold text-slate-400">${window.escapeHtml(t.kpiTotalDeductions)}</div>
           <div class="text-xl font-black text-blue-600 dark:text-blue-400 mt-0.5">${activeLogs.length}</div>
         </div>
       `;
+      window.ForecasterPrivacy?.applyMasking?.(kpis);
     }
 
     // Populate Patient filter & History Case filter
     const patientSelect = document.getElementById('medcase-filter-patient');
     if (patientSelect) {
       const prev = patientSelect.value || 'all';
-      const patients = [...new Set(cases.map(c => String(c?.patientName || '').trim()).filter(Boolean))];
+      const umbrellaNames = typeof window.getMedicalPatientOptions === 'function'
+        ? window.getMedicalPatientOptions().map(o => String(o?.name || '').trim()).filter(Boolean)
+        : [];
+      const casePatientNames = cases.map(c => String(c?.patientName || '').trim()).filter(Boolean);
+      const patients = [...new Set([...umbrellaNames, ...casePatientNames])];
       patientSelect.innerHTML = `<option value="all">${window.escapeHtml(t.allPatients)}</option>` +
         patients.map(p => `<option value="${window.escapeHtml(p)}">${window.escapeHtml(p)}</option>`).join('');
       if (patients.includes(prev)) patientSelect.value = prev;
@@ -8193,7 +10203,8 @@
     const container = document.getElementById('medical-cases-list');
     if (!container) return;
     const t = window.getMedicalI18n();
-    const cases = Array.isArray(window.medicalCases) ? window.medicalCases : [];
+    const rawCases = Array.isArray(window.medicalCases) ? window.medicalCases : [];
+    const cases = rawCases.map(c => (c && Array.isArray(c.visits) && c.totals ? c : window.normalizeMedicalCaseRecord(c))).filter(Boolean);
 
     const search = (document.getElementById('medcase-search')?.value || '').trim().toLowerCase();
     const statusFilter = document.getElementById('medcase-filter-status')?.value || 'all';
@@ -8205,15 +10216,23 @@
       if (!c) return false;
       if (statusFilter !== 'all' && (c.status || 'active') !== statusFilter) return false;
       if (patientFilter !== 'all' && (c.patientName || '') !== patientFilter) return false;
-      if (fromDate && c.date && c.date < fromDate) return false;
-      if (toDate && c.date && c.date > toDate) return false;
+      const visitDates = (c.visits || []).map(v => v?.visitDate).filter(Boolean);
+      const allDates = visitDates.length > 0 ? visitDates : (c.date ? [c.date] : []);
+      if (fromDate && allDates.length > 0 && !allDates.some(d => d >= fromDate)) return false;
+      if (toDate && allDates.length > 0 && !allDates.some(d => d <= toDate)) return false;
       if (search) {
         const medsText = (c.medications || []).map(m => `${m.itemNameSnapshot || ''} ${m.note || ''}`).join(' ');
-        const hay = `${c.title || ''} ${c.patientName || ''} ${c.notes || ''} ${medsText}`.toLowerCase();
+        const visitsText = (c.visits || []).map(v => {
+          const facLabel = window.getMedicalFacilityMeta(v.facilityType).label;
+          const labsText = (v.labTests || []).map(lb => `${lb.name || ''} ${lb.resultsSummary || ''}`).join(' ');
+          const rxText = (v.prescriptions || []).map(rx => `${rx.itemNameSnapshot || ''} ${rx.dosageInstruction || ''} ${rx.note || ''}`).join(' ');
+          return `${v.doctorName || ''} ${v.specialty || ''} ${v.facilityType || ''} ${facLabel} ${v.notes || ''} ${v.billing?.insuranceProvider || ''} ${labsText} ${rxText}`;
+        }).join(' ');
+        const hay = `${c.title || ''} ${c.patientName || ''} ${c.notes || ''} ${medsText} ${visitsText}`.toLowerCase();
         if (!hay.includes(search)) return false;
       }
       return true;
-    }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    }).sort((a, b) => String(b.latestVisitDate || b.date || '').localeCompare(String(a.latestVisitDate || a.date || '')));
 
     if (filtered.length === 0) {
       container.innerHTML = `<div class="p-8 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">${window.escapeHtml(t.noCasesEmpty)}</div>`;
@@ -8226,9 +10245,154 @@
       return { label: t.statusActive, cls: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800' };
     };
 
+    const getAccountLabel = (accId) => {
+      if (!accId) return '';
+      const acc = (Array.isArray(window.accounts) ? window.accounts : []).find(a => a && a.id === accId);
+      return acc ? (acc.label || acc.nickname || acc.bank || accId) : accId;
+    };
+
+    const renderBillingBadge = (bill, customPrefix = '') => {
+      if (!bill) return '';
+      const gross = Number(bill.grossAmount || 0);
+      const cov = Number(bill.coveredAmount || 0);
+      const net = Number(bill.netOutOfPocket || 0);
+      if (gross <= 0 && cov <= 0 && net <= 0) return '';
+      const insTxt = bill.insuranceCovered
+        ? `🛡️ ${bill.insuranceProvider ? window.escapeHtml(bill.insuranceProvider) + ': ' : ''}${cov.toFixed(2)} EGP`
+        : '';
+      const netTxt = net === 0
+        ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">0.00 EGP (${window.escapeHtml(t.zeroOutOfPocketHint)})</span>`
+        : `<span data-privacy-field="money" class="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-bold">${window.escapeHtml(t.netOutOfPocketLabel)}: EGP ${net.toFixed(2)}${bill.paymentMethodId ? ` • 💳 ${window.escapeHtml(getAccountLabel(bill.paymentMethodId))}` : ''}</span>`;
+      return `
+        <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+          ${customPrefix ? `<span class="text-slate-500 font-bold">${window.escapeHtml(customPrefix)}:</span>` : ''}
+          <span data-privacy-field="money" class="text-slate-600 dark:text-slate-300">${window.escapeHtml(t.totalsGross)}: EGP ${gross.toFixed(2)}</span>
+          ${insTxt ? `<span data-privacy-field="money" class="text-emerald-700 dark:text-emerald-300">${insTxt}</span>` : ''}
+          ${netTxt}
+        </div>
+      `;
+    };
+
     container.innerHTML = filtered.map(c => {
       const badge = statusBadge(c.status || 'active');
-      const meds = Array.isArray(c.medications) ? c.medications : [];
+      const visits = Array.isArray(c.visits) ? c.visits : [];
+      const totals = c.totals || window.computeCaseFinancialTotals(visits);
+      const allDocs = window.getAllDocumentsForMedicalCase(c);
+      const totalLabs = visits.reduce((acc, v) => acc + ((v && Array.isArray(v.labTests)) ? v.labTests.length : 0), 0);
+      const hasFinancials = (Number(totals.grossAmount) > 0 || Number(totals.coveredAmount) > 0 || Number(totals.netOutOfPocket) > 0);
+
+      const visitsHtml = visits.map((v, vIdx) => {
+        const facMeta = window.getMedicalFacilityMeta(v.facilityType);
+        const labs = Array.isArray(v.labTests) ? v.labTests : [];
+        const rxs = Array.isArray(v.prescriptions) ? v.prescriptions : [];
+        const atts = Array.isArray(v.attachments) ? v.attachments : [];
+
+        const labsHtml = labs.length === 0 ? '' : `
+          <div class="space-y-1 pt-1">
+            <div class="text-[10px] font-extrabold text-indigo-600 dark:text-indigo-400">🧪 ${window.escapeHtml(t.labTestsSectionTitle)} (${labs.length})</div>
+            <div class="space-y-1">
+              ${labs.map(lb => {
+                const stCls = lb.status === 'completed'
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                  : (lb.status === 'pending'
+                    ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                    : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700');
+                return `
+                  <div class="p-2 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700 text-[11px] space-y-1">
+                    <div class="flex flex-wrap items-center justify-between gap-1.5">
+                      <span class="font-bold text-slate-800 dark:text-slate-100">${window.escapeHtml(lb.name || 'Lab Test')}</span>
+                      <div class="flex flex-wrap items-center gap-1">
+                        ${lb.insuranceApprovalRequired ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800">🛡️ ${window.escapeHtml(t.labApprovalLabel)}</span>` : ''}
+                        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold border ${stCls}">${window.escapeHtml(window.getMedicalLabStatusLabel(lb.status))}</span>
+                      </div>
+                    </div>
+                    ${lb.resultsSummary ? `<div class="text-[10px] text-slate-600 dark:text-slate-300">${window.escapeHtml(lb.resultsSummary)}</div>` : ''}
+                    ${renderBillingBadge(lb.billing)}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+
+        const rxsHtml = rxs.length === 0 ? '' : `
+          <div class="space-y-1 pt-1">
+            <div class="text-[10px] font-extrabold text-emerald-700 dark:text-emerald-400">💊 ${window.escapeHtml(t.prescriptionsSectionTitle)} (${rxs.length})</div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+              ${rxs.map(rx => {
+                if (rx.source === 'external_purchase') {
+                  return `
+                    <div class="p-2 rounded-lg bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-800/60 text-[11px] space-y-1">
+                      <div class="flex items-center justify-between gap-1">
+                        <span class="font-extrabold text-amber-800 dark:text-amber-300 truncate">🛒 ${window.escapeHtml(rx.itemNameSnapshot || 'Prescription')}</span>
+                        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200 shrink-0">${window.escapeHtml(t.rxSourceExternal)}</span>
+                      </div>
+                      ${rx.dosageInstruction ? `<div class="text-[10px] text-slate-600 dark:text-slate-300">${window.escapeHtml(rx.dosageInstruction)}</div>` : ''}
+                      ${renderBillingBadge(rx.billing)}
+                    </div>
+                  `;
+                }
+                const stockDed = rx.stockDeducted !== undefined ? rx.stockDeducted : rx.quantityDeducted;
+                const doseText = (rx.deductionUnit === 'tablet' && Number(rx.tabletsPerUnitUsed) > 1 && rx.dosageRequested !== undefined)
+                  ? `-${window.formatStockQty(rx.dosageRequested)} ${t.pillsWord} (-${window.formatStockQty(stockDed)} ${window.escapeHtml(rx.unit || '')})`
+                  : `-${window.formatStockQty(stockDed)} ${window.escapeHtml(rx.unit || '')}`;
+                const dedKey = rx.deductionId || rx.rxId || '';
+                return `
+                  <div class="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
+                    <div class="min-w-0">
+                      <button type="button" onclick="window.openPharmacyItemFromMedical('${window.escapeHtml(rx.pharmacyItemId || '')}', decodeURIComponent('${encodeURIComponent(rx.itemNameSnapshot || '')}'))" class="font-extrabold text-blue-600 dark:text-blue-400 hover:underline truncate block text-start cursor-pointer">
+                        🏠 ${window.escapeHtml(rx.itemNameSnapshot || 'Medication')}
+                      </button>
+                      <div class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        <strong>${doseText}</strong>
+                        ${rx.stockBefore !== undefined && rx.stockAfter !== undefined ? ` • ${window.formatStockQty(rx.stockBefore)} → ${window.formatStockQty(rx.stockAfter)}` : ''}
+                        ${rx.dosageInstruction ? ` • ${window.escapeHtml(rx.dosageInstruction)}` : (rx.note ? ` • ${window.escapeHtml(rx.note)}` : '')}
+                      </div>
+                    </div>
+                    ${dedKey ? `<button type="button" onclick="window.requestRemoveCaseMedication('${window.escapeHtml(c.id)}', '${window.escapeHtml(dedKey)}')" class="text-[10px] font-bold text-rose-600 hover:underline shrink-0 cursor-pointer">${window.escapeHtml(t.removeMedRowBtn)}</button>` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+
+        const attsHtml = atts.length === 0 ? '' : `
+          <div class="flex flex-wrap items-center gap-1.5 pt-1">
+            ${atts.map(att => {
+              const catMeta = window.getMedicalDocCategoryMeta(att.category);
+              return `
+                <button type="button" onclick="window.openMedicalDocumentsModal('${window.escapeHtml(c.id)}'); window.previewMedicalAttachment('${window.escapeHtml(c.id)}', '${window.escapeHtml(v.visitId)}', '${window.escapeHtml(att.docId)}')" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/40 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer transition">
+                  <span>${catMeta.icon}</span>
+                  <span class="truncate max-w-[160px]">${window.escapeHtml(att.fileName || 'Document')}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        `;
+
+        return `
+          <div class="p-3 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span class="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-black">#${vIdx + 1}</span>
+                <span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold">${facMeta.icon} ${window.escapeHtml(facMeta.label)}</span>
+                <span class="font-bold text-slate-600 dark:text-slate-300">📅 ${window.escapeHtml(v.visitDate || '—')}${v.visitTime ? ` ${window.escapeHtml(v.visitTime)}` : ''}</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                ${v.doctorName ? `<span>👨‍⚕️ ${window.escapeHtml(v.doctorName)}</span>` : ''}
+                ${v.specialty ? `<span class="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">${window.escapeHtml(v.specialty)}</span>` : ''}
+              </div>
+            </div>
+            ${v.notes ? `<p class="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-900/50 px-2.5 py-1.5 rounded-lg">${window.escapeHtml(v.notes)}</p>` : ''}
+            ${renderBillingBadge(v.billing, t.billingSectionTitle)}
+            ${labsHtml}
+            ${rxsHtml}
+            ${attsHtml}
+          </div>
+        `;
+      }).join('');
+
       return `
         <div id="medcase-card-${window.escapeHtml(c.id)}" class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 space-y-3 transition">
           <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
@@ -8239,47 +10403,32 @@
               </div>
               <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap gap-3">
                 <span>👤 ${window.escapeHtml(c.patientName || '—')}</span>
-                <span>📅 ${window.escapeHtml(c.date || '—')}</span>
+                <span>📅 ${window.escapeHtml(c.latestVisitDate || c.date || '—')}</span>
+                <span>🏥 ${visits.length} ${window.escapeHtml(t.visitsCountWord)}</span>
+                ${totalLabs > 0 ? `<span>🧪 ${totalLabs} ${window.escapeHtml(t.labsCountWord)}</span>` : ''}
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
               <button type="button" onclick="window.openMedicalDispenseModal('${window.escapeHtml(c.id)}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer">💊 ${window.escapeHtml(t.dispenseBtn)}</button>
+              <button type="button" onclick="window.addVisitToMedicalCase('${window.escapeHtml(c.id)}')" class="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold hover:bg-indigo-100 transition cursor-pointer">+ ${window.escapeHtml(t.addVisitBtn)}</button>
+              <button type="button" onclick="window.openMedicalDocumentsModal('${window.escapeHtml(c.id)}')" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[11px] font-bold hover:bg-slate-200 transition cursor-pointer">📂 ${window.escapeHtml(t.viewAllDocsBtn)} (${allDocs.length})</button>
               <button type="button" onclick="window.editMedicalCase('${window.escapeHtml(c.id)}')" class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-bold hover:bg-blue-100 transition cursor-pointer">${window.escapeHtml(t.editBtn)}</button>
               <button type="button" onclick="window.requestDeleteMedicalCase('${window.escapeHtml(c.id)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[11px] font-bold hover:bg-rose-100 transition cursor-pointer">${window.escapeHtml(t.deleteBtn)}</button>
             </div>
           </div>
+          ${hasFinancials ? `
+            <div class="flex flex-wrap items-center gap-3 px-3 py-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 text-[11px] font-bold">
+              <span data-privacy-field="money" class="text-slate-600 dark:text-slate-300">${window.escapeHtml(t.totalsGross)}: EGP ${Number(totals.grossAmount || 0).toFixed(2)}</span>
+              <span data-privacy-field="money" class="text-emerald-600 dark:text-emerald-400">🛡️ ${window.escapeHtml(t.totalsCovered)}: EGP ${Number(totals.coveredAmount || 0).toFixed(2)}</span>
+              <span data-privacy-field="money" class="text-indigo-600 dark:text-indigo-400">💳 ${window.escapeHtml(t.totalsNet)}: EGP ${Number(totals.netOutOfPocket || 0).toFixed(2)}</span>
+            </div>
+          ` : ''}
           ${c.notes ? `<p class="text-xs text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800/80 p-2.5 rounded-xl border border-slate-100 dark:border-slate-700">${window.escapeHtml(c.notes)}</p>` : ''}
-          <div class="space-y-1.5">
-            <div class="text-[11px] font-extrabold text-slate-500 dark:text-slate-400">💊 ${window.escapeHtml(t.dispensedMedsLabel)} (${meds.length})</div>
-            ${meds.length === 0 ? `<div class="text-[11px] text-slate-400 italic">—</div>` : `
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-                ${meds.map(m => {
-                  const stockDed = m.stockDeducted !== undefined ? m.stockDeducted : m.quantityDeducted;
-                  const doseText = (m.deductionUnit === 'tablet' && Number(m.tabletsPerUnitUsed) > 1 && m.dosageRequested !== undefined)
-                    ? `-${window.formatStockQty(m.dosageRequested)} ${t.pillsWord} (-${window.formatStockQty(stockDed)} ${window.escapeHtml(m.unit || '')})`
-                    : `-${window.formatStockQty(stockDed)} ${window.escapeHtml(m.unit || '')}`;
-                  return `
-                  <div class="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
-                    <div class="min-w-0">
-                      <button type="button" onclick="window.openPharmacyItemFromMedical('${window.escapeHtml(m.pharmacyItemId || '')}', decodeURIComponent('${encodeURIComponent(m.itemNameSnapshot || '')}'))" class="font-extrabold text-blue-600 dark:text-blue-400 hover:underline truncate block text-start cursor-pointer">
-                        ${window.escapeHtml(m.itemNameSnapshot || 'Medication')}
-                      </button>
-                      <div class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        <strong>${doseText}</strong>
-                        ${m.stockBefore !== undefined && m.stockAfter !== undefined ? ` • ${window.formatStockQty(m.stockBefore)} → ${window.formatStockQty(m.stockAfter)}` : ''}
-                        ${m.note ? ` • ${window.escapeHtml(m.note)}` : ''}
-                      </div>
-                    </div>
-                    <button type="button" onclick="window.requestRemoveCaseMedication('${window.escapeHtml(c.id)}', '${window.escapeHtml(m.deductionId || '')}')" class="text-[10px] font-bold text-rose-600 hover:underline shrink-0 cursor-pointer">${window.escapeHtml(t.removeMedRowBtn)}</button>
-                  </div>
-                `;
-                }).join('')}
-              </div>
-            `}
-          </div>
+          <div class="space-y-2">${visitsHtml}</div>
         </div>
       `;
     }).join('');
+    window.ForecasterPrivacy?.applyMasking?.(container);
   };
 
   window.renderMedicalDeductionHistory = function() {
@@ -10068,7 +12217,8 @@
             theme: isSet ? (localStorage.getItem('pro_theme') || 'system') : null,
             userProfile: isSet ? buildSafeUserProfileClient(authUserObj, storedProfileObj) : null,
             notificationConfig: isSet ? O('pro_rental_notification_config_v1', {}) : null,
-            autoSync: isSet ? (window.ForecasterCloudSync?.isAutoSync?.() ?? true) : true
+            autoSync: isSet ? (window.ForecasterCloudSync?.isAutoSync?.() ?? true) : true,
+            familyMembers: isSet ? (Array.isArray(local.medicalFamilyMembers) ? local.medicalFamilyMembers : A('pro_family_members_v1')) : []
           }
         };
 

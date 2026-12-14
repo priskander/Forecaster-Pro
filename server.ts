@@ -212,6 +212,7 @@ interface VaultData {
   pharmacyData?: any[];
   medicalCases?: any[];
   medicalDeductionLogs?: any[];
+  medicalFamilyMembers?: any[];
   spareParts?: any[];
   hiddenItems?: any[];
   vehicles?: any[];
@@ -307,6 +308,7 @@ export interface ForecasterBackupEnvelope {
       userProfile?: any;
       notificationConfig?: any;
       autoSync?: boolean;
+      familyMembers?: any[];
     };
   };
 }
@@ -1610,6 +1612,7 @@ Object.values(db.users).forEach(u => {
       pharmacyData: [],
       medicalCases: [],
       medicalDeductionLogs: [],
+      medicalFamilyMembers: [],
       vehicles: [],
       fuels: [],
       maint: [],
@@ -1972,6 +1975,7 @@ if (!db.vaults[DEFAULT_VAULT_ID]) {
     pharmacyData: [],
     medicalCases: [],
     medicalDeductionLogs: [],
+    medicalFamilyMembers: [],
     vehicles: [],
     fuels: [],
     maint: [],
@@ -3852,6 +3856,7 @@ async function startServer() {
       revision: Number(baseVault.revision || 0),
       medicalCases: Array.isArray(baseVault.medicalCases) ? baseVault.medicalCases : [],
       medicalDeductionLogs: Array.isArray(baseVault.medicalDeductionLogs) ? baseVault.medicalDeductionLogs : [],
+      medicalFamilyMembers: Array.isArray(baseVault.medicalFamilyMembers) ? baseVault.medicalFamilyMembers : [],
       spareParts: mergeBackupCollections(
         Array.isArray(baseVault.spareParts) ? baseVault.spareParts : [],
         (Array.isArray(baseVault.stockData) ? baseVault.stockData : []).filter(isSparePartRecord)
@@ -4011,6 +4016,9 @@ async function startServer() {
       if (isPlainObject(incoming.categoryIconOverrides) && !stableEqual(incoming.categoryIconOverrides, current.categoryIconOverrides || {})) {
         return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify organization category icons.' });
       }
+      if (Array.isArray(incoming.medicalFamilyMembers) && !stableEqual(incoming.medicalFamilyMembers, current.medicalFamilyMembers || [])) {
+        return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify family umbrella members.' });
+      }
       if (Array.isArray(incoming.rentalProperties) && !stableEqual(incoming.rentalProperties, current.rentalProperties || [])) {
         return res.status(403).json({ ok: false, error: 'RBAC Forbidden: Member role cannot modify rental properties.' });
       }
@@ -4130,6 +4138,7 @@ async function startServer() {
       if (Array.isArray(incoming.customCategories)) nextVault.customCategories = incoming.customCategories;
       if (Array.isArray(incoming.customSubcategories)) nextVault.customSubcategories = incoming.customSubcategories;
       if (isPlainObject(incoming.categoryIconOverrides)) nextVault.categoryIconOverrides = incoming.categoryIconOverrides;
+      if (Array.isArray(incoming.medicalFamilyMembers)) nextVault.medicalFamilyMembers = incoming.medicalFamilyMembers;
       if (Array.isArray(incoming.rentalProperties)) nextVault.rentalProperties = incoming.rentalProperties;
       if (Array.isArray(incoming.rentalContracts)) nextVault.rentalContracts = incoming.rentalContracts;
       if (Array.isArray(incoming.rentalTenants)) nextVault.rentalTenants = incoming.rentalTenants;
@@ -4492,6 +4501,7 @@ async function startServer() {
     'pharmacyData', 'pro_pharmacy',
     'medicalCases', 'pro_medical_cases_v1',
     'medicalDeductionLogs', 'pro_medical_deduction_logs_v1',
+    'medicalFamilyMembers', 'pro_family_members_v1',
     'spareParts', 'pro_spare_parts',
     'hiddenItems', 'pro_hidden_items',
     'vehicles', 'pro_vehicles',
@@ -4660,6 +4670,9 @@ async function startServer() {
         }
         if (item.medications !== undefined && !Array.isArray(item.medications)) {
           return { valid: false, reason: 'Medical case medications must be an array' };
+        }
+        if (item.visits !== undefined && !Array.isArray(item.visits)) {
+          return { valid: false, reason: 'Medical case visits must be an array' };
         }
         return { valid: true };
 
@@ -4907,13 +4920,15 @@ async function startServer() {
           theme: raw.theme || raw.pro_theme || null,
           userProfile: raw.userProfile || raw.forecaster_profile_user || null,
           notificationConfig: raw.notificationConfig || null,
-          autoSync: raw.autoSync !== undefined ? raw.autoSync : null
+          autoSync: raw.autoSync !== undefined ? raw.autoSync : null,
+          familyMembers: Array.isArray(raw.medicalFamilyMembers) ? raw.medicalFamilyMembers : (Array.isArray(raw.pro_family_members_v1) ? raw.pro_family_members_v1 : [])
         }
       : {
           theme: m.settings?.theme ?? null,
           userProfile: m.settings?.userProfile ?? null,
           notificationConfig: m.settings?.notificationConfig ?? null,
-          autoSync: m.settings?.autoSync !== undefined ? m.settings.autoSync : null
+          autoSync: m.settings?.autoSync !== undefined ? m.settings.autoSync : null,
+          familyMembers: Array.isArray(m.settings?.familyMembers) ? m.settings.familyMembers : []
         };
 
     return {
@@ -5015,7 +5030,8 @@ async function startServer() {
         theme: isSet ? (vault.userSettings?.theme || null) : null,
         userProfile: isSet ? buildSafeUserProfile(user, vault.profileUser) : null,
         notificationConfig: isSet ? (vault.rentalNotificationConfig || null) : null,
-        autoSync: isSet ? (vault.userSettings?.autoSync ?? true) : true
+        autoSync: isSet ? (vault.userSettings?.autoSync ?? true) : true,
+        familyMembers: isSet ? (Array.isArray(vault.medicalFamilyMembers) ? vault.medicalFamilyMembers : []) : []
       }
     };
 
@@ -5113,6 +5129,7 @@ async function startServer() {
         ['pharmacyData', 'pro_pharmacy'],
         ['medicalCases', 'pro_medical_cases_v1'],
         ['medicalDeductionLogs', 'pro_medical_deduction_logs_v1'],
+        ['medicalFamilyMembers', 'pro_family_members_v1'],
         ['spareParts', 'pro_spare_parts'],
         ['hiddenItems', 'pro_hidden_items'],
         ['vehicles', 'pro_vehicles'],
@@ -5238,6 +5255,11 @@ async function startServer() {
             integrityErrors.push({ module: 'modules.rentals', id: 'suiteConfig', code: 'MALFORMED_OBJECT', reason: 'Expected object or null for "modules.rentals.suiteConfig".' });
           }
         }
+        if (isPlainObject(m.settings)) {
+          if (m.settings.familyMembers !== undefined && !Array.isArray(m.settings.familyMembers)) {
+            integrityErrors.push({ module: 'modules.settings', id: 'familyMembers', code: 'MALFORMED_COLLECTION', reason: 'Expected array for "modules.settings.familyMembers".' });
+          }
+        }
 
         // Verify SHA-256 checksum
         if (!suppliedChecksum) {
@@ -5300,7 +5322,8 @@ async function startServer() {
           { section: 'settings', field: 'theme', aliases: ['theme', 'pro_theme'] },
           { section: 'settings', field: 'userProfile', aliases: ['userProfile', 'forecaster_profile_user'] },
           { section: 'settings', field: 'notificationConfig', aliases: ['notificationConfig'] },
-          { section: 'settings', field: 'autoSync', aliases: ['autoSync'] }
+          { section: 'settings', field: 'autoSync', aliases: ['autoSync'] },
+          { section: 'settings', field: 'familyMembers', aliases: ['medicalFamilyMembers', 'pro_family_members_v1'] }
         ];
 
         for (const mapping of aliasMappings) {
@@ -5787,6 +5810,18 @@ async function startServer() {
         };
       } else if (mode === 'replace') {
         stagedVault.userSettings = { theme: 'system', autoSync: true };
+      }
+      if (Array.isArray(modules.settings.familyMembers) && modules.settings.familyMembers.length > 0) {
+        if (mode === 'replace' || !Array.isArray(stagedVault.medicalFamilyMembers)) {
+          stagedVault.medicalFamilyMembers = modules.settings.familyMembers;
+        } else {
+          stagedVault.medicalFamilyMembers = mergeBackupCollections(
+            stagedVault.medicalFamilyMembers,
+            modules.settings.familyMembers
+          );
+        }
+      } else if (mode === 'replace') {
+        stagedVault.medicalFamilyMembers = [];
       }
     }
 
