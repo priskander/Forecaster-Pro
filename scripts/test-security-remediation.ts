@@ -3910,9 +3910,8 @@ async function runSecurityTestSuite() {
       const adminOutboxListEl = authDom.getOrCreateEl('admin-outbox-list', 'div');
       const wsAccessRootEl = authDom.getOrCreateEl('vanilla-subusers-workspace-root', 'div');
       const avatarPreviewEl = authDom.getOrCreateEl('edit-profile-avatar-preview', 'div');
-      const headerAvatarEl = authDom.getOrCreateEl('header-profile-avatar', 'div');
+      const mobileAvatarEl = authDom.getOrCreateEl('mobile-nav-profile-avatar', 'span');
       const dropdownAvatarEl = authDom.getOrCreateEl('dropdown-user-avatar', 'div');
-      const headerLabelEl = authDom.getOrCreateEl('header-profile-label', 'span');
       const dropdownNameEl = authDom.getOrCreateEl('dropdown-user-name', 'div');
       const dropdownEmailEl = authDom.getOrCreateEl('dropdown-user-email', 'div');
 
@@ -4024,13 +4023,11 @@ async function runSecurityTestSuite() {
         svgRejected &&
         attrBreakRejected &&
         pngAllowed &&
-        !headerAvatarEl.innerHTML.includes('<img') &&
+        !mobileAvatarEl.innerHTML.includes('<img') &&
         !dropdownAvatarEl.innerHTML.includes('<img') &&
-        !headerLabelEl.innerHTML.includes('<script') &&
-        !headerLabelEl.innerHTML.includes('<img') &&
         dropdownNameEl.textContent.includes(xssPayloadName) &&
         dropdownEmailEl.textContent.includes(xssPayloadEmail),
-        'XSS 16.1e: Profile & Avatar rendering blocks unsafe SVG/quote-breakout URLs and escapes name/role header labels via DOM nodes'
+        'XSS 16.1e: Profile & Avatar rendering blocks unsafe SVG/quote-breakout URLs and escapes name/email labels via DOM nodes'
       );
 
       // 16.2 Server hardening: PUT /api/auth/profile avatar validation + POST /api/cloud-sync/transactions
@@ -6929,7 +6926,6 @@ async function runSecurityTestSuite() {
     (settingsMenuBtn as any).querySelector = () => null;
     (profileMenuEl as any).querySelectorAll = (sel: string) => (sel === '[data-profile-menu-item]' ? [settingsMenuBtn] : []);
 
-    const headerProfileBtn = betaDom.getOrCreateEl('header-profile-btn', 'button');
     const mobileNavProfileBtn = betaDom.getOrCreateEl('mobile-nav-profile-btn', 'button');
     const profileBackdrop = betaDom.getOrCreateEl('profile-menu-backdrop', 'div');
     profileBackdrop.className = 'hidden';
@@ -7029,7 +7025,6 @@ async function runSecurityTestSuite() {
       !profileMenuEl.classList.contains('hidden') &&
       !profileBackdrop.classList.contains('hidden') &&
       mobileNavProfileBtn.getAttribute('aria-expanded') === 'true' &&
-      headerProfileBtn.getAttribute('aria-expanded') === 'false' &&
       settingsMenuBtn.getAttribute('aria-current') === 'true';
 
     authApi.closeProfileDropdown();
@@ -7043,14 +7038,32 @@ async function runSecurityTestSuite() {
     const rootHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
     const pubHtml = fs.readFileSync(path.resolve(process.cwd(), 'public/index.html'), 'utf-8');
     const checkNavMarkup = (html: string) => {
+      const headerStart = html.indexOf('<header');
+      const headerEnd = html.indexOf('</header>', headerStart);
+      const headerSlice = headerStart !== -1 && headerEnd !== -1 ? html.slice(headerStart, headerEnd) : '';
       const navStart = html.indexOf('<nav id="mobile-bottom-nav"');
       const navEnd = html.indexOf('</nav>', navStart);
       const navSlice = navStart !== -1 && navEnd !== -1 ? html.slice(navStart, navEnd) : '';
+      const titleIdx = headerSlice.indexOf('id="header-app-title"');
+      const privacyIdx = headerSlice.indexOf('id="header-privacy-toggle-btn"');
+      const notifIdx = headerSlice.indexOf('id="notification-center"');
       return (
+        titleIdx !== -1 &&
+        privacyIdx !== -1 &&
+        notifIdx !== -1 &&
+        titleIdx < privacyIdx &&
+        privacyIdx < notifIdx &&
+        !headerSlice.includes('id="header-profile-menu-wrap"') &&
+        !headerSlice.includes('id="header-profile-btn"') &&
+        !headerSlice.includes('id="profile-dropdown-menu"') &&
+        headerSlice.includes('sm:start-0') &&
+        !headerSlice.includes('sm:right-0') &&
         navSlice.includes('id="mobile-nav-profile-btn"') &&
         navSlice.includes('id="mobile-nav-profile-avatar"') &&
         navSlice.includes('id="mobile-nav-profile-label"') &&
         !navSlice.includes('id="mobile-nav-settings-btn"') &&
+        html.includes('id="profile-dropdown-menu"') &&
+        html.includes('id="profile-menu-backdrop"') &&
         html.includes('id="mobile-beta-feedback-btn"') &&
         html.includes('id="header-beta-feedback-btn"') &&
         html.includes('id="profile-menu-settings-btn"') &&
@@ -7061,6 +7074,27 @@ async function runSecurityTestSuite() {
     };
     const markupValid = checkNavMarkup(rootHtml) && checkNavMarkup(pubHtml);
 
+    // Bilingual header title / privacy / notification i18n check
+    const wkCtrlUiCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/workspace-controls.js'), 'utf-8');
+    const hdrI18nDom = createMockDomEnv({ forecaster_lang: 'ar', forecaster_privacy_masked: 'true' });
+    (hdrI18nDom.sandbox.document as any).documentElement = { lang: 'en', dir: 'ltr' };
+    const hdrTitleEl = hdrI18nDom.getOrCreateEl('header-app-title', 'h1');
+    const hdrPrivacyBtnEl = hdrI18nDom.getOrCreateEl('header-privacy-toggle-btn', 'button');
+    const hdrPrivacyIconEl = hdrI18nDom.getOrCreateEl('header-privacy-icon', 'span');
+    const hdrPrivacyLabelEl = hdrI18nDom.getOrCreateEl('header-privacy-label', 'span');
+    const hdrBellBtnEl = hdrI18nDom.getOrCreateEl('notification-bell-btn', 'button');
+    vm.runInNewContext(wkCtrlUiCode, hdrI18nDom.sandbox);
+    hdrI18nDom.sandbox.window.ForecasterI18n.applyDocumentDirection('ar');
+    hdrI18nDom.sandbox.window.ForecasterPrivacy.syncHeaderButton();
+    const headerI18nValid =
+      hdrI18nDom.sandbox.document.documentElement.dir === 'rtl' &&
+      hdrTitleEl.textContent === 'فوركاستر برو' &&
+      hdrPrivacyIconEl.textContent === '🙈' &&
+      hdrPrivacyLabelEl.textContent === 'الخصوصية مفعلة' &&
+      hdrPrivacyLabelEl.className.includes('sm:inline') &&
+      hdrBellBtnEl.getAttribute('aria-label') === 'فتح الإشعارات' &&
+      hdrPrivacyBtnEl.getAttribute('aria-pressed') === 'true';
+
     assert(
       loggedOutHidden &&
       spoofedDenied &&
@@ -7070,9 +7104,10 @@ async function runSecurityTestSuite() {
       explicitBetaAllowed &&
       mobileSheetOpened &&
       mobileSheetClosed &&
-      markupValid,
-      'BetaUiNav 18.6: Beta Feedback gating ignores spoofed metadata/Demo Mode, allows app_admins/org members/beta flags, and mobile bottom nav opens Profile sheet with Settings intact',
-      `loggedOut=${loggedOutHidden} spoofDenied=${spoofedDenied} demoDenied=${demoDenied} admin=${adminAllowed} org=${orgMemberAllowed} beta=${explicitBetaAllowed} open=${mobileSheetOpened} close=${mobileSheetClosed} markup=${markupValid}`
+      markupValid &&
+      headerI18nValid,
+      'BetaUiNav 18.6: Beta Feedback gating works, simplified header keeps App Name -> Privacy -> Notifications without upper profile dropdown, and mobile bottom nav opens Profile sheet cleanly',
+      `loggedOut=${loggedOutHidden} spoofDenied=${spoofedDenied} demoDenied=${demoDenied} admin=${adminAllowed} org=${orgMemberAllowed} beta=${explicitBetaAllowed} open=${mobileSheetOpened} close=${mobileSheetClosed} markup=${markupValid} hdrI18n=${headerI18nValid}`
     );
 
     console.log('\n======================================================');

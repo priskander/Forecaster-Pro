@@ -207,6 +207,10 @@ button, a, input, select, textarea {
 }
 
 @media (min-width: 640px) {
+  #notification-dropdown {
+    inset-inline-start: 0;
+    inset-inline-end: auto;
+  }
   #profile-dropdown-menu[data-anchor="mobile-bottom"] {
     inset-inline-start: auto !important;
     inset-inline-end: 1rem !important;

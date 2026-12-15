@@ -186,6 +186,21 @@
         if (el) el.textContent = isAr ? arTxt : enTxt;
       };
       setTxt('unified-settings-modal-title', '⚙️ إعدادات مساحة العمل', '⚙️ Workspace Settings');
+      setTxt('header-app-title', 'فوركاستر برو', 'Forecaster Pro');
+      setTxt('header-app-subtitle', 'دفتر مالي موحد وتنبيهات النفاد والصلاحية الذكية', 'Unified Financial Ledger, Intelligent Depletion & Expiry Guard');
+      setTxt('header-login-label-desktop', 'تسجيل الدخول / إنشاء حساب', 'Sign In / Register');
+      setTxt('header-login-label-mobile', 'دخول', 'Sign In');
+
+      const notifBellBtn = document.getElementById('notification-bell-btn');
+      if (notifBellBtn) {
+        notifBellBtn.title = isAr ? 'الإشعارات' : 'Notifications';
+        notifBellBtn.setAttribute('aria-label', isAr ? 'فتح الإشعارات' : 'Open notifications');
+      }
+      setTxt('notification-center-title', 'مركز الإشعارات', 'Notification Center');
+      setTxt('notification-center-subtitle', 'إعادة الطلب والتنبيهات الذكية والمالية', 'Reorders, predictive warnings & financial alerts');
+      setTxt('notification-mark-all-btn', 'تحديد الكل كمقروء', 'Mark all read');
+      setTxt('notification-retention-text', 'تُحذف التنبيهات المقروءة تلقائياً بعد ٧ أيام', 'Read alerts auto-removed after 7 days');
+      setTxt('notification-clear-read-btn', 'مسح المقروء', 'Clear read');
 
       // Mobile Bottom Nav labels (including Profile tab)
       setTxt('mobile-nav-dashboard-label', 'الرئيسية', 'Dashboard');
@@ -253,6 +268,9 @@
 
       if (typeof window !== 'undefined' && typeof window.applyMedicalFileI18n === 'function') {
         try { window.applyMedicalFileI18n(); } catch (_) {}
+      }
+      if (typeof ForecasterPrivacy !== 'undefined' && typeof ForecasterPrivacy.syncHeaderButton === 'function') {
+        try { ForecasterPrivacy.syncHeaderButton(); } catch (_) {}
       }
     }
   };
@@ -363,21 +381,25 @@
     syncHeaderButton: function () {
       if (!hasDoc()) return;
       const masked = this.isMasked();
+      const isAr = ForecasterI18n.getLang() === 'ar';
       const btn = document.getElementById('header-privacy-toggle-btn');
       const iconEl = document.getElementById('header-privacy-icon');
       const labelEl = document.getElementById('header-privacy-label');
+      const privacyTitle = isAr ? 'تبديل قناع الخصوصية (Alt + H)' : 'Toggle Privacy Mask (Alt + H)';
       if (btn) {
         btn.setAttribute('aria-pressed', masked ? 'true' : 'false');
+        btn.setAttribute('aria-label', privacyTitle);
+        btn.title = privacyTitle;
         if (masked) {
-          btn.className = 'px-2.5 py-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition';
+          btn.className = 'px-2 sm:px-2.5 py-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition min-w-[36px]';
         } else {
-          btn.className = 'px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition';
+          btn.className = 'px-2 sm:px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition min-w-[36px]';
         }
       }
       if (iconEl) iconEl.textContent = masked ? '🙈' : '👁';
       if (labelEl) {
-        labelEl.textContent = masked ? 'Privacy On' : '';
-        labelEl.classList.toggle('hidden', !masked);
+        labelEl.textContent = masked ? (isAr ? 'الخصوصية مفعلة' : 'Privacy On') : '';
+        labelEl.className = masked ? 'hidden sm:inline' : 'hidden';
       }
 
       const modalBtn = document.getElementById('unified-settings-privacy-btn');

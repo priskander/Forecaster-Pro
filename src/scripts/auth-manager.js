@@ -1619,23 +1619,19 @@
       });
     },
 
-    toggleProfileDropdown: function(event, source) {
+    toggleProfileDropdown: function(event, _source) {
       if (event) {
         event.preventDefault();
         event.stopPropagation();
       }
       const menu = document.getElementById('profile-dropdown-menu');
-      const headerBtn = document.getElementById('header-profile-btn');
       const mobileBtn = document.getElementById('mobile-nav-profile-btn');
       const backdrop = document.getElementById('profile-menu-backdrop');
       if (!menu) return;
 
-      const anchorMode = source === 'mobile' ? 'mobile-bottom' : 'header';
-      const currentAnchor = menu.getAttribute('data-anchor') || 'header';
       const isHidden = menu.classList.contains('hidden');
-      const shouldOpen = isHidden || currentAnchor !== anchorMode;
 
-      if (shouldOpen) {
+      if (isHidden) {
         const notif = document.getElementById('notification-dropdown');
         const bell = document.getElementById('notification-bell-btn');
         if (notif) notif.classList.add('hidden');
@@ -1644,24 +1640,18 @@
           try { window.toggleMobileDrawer(false); } catch (_) {}
         }
 
-        if (anchorMode === 'mobile-bottom') {
-          menu.setAttribute('data-anchor', 'mobile-bottom');
-        } else {
-          menu.removeAttribute('data-anchor');
-        }
+        menu.setAttribute('data-anchor', 'mobile-bottom');
 
         if (backdrop) {
-          backdrop.classList.toggle('hidden', anchorMode !== 'mobile-bottom');
+          backdrop.classList.remove('hidden');
         }
 
         this.syncProfileMenuActiveState();
         menu.classList.remove('hidden');
 
-        if (headerBtn) headerBtn.setAttribute('aria-expanded', anchorMode === 'header' ? 'true' : 'false');
         if (mobileBtn) {
-          mobileBtn.setAttribute('aria-expanded', anchorMode === 'mobile-bottom' ? 'true' : 'false');
-          mobileBtn.classList.toggle('text-blue-600', anchorMode === 'mobile-bottom');
-          mobileBtn.classList.toggle('dark:text-blue-400', anchorMode === 'mobile-bottom');
+          mobileBtn.setAttribute('aria-expanded', 'true');
+          mobileBtn.classList.add('text-blue-600', 'dark:text-blue-400');
         }
       } else {
         this.closeProfileDropdown();
@@ -1670,7 +1660,6 @@
 
     closeProfileDropdown: function() {
       const menu = document.getElementById('profile-dropdown-menu');
-      const headerBtn = document.getElementById('header-profile-btn');
       const mobileBtn = document.getElementById('mobile-nav-profile-btn');
       const backdrop = document.getElementById('profile-menu-backdrop');
       if (menu) {
@@ -1678,7 +1667,6 @@
         menu.removeAttribute('data-anchor');
       }
       if (backdrop) backdrop.classList.add('hidden');
-      if (headerBtn) headerBtn.setAttribute('aria-expanded', 'false');
       if (mobileBtn) {
         mobileBtn.setAttribute('aria-expanded', 'false');
         mobileBtn.classList.remove('text-blue-600', 'dark:text-blue-400');
@@ -3861,13 +3849,10 @@
       const roleCfg = (role && ROLE_CONFIG[role]) ? ROLE_CONFIG[role] : ROLE_CONFIG.member;
 
       const loginBtn = document.getElementById('header-login-btn');
-      const profileMenuWrap = document.getElementById('header-profile-menu-wrap');
-      const avatarEl = document.getElementById('header-profile-avatar');
       const dropdownName = document.getElementById('dropdown-user-name');
       const dropdownEmail = document.getElementById('dropdown-user-email');
       const dropdownTier = document.getElementById('dropdown-user-tier');
       const dropdownAvatar = document.getElementById('dropdown-user-avatar');
-      const headerLabel = document.getElementById('header-profile-label');
       const subuserHint = document.getElementById('auth-register-subuser-hint');
 
       const isChecklistRoute = (() => {
@@ -3906,32 +3891,11 @@
 
       if (isLoggedIn && user) {
         if (loginBtn) loginBtn.classList.add('hidden');
-        if (profileMenuWrap) profileMenuWrap.classList.remove('hidden');
         if (subuserHint) subuserHint.classList.toggle('hidden', !isPrimary);
 
         const initials = getInitials(user.name);
         const avatarUrl = user.avatarUrl || '';
         const safeDataImage = sanitizeAvatarUrl(avatarUrl);
-        
-        const renderAvatarInto = (el, sizeClass = 'text-xs') => {
-          if (!el) return;
-          if (safeDataImage) {
-            el.className = 'w-8 h-8 rounded-xl overflow-hidden shadow-xs shrink-0';
-            const img = makeEl('img', 'w-full h-full object-cover');
-            img.src = safeDataImage;
-            img.alt = 'Profile';
-            el.replaceChildren(img);
-          } else if (typeof avatarUrl === 'string' && avatarUrl.startsWith('preset:')) {
-            const p = avatarUrl.replace('preset:', '');
-            const grads = { avatar_purple: 'from-purple-500 to-pink-500', avatar_emerald: 'from-emerald-500 to-teal-500', avatar_amber: 'from-amber-500 to-orange-500', avatar_cyan: 'from-cyan-500 to-blue-600' };
-            const icons = { avatar_purple: '✨', avatar_emerald: '🌿', avatar_amber: '⚡', avatar_cyan: '🌊' };
-            el.className = `w-8 h-8 rounded-xl bg-gradient-to-tr ${grads[p] || 'from-blue-600 to-indigo-600'} text-white font-black ${sizeClass} flex items-center justify-center shadow-xs shrink-0`;
-            el.replaceChildren(makeEl('span', '', icons[p] || '👤'));
-          } else {
-            el.className = `w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black ${sizeClass} flex items-center justify-center shadow-xs shrink-0`;
-            el.textContent = initials;
-          }
-        };
 
         const renderDropdownAvatarInto = (el) => {
           if (!el) return;
@@ -3954,7 +3918,6 @@
         };
 
         const mobileProfileAvatar = document.getElementById('mobile-nav-profile-avatar');
-        renderAvatarInto(avatarEl, 'text-xs');
         renderDropdownAvatarInto(dropdownAvatar);
         if (mobileProfileAvatar) {
           if (safeDataImage) {
@@ -3973,14 +3936,6 @@
             mobileProfileAvatar.className = 'w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-[9px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden';
             mobileProfileAvatar.textContent = initials;
           }
-        }
-        
-        // Show Name & Role in Header Label
-        if (headerLabel) {
-          const shortName = user.name ? user.name.split(' ')[0] : 'Member';
-          const nameSpan = makeEl('span', '', shortName);
-          const roleSpan = makeEl('span', 'text-[9px] font-bold text-blue-600 dark:text-blue-400', `(${roleCfg.label})`);
-          headerLabel.replaceChildren(nameSpan, document.createTextNode(' '), roleSpan);
         }
 
         if (dropdownName) dropdownName.textContent = user.name || 'Member';
@@ -4075,12 +4030,7 @@
         this.applyRoleRestrictions(role);
       } else {
         if (loginBtn) loginBtn.classList.remove('hidden');
-        if (profileMenuWrap) profileMenuWrap.classList.add('hidden');
         if (subuserHint) subuserHint.classList.add('hidden');
-        if (avatarEl) {
-          avatarEl.className = 'w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-xs flex items-center justify-center shadow-xs shrink-0';
-          avatarEl.textContent = 'FP';
-        }
         if (dropdownAvatar) {
           dropdownAvatar.className = 'w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0';
           dropdownAvatar.textContent = 'FP';
@@ -4090,7 +4040,6 @@
           mobileProfileAvatar.className = 'w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-[9px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden';
           mobileProfileAvatar.textContent = 'FP';
         }
-        if (headerLabel) headerLabel.textContent = 'Account';
         if (dropdownName) dropdownName.textContent = 'Not signed in';
         if (dropdownEmail) dropdownEmail.textContent = 'Sign in to sync your workspace';
         const sampleDataBtn = document.getElementById('btn-load-sample-data');
@@ -4741,14 +4690,13 @@
     }
   };
 
-  // Close profile dropdown when clicking or tapping outside (desktop, laptop, tablet, phone)
+  // Close profile bottom-sheet menu when clicking or tapping outside
   function handleOutsideProfileInteraction(event) {
-    const wrap = document.getElementById('header-profile-menu-wrap');
     const menu = document.getElementById('profile-dropdown-menu');
     const mobileProfileBtn = document.getElementById('mobile-nav-profile-btn');
-    if (!wrap || !menu || menu.classList.contains('hidden')) return;
+    if (!menu || menu.classList.contains('hidden')) return;
 
-    if (!wrap.contains(event.target) && !(mobileProfileBtn && mobileProfileBtn.contains(event.target))) {
+    if (!menu.contains(event.target) && !(mobileProfileBtn && mobileProfileBtn.contains(event.target))) {
       window.ForecasterAuth.closeProfileDropdown();
     }
   }
@@ -4815,8 +4763,6 @@
     if (typeof document === 'undefined') return;
     const pill = document.getElementById('header-sync-status-pill');
     const textEl = document.getElementById('header-sync-status-text');
-    const avatarBadge = document.getElementById('header-profile-avatar-sync-badge');
-    const profileLine = document.getElementById('header-profile-sync-status');
     const dropdownBadge = document.getElementById('dropdown-cloud-sync-badge');
 
     const loggedIn = !!(
@@ -4940,24 +4886,6 @@
       textEl.textContent = state.label;
       pill.className = state.pillClass;
       pill.title = state.title;
-    }
-
-    if (avatarBadge) {
-      avatarBadge.className = `mt-0.5 inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-full text-[8px] leading-none font-extrabold uppercase tracking-tight border whitespace-nowrap transition-colors ${state.badgeTone}`;
-      avatarBadge.title = state.title;
-      const shortEl = avatarBadge.querySelector('[data-sync-short]');
-      const dotEl = avatarBadge.querySelector('[data-sync-dot]');
-      if (shortEl) shortEl.textContent = state.shortLabel;
-      if (dotEl) dotEl.className = `w-1 h-1 rounded-full ${state.dotClass}`;
-    }
-
-    if (profileLine) {
-      profileLine.className = `text-[9px] font-semibold flex items-center gap-1 ${state.lineTone}`;
-      profileLine.title = state.title;
-      const txtEl = profileLine.querySelector('[data-sync-text]');
-      const dotEl = profileLine.querySelector('[data-sync-dot]');
-      if (txtEl) txtEl.textContent = state.label;
-      if (dotEl) dotEl.className = `w-1.5 h-1.5 rounded-full ${state.dotClass}`;
     }
 
     if (dropdownBadge) {
