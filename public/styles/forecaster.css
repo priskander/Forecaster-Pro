@@ -177,11 +177,31 @@ button, a, input, select, textarea {
 
 /* Mobile Bottom Navigation Bar */
 #mobile-bottom-nav {
+  display: flex;
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
   padding-bottom: max(var(--safe-bottom), 8px);
   touch-action: manipulation;
 }
 
+@media (min-width: 768px) {
+  #mobile-bottom-nav {
+    display: none !important;
+  }
+}
+
 #mobile-bottom-nav .mobile-nav-item {
+  min-width: 0;
+  flex: 1 1 0%;
+}
+
+#mobile-nav-profile-btn {
+  display: flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
   min-width: 0;
   flex: 1 1 0%;
 }
@@ -192,8 +212,33 @@ button, a, input, select, textarea {
   inset-inline-end: 0.75rem;
 }
 
-/* Profile Menu Mobile Bottom-Sheet Anchor (when triggered from #mobile-bottom-nav) */
-#profile-dropdown-menu[data-anchor="mobile-bottom"] {
+/* Profile Menu Backdrop & Mobile Bottom-Sheet Anchor (when triggered from #mobile-bottom-nav) */
+#profile-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 74;
+}
+
+#profile-menu-backdrop.hidden {
+  display: none !important;
+}
+
+#profile-menu-backdrop[data-open="true"]:not(.hidden) {
+  display: block !important;
+}
+
+#profile-dropdown-menu {
+  position: fixed;
+  z-index: 75;
+}
+
+#profile-dropdown-menu.hidden {
+  display: none !important;
+}
+
+#profile-dropdown-menu[data-anchor="mobile-bottom"]:not(.hidden),
+#profile-dropdown-menu[data-open="true"]:not(.hidden) {
+  display: block !important;
   position: fixed !important;
   top: auto !important;
   bottom: calc(4.6rem + var(--safe-bottom)) !important;
@@ -204,6 +249,7 @@ button, a, input, select, textarea {
   width: auto !important;
   max-width: calc(100vw - 1.5rem) !important;
   max-height: calc(100dvh - 6.5rem - var(--safe-bottom)) !important;
+  z-index: 75 !important;
   overscroll-behavior: contain;
   animation: settingsSheetSlideUp 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }

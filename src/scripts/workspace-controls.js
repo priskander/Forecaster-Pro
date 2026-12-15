@@ -255,9 +255,13 @@
       }
       setTxt('profile-menu-theme-label', 'المظهر', 'Theme');
       setTxt('profile-menu-lang-label', 'English', 'عربي');
-      setTxt('profile-menu-signout-label', 'تسجيل الخروج', 'Sign Out');
-      setTxt('profile-menu-signout-sub', 'تبديل الحساب', 'Switch account');
-      if (typeof window !== 'undefined' && (!window.ForecasterAuth || !window.ForecasterAuth.isLoggedIn || !window.ForecasterAuth.isLoggedIn())) {
+      const isSignedInForMenu = Boolean(typeof window !== 'undefined' && window.ForecasterAuth && window.ForecasterAuth.isLoggedIn && window.ForecasterAuth.isLoggedIn());
+      if (isSignedInForMenu) {
+        setTxt('profile-menu-signout-label', 'تسجيل الخروج', 'Sign Out');
+        setTxt('profile-menu-signout-sub', 'تبديل الحساب', 'Switch account');
+      } else {
+        setTxt('profile-menu-signout-label', 'تسجيل الدخول / إنشاء حساب', 'Sign In / Register');
+        setTxt('profile-menu-signout-sub', 'الوصول لمساحة العمل', 'Access workspace');
         setTxt('dropdown-user-name', 'غير مسجل الدخول', 'Not signed in');
         setTxt('dropdown-user-email', 'سجل الدخول لمزامنة مساحة عملك', 'Sign in to sync your workspace');
       }
@@ -508,10 +512,21 @@
         btn.classList.toggle('hidden', mod ? !viewEnabled(mod) : false);
       });
 
+      const isSignedInOrDemo = Boolean(
+        typeof window === 'undefined' ||
+        !window.ForecasterAuth ||
+        (typeof window.ForecasterAuth.isLoggedIn === 'function' && window.ForecasterAuth.isLoggedIn())
+      );
       document.querySelectorAll('#mobile-bottom-nav [data-target-view]').forEach(btn => {
+        if (!isSignedInOrDemo) {
+          btn.classList.add('hidden');
+          return;
+        }
         const mod = btn.getAttribute('data-target-view');
         if (mod === 'stock' || mod === 'vehicles') {
           btn.classList.toggle('hidden', !viewEnabled(mod));
+        } else {
+          btn.classList.remove('hidden');
         }
       });
 

@@ -6930,6 +6930,7 @@ async function runSecurityTestSuite() {
     mobileNavProfileBtn.className = 'mobile-nav-item text-slate-600 dark:text-slate-300';
     const profileBackdrop = betaDom.getOrCreateEl('profile-menu-backdrop', 'div');
     profileBackdrop.className = 'hidden';
+    (profileBackdrop as any).removeAttribute = function(k: string) { delete this.attributes[k]; };
     const settingsModal = betaDom.getOrCreateEl('unified-settings-modal', 'div');
     settingsModal.className = 'hidden';
     (profileMenuEl as any).appendChild = function() {};
@@ -7020,11 +7021,15 @@ async function runSecurityTestSuite() {
     }));
     const explicitBetaAllowed = authApi.isEligibleBetaUser();
 
-    // Mobile bottom-sheet profile toggle + active blue highlight + Settings active state + cleanup
+    // Mobile bottom-sheet profile toggle + active blue highlight + explicit display/data-open + Settings active state + cleanup
     settingsModal.classList.remove('hidden');
     authApi.toggleProfileDropdown({ preventDefault() {}, stopPropagation() {} }, 'mobile');
     const mobileSheetOpened =
       profileMenuEl.getAttribute('data-anchor') === 'mobile-bottom' &&
+      profileMenuEl.getAttribute('data-open') === 'true' &&
+      profileMenuEl.style.display === 'block' &&
+      profileBackdrop.getAttribute('data-open') === 'true' &&
+      profileBackdrop.style.display === 'block' &&
       !profileMenuEl.classList.contains('hidden') &&
       !profileBackdrop.classList.contains('hidden') &&
       mobileNavProfileBtn.getAttribute('aria-expanded') === 'true' &&
@@ -7035,11 +7040,30 @@ async function runSecurityTestSuite() {
     authApi.closeProfileDropdown();
     const mobileSheetClosed =
       profileMenuEl.getAttribute('data-anchor') === null &&
+      profileMenuEl.getAttribute('data-open') === null &&
+      profileMenuEl.style.display === 'none' &&
       profileMenuEl.classList.contains('hidden') &&
+      profileBackdrop.style.display === 'none' &&
       profileBackdrop.classList.contains('hidden') &&
       mobileNavProfileBtn.getAttribute('aria-expanded') === 'false' &&
       !mobileNavProfileBtn.classList.contains('text-blue-600') &&
       mobileNavProfileBtn.classList.contains('text-slate-600');
+
+    // Signed-out updateUI keeps #mobile-bottom-nav visible (no .hidden) so #mobile-nav-profile-btn remains accessible
+    const signedOutDom = createMockDomEnv();
+    const soMobileNav = signedOutDom.getOrCreateEl('mobile-bottom-nav', 'nav');
+    soMobileNav.className = 'md:hidden fixed bottom-0 flex';
+    const soAuthTab = signedOutDom.getOrCreateEl('mobile-nav-more-btn', 'button');
+    (soMobileNav as any).querySelectorAll = (sel: string) => (sel === '[data-mobile-auth-nav="true"]' ? [soAuthTab] : []);
+    const soSignBtn = signedOutDom.getOrCreateEl('profile-menu-signout-btn', 'button');
+    const soSignLabel = signedOutDom.getOrCreateEl('profile-menu-signout-label', 'span');
+    vm.runInNewContext(authManagerUiCode, signedOutDom.sandbox);
+    signedOutDom.sandbox.window.ForecasterAuth.updateUI();
+    const signedOutNavVisible =
+      !soMobileNav.classList.contains('hidden') &&
+      soAuthTab.classList.contains('hidden') &&
+      Boolean(soSignBtn) &&
+      soSignLabel.textContent === 'Sign In / Register';
 
     // Markup assertions on both index.html and public/index.html
     const rootHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
@@ -7051,6 +7075,8 @@ async function runSecurityTestSuite() {
       const navStart = html.indexOf('<nav id="mobile-bottom-nav"');
       const navEnd = html.indexOf('</nav>', navStart);
       const navSlice = navStart !== -1 && navEnd !== -1 ? html.slice(navStart, navEnd) : '';
+      const footerEnd = html.indexOf('</footer>');
+      const navOpenTag = navSlice.slice(0, navSlice.indexOf('>') + 1);
       const titleIdx = headerSlice.indexOf('id="header-app-title"');
       const privacyIdx = headerSlice.indexOf('id="header-privacy-toggle-btn"');
       const notifIdx = headerSlice.indexOf('id="notification-center"');
@@ -7065,8 +7091,12 @@ async function runSecurityTestSuite() {
         !headerSlice.includes('id="profile-dropdown-menu"') &&
         headerSlice.includes('sm:start-0') &&
         !headerSlice.includes('sm:right-0') &&
+        footerEnd !== -1 &&
+        navStart > footerEnd &&
+        !navOpenTag.includes('class="hidden') &&
         navSlice.includes('id="mobile-nav-profile-btn"') &&
         navSlice.includes('id="mobile-nav-profile-avatar"') &&
+        navSlice.includes('<svg') &&
         navSlice.includes('id="mobile-nav-profile-label"') &&
         !navSlice.includes('id="mobile-nav-settings-btn"') &&
         html.includes('id="profile-dropdown-menu"') &&
@@ -7122,10 +7152,11 @@ async function runSecurityTestSuite() {
       explicitBetaAllowed &&
       mobileSheetOpened &&
       mobileSheetClosed &&
+      signedOutNavVisible &&
       markupValid &&
       headerI18nValid,
       'BetaUiNav 18.6: Beta Feedback gating works, simplified header keeps App Name -> Privacy -> Notifications without upper profile dropdown, and mobile bottom nav opens Profile sheet cleanly',
-      `loggedOut=${loggedOutHidden} spoofDenied=${spoofedDenied} demoDenied=${demoDenied} admin=${adminAllowed} org=${orgMemberAllowed} beta=${explicitBetaAllowed} open=${mobileSheetOpened} close=${mobileSheetClosed} markup=${markupValid} hdrI18n=${headerI18nValid}`
+      `loggedOut=${loggedOutHidden} spoofDenied=${spoofedDenied} demoDenied=${demoDenied} admin=${adminAllowed} org=${orgMemberAllowed} beta=${explicitBetaAllowed} open=${mobileSheetOpened} close=${mobileSheetClosed} signedOutNav=${signedOutNavVisible} markup=${markupValid} hdrI18n=${headerI18nValid}`
     );
 
     console.log('\n======================================================');

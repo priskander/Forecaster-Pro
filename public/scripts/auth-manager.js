@@ -1629,7 +1629,7 @@
       const backdrop = document.getElementById('profile-menu-backdrop');
       if (!menu) return;
 
-      const isHidden = menu.classList.contains('hidden');
+      const isHidden = menu.classList.contains('hidden') || menu.style.display === 'none';
 
       if (isHidden) {
         const notif = document.getElementById('notification-dropdown');
@@ -1641,13 +1641,17 @@
         }
 
         menu.setAttribute('data-anchor', 'mobile-bottom');
+        menu.setAttribute('data-open', 'true');
 
         if (backdrop) {
+          backdrop.setAttribute('data-open', 'true');
           backdrop.classList.remove('hidden');
+          if (backdrop.style) backdrop.style.display = 'block';
         }
 
         this.syncProfileMenuActiveState();
         menu.classList.remove('hidden');
+        if (menu.style) menu.style.display = 'block';
 
         if (mobileBtn) {
           mobileBtn.setAttribute('aria-expanded', 'true');
@@ -1665,9 +1669,19 @@
       const backdrop = document.getElementById('profile-menu-backdrop');
       if (menu) {
         menu.classList.add('hidden');
-        menu.removeAttribute('data-anchor');
+        if (menu.style) menu.style.display = 'none';
+        if (typeof menu.removeAttribute === 'function') {
+          menu.removeAttribute('data-anchor');
+          menu.removeAttribute('data-open');
+        }
       }
-      if (backdrop) backdrop.classList.add('hidden');
+      if (backdrop) {
+        backdrop.classList.add('hidden');
+        if (backdrop.style) backdrop.style.display = 'none';
+        if (typeof backdrop.removeAttribute === 'function') {
+          backdrop.removeAttribute('data-open');
+        }
+      }
       if (mobileBtn) {
         mobileBtn.setAttribute('aria-expanded', 'false');
         mobileBtn.classList.remove('text-blue-600', 'dark:text-blue-400', 'text-slate-500', 'dark:text-slate-400');
@@ -3883,11 +3897,81 @@
         mainShellEl.classList.toggle('hidden', !isAuthedOrDemo);
       }
       if (mobileBottomNavEl) {
-        mobileBottomNavEl.classList.toggle('hidden', !isAuthedOrDemo);
+        mobileBottomNavEl.classList.remove('hidden');
+        if (typeof mobileBottomNavEl.querySelectorAll === 'function') {
+          mobileBottomNavEl.querySelectorAll('[data-mobile-auth-nav="true"]').forEach((navBtn) => {
+            navBtn.classList.toggle('hidden', !isAuthedOrDemo);
+          });
+        }
+        if (isAuthedOrDemo && typeof window !== 'undefined' && window.ForecasterModules && typeof window.ForecasterModules.applyModuleVisibility === 'function') {
+          try { window.ForecasterModules.applyModuleVisibility(); } catch (_) {}
+        }
       }
       if (demoBannerEl) {
         demoBannerEl.classList.toggle('hidden', !(isAuthedOrDemo && isDemoSession));
       }
+
+      const buildFallbackUserIcon = (sizeClass) => {
+        if (typeof document !== 'undefined' && typeof document.createElementNS === 'function') {
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('class', `${sizeClass || 'w-3.5 h-3.5'} pointer-events-none`);
+          svg.setAttribute('fill', 'none');
+          svg.setAttribute('stroke', 'currentColor');
+          svg.setAttribute('stroke-width', '2.2');
+          svg.setAttribute('viewBox', '0 0 24 24');
+          svg.setAttribute('aria-hidden', 'true');
+          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute('stroke-linecap', 'round');
+          path.setAttribute('stroke-linejoin', 'round');
+          path.setAttribute('d', 'M20 21a8 8 0 0 0-16 0');
+          const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          circle.setAttribute('cx', '12');
+          circle.setAttribute('cy', '7');
+          circle.setAttribute('r', '4');
+          circle.setAttribute('stroke-linecap', 'round');
+          circle.setAttribute('stroke-linejoin', 'round');
+          svg.appendChild(path);
+          svg.appendChild(circle);
+          return svg;
+        }
+        return makeEl('span', '', '👤');
+      };
+
+      const isArLang = typeof window !== 'undefined' && window.ForecasterI18n && typeof window.ForecasterI18n.isRtl === 'function' && window.ForecasterI18n.isRtl();
+      const syncWorkspaceMenuItems = (showWorkspaceItems) => {
+        [
+          'profile-menu-accounts-btn',
+          'profile-menu-inventory-btn',
+          'profile-menu-subscription-btn',
+          'dropdown-user-role',
+          'dropdown-user-tier',
+          'dropdown-cloud-sync-badge'
+        ].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.classList.toggle('hidden', !showWorkspaceItems);
+        });
+        const signBtn = document.getElementById('profile-menu-signout-btn');
+        const signIcon = document.getElementById('profile-menu-signout-icon');
+        const signLabel = document.getElementById('profile-menu-signout-label');
+        const signSub = document.getElementById('profile-menu-signout-sub');
+        if (signBtn) {
+          signBtn.className = showWorkspaceItems
+            ? 'w-full min-h-[44px] text-start px-3 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition flex items-center justify-between cursor-pointer'
+            : 'w-full min-h-[44px] text-start px-3 py-2 rounded-xl text-xs font-bold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition flex items-center justify-between cursor-pointer';
+        }
+        if (signIcon) signIcon.textContent = showWorkspaceItems ? '🚪' : '🔓';
+        if (signLabel) {
+          signLabel.textContent = showWorkspaceItems
+            ? (isArLang ? 'تسجيل الخروج' : 'Sign Out')
+            : (isArLang ? 'تسجيل الدخول / إنشاء حساب' : 'Sign In / Register');
+        }
+        if (signSub) {
+          signSub.textContent = showWorkspaceItems
+            ? (isArLang ? 'تبديل الحساب' : 'Switch account')
+            : (isArLang ? 'الوصول لمساحة العمل' : 'Access workspace');
+        }
+      };
+      syncWorkspaceMenuItems(isAuthedOrDemo);
 
       this.ensureModalsInjected();
 
@@ -4035,14 +4119,13 @@
         if (subuserHint) subuserHint.classList.add('hidden');
         if (dropdownAvatar) {
           dropdownAvatar.className = 'w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0';
-          dropdownAvatar.textContent = 'FP';
+          dropdownAvatar.replaceChildren(buildFallbackUserIcon('w-5 h-5'));
         }
         const mobileProfileAvatar = document.getElementById('mobile-nav-profile-avatar');
         if (mobileProfileAvatar) {
           mobileProfileAvatar.className = 'w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-[9px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden';
-          mobileProfileAvatar.textContent = 'FP';
+          mobileProfileAvatar.replaceChildren(buildFallbackUserIcon('w-3.5 h-3.5'));
         }
-        const isArLang = typeof window !== 'undefined' && window.ForecasterI18n && typeof window.ForecasterI18n.isRtl === 'function' && window.ForecasterI18n.isRtl();
         if (dropdownName) dropdownName.textContent = isArLang ? 'غير مسجل الدخول' : 'Not signed in';
         if (dropdownEmail) dropdownEmail.textContent = isArLang ? 'سجل الدخول لمزامنة مساحة عملك' : 'Sign in to sync your workspace';
         const sampleDataBtn = document.getElementById('btn-load-sample-data');
