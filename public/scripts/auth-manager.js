@@ -1435,7 +1435,7 @@
           'forecaster_cloud_pending_changes', 'forecaster_cloud_autosync_enabled', 'forecaster_cloud_upload_error',
           'forecaster_pre_pull_local_snapshot_v1', 'forecaster_pre_pull_local_snapshot_staging_v1',
           'forecaster_pre_pull_local_snapshot_prev_v1', 'forecaster_restock_checklists_v1',
-          'forecaster_tester_feedback_v1', 'forecaster_offline_mode', 'pro_offline_mode',
+          'forecaster_tester_feedback_v1', 'forecaster_offline_mode', 'forecaster_sync_queue_v1', 'pro_offline_mode',
           'pro_transactions', 'pro_expenses', 'pro_income', 'pro_accounts', 'pro_account_transfers',
           'pro_budget_limits', 'pro_allocations_mode', 'pro_allocations_month',
           'pro_custom_categories', 'pro_custom_subcategories', 'pro_installment_plans_v1', 'pro_category_icon_overrides_v1', 'pro_stock', 'pro_pharmacy',
@@ -2241,6 +2241,12 @@
         }
       }
 
+      if (tab === 'overview' || tab === 'sync') {
+        if (window.ForecasterStorageUI && typeof window.ForecasterStorageUI.render === 'function') {
+          window.ForecasterStorageUI.render();
+        }
+      }
+
       if (tab === 'feedback' && typeof window !== 'undefined' && window.ForecasterSupabase && typeof window.ForecasterSupabase.renderAdminFeedbackList === 'function') {
         window.ForecasterSupabase.renderAdminFeedbackList();
       }
@@ -2379,6 +2385,15 @@
         if (kpiTokens) kpiTokens.textContent = (data.telemetry?.activeTokensCount || 0).toString();
         if (kpiOutbox) kpiOutbox.textContent = (data.telemetry?.outboxCount || 0).toString();
         if (kpiMemory) kpiMemory.textContent = `${data.telemetry?.memoryRssMb || 0} MB`;
+
+        if (window.ForecasterStorageUI) {
+          if (typeof window.ForecasterStorageUI.setServerTelemetry === 'function') {
+            window.ForecasterStorageUI.setServerTelemetry(data.telemetry || {});
+          }
+          if (typeof window.ForecasterStorageUI.render === 'function') {
+            window.ForecasterStorageUI.render();
+          }
+        }
 
         // 1b. Security Readiness Strip
         const envSt = data.environmentStatus || {};

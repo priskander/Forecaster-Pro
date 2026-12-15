@@ -176,11 +176,19 @@
       'pro_transactions', 'pro_stock', 'pro_pharmacy', 'pro_budget_limits',
       'pro_accounts', 'pro_account_transfers', 'pro_expenses', 'pro_income',
       'pro_vehicles', 'pro_vehicle_fuel', 'pro_vehicle_maintenance',
-      'pro_rental_contracts_v1', 'pro_rental_properties_v1'
+      'pro_rental_contracts_v1', 'pro_rental_properties_v1',
+      'pro_rental_tenants_v1', 'pro_rental_receipts_v1',
+      'pro_rental_deposit_deductions_v1', 'pro_rental_notifications_v1',
+      'pro_medical_cases_v1', 'pro_medical_deduction_logs_v1', 'pro_family_members_v1',
+      'pro_spare_parts', 'pro_hidden_items', 'pro_installment_plans_v1',
+      'forecaster_sync_queue_v1'
     ];
     keysToWipe.forEach(key => {
       try { localStorage.removeItem(key); } catch (err) {}
     });
+    if (!(typeof window.isDemoUser === 'function' && window.isDemoUser())) {
+      try { window.ForecasterAttachmentStaging?.clearAll?.(); } catch (_) {}
+    }
 
     if (typeof window.triggerToast === 'function') {
       window.triggerToast(

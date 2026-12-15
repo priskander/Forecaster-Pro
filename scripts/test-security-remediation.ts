@@ -6733,6 +6733,142 @@ async function runSecurityTestSuite() {
       `unconf=${unconfirmedPrune.pruned} dirty=${dirtyPrune.pruned} txns=${retainedTxns.length} maint=${retainedMaint.length} finalRem=${finalPrune.removedKeys.length}`
     );
 
+    // 18.4 Cloud Attachment API Security (Auth, Tenant Isolation, Demo Block, MIME/Size/Traversal, Streaming & Delete)
+    const attUserA = await request('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Att Owner A', email: `att_a_${Date.now()}@testcorp.local`, password: 'AttStrongA#2026!' })
+    });
+    const attUserB = await request('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Att Owner B', email: `att_b_${Date.now()}@testcorp.local`, password: 'AttStrongB#2026!' })
+    });
+    const attTokA = attUserA.body.token;
+    const attVaultA = attUserA.body.user.vaultId;
+    const attTokB = attUserB.body.token;
+    const samplePdfB64 = Buffer.from('%PDF-1.4\n%ForecasterTest\n').toString('base64');
+    const validAttBody = {
+      docId: 'doc_sec_test_1',
+      fileName: 'lab.pdf',
+      mimeType: 'application/pdf',
+      category: 'lab_results',
+      dataUrl: `data:application/pdf;base64,${samplePdfB64}`
+    };
+
+    const attUnauth = await request(`/api/cloud-sync/vault/${attVaultA}/attachments`, { method: 'POST', body: JSON.stringify(validAttBody) });
+    const attCrossTenant = await request(`/api/cloud-sync/vault/${attVaultA}/attachments`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${attTokB}` },
+      body: JSON.stringify(validAttBody)
+    });
+    const attDemoBlocked = await request(`/api/cloud-sync/vault/demo-showcase-vault/attachments`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${attTokA}` },
+      body: JSON.stringify(validAttBody)
+    });
+    const attBadMime = await request(`/api/cloud-sync/vault/${attVaultA}/attachments`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${attTokA}` },
+      body: JSON.stringify({ ...validAttBody, mimeType: 'image/svg+xml', dataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' })
+    });
+    const tooLargeB64 = Buffer.alloc(5 * 1024 * 1024 + 64, 65).toString('base64');
+    const attTooLarge = await request(`/api/cloud-sync/vault/${attVaultA}/attachments`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${attTokA}` },
+      body: JSON.stringify({ ...validAttBody, docId: 'doc_too_big', dataUrl: `data:application/pdf;base64,${tooLargeB64}` })
+    });
+    const attTraversal = await request(`/api/cloud-sync/vault/${attVaultA}/attachments`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${attTokA}` },
+      body: JSON.stringify({ ...validAttBody, docId: '../etc/passwd' })
+    });
+    const attUploadOk = await request(`/api/cloud-sync/vault/${attVaultA}/attachments`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${attTokA}` },
+      body: JSON.stringify(validAttBody)
+    });
+    const attRawRes = await fetch(`${activeBaseUrl}${attUploadOk.body.cloudUrl}?raw=1`, {
+      headers: { Authorization: `Bearer ${attTokA}` }
+    });
+    const attRawCross = await request(`${attUploadOk.body.cloudUrl}?raw=1`, {
+      headers: { Authorization: `Bearer ${attTokB}` }
+    });
+    const attDelOk = await request(`${attUploadOk.body.cloudUrl}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${attTokA}` }
+    });
+    const attAfterDel = await request(`${attUploadOk.body.cloudUrl}`, {
+      headers: { Authorization: `Bearer ${attTokA}` }
+    });
+
+    assert(
+      attUnauth.status === 401 &&
+      attCrossTenant.status === 403 &&
+      attDemoBlocked.status === 403 &&
+      attBadMime.status === 400 &&
+      attTooLarge.status === 413 &&
+      attTraversal.status === 400 &&
+      attUploadOk.status === 200 &&
+      attUploadOk.body.storageBackend === 'cloud' &&
+      attRawRes.status === 200 &&
+      attRawRes.headers.get('x-content-type-options') === 'nosniff' &&
+      (attRawRes.headers.get('cache-control') || '').includes('no-store') &&
+      attRawCross.status === 403 &&
+      attDelOk.status === 200 &&
+      attAfterDel.status === 404,
+      'CloudAttach 18.4: Enforces auth (401), vault isolation (403), Demo blocking (403), MIME/size/traversal guards, nosniff binary fetch, and deletion',
+      `unauth=${attUnauth.status} cross=${attCrossTenant.status} demo=${attDemoBlocked.status} mime=${attBadMime.status} big=${attTooLarge.status} trav=${attTraversal.status} up=${attUploadOk.status} raw=${attRawRes.status} del=${attDelOk.status} afterDel=${attAfterDel.status}`
+    );
+
+    // 18.5 Sanitized Sync Queue (Zero PII), Demo Isolation & Feedback URL Privacy
+    const sqDom = createMockDomEnv({
+      forecaster_auth_token: 'tok_sq_test',
+      forecaster_auth_user: JSON.stringify({ id: 'usr_sq_1', vaultId: 'sq-vault', role: 'owner' })
+    });
+    vm.runInNewContext(cloudSyncCodeSec, sqDom.sandbox);
+    const sqApi = sqDom.sandbox.window.ForecasterSyncQueue;
+    sqApi.enqueue('medical', 'case_secret_123', 'upsert');
+    sqApi.enqueue('attachments', 'doc_secret_1', 'upload');
+    sqApi.enqueue('pharmacy_stock', 'pro_pharmacy', 'upsert');
+    sqApi.enqueue('vehicles', 'pro_vehicles', 'upsert');
+    sqApi.enqueue('rentals', 'pro_rental_contracts_v1', 'upsert');
+    sqApi.enqueue('transactions', 'pro_transactions', 'upsert');
+    const injectedSanitized = sqApi.sanitizeEntry({
+      module: 'medical',
+      entityKey: 'case_1',
+      op: 'upsert',
+      status: 'pending',
+      patientName: 'Sensitive Patient',
+      amount: 9999,
+      fileName: 'private.pdf',
+      plate: 'XYZ 123',
+      email: 'pii@example.com'
+    });
+    const preDemoQueue = sqApi.getAll();
+    const queueRawStr = sqDom.storage.get('forecaster_sync_queue_v1') || '';
+    const sbBridgeCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/supabase-bridge.js'), 'utf-8');
+    const noFeedbackHashLeak = !sbBridgeCode.includes('window.location.pathname + window.location.hash');
+
+    sqDom.storage.set('forecaster_is_demo', 'true');
+    sqDom.sandbox.window.__forecasterClientDemoMode = true;
+    const demoEnqueue = sqApi.enqueue('transactions', 'tx_demo_noop', 'upsert');
+    const demoQueue = sqApi.getAll();
+
+    assert(
+      preDemoQueue.length === 6 &&
+      injectedSanitized &&
+      !('patientName' in injectedSanitized) &&
+      !('amount' in injectedSanitized) &&
+      !('fileName' in injectedSanitized) &&
+      !('plate' in injectedSanitized) &&
+      !('email' in injectedSanitized) &&
+      !queueRawStr.includes('Sensitive Patient') &&
+      demoEnqueue === null &&
+      demoQueue.length === 0 &&
+      noFeedbackHashLeak,
+      'SyncQueue 18.5: Tracks all 5 operational modules + attachments with zero PII, blocks Demo writes, and excludes location.hash from feedback context',
+      `preLen=${preDemoQueue.length} demoLen=${demoQueue.length} demoNull=${demoEnqueue === null} noHashLeak=${noFeedbackHashLeak}`
+    );
+
     console.log('\n======================================================');
     console.log(`🏆 ALL SECURITY REMEDIATION TESTS PASSED: ${passedTests}/${totalTests}`);
     console.log('======================================================\n');

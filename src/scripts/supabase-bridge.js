@@ -185,6 +185,7 @@
       'forecaster_restock_checklists_v1',
       'forecaster_tester_feedback_v1',
       'forecaster_offline_mode',
+      'forecaster_sync_queue_v1',
       'pro_offline_mode',
       'pro_transactions',
       'pro_expenses',

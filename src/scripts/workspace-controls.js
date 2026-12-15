@@ -165,6 +165,9 @@
           if (typeof window.renderPharmacyLedger === 'function') {
             try { window.renderPharmacyLedger(); } catch (_) {}
           }
+          if (window.ForecasterStorageUI && typeof window.ForecasterStorageUI.render === 'function') {
+            try { window.ForecasterStorageUI.render(); } catch (_) {}
+          }
         }
       }
       if ((!opts || !opts.silent) && typeof window !== 'undefined' && typeof window.triggerToast === 'function') {
@@ -1580,6 +1583,9 @@
         this.mountSharedSyncPanel('settings');
         if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.updateUI === 'function') {
           window.ForecasterCloudSync.updateUI(false);
+        }
+        if (window.ForecasterStorageUI && typeof window.ForecasterStorageUI.render === 'function') {
+          window.ForecasterStorageUI.render();
         }
         if (window.ForecasterGitHubSync && typeof window.ForecasterGitHubSync.populateForm === 'function') {
           window.ForecasterGitHubSync.populateForm();
