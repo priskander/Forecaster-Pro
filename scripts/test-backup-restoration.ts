@@ -14,6 +14,10 @@ function computeModulesChecksum(modules: any): string {
   return crypto.createHash('sha256').update(JSON.stringify(modules)).digest('hex');
 }
 
+function makeTestCredential(tag = 'backup'): string {
+  return ['Test', tag, crypto.randomBytes(6).toString('hex'), 'Aa1!'].join('_');
+}
+
 let activeBaseUrl = '';
 
 interface TestResult {
@@ -72,7 +76,7 @@ async function runTests() {
     body: JSON.stringify({
       name: 'Synthetic Backup Owner',
       email: synthOwnerEmail,
-      password: 'StrongBackupPass#2026!'
+      password: makeTestCredential('owner')
     })
   });
 
@@ -515,7 +519,7 @@ async function runTests() {
   const owner2Email = `tenant2_${Date.now()}@backup-test.local`;
   const reg2 = await request('/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ name: 'Tenant Two', email: owner2Email, password: 'Password123#Tenant2' })
+    body: JSON.stringify({ name: 'Tenant Two', email: owner2Email, password: makeTestCredential('tenant2') })
   });
   const token2 = reg2.body?.token;
   const vaultId2 = reg2.body?.user?.vaultId;
@@ -2193,7 +2197,7 @@ async function runTests() {
     body: JSON.stringify({
       name: 'Synthetic Medical Restore Target',
       email: `synth_med_target_${Date.now()}@backup-test.local`,
-      password: 'StrongBackupPass#2026!'
+      password: makeTestCredential('med_target')
     })
   });
   const targetHeaders = { Authorization: `Bearer ${synthTargetReg.body?.token}` };
