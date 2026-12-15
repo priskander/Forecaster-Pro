@@ -5024,9 +5024,14 @@ async function runSecurityTestSuite() {
       // 16.4 Mirrored src/ and public/ file synchronization parity
       const mirrorPairs: Array<[string, string]> = [
         ['index.html', 'public/index.html'],
+        ['src/styles/forecaster.css', 'public/styles/forecaster.css'],
         ['src/scripts/auth-manager.js', 'public/scripts/auth-manager.js'],
         ['src/scripts/cloud-sync.js', 'public/scripts/cloud-sync.js'],
-        ['src/scripts/github-sync.js', 'public/scripts/github-sync.js']
+        ['src/scripts/github-sync.js', 'public/scripts/github-sync.js'],
+        ['src/scripts/supabase-bridge.js', 'public/scripts/supabase-bridge.js'],
+        ['src/scripts/app-core.js', 'public/scripts/app-core.js'],
+        ['src/scripts/app-modules.js', 'public/scripts/app-modules.js'],
+        ['src/scripts/workspace-controls.js', 'public/scripts/workspace-controls.js']
       ];
       const mirrorMismatches = mirrorPairs.filter(([a, b]) => {
         const aBuf = fs.readFileSync(path.resolve(process.cwd(), a));
@@ -6902,6 +6907,172 @@ async function runSecurityTestSuite() {
       noFeedbackHashLeak,
       'SyncQueue 18.5: Tracks all 5 operational modules + attachments with zero PII, blocks Demo writes, and excludes location.hash from feedback context',
       `preLen=${preDemoQueue.length} demoLen=${demoQueue.length} demoNull=${demoEnqueue === null} noHashLeak=${noFeedbackHashLeak}`
+    );
+
+    // 18.6 Beta Feedback Visibility Gating & Mobile Bottom Nav Profile Menu
+    const authManagerUiCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/auth-manager.js'), 'utf-8');
+    const betaDom = createMockDomEnv();
+    const headerBetaBtn = betaDom.getOrCreateEl('header-beta-feedback-btn', 'button');
+    headerBetaBtn.className = 'hidden items-center';
+    const mobileBetaBtn = betaDom.getOrCreateEl('mobile-beta-feedback-btn', 'button');
+    mobileBetaBtn.className = 'hidden fixed';
+    const profileMenuBetaBtn = betaDom.getOrCreateEl('profile-menu-feedback-btn', 'button');
+    profileMenuBetaBtn.className = 'hidden w-full';
+    const drawerBetaBtn = betaDom.getOrCreateEl('drawer-beta-feedback-btn', 'button');
+    drawerBetaBtn.className = 'hidden w-full';
+
+    const profileMenuEl = betaDom.getOrCreateEl('profile-dropdown-menu', 'div');
+    profileMenuEl.className = 'hidden';
+    (profileMenuEl as any).removeAttribute = function(k: string) { delete this.attributes[k]; };
+    const settingsMenuBtn = betaDom.getOrCreateEl('profile-menu-settings-btn', 'button');
+    settingsMenuBtn.setAttribute('data-profile-menu-item', 'settings');
+    (settingsMenuBtn as any).querySelector = () => null;
+    (profileMenuEl as any).querySelectorAll = (sel: string) => (sel === '[data-profile-menu-item]' ? [settingsMenuBtn] : []);
+
+    const headerProfileBtn = betaDom.getOrCreateEl('header-profile-btn', 'button');
+    const mobileNavProfileBtn = betaDom.getOrCreateEl('mobile-nav-profile-btn', 'button');
+    const profileBackdrop = betaDom.getOrCreateEl('profile-menu-backdrop', 'div');
+    profileBackdrop.className = 'hidden';
+    const settingsModal = betaDom.getOrCreateEl('unified-settings-modal', 'div');
+    settingsModal.className = 'hidden';
+
+    vm.runInNewContext(authManagerUiCode, betaDom.sandbox);
+    const authApi = betaDom.sandbox.window.ForecasterAuth;
+
+    // Logged out -> not eligible
+    authApi.syncBetaFeedbackButtons();
+    const loggedOutHidden =
+      !authApi.isEligibleBetaUser() &&
+      !headerBetaBtn.classList.contains('sm:flex') &&
+      mobileBetaBtn.classList.contains('hidden') &&
+      profileMenuBetaBtn.classList.contains('hidden') &&
+      drawerBetaBtn.classList.contains('hidden');
+
+    // Spoofed profiles.role / user_metadata without app_admins, org membership, or beta flag -> denied
+    betaDom.storage.set('forecaster_auth_token', 'tok_spoof');
+    betaDom.storage.set('forecaster_auth_user', JSON.stringify({
+      id: 'usr_spoof_1',
+      authProvider: 'supabase',
+      role: 'super_admin',
+      isSuperAdmin: false,
+      isAppAdmin: false,
+      platformRole: null,
+      hasWorkspaceMembership: false,
+      workspaceRole: null,
+      user_metadata: { role: 'app_admin' }
+    }));
+    authApi.syncBetaFeedbackButtons();
+    const spoofedDenied = !authApi.isEligibleBetaUser() && mobileBetaBtn.classList.contains('hidden');
+
+    // Demo Mode -> always denied even if beta flag is present
+    betaDom.storage.set('forecaster_is_demo', 'true');
+    betaDom.sandbox.window.__forecasterClientDemoMode = true;
+    betaDom.storage.set('forecaster_auth_user', JSON.stringify({
+      id: 'demo-user',
+      isDemo: true,
+      isBeta: true
+    }));
+    authApi.syncBetaFeedbackButtons();
+    const demoDenied = !authApi.isEligibleBetaUser() && mobileBetaBtn.classList.contains('hidden');
+
+    // Verified app_admin -> eligible
+    betaDom.storage.delete('forecaster_is_demo');
+    betaDom.sandbox.window.__forecasterClientDemoMode = false;
+    betaDom.storage.set('forecaster_auth_user', JSON.stringify({
+      id: 'usr_admin_1',
+      authProvider: 'supabase',
+      isSuperAdmin: false,
+      isAppAdmin: true,
+      platformRole: 'app_admin',
+      hasWorkspaceMembership: false,
+      workspaceRole: null
+    }));
+    authApi.syncBetaFeedbackButtons();
+    const adminAllowed =
+      authApi.isEligibleBetaUser() &&
+      headerBetaBtn.classList.contains('sm:flex') &&
+      !mobileBetaBtn.classList.contains('hidden') &&
+      mobileBetaBtn.classList.contains('sm:hidden') &&
+      !profileMenuBetaBtn.classList.contains('hidden') &&
+      !drawerBetaBtn.classList.contains('hidden');
+
+    // Verified organization_members role -> eligible
+    betaDom.storage.set('forecaster_auth_user', JSON.stringify({
+      id: 'usr_org_1',
+      authProvider: 'supabase',
+      isSuperAdmin: false,
+      isAppAdmin: false,
+      platformRole: null,
+      hasWorkspaceMembership: true,
+      workspaceRole: 'contributor'
+    }));
+    const orgMemberAllowed = authApi.isEligibleBetaUser();
+
+    // Explicit beta user flag -> eligible
+    betaDom.storage.set('forecaster_auth_user', JSON.stringify({
+      id: 'usr_beta_1',
+      authProvider: 'supabase',
+      isSuperAdmin: false,
+      isAppAdmin: false,
+      platformRole: null,
+      hasWorkspaceMembership: false,
+      workspaceRole: null,
+      isBeta: true
+    }));
+    const explicitBetaAllowed = authApi.isEligibleBetaUser();
+
+    // Mobile bottom-sheet profile toggle + Settings active state + cleanup
+    settingsModal.classList.remove('hidden');
+    authApi.toggleProfileDropdown({ preventDefault() {}, stopPropagation() {} }, 'mobile');
+    const mobileSheetOpened =
+      profileMenuEl.getAttribute('data-anchor') === 'mobile-bottom' &&
+      !profileMenuEl.classList.contains('hidden') &&
+      !profileBackdrop.classList.contains('hidden') &&
+      mobileNavProfileBtn.getAttribute('aria-expanded') === 'true' &&
+      headerProfileBtn.getAttribute('aria-expanded') === 'false' &&
+      settingsMenuBtn.getAttribute('aria-current') === 'true';
+
+    authApi.closeProfileDropdown();
+    const mobileSheetClosed =
+      profileMenuEl.getAttribute('data-anchor') === null &&
+      profileMenuEl.classList.contains('hidden') &&
+      profileBackdrop.classList.contains('hidden') &&
+      mobileNavProfileBtn.getAttribute('aria-expanded') === 'false';
+
+    // Markup assertions on both index.html and public/index.html
+    const rootHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
+    const pubHtml = fs.readFileSync(path.resolve(process.cwd(), 'public/index.html'), 'utf-8');
+    const checkNavMarkup = (html: string) => {
+      const navStart = html.indexOf('<nav id="mobile-bottom-nav"');
+      const navEnd = html.indexOf('</nav>', navStart);
+      const navSlice = navStart !== -1 && navEnd !== -1 ? html.slice(navStart, navEnd) : '';
+      return (
+        navSlice.includes('id="mobile-nav-profile-btn"') &&
+        navSlice.includes('id="mobile-nav-profile-avatar"') &&
+        navSlice.includes('id="mobile-nav-profile-label"') &&
+        !navSlice.includes('id="mobile-nav-settings-btn"') &&
+        html.includes('id="mobile-beta-feedback-btn"') &&
+        html.includes('id="header-beta-feedback-btn"') &&
+        html.includes('id="profile-menu-settings-btn"') &&
+        html.includes('id="profile-menu-feedback-btn"') &&
+        html.includes('id="profile-menu-theme-btn"') &&
+        html.includes('id="profile-menu-lang-btn"')
+      );
+    };
+    const markupValid = checkNavMarkup(rootHtml) && checkNavMarkup(pubHtml);
+
+    assert(
+      loggedOutHidden &&
+      spoofedDenied &&
+      demoDenied &&
+      adminAllowed &&
+      orgMemberAllowed &&
+      explicitBetaAllowed &&
+      mobileSheetOpened &&
+      mobileSheetClosed &&
+      markupValid,
+      'BetaUiNav 18.6: Beta Feedback gating ignores spoofed metadata/Demo Mode, allows app_admins/org members/beta flags, and mobile bottom nav opens Profile sheet with Settings intact',
+      `loggedOut=${loggedOutHidden} spoofDenied=${spoofedDenied} demoDenied=${demoDenied} admin=${adminAllowed} org=${orgMemberAllowed} beta=${explicitBetaAllowed} open=${mobileSheetOpened} close=${mobileSheetClosed} markup=${markupValid}`
     );
 
     console.log('\n======================================================');

@@ -954,13 +954,13 @@
 
     if (variant === "success") {
       toastIcon.innerText = "🟢";
-      toast.className = "fixed bottom-6 right-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 border-l-4 border-l-emerald-500 p-4 rounded-xl shadow-2xl max-w-md flex items-center gap-3 transition-all duration-300";
+      toast.className = "fixed bottom-24 md:bottom-6 end-3 md:end-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 border-s-4 border-s-emerald-500 p-4 rounded-xl shadow-2xl max-w-[calc(100vw-1.5rem)] sm:max-w-md flex items-center gap-3 transition-all duration-300";
     } else if (variant === "error") {
       toastIcon.innerText = "🔴";
-      toast.className = "fixed bottom-6 right-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 border-l-4 border-l-rose-500 p-4 rounded-xl shadow-2xl max-w-md flex items-center gap-3 transition-all duration-300";
+      toast.className = "fixed bottom-24 md:bottom-6 end-3 md:end-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 border-s-4 border-s-rose-500 p-4 rounded-xl shadow-2xl max-w-[calc(100vw-1.5rem)] sm:max-w-md flex items-center gap-3 transition-all duration-300";
     } else {
       toastIcon.innerText = "💡";
-      toast.className = "fixed bottom-6 right-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 border-l-4 border-l-blue-500 p-4 rounded-xl shadow-2xl max-w-md flex items-center gap-3 transition-all duration-300";
+      toast.className = "fixed bottom-24 md:bottom-6 end-3 md:end-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 border-s-4 border-s-blue-500 p-4 rounded-xl shadow-2xl max-w-[calc(100vw-1.5rem)] sm:max-w-md flex items-center gap-3 transition-all duration-300";
     }
 
     if (window._toastHideTimer) clearTimeout(window._toastHideTimer);
@@ -1045,7 +1045,7 @@
       }
     });
 
-    // 5. Close mobile drawer if open
+    // 5. Close mobile drawer and profile dropdown, and sync profile menu active state
     if (typeof window.toggleMobileDrawer === 'function') {
       window.toggleMobileDrawer(false);
     } else {
@@ -1054,6 +1054,10 @@
         drawer.classList.add('hidden');
         if (drawer.style) drawer.style.display = 'none';
       }
+    }
+    if (window.ForecasterAuth) {
+      try { window.ForecasterAuth.syncProfileMenuActiveState?.(cleanId); } catch (_) {}
+      try { window.ForecasterAuth.closeProfileDropdown?.(); } catch (_) {}
     }
 
     // 6. Scroll to top safely

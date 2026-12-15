@@ -178,12 +178,79 @@
     applyDocumentDirection: function (langOverride) {
       if (!hasDoc()) return;
       const lang = langOverride === 'ar' || langOverride === 'en' ? langOverride : this.getLang();
+      const isAr = lang === 'ar';
       document.documentElement.lang = lang;
-      document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
-      const modalTitle = document.getElementById('unified-settings-modal-title');
-      if (modalTitle) modalTitle.textContent = lang === 'ar' ? '⚙️ إعدادات مساحة العمل' : '⚙️ Workspace Settings';
-      const mobileBottomSettingsLabel = document.getElementById('mobile-nav-settings-label');
-      if (mobileBottomSettingsLabel) mobileBottomSettingsLabel.textContent = lang === 'ar' ? 'الإعدادات' : 'Settings';
+      document.documentElement.dir = isAr ? 'rtl' : 'ltr';
+      const setTxt = (id, arTxt, enTxt) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = isAr ? arTxt : enTxt;
+      };
+      setTxt('unified-settings-modal-title', '⚙️ إعدادات مساحة العمل', '⚙️ Workspace Settings');
+
+      // Mobile Bottom Nav labels (including Profile tab)
+      setTxt('mobile-nav-dashboard-label', 'الرئيسية', 'Dashboard');
+      setTxt('mobile-nav-ledger-label', 'السجل', 'Ledger');
+      setTxt('mobile-nav-stock-label', 'المخزون', 'Stock');
+      setTxt('mobile-nav-vehicles-label', 'المركبات', 'Vehicles');
+      setTxt('mobile-nav-more-label', 'المزيد', 'More');
+      setTxt('mobile-nav-profile-label', 'الحساب', 'Profile');
+      const mobileProfileBtn = document.getElementById('mobile-nav-profile-btn');
+      if (mobileProfileBtn) {
+        mobileProfileBtn.title = isAr ? 'الملف الشخصي وقائمة مساحة العمل' : 'Profile & Workspace Menu';
+      }
+
+      // Beta Feedback buttons (Header, Mobile FAB, Profile Menu, Mobile Drawer)
+      setTxt('header-beta-feedback-label', 'ملاحظات بيتا', 'Beta Feedback');
+      setTxt('mobile-beta-feedback-label', 'ملاحظات بيتا', 'Beta Feedback');
+      setTxt('drawer-beta-feedback-label', 'ملاحظات بيتا / إبلاغ عن خطأ', 'Beta Feedback / Report Bug');
+      setTxt('profile-menu-feedback-title', 'ملاحظات النسخة التجريبية', 'Beta Feedback & Bug Report');
+      setTxt('profile-menu-feedback-sub', 'إرسال بلاغ خطأ أو طلب ميزة', 'Report issues or request features');
+
+      const betaTitle = isAr ? 'ملاحظات بيتا — الإبلاغ عن خطأ أو طلب ميزة' : 'Beta Feedback — Report Bug or Missing Feature';
+      ['header-beta-feedback-btn', 'mobile-beta-feedback-btn'].forEach((id) => {
+        const btn = document.getElementById(id);
+        if (btn) {
+          btn.title = betaTitle;
+          btn.setAttribute('aria-label', betaTitle);
+        }
+      });
+
+      // Profile Menu items
+      setTxt('profile-menu-settings-title', 'الإعدادات', 'Settings');
+      setTxt('profile-menu-settings-sub', 'التفضيلات وإعدادات الملف الشخصي', 'Preferences & profile configuration');
+      setTxt('profile-menu-accounts-title', 'إدارة حسابات الدفع', 'Payment Accounts Manager');
+      setTxt('profile-menu-accounts-sub', 'وسائل الدفع والمدفوعات والبوابات', 'Billing methods, payouts & gateways');
+      setTxt('profile-menu-inventory-title', 'المخزون / الصيدلية', 'Inventory / Medicines');
+      setTxt('profile-menu-inventory-sub', 'المخزون والصيدلية ومراقبة الصلاحية', 'Stock batches, pharmacy & expiry guard');
+      setTxt('profile-menu-subscription-title', 'خطط الاشتراك', 'SaaS Subscription Plans');
+      setTxt('profile-menu-subscription-sub', 'الباقة الحالية والترقيات والفوترة', 'Current tier, upgrades & billing');
+      setTxt('profile-menu-theme-label', 'المظهر', 'Theme');
+      setTxt('profile-menu-lang-label', 'English', 'عربي');
+      setTxt('profile-menu-signout-label', 'تسجيل الخروج', 'Sign Out');
+      setTxt('profile-menu-signout-sub', 'تبديل الحساب', 'Switch account');
+
+      // Tester Feedback Modal
+      setTxt('tester-feedback-modal-title', '🐛 الإبلاغ عن خطأ أو طلب ميزة', '🐛 Report Bug or Missing Feature');
+      setTxt('tester-feedback-modal-subtitle', 'إرسال ملاحظات الاختبار مباشرة إلى قائمة مراجعة الإدارة.', 'Send tester feedback directly to the Admin review queue.');
+      setTxt('tester-feedback-type-label', 'نوع البلاغ', 'Report Type');
+      setTxt('tester-feedback-title-label', 'ملخص المشكلة أو الطلب', 'Summary Title');
+      setTxt('tester-feedback-desc-label', 'التفاصيل والخطوات', 'Details & Steps');
+      setTxt('tester-feedback-cancel-btn', 'إلغاء', 'Cancel');
+      setTxt('tester-feedback-submit-btn', 'إرسال الملاحظات', 'Submit Feedback');
+
+      const fbTitleInput = document.getElementById('tester-feedback-title');
+      if (fbTitleInput) fbTitleInput.placeholder = isAr ? 'مثال: زر التصدير لا يستجيب على الهاتف' : 'e.g., Export dialog button unresponsive on mobile';
+      const fbDescInput = document.getElementById('tester-feedback-description');
+      if (fbDescInput) fbDescInput.placeholder = isAr ? 'اشرح ما حدث أو الميزة المطلوب إضافتها...' : 'Describe what happened or what capability is missing...';
+
+      const fbTypeSel = document.getElementById('tester-feedback-type');
+      if (fbTypeSel && fbTypeSel.options && fbTypeSel.options.length >= 4) {
+        fbTypeSel.options[0].textContent = isAr ? 'خطأ / سلوك غير متوقع' : 'Bug / Unexpected Behavior';
+        fbTypeSel.options[1].textContent = isAr ? 'ميزة مفقودة / تحسين' : 'Missing Feature / Enhancement';
+        fbTypeSel.options[2].textContent = isAr ? 'تحسين تجربة الاستخدام والتصميم' : 'UX / Layout Improvement';
+        fbTypeSel.options[3].textContent = isAr ? 'ملاحظات أخرى' : 'Other Feedback';
+      }
+
       if (typeof window !== 'undefined' && typeof window.applyMedicalFileI18n === 'function') {
         try { window.applyMedicalFileI18n(); } catch (_) {}
       }

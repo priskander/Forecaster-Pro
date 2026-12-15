@@ -85,6 +85,9 @@
     const isCurrentlyOpen = !drawer.classList.contains('hidden');
     const shouldOpen = (typeof forceOpen === 'boolean') ? forceOpen : !isCurrentlyOpen;
     if (shouldOpen) {
+      if (window.ForecasterAuth && typeof window.ForecasterAuth.closeProfileDropdown === 'function') {
+        try { window.ForecasterAuth.closeProfileDropdown(); } catch (_) {}
+      }
       drawer.classList.remove('hidden');
       if (drawer.style) drawer.style.display = 'flex';
       document.body.classList.add('overflow-hidden');
