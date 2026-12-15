@@ -1651,6 +1651,7 @@
 
         if (mobileBtn) {
           mobileBtn.setAttribute('aria-expanded', 'true');
+          mobileBtn.classList.remove('text-slate-600', 'dark:text-slate-300', 'text-slate-500', 'dark:text-slate-400');
           mobileBtn.classList.add('text-blue-600', 'dark:text-blue-400');
         }
       } else {
@@ -1669,7 +1670,8 @@
       if (backdrop) backdrop.classList.add('hidden');
       if (mobileBtn) {
         mobileBtn.setAttribute('aria-expanded', 'false');
-        mobileBtn.classList.remove('text-blue-600', 'dark:text-blue-400');
+        mobileBtn.classList.remove('text-blue-600', 'dark:text-blue-400', 'text-slate-500', 'dark:text-slate-400');
+        mobileBtn.classList.add('text-slate-600', 'dark:text-slate-300');
       }
     },
 
@@ -4040,8 +4042,9 @@
           mobileProfileAvatar.className = 'w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-[9px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden';
           mobileProfileAvatar.textContent = 'FP';
         }
-        if (dropdownName) dropdownName.textContent = 'Not signed in';
-        if (dropdownEmail) dropdownEmail.textContent = 'Sign in to sync your workspace';
+        const isArLang = typeof window !== 'undefined' && window.ForecasterI18n && typeof window.ForecasterI18n.isRtl === 'function' && window.ForecasterI18n.isRtl();
+        if (dropdownName) dropdownName.textContent = isArLang ? 'غير مسجل الدخول' : 'Not signed in';
+        if (dropdownEmail) dropdownEmail.textContent = isArLang ? 'سجل الدخول لمزامنة مساحة عملك' : 'Sign in to sync your workspace';
         const sampleDataBtn = document.getElementById('btn-load-sample-data');
         if (sampleDataBtn) sampleDataBtn.classList.add('hidden');
         const refreshSandboxBtn = document.getElementById('menu-refresh-sandbox-btn');
@@ -4106,7 +4109,11 @@
 
     syncMainAdminMenuButton: function(hasAdminAccess) {
       const isSuperAdmin = this.isSuperAdmin();
-      const roleLabel = isSuperAdmin ? 'Super Admin' : 'Admin';
+      const isAr = typeof window !== 'undefined' && window.ForecasterI18n && typeof window.ForecasterI18n.isRtl === 'function' && window.ForecasterI18n.isRtl();
+      const roleLabel = isSuperAdmin ? (isAr ? 'مشرف أعلى' : 'Super Admin') : (isAr ? 'مدير' : 'Admin');
+      const adminTitleText = isAr ? 'لوحة الإدارة' : 'Admin Panel';
+      const adminSubText = isAr ? 'المستخدمون والحوكمة وضوابط المنصة' : 'Users, governance & platform controls';
+      const activeText = isAr ? 'نشط' : 'Active';
 
       // In Consolidated Profile Dropdown (strictly gated & separated before Sign Out)
       const profileMenu = document.getElementById('profile-dropdown-menu');
@@ -4123,7 +4130,7 @@
             adminBtn.type = 'button';
             adminBtn.setAttribute('role', 'menuitem');
             adminBtn.setAttribute('data-profile-menu-item', 'admin');
-            adminBtn.className = 'w-full min-h-[44px] text-left px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100/80 dark:bg-purple-950/40 dark:hover:bg-purple-900/50 text-purple-900 dark:text-purple-200 transition flex items-center justify-between gap-2 cursor-pointer border border-purple-200/80 dark:border-purple-800/60 shadow-xs';
+            adminBtn.className = 'w-full min-h-[44px] text-start px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100/80 dark:bg-purple-950/40 dark:hover:bg-purple-900/50 text-purple-900 dark:text-purple-200 transition flex items-center justify-between gap-2 cursor-pointer border border-purple-200/80 dark:border-purple-800/60 shadow-xs';
             adminBtn.onclick = () => {
               window.ForecasterAuth.openMainAdminPanel();
               window.ForecasterAuth.closeProfileDropdown();
@@ -4137,11 +4144,13 @@
             const textWrap = document.createElement('span');
             textWrap.className = 'min-w-0';
             const titleEl = document.createElement('span');
+            titleEl.id = 'profile-menu-admin-title';
             titleEl.className = 'block font-extrabold text-xs text-purple-700 dark:text-purple-300 truncate';
-            titleEl.textContent = 'Admin Panel';
+            titleEl.textContent = adminTitleText;
             const subEl = document.createElement('span');
+            subEl.id = 'profile-menu-admin-sub';
             subEl.className = 'block text-[10px] text-purple-600/80 dark:text-purple-400 truncate';
-            subEl.textContent = 'Users, governance & platform controls';
+            subEl.textContent = adminSubText;
             textWrap.appendChild(titleEl);
             textWrap.appendChild(subEl);
             left.appendChild(icon);
@@ -4156,7 +4165,7 @@
             const activePill = document.createElement('span');
             activePill.setAttribute('data-active-indicator', '');
             activePill.className = 'hidden px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-purple-600 text-white';
-            activePill.textContent = 'Active';
+            activePill.textContent = activeText;
             right.appendChild(roleBadge);
             right.appendChild(activePill);
 
@@ -4172,7 +4181,11 @@
               profileMenu.appendChild(adminWrap);
             }
           } else {
+            const titleEl = document.getElementById('profile-menu-admin-title');
+            const subEl = document.getElementById('profile-menu-admin-sub');
             const roleBadge = document.getElementById('profile-menu-admin-role-badge');
+            if (titleEl) titleEl.textContent = adminTitleText;
+            if (subEl) subEl.textContent = adminSubText;
             if (roleBadge) roleBadge.textContent = roleLabel;
           }
         } else {
@@ -4702,7 +4715,6 @@
   }
 
   document.addEventListener('click', handleOutsideProfileInteraction);
-  document.addEventListener('touchstart', handleOutsideProfileInteraction, { passive: true });
 
   // Close on Escape key
   document.addEventListener('keydown', function(event) {

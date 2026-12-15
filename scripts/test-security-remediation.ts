@@ -6927,10 +6927,13 @@ async function runSecurityTestSuite() {
     (profileMenuEl as any).querySelectorAll = (sel: string) => (sel === '[data-profile-menu-item]' ? [settingsMenuBtn] : []);
 
     const mobileNavProfileBtn = betaDom.getOrCreateEl('mobile-nav-profile-btn', 'button');
+    mobileNavProfileBtn.className = 'mobile-nav-item text-slate-600 dark:text-slate-300';
     const profileBackdrop = betaDom.getOrCreateEl('profile-menu-backdrop', 'div');
     profileBackdrop.className = 'hidden';
     const settingsModal = betaDom.getOrCreateEl('unified-settings-modal', 'div');
     settingsModal.className = 'hidden';
+    (profileMenuEl as any).appendChild = function() {};
+    (profileMenuEl as any).insertBefore = function() {};
 
     vm.runInNewContext(authManagerUiCode, betaDom.sandbox);
     const authApi = betaDom.sandbox.window.ForecasterAuth;
@@ -7017,7 +7020,7 @@ async function runSecurityTestSuite() {
     }));
     const explicitBetaAllowed = authApi.isEligibleBetaUser();
 
-    // Mobile bottom-sheet profile toggle + Settings active state + cleanup
+    // Mobile bottom-sheet profile toggle + active blue highlight + Settings active state + cleanup
     settingsModal.classList.remove('hidden');
     authApi.toggleProfileDropdown({ preventDefault() {}, stopPropagation() {} }, 'mobile');
     const mobileSheetOpened =
@@ -7025,6 +7028,8 @@ async function runSecurityTestSuite() {
       !profileMenuEl.classList.contains('hidden') &&
       !profileBackdrop.classList.contains('hidden') &&
       mobileNavProfileBtn.getAttribute('aria-expanded') === 'true' &&
+      mobileNavProfileBtn.classList.contains('text-blue-600') &&
+      !mobileNavProfileBtn.classList.contains('text-slate-600') &&
       settingsMenuBtn.getAttribute('aria-current') === 'true';
 
     authApi.closeProfileDropdown();
@@ -7032,7 +7037,9 @@ async function runSecurityTestSuite() {
       profileMenuEl.getAttribute('data-anchor') === null &&
       profileMenuEl.classList.contains('hidden') &&
       profileBackdrop.classList.contains('hidden') &&
-      mobileNavProfileBtn.getAttribute('aria-expanded') === 'false';
+      mobileNavProfileBtn.getAttribute('aria-expanded') === 'false' &&
+      !mobileNavProfileBtn.classList.contains('text-blue-600') &&
+      mobileNavProfileBtn.classList.contains('text-slate-600');
 
     // Markup assertions on both index.html and public/index.html
     const rootHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
@@ -7064,17 +7071,22 @@ async function runSecurityTestSuite() {
         !navSlice.includes('id="mobile-nav-settings-btn"') &&
         html.includes('id="profile-dropdown-menu"') &&
         html.includes('id="profile-menu-backdrop"') &&
+        html.includes('id="dropdown-user-name"') &&
+        html.includes('id="dropdown-user-email"') &&
+        html.includes('id="dropdown-user-role"') &&
+        html.includes('id="dropdown-user-tier"') &&
         html.includes('id="mobile-beta-feedback-btn"') &&
         html.includes('id="header-beta-feedback-btn"') &&
         html.includes('id="profile-menu-settings-btn"') &&
         html.includes('id="profile-menu-feedback-btn"') &&
         html.includes('id="profile-menu-theme-btn"') &&
-        html.includes('id="profile-menu-lang-btn"')
+        html.includes('id="profile-menu-lang-btn"') &&
+        html.includes('id="profile-menu-signout-btn"')
       );
     };
     const markupValid = checkNavMarkup(rootHtml) && checkNavMarkup(pubHtml);
 
-    // Bilingual header title / privacy / notification i18n check
+    // Bilingual header + mobile profile label & menu RTL i18n check
     const wkCtrlUiCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/workspace-controls.js'), 'utf-8');
     const hdrI18nDom = createMockDomEnv({ forecaster_lang: 'ar', forecaster_privacy_masked: 'true' });
     (hdrI18nDom.sandbox.document as any).documentElement = { lang: 'en', dir: 'ltr' };
@@ -7083,6 +7095,9 @@ async function runSecurityTestSuite() {
     const hdrPrivacyIconEl = hdrI18nDom.getOrCreateEl('header-privacy-icon', 'span');
     const hdrPrivacyLabelEl = hdrI18nDom.getOrCreateEl('header-privacy-label', 'span');
     const hdrBellBtnEl = hdrI18nDom.getOrCreateEl('notification-bell-btn', 'button');
+    const mobileProfileLabelEl = hdrI18nDom.getOrCreateEl('mobile-nav-profile-label', 'span');
+    const profileSettingsTitleEl = hdrI18nDom.getOrCreateEl('profile-menu-settings-title', 'span');
+    const profileAdminTitleEl = hdrI18nDom.getOrCreateEl('profile-menu-admin-title', 'span');
     vm.runInNewContext(wkCtrlUiCode, hdrI18nDom.sandbox);
     hdrI18nDom.sandbox.window.ForecasterI18n.applyDocumentDirection('ar');
     hdrI18nDom.sandbox.window.ForecasterPrivacy.syncHeaderButton();
@@ -7093,7 +7108,10 @@ async function runSecurityTestSuite() {
       hdrPrivacyLabelEl.textContent === 'الخصوصية مفعلة' &&
       hdrPrivacyLabelEl.className.includes('sm:inline') &&
       hdrBellBtnEl.getAttribute('aria-label') === 'فتح الإشعارات' &&
-      hdrPrivacyBtnEl.getAttribute('aria-pressed') === 'true';
+      hdrPrivacyBtnEl.getAttribute('aria-pressed') === 'true' &&
+      mobileProfileLabelEl.textContent === 'الحساب' &&
+      profileSettingsTitleEl.textContent === 'الإعدادات' &&
+      profileAdminTitleEl.textContent === 'لوحة الإدارة';
 
     assert(
       loggedOutHidden &&

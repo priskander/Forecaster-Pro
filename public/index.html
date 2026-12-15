@@ -87,6 +87,7 @@
       // 4. Update mobile bottom nav items
       document.querySelectorAll('.mobile-nav-item').forEach(function(btn) {
         const targetView = btn.getAttribute('data-target-view');
+        if (!targetView) return;
         if (targetView === cleanId) {
           btn.classList.add('text-blue-600', 'dark:text-blue-400');
           btn.classList.remove('text-slate-500', 'dark:text-slate-400');
@@ -2623,35 +2624,35 @@
   </footer>
 
   <!-- =================== MOBILE BOTTOM NAVIGATION BAR =================== -->
-  <nav id="mobile-bottom-nav" class="hidden md:hidden fixed bottom-0 inset-x-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 z-40 px-1.5 py-1.5 flex items-center justify-around">
-    <button class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-blue-600 dark:text-blue-400 text-[10px] font-bold p-1 min-w-0 flex-1 transition cursor-pointer" data-target-view="dashboard" onclick="switchView('dashboard')">
+  <nav id="mobile-bottom-nav" class="hidden md:hidden fixed bottom-0 inset-x-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 z-40 px-1 py-1.5 flex items-center justify-around gap-0.5">
+    <button class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-blue-600 dark:text-blue-400 text-[10px] font-bold px-0.5 py-1 min-h-[44px] min-w-0 flex-1 transition cursor-pointer" data-target-view="dashboard" onclick="switchView('dashboard')">
       <i class="w-5 h-5 shrink-0" data-lucide="layout-dashboard"></i>
       <span id="mobile-nav-dashboard-label" class="truncate max-w-full leading-tight">Dashboard</span>
     </button>
-    <button class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold p-1 min-w-0 flex-1 transition cursor-pointer" data-target-view="transactions" onclick="switchView('transactions')">
+    <button class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold px-0.5 py-1 min-h-[44px] min-w-0 flex-1 transition cursor-pointer" data-target-view="transactions" onclick="switchView('transactions')">
       <i class="w-5 h-5 shrink-0" data-lucide="receipt"></i>
       <span id="mobile-nav-ledger-label" class="truncate max-w-full leading-tight">Ledger</span>
     </button>
-    <button class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold p-1 min-w-0 flex-1 transition cursor-pointer" data-target-view="stock" onclick="switchView('stock')">
+    <button class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold px-0.5 py-1 min-h-[44px] min-w-0 flex-1 transition cursor-pointer" data-target-view="stock" onclick="switchView('stock')">
       <i class="w-5 h-5 shrink-0" data-lucide="package"></i>
       <span id="mobile-nav-stock-label" class="truncate max-w-full leading-tight">Stock</span>
     </button>
-    <button class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold p-1 min-w-0 flex-1 transition cursor-pointer" data-target-view="vehicles" onclick="switchView('vehicles')">
+    <button class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold px-0.5 py-1 min-h-[44px] min-w-0 flex-1 transition cursor-pointer" data-target-view="vehicles" onclick="switchView('vehicles')">
       <i class="w-5 h-5 shrink-0" data-lucide="car"></i>
       <span id="mobile-nav-vehicles-label" class="truncate max-w-full leading-tight">Vehicles</span>
     </button>
-    <button class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold p-1 min-w-0 flex-1 transition cursor-pointer" onclick="window.toggleMobileDrawer(true)">
+    <button class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold px-0.5 py-1 min-h-[44px] min-w-0 flex-1 transition cursor-pointer" onclick="window.toggleMobileDrawer(true)">
       <i class="w-5 h-5 shrink-0" data-lucide="menu"></i>
       <span id="mobile-nav-more-label" class="truncate max-w-full leading-tight">More</span>
     </button>
-    <button id="mobile-nav-profile-btn" type="button" aria-expanded="false" aria-haspopup="menu" aria-controls="profile-dropdown-menu" class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-slate-600 dark:text-slate-300 text-[10px] font-bold p-1 min-w-0 flex-1 transition cursor-pointer" onclick="window.ForecasterAuth.toggleProfileDropdown(event, 'mobile')" title="Profile &amp; Workspace Menu">
+    <button id="mobile-nav-profile-btn" type="button" aria-expanded="false" aria-haspopup="menu" aria-controls="profile-dropdown-menu" class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-slate-600 dark:text-slate-300 text-[10px] font-bold px-0.5 py-1 min-h-[44px] min-w-0 flex-1 transition cursor-pointer" onclick="window.ForecasterAuth.toggleProfileDropdown(event, 'mobile')" title="Profile &amp; Workspace Menu">
       <span id="mobile-nav-profile-avatar" class="w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-[9px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden">FP</span>
       <span id="mobile-nav-profile-label" class="truncate max-w-full leading-tight">Profile</span>
     </button>
   </nav>
 
   <!-- Mobile Profile Sheet Backdrop -->
-  <div id="profile-menu-backdrop" class="hidden fixed inset-0 z-[74] bg-slate-900/50 backdrop-blur-[1px]" onclick="window.ForecasterAuth.closeProfileDropdown()" aria-hidden="true"></div>
+  <div id="profile-menu-backdrop" class="hidden fixed inset-0 z-[74] bg-slate-900/50 backdrop-blur-[1px]" onclick="if (event) { event.preventDefault(); event.stopPropagation(); } window.ForecasterAuth.closeProfileDropdown()" aria-hidden="true"></div>
 
   <!-- Consolidated Unified Profile Menu (Bottom Sheet anchored cleanly above #mobile-bottom-nav) -->
   <div class="hidden fixed inset-x-3 sm:inset-x-auto sm:end-4 bottom-20 w-auto sm:w-80 max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-6.5rem)] overflow-y-auto custom-scrollbar bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl z-[75] divide-y divide-slate-100 dark:divide-slate-700/80" id="profile-dropdown-menu" role="menu" aria-label="User Account & Workspace Menu">

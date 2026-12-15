@@ -1036,6 +1036,7 @@
     // 4. Sync mobile bottom nav items if present
     document.querySelectorAll('.mobile-nav-item').forEach(btn => {
       const targetView = btn.getAttribute('data-target-view');
+      if (!targetView) return;
       if (targetView === cleanId) {
         btn.classList.add('text-blue-600', 'dark:text-blue-400');
         btn.classList.remove('text-slate-500', 'dark:text-slate-400');

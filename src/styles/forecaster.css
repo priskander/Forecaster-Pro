@@ -178,6 +178,7 @@ button, a, input, select, textarea {
 /* Mobile Bottom Navigation Bar */
 #mobile-bottom-nav {
   padding-bottom: max(var(--safe-bottom), 8px);
+  touch-action: manipulation;
 }
 
 #mobile-bottom-nav .mobile-nav-item {
@@ -203,6 +204,7 @@ button, a, input, select, textarea {
   width: auto !important;
   max-width: calc(100vw - 1.5rem) !important;
   max-height: calc(100dvh - 6.5rem - var(--safe-bottom)) !important;
+  overscroll-behavior: contain;
   animation: settingsSheetSlideUp 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
 

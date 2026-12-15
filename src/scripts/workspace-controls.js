@@ -231,6 +231,13 @@
       });
 
       // Profile Menu items
+      const profileMenuEl = document.getElementById('profile-dropdown-menu');
+      if (profileMenuEl) {
+        profileMenuEl.setAttribute('aria-label', isAr ? 'قائمة الحساب ومساحة العمل' : 'User Account & Workspace Menu');
+        profileMenuEl.querySelectorAll('[data-active-indicator]').forEach((pill) => {
+          pill.textContent = isAr ? 'نشط' : 'Active';
+        });
+      }
       setTxt('profile-menu-settings-title', 'الإعدادات', 'Settings');
       setTxt('profile-menu-settings-sub', 'التفضيلات وإعدادات الملف الشخصي', 'Preferences & profile configuration');
       setTxt('profile-menu-accounts-title', 'إدارة حسابات الدفع', 'Payment Accounts Manager');
@@ -239,10 +246,21 @@
       setTxt('profile-menu-inventory-sub', 'المخزون والصيدلية ومراقبة الصلاحية', 'Stock batches, pharmacy & expiry guard');
       setTxt('profile-menu-subscription-title', 'خطط الاشتراك', 'SaaS Subscription Plans');
       setTxt('profile-menu-subscription-sub', 'الباقة الحالية والترقيات والفوترة', 'Current tier, upgrades & billing');
+      setTxt('profile-menu-admin-title', 'لوحة الإدارة', 'Admin Panel');
+      setTxt('profile-menu-admin-sub', 'المستخدمون والحوكمة وضوابط المنصة', 'Users, governance & platform controls');
+      const adminRoleBadge = document.getElementById('profile-menu-admin-role-badge');
+      if (adminRoleBadge) {
+        const isSuper = isSuperAdminSafe();
+        adminRoleBadge.textContent = isSuper ? (isAr ? 'مشرف أعلى' : 'Super Admin') : (isAr ? 'مدير' : 'Admin');
+      }
       setTxt('profile-menu-theme-label', 'المظهر', 'Theme');
       setTxt('profile-menu-lang-label', 'English', 'عربي');
       setTxt('profile-menu-signout-label', 'تسجيل الخروج', 'Sign Out');
       setTxt('profile-menu-signout-sub', 'تبديل الحساب', 'Switch account');
+      if (typeof window !== 'undefined' && (!window.ForecasterAuth || !window.ForecasterAuth.isLoggedIn || !window.ForecasterAuth.isLoggedIn())) {
+        setTxt('dropdown-user-name', 'غير مسجل الدخول', 'Not signed in');
+        setTxt('dropdown-user-email', 'سجل الدخول لمزامنة مساحة عملك', 'Sign in to sync your workspace');
+      }
 
       // Tester Feedback Modal
       setTxt('tester-feedback-modal-title', '🐛 الإبلاغ عن خطأ أو طلب ميزة', '🐛 Report Bug or Missing Feature');
