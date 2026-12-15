@@ -177,13 +177,116 @@ button, a, input, select, textarea {
 
 /* Mobile Bottom Navigation Bar */
 #mobile-bottom-nav {
+  display: flex;
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
   padding-bottom: max(var(--safe-bottom), 8px);
+  touch-action: manipulation;
 }
 
-/* Safe padding on bottom of body when mobile nav is active */
+@media (min-width: 768px) {
+  #mobile-bottom-nav {
+    display: none !important;
+  }
+}
+
+#mobile-bottom-nav .mobile-nav-item {
+  min-width: 0;
+  flex: 1 1 0%;
+}
+
+#mobile-nav-profile-btn {
+  display: flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  min-width: 0;
+  flex: 1 1 0%;
+}
+
+/* Mobile Beta Feedback Floating Trigger (safely above bottom nav, RTL/LTR aware) */
+#mobile-beta-feedback-btn {
+  bottom: calc(4.75rem + var(--safe-bottom));
+  inset-inline-end: 0.75rem;
+}
+
+/* Profile Menu Backdrop & Mobile Bottom-Sheet Anchor (when triggered from #mobile-bottom-nav) */
+#profile-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 74;
+}
+
+#profile-menu-backdrop.hidden {
+  display: none !important;
+}
+
+#profile-menu-backdrop[data-open="true"]:not(.hidden) {
+  display: block !important;
+}
+
+#profile-dropdown-menu {
+  position: fixed;
+  z-index: 75;
+}
+
+#profile-dropdown-menu.hidden {
+  display: none !important;
+}
+
+#profile-dropdown-menu[data-anchor="mobile-bottom"]:not(.hidden),
+#profile-dropdown-menu[data-open="true"]:not(.hidden) {
+  display: block !important;
+  position: fixed !important;
+  top: auto !important;
+  bottom: calc(4.6rem + var(--safe-bottom)) !important;
+  inset-inline: 0.75rem !important;
+  left: 0.75rem !important;
+  right: 0.75rem !important;
+  margin-top: 0 !important;
+  width: auto !important;
+  max-width: calc(100vw - 1.5rem) !important;
+  max-height: calc(100dvh - 6.5rem - var(--safe-bottom)) !important;
+  z-index: 75 !important;
+  overscroll-behavior: contain;
+  animation: settingsSheetSlideUp 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (min-width: 640px) {
+  #notification-dropdown {
+    inset-inline-start: 0;
+    inset-inline-end: auto;
+  }
+  #profile-dropdown-menu[data-anchor="mobile-bottom"] {
+    inset-inline-start: auto !important;
+    inset-inline-end: 1rem !important;
+    left: auto !important;
+    right: 1rem !important;
+    width: 20rem !important;
+  }
+  html[dir="rtl"] #profile-dropdown-menu[data-anchor="mobile-bottom"] {
+    left: 1rem !important;
+    right: auto !important;
+  }
+}
+
+/* Safe padding on bottom of body when mobile nav is active, plus safe toast offset */
 @media (max-width: 768px) {
   main {
-    padding-bottom: 5.5rem !important;
+    padding-bottom: 6.5rem !important;
+  }
+}
+
+@media (max-width: 767px) {
+  #toast {
+    bottom: calc(8.25rem + var(--safe-bottom)) !important;
+    inset-inline-end: 0.75rem !important;
+    inset-inline-start: 0.75rem !important;
+    right: auto !important;
+    left: auto !important;
+    max-width: calc(100vw - 1.5rem) !important;
   }
 }
 

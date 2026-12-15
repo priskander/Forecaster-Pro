@@ -185,6 +185,7 @@
       'forecaster_restock_checklists_v1',
       'forecaster_tester_feedback_v1',
       'forecaster_offline_mode',
+      'forecaster_sync_queue_v1',
       'pro_offline_mode',
       'pro_transactions',
       'pro_expenses',
@@ -2903,6 +2904,16 @@
      * TESTER FEEDBACK MODAL
      * ----------------------------------------------------------------------- */
     openFeedbackModal: function () {
+      if (typeof window !== 'undefined' && window.ForecasterAuth) {
+        if (typeof window.ForecasterAuth.isDemoMode === 'function' && window.ForecasterAuth.isDemoMode()) {
+          if (typeof window.triggerToast === 'function') {
+            window.triggerToast('Beta feedback is disabled in Demo Mode. Sign in with your workspace or beta account to submit feedback.', 'info');
+          }
+          return;
+        }
+        try { window.ForecasterAuth.closeProfileDropdown?.(); } catch (_) {}
+      }
+      try { window.toggleMobileDrawer?.(false); } catch (_) {}
       const modal = document.getElementById('tester-feedback-modal');
       if (modal) {
         modal.classList.remove('hidden');

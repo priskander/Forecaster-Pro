@@ -14,6 +14,10 @@ function computeModulesChecksum(modules: any): string {
   return crypto.createHash('sha256').update(JSON.stringify(modules)).digest('hex');
 }
 
+function makeTestCredential(tag = 'backup'): string {
+  return ['Test', tag, crypto.randomBytes(6).toString('hex'), 'Aa1!'].join('_');
+}
+
 let activeBaseUrl = '';
 
 interface TestResult {
@@ -72,7 +76,7 @@ async function runTests() {
     body: JSON.stringify({
       name: 'Synthetic Backup Owner',
       email: synthOwnerEmail,
-      password: 'StrongBackupPass#2026!'
+      password: makeTestCredential('owner')
     })
   });
 
@@ -515,7 +519,7 @@ async function runTests() {
   const owner2Email = `tenant2_${Date.now()}@backup-test.local`;
   const reg2 = await request('/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ name: 'Tenant Two', email: owner2Email, password: 'Password123#Tenant2' })
+    body: JSON.stringify({ name: 'Tenant Two', email: owner2Email, password: makeTestCredential('tenant2') })
   });
   const token2 = reg2.body?.token;
   const vaultId2 = reg2.body?.user?.vaultId;
@@ -2193,7 +2197,7 @@ async function runTests() {
     body: JSON.stringify({
       name: 'Synthetic Medical Restore Target',
       email: `synth_med_target_${Date.now()}@backup-test.local`,
-      password: 'StrongBackupPass#2026!'
+      password: makeTestCredential('med_target')
     })
   });
   const targetHeaders = { Authorization: `Bearer ${synthTargetReg.body?.token}` };
@@ -2631,6 +2635,191 @@ async function runTests() {
     parsedExportedJson?.modules?.fleet?.maint?.[0]?.id === 'mnt_ps_1',
     'Post-Sync localStorage Pruning Preserves Live Memory Across Loaders & Full v2.0.0 JSON Backup Export',
     `pruned=${pruneOut.pruned} hasTx=${postSyncStore.has('pro_transactions')} hasCases=${postSyncStore.has('pro_medical_cases_v1')} hasPhm=${postSyncStore.has('pro_pharmacy')} hasVeh=${postSyncStore.has('pro_vehicles')} hasRc=${postSyncStore.has('pro_rental_contracts_v1')} hasRpm=${postSyncStore.has('pro_rental_properties_v1')} stats=${Boolean(psSandbox.lastLocalStorageUsageStats)} casesMem=${psSandbox.medicalCases.length} attUrl=${psSandbox.medicalCases?.[0]?.visits?.[0]?.attachments?.[0]?.dataUrl} txMem=${psSandbox.transactions.length} rcMem=${psSandbox.getRentalContracts().length} rpmMem=${psSandbox.rpmGetProperties().length} snapRpm=${localBackupSnap.rentalProperties.length} snapRc=${localBackupSnap.rentalContracts.length} expVer=${parsedExportedJson?.schemaVersion} expAtt=${parsedExportedJson?.modules?.inventory?.medicalCases?.[0]?.visits?.[0]?.attachments?.[0]?.dataUrl} expRc=${parsedExportedJson?.modules?.rentals?.contracts?.[0]?.id} expProp=${parsedExportedJson?.modules?.rentals?.properties?.[0]?.id} expMaint=${parsedExportedJson?.modules?.fleet?.maint?.[0]?.id}`
+  );
+
+  // 16.8 Module Storage Breakdown, 4/3 Base64 Headroom, IndexedDB Staging Lifecycle & EN/AR Storage Health Monitor
+  const idbMemMap = new Map<string, any>();
+  const mockIdbObjStore = {
+    put: (rec: any) => { idbMemMap.set(String(rec.key), rec); const r: any = { result: rec.key }; setTimeout(() => r.onsuccess && r.onsuccess(), 0); return r; },
+    get: (k: string) => { const r: any = { result: idbMemMap.get(String(k)) || undefined }; setTimeout(() => r.onsuccess && r.onsuccess(), 0); return r; },
+    delete: (k: string) => { idbMemMap.delete(String(k)); const r: any = { result: undefined }; setTimeout(() => r.onsuccess && r.onsuccess(), 0); return r; },
+    getAllKeys: () => { const r: any = { result: Array.from(idbMemMap.keys()) }; setTimeout(() => r.onsuccess && r.onsuccess(), 0); return r; },
+    getAll: () => { const r: any = { result: Array.from(idbMemMap.values()) }; setTimeout(() => r.onsuccess && r.onsuccess(), 0); return r; },
+    clear: () => { idbMemMap.clear(); const r: any = { result: undefined }; setTimeout(() => r.onsuccess && r.onsuccess(), 0); return r; }
+  };
+  const mockIndexedDB = {
+    open: () => {
+      const req: any = {
+        result: {
+          objectStoreNames: { contains: () => true },
+          createObjectStore: () => mockIdbObjStore,
+          transaction: () => {
+            const tx: any = { objectStore: () => mockIdbObjStore, oncomplete: null, onerror: null, onabort: null };
+            setTimeout(() => { if (tx.oncomplete) tx.oncomplete(); }, 0);
+            return tx;
+          }
+        }
+      };
+      setTimeout(() => { if (req.onsuccess) req.onsuccess(); }, 0);
+      return req;
+    }
+  };
+
+  const stgStore = new Map<string, string>();
+  stgStore.set('forecaster_auth_token', testHeaders.Authorization.replace('Bearer ', ''));
+  stgStore.set('forecaster_auth_user', JSON.stringify({ id: 'usr_stg_1', email: 'stg@test.local', vaultId: testVaultId, role: 'owner' }));
+
+  const makeMockUiNode = (tag = 'div'): any => {
+    const el: any = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      _textContent: '',
+      _innerHTML: '',
+      style: {},
+      attributes: {} as Record<string, string>,
+      children: [] as any[],
+      setAttribute(k: string, v: string) { this.attributes[k] = String(v); },
+      getAttribute(k: string) { return this.attributes[k] ?? null; },
+      appendChild(c: any) { this.children.push(c); return c; },
+      get textContent(): string { return this._textContent + this.children.map((c: any) => c.textContent).join(' '); },
+      set textContent(v: string) { this._textContent = String(v || ''); this.children = []; },
+      get innerHTML(): string { return this._innerHTML; },
+      set innerHTML(v: string) { this._innerHTML = String(v || ''); if (!v) this.children = []; this._textContent = ''; }
+    };
+    return el;
+  };
+  const devHealthEl = makeMockUiNode('div');
+  const adminHealthEl = makeMockUiNode('div');
+  const stgDocMap: Record<string, any> = {
+    'device-storage-sync-health-card': devHealthEl,
+    'admin-storage-sync-health-card': adminHealthEl
+  };
+
+  const stgSandbox: any = {
+    window: null as any,
+    indexedDB: mockIndexedDB,
+    Blob: globalThis.Blob,
+    atob: (s: string) => Buffer.from(s, 'base64').toString('binary'),
+    FileReader: class {
+      result: string = '';
+      onload: (() => void) | null = null;
+      readAsDataURL(blob: Blob) {
+        blob.arrayBuffer().then((buf) => {
+          this.result = `data:${blob.type || 'application/pdf'};base64,${Buffer.from(buf).toString('base64')}`;
+          if (this.onload) this.onload();
+        });
+      }
+    },
+    document: {
+      readyState: 'complete',
+      activeElement: null,
+      getElementById: (id: string) => stgDocMap[id] || null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: (tag: string) => makeMockUiNode(tag),
+      body: makeMockUiNode('body')
+    },
+    localStorage: {
+      getItem: (k: string) => (stgStore.has(k) ? stgStore.get(k)! : null),
+      setItem: (k: string, v: string) => stgStore.set(k, String(v)),
+      removeItem: (k: string) => stgStore.delete(k),
+      clear: () => stgStore.clear(),
+      key: (i: number) => Array.from(stgStore.keys())[i] ?? null,
+      get length() { return stgStore.size; }
+    },
+    fetch: async (url: string, init?: any) => {
+      const target = String(url || '').startsWith('http') ? String(url) : `${server.baseUrl}${url}`;
+      return fetch(target, init);
+    },
+    URL: { createObjectURL: () => 'blob:stg', revokeObjectURL: () => {} },
+    crypto: globalThis.crypto,
+    TextEncoder: globalThis.TextEncoder,
+    CustomEvent: class { constructor(public type: string, public detail?: any) {} },
+    console,
+    Date, Math, JSON, Number, String, Array, Object, Set, Map, Uint8Array, RegExp, Error, Promise, parseFloat, parseInt, isNaN,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 0,
+    clearInterval: () => {},
+    addEventListener: () => {}
+  };
+  stgSandbox.window = stgSandbox;
+  stgSandbox.window.addEventListener = () => {};
+  stgSandbox.ForecasterI18n = { getLang: () => 'en' };
+
+  vm.runInNewContext(appCoreCodePs, stgSandbox);
+  vm.runInNewContext(cloudSyncCodePs, stgSandbox);
+  await stgSandbox.ForecasterAttachmentStaging.ready();
+
+  // Save a medical case with an inline PDF attachment; staging should offload payload to IndexedDB and store a pointer in localStorage
+  const pdfDataUrl = `data:application/pdf;base64,${Buffer.from('%PDF-1.4\n%IDBTestPayload\n').toString('base64')}`;
+  stgSandbox.medicalCases = [{
+    id: 'case_stg_1',
+    title: 'IDB Staging Test Case',
+    patientName: 'Member Two',
+    visits: [{
+      visitId: 'vis_stg_1',
+      visitDate: '2026-12-10',
+      attachments: [{
+        docId: 'doc_stg_1',
+        fileName: 'scan_report.pdf',
+        mimeType: 'application/pdf',
+        sizeBytes: 24,
+        category: 'lab_results',
+        dataUrl: pdfDataUrl
+      }]
+    }]
+  }];
+  stgSandbox.transactions = [{ id: 'tx_stg_1', amount: 125, category: 'Medical', type: 'expense', date: '2026-12-10' }];
+  stgSandbox.saveTransactionsDatabase();
+  stgSandbox.saveMedicalFileDatabases();
+  // Wait for async IDB put + localStorage pointer rewrite
+  await new Promise((r) => setTimeout(r, 40));
+
+  const storedLightCases = JSON.parse(stgStore.get('pro_medical_cases_v1') || '[]');
+  const storedLightAtt = storedLightCases[0]?.visits?.[0]?.attachments?.[0];
+  const stagedInIdbCount = idbMemMap.size;
+
+  // Flush pending uploads to server attachment endpoint
+  const flushRes = await stgSandbox.ForecasterAttachmentStaging.flushPending();
+  const uploadedAtt = stgSandbox.medicalCases[0]?.visits?.[0]?.attachments?.[0];
+  const resolvedAfterCloud = await stgSandbox.ForecasterAttachmentStaging.resolveDataUrl(uploadedAtt);
+  const hydratedCases = await stgSandbox.ForecasterAttachmentStaging.hydrateCasesForExport(stgSandbox.medicalCases);
+  const usageCheck = stgSandbox.estimateLocalStorageUsage();
+
+  // Render Storage & Sync Health UI in EN & AR
+  stgSandbox.ForecasterStorageUI.setServerTelemetry({ attachmentsDiskCount: 1, attachmentsDiskBytes: 256 });
+  stgSandbox.ForecasterStorageUI.render();
+  const enDevText = devHealthEl.textContent;
+  const enAdminText = adminHealthEl.textContent;
+  stgSandbox.ForecasterI18n = { getLang: () => 'ar' };
+  stgSandbox.ForecasterStorageUI.render();
+  const arDevDir = devHealthEl.getAttribute('dir');
+  const arDevText = devHealthEl.textContent;
+
+  // Deleting case must clean up attachment from cloud too
+  stgSandbox.deleteMedicalCaseById('case_stg_1', { restoreStock: false });
+  await new Promise((r) => setTimeout(r, 40));
+
+  assert(
+    stagedInIdbCount === 1 &&
+    storedLightAtt?.stagedIn === 'idb' &&
+    !storedLightAtt?.dataUrl &&
+    flushRes.uploaded === 1 &&
+    uploadedAtt?.storageBackend === 'cloud' &&
+    !uploadedAtt?.dataUrl &&
+    resolvedAfterCloud === pdfDataUrl &&
+    hydratedCases[0]?.visits?.[0]?.attachments?.[0]?.dataUrl === pdfDataUrl &&
+    Boolean(usageCheck.moduleBreakdown?.medical) &&
+    Boolean(usageCheck.moduleBreakdown?.transactions) &&
+    usageCheck.effectiveRawAttachmentHeadroomBytes <= Math.floor(usageCheck.remainingChars * 3 / 4) &&
+    enDevText.includes('Device Storage & Sync Health') &&
+    enAdminText.includes('Server Attachment Store') &&
+    arDevDir === 'rtl' &&
+    arDevText.includes('حالة التخزين والمزامنة على الجهاز') &&
+    idbMemMap.size === 0,
+    'Module Breakdown, 4/3 Headroom, IndexedDB Staging -> Cloud Offloading -> Export Hydration & EN/AR Health UI Verified',
+    `idb=${stagedInIdbCount} lightStaged=${storedLightAtt?.stagedIn} hasLightUrl=${Boolean(storedLightAtt?.dataUrl)} uploaded=${flushRes.uploaded} backend=${uploadedAtt?.storageBackend} resolvedMatch=${resolvedAfterCloud === pdfDataUrl} hydMatch=${hydratedCases[0]?.visits?.[0]?.attachments?.[0]?.dataUrl === pdfDataUrl} arDir=${arDevDir}`
   );
 
   // ============================================================================
