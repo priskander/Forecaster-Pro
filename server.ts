@@ -6517,28 +6517,6 @@ async function startServer() {
         if (fs.existsSync(DB_FILE)) dbSizeBytes = fs.statSync(DB_FILE).size;
       } catch (e) {}
 
-      let attachmentsDiskCount = 0;
-      let attachmentsDiskBytes = 0;
-      try {
-        if (fs.existsSync(ATTACHMENTS_ROOT)) {
-          const walkStack = [ATTACHMENTS_ROOT];
-          while (walkStack.length > 0) {
-            const curDir = walkStack.pop()!;
-            const entries = fs.readdirSync(curDir, { withFileTypes: true });
-            for (const entry of entries) {
-              const full = path.resolve(curDir, entry.name);
-              if (!full.startsWith(ATTACHMENTS_ROOT + path.sep)) continue;
-              if (entry.isDirectory()) {
-                walkStack.push(full);
-              } else if (entry.isFile() && entry.name.endsWith('.json')) {
-                attachmentsDiskCount++;
-                try { attachmentsDiskBytes += fs.statSync(full).size; } catch (_) {}
-              }
-            }
-          }
-        }
-      } catch (_) {}
-
       res.json({
         ok: true,
         admin: {
@@ -6568,8 +6546,6 @@ async function startServer() {
           activeTokensCount: Object.keys(db.tokens || {}).length,
           outboxCount: (db.outbox || []).length,
           dbSizeBytes,
-          attachmentsDiskCount,
-          attachmentsDiskBytes,
           memoryRssMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
           nodeVersion: process.version,
           platform: process.platform

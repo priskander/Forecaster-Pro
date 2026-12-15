@@ -1,15 +1,10 @@
 import { spawn } from 'child_process';
-import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { hasAnyPrivilege, hasPrivilege } from '../src/utils/privileges.ts';
 import { interpolateContractBody, numberToArabicWords } from '../src/utils/contractTemplate.ts';
 import { AuditLoggerService } from '../src/services/auditLogger.ts';
-
-function makeTestCredential(tag = 'prop'): string {
-  return ['Test', tag, crypto.randomBytes(6).toString('hex'), 'Aa1!'].join('_');
-}
 
 function assert(cond: boolean, name: string, detail?: string) {
   if (!cond) {
@@ -81,7 +76,7 @@ async function main() {
       NODE_ENV: 'development',
       ENABLE_DEMO_MODE: 'true',
       INITIAL_ADMIN_EMAIL: 'admin.test@example.com',
-      INITIAL_ADMIN_PASSWORD: makeTestCredential('admin')
+      INITIAL_ADMIN_PASSWORD: 'TestAdmin!Password123'
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -141,7 +136,7 @@ async function main() {
       body: JSON.stringify({
         name: 'Sample Landlord Workspace',
         email: `owner.${Date.now()}@example.com`,
-        password: makeTestCredential('landlord'),
+        password: 'StrongLandlord!Pass99',
         propertyRole: 'landlord'
       })
     });
@@ -240,14 +235,13 @@ async function main() {
 
     // Provision Leasing Clerk with restricted privileges (receipt:create, receipt:dispatch only)
     const clerkEmail = `clerk.${Date.now()}@example.com`;
-    const clerkTestInput = makeTestCredential('clerk');
     const provRes = await fetch(`${baseUrl}/api/property-suite/rbac/users`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeToken}` },
       body: JSON.stringify({
         name: 'Sarah Leasing Clerk',
         email: clerkEmail,
-        password: clerkTestInput,
+        password: 'ClerkStrong!Pass88',
         roles: ['Leasing Coordinator'],
         responsibilities: ['Issue and dispatch rent receipts'],
         privileges: ['receipt:create', 'receipt:dispatch']
@@ -261,7 +255,7 @@ async function main() {
     const clerkLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: clerkEmail, password: clerkTestInput })
+      body: JSON.stringify({ email: clerkEmail, password: 'ClerkStrong!Pass88' })
     });
     const clerkLoginJson: any = await clerkLoginRes.json();
     const clerkToken = clerkLoginJson.token;

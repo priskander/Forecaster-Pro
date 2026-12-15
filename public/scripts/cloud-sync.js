@@ -12,7 +12,6 @@
   const AUTOSYNC_STORAGE_KEY = 'forecaster_cloud_autosync_enabled';
   const LAST_SYNC_KEY = 'forecaster_cloud_last_sync_time';
   const DIRTY_KEY = 'forecaster_cloud_pending_changes';
-  const SYNC_QUEUE_KEY = 'forecaster_sync_queue_v1';
   const LOCAL_SAFETY_SNAPSHOT_KEY = 'forecaster_pre_pull_local_snapshot_v1';
   const LOCAL_SAFETY_SNAPSHOT_STAGING_KEY = 'forecaster_pre_pull_local_snapshot_staging_v1';
   const LOCAL_SAFETY_SNAPSHOT_PREV_KEY = 'forecaster_pre_pull_local_snapshot_prev_v1';
@@ -1378,14 +1377,10 @@
             try { await window.ForecasterAttachmentStaging.flushPending(); } catch (_) {}
           }
           const changeSeqAtStart = this._changeSeq || 0;
-          const syncStartedAt = Date.now();
           if (typeof window.ForecasterSupabase.syncWorkspaceToSupabase === 'function') {
             const sbRes = await window.ForecasterSupabase.syncWorkspaceToSupabase();
             if (!sbRes || sbRes.ok !== true) {
               this._lastSyncError = (sbRes && sbRes.error) || 'Cloud Sync Blocked (Local Saved): Active workspace membership required.';
-              if (window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.markAllPendingFailed === 'function') {
-                window.ForecasterSyncQueue.markAllPendingFailed('SUPABASE_BLOCKED');
-              }
               if (showFeedback && typeof window.triggerToast === 'function') {
                 window.triggerToast(this._lastSyncError, 'info');
               }
@@ -1394,9 +1389,6 @@
           }
           localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
           const noNewEditsDuringSync = (this._changeSeq || 0) === changeSeqAtStart;
-          if (window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.markSyncedBefore === 'function') {
-            window.ForecasterSyncQueue.markSyncedBefore(syncStartedAt);
-          }
           if (noNewEditsDuringSync) {
             try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
           } else {
@@ -1425,7 +1417,6 @@
           try { await window.ForecasterAttachmentStaging.flushPending(); } catch (_) {}
         }
         const legacyChangeSeqAtStart = this._changeSeq || 0;
-        const legacySyncStartedAt = Date.now();
 
         // Step 1: Build RBAC-safe payload from local state to push/merge
         const fullLocal = this.getLocalData();
@@ -1478,9 +1469,6 @@
             try { localStorage.setItem(DIRTY_KEY, 'true'); } catch (_) {}
           }
           this._lastSyncError = conflictBody?.error || 'Newer cloud revision pulled to prevent overwrite.';
-          if (window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.markAllPendingFailed === 'function') {
-            window.ForecasterSyncQueue.markAllPendingFailed('HTTP_409_CONFLICT');
-          }
           if (showFeedback && typeof window.triggerToast === 'function') {
             window.triggerToast('Cloud had a newer revision; merged latest data safely before syncing.', 'info');
           }
@@ -1505,9 +1493,6 @@
           const syncTime = new Date().toISOString();
           localStorage.setItem(LAST_SYNC_KEY, syncTime);
           const legacyNoNewEdits = (this._changeSeq || 0) === legacyChangeSeqAtStart;
-          if (window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.markSyncedBefore === 'function') {
-            window.ForecasterSyncQueue.markSyncedBefore(legacySyncStartedAt);
-          }
           if (legacyNoNewEdits) {
             try { localStorage.removeItem(DIRTY_KEY); } catch (_) {}
           } else {
@@ -1538,10 +1523,6 @@
         return false;
       } catch (err) {
         this._lastSyncError = err?.message || 'Cloud sync failed.';
-        if (window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.markAllPendingFailed === 'function') {
-          const m = String(err?.message || '').match(/HTTP\s+(\d+)/i);
-          window.ForecasterSyncQueue.markAllPendingFailed(m ? `HTTP_${m[1]}` : 'SYNC_FAILED');
-        }
         console.warn('[Forecaster CloudSync] Background sync notice:', err?.name || 'BACKGROUND_SYNC_WARN');
         const now = Date.now();
         const isAuthOrPermError = /401|403|forbidden|session|auth/i.test(String(err?.message || ''));
@@ -1686,10 +1667,6 @@
         if (snap && snap.capturedAt) {
           recoverBtn.title = `Restore pre-pull local snapshot from ${new Date(snap.capturedAt).toLocaleString()}`;
         }
-      }
-
-      if (typeof window !== 'undefined' && window.ForecasterStorageUI && typeof window.ForecasterStorageUI.scheduleRefresh === 'function') {
-        window.ForecasterStorageUI.scheduleRefresh();
       }
     },
 
@@ -1931,25 +1908,21 @@
       return out;
     },
 
-    // Per-module view of what is still unsynchronized (flags, dirty state, reversals, staged binaries, sync queue)
+    // Per-module view of what is still unsynchronized (flags, dirty state, reversals, staged binaries)
     getPendingSummary: function() {
       const countPending = (key, mem) => _safeReadJsonArray(key, mem).filter((i) => i && typeof i === 'object' && _isPendingRecordStatus(i)).length;
       const reversals = this.getPendingReversals();
-      const qCounts = (window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.getModuleCounts === 'function')
-        ? window.ForecasterSyncQueue.getModuleCounts()
-        : {};
       let dirty = false;
       try { dirty = localStorage.getItem(DIRTY_KEY) === 'true'; } catch (_) {}
       return {
         dirty,
-        medical: countPending('pro_medical_cases_v1', window.medicalCases) + (reversals.case || []).length + Number(qCounts.medical?.active || 0),
-        pendingAttachments: ((window.ForecasterAttachmentStaging && typeof window.ForecasterAttachmentStaging.getPendingAttachmentCount === 'function')
-          ? window.ForecasterAttachmentStaging.getPendingAttachmentCount() : 0) + Number(qCounts.attachments?.active || 0),
-        inventory: countPending('pro_stock', window.stockData) + countPending('pro_pharmacy', window.pharmacyData) + countPending('pro_spare_parts', null) + (reversals.stock || []).length + (reversals.pharmacy || []).length + Number(qCounts.pharmacy_stock?.active || 0),
-        vehicles: countPending('pro_vehicles', window.vehicles) + countPending('pro_vehicle_fuel', window.fuels) + countPending('pro_vehicle_maintenance', window.maint) + (reversals.maint || []).length + Number(qCounts.vehicles?.active || 0),
-        property: countPending('pro_rental_properties_v1', null) + countPending('pro_rental_contracts_v1', null) + (reversals.rental || []).length + Number(qCounts.rentals?.active || 0),
-        transactions: countPending('pro_transactions', window.transactions) + countPending('pro_account_transfers', window.accountTransfers) + (reversals.txn || []).length + Number(qCounts.transactions?.active || 0),
-        queueByModule: qCounts
+        medical: countPending('pro_medical_cases_v1', window.medicalCases) + (reversals.case || []).length,
+        pendingAttachments: (window.ForecasterAttachmentStaging && typeof window.ForecasterAttachmentStaging.getPendingAttachmentCount === 'function')
+          ? window.ForecasterAttachmentStaging.getPendingAttachmentCount() : 0,
+        inventory: countPending('pro_stock', window.stockData) + countPending('pro_pharmacy', window.pharmacyData) + countPending('pro_spare_parts', null) + (reversals.stock || []).length + (reversals.pharmacy || []).length,
+        vehicles: countPending('pro_vehicles', window.vehicles) + countPending('pro_vehicle_fuel', window.fuels) + countPending('pro_vehicle_maintenance', window.maint) + (reversals.maint || []).length,
+        property: countPending('pro_rental_properties_v1', null) + countPending('pro_rental_contracts_v1', null) + (reversals.rental || []).length,
+        transactions: countPending('pro_transactions', window.transactions) + countPending('pro_account_transfers', window.accountTransfers) + (reversals.txn || []).length
       };
     },
 
@@ -2184,17 +2157,7 @@
         }
       } catch (_) {}
       try {
-        if (window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.clearConfirmed === 'function') {
-          window.ForecasterSyncQueue.clearConfirmed();
-        }
-      } catch (_) {}
-      try {
         window.dispatchEvent(new CustomEvent('forecaster:storage-pruned', { detail: { removedKeys, retainedKeys, usageStats, source: options.source || 'sync' } }));
-      } catch (_) {}
-      try {
-        if (window.ForecasterStorageUI && typeof window.ForecasterStorageUI.scheduleRefresh === 'function') {
-          window.ForecasterStorageUI.scheduleRefresh();
-        }
       } catch (_) {}
 
       return {
@@ -2208,510 +2171,6 @@
     }
   };
 
-  // ---------------------------------------------------------------------------
-  // SANITIZED SYNC QUEUE (Non-PII metadata only; Demo Mode isolated)
-  // ---------------------------------------------------------------------------
-  const QUEUE_MODULES = new Set(['medical', 'attachments', 'pharmacy_stock', 'vehicles', 'rentals', 'transactions']);
-  const QUEUE_OPS = new Set(['upsert', 'delete', 'upload', 'sync']);
-  const QUEUE_STATUSES = new Set(['pending', 'synced', 'failed']);
-
-  function sanitizeQueueToken(val, maxLen = 64) {
-    return String(val || '').replace(/[^a-zA-Z0-9_.:-]/g, '').slice(0, maxLen);
-  }
-
-  function mapStorageKeyToModule(key) {
-    const k = String(key || '').toLowerCase();
-    if (k.startsWith('pro_medical_') || k === 'pro_family_members_v1') return 'medical';
-    if (k === 'pro_pharmacy' || k === 'pro_stock' || k === 'pro_spare_parts' || k === 'pro_hidden_items') return 'pharmacy_stock';
-    if (k === 'pro_vehicles' || k === 'pro_vehicle_fuel' || k === 'pro_vehicle_maintenance') return 'vehicles';
-    if (k.startsWith('pro_rental_')) return 'rentals';
-    if (k === 'pro_transactions' || k === 'pro_accounts' || k === 'pro_account_transfers' || k === 'pro_installment_plans_v1' || k === 'pro_budget_limits' || k.startsWith('pro_custom_') || k === 'pro_category_icon_overrides_v1') return 'transactions';
-    return '';
-  }
-
-  function sanitizeQueueEntry(raw) {
-    if (!raw || typeof raw !== 'object') return null;
-    const mod = QUEUE_MODULES.has(raw.module) ? raw.module : '';
-    const entityKey = sanitizeQueueToken(raw.entityKey, 64);
-    if (!mod || !entityKey) return null;
-    const op = QUEUE_OPS.has(raw.op) ? raw.op : 'upsert';
-    const status = QUEUE_STATUSES.has(raw.status) ? raw.status : 'pending';
-    const retries = Math.max(0, Math.min(999, Number(raw.retries) || 0));
-    const lastErrorCode = sanitizeQueueToken(raw.lastErrorCode, 40);
-    const updatedAt = typeof raw.updatedAt === 'string' && !Number.isNaN(Date.parse(raw.updatedAt))
-      ? raw.updatedAt
-      : new Date().toISOString();
-    const queueId = sanitizeQueueToken(raw.queueId || `${mod}:${entityKey}`, 80);
-    return { queueId, module: mod, entityKey, op, status, retries, lastErrorCode, updatedAt };
-  }
-
-  function readQueueRaw() {
-    if (isCloudSyncDemoMode()) return [];
-    try {
-      const str = localStorage.getItem(SYNC_QUEUE_KEY);
-      if (!str) return [];
-      const arr = JSON.parse(str);
-      return Array.isArray(arr) ? arr.map(sanitizeQueueEntry).filter(Boolean) : [];
-    } catch (_) {
-      return [];
-    }
-  }
-
-  function writeQueueRaw(list) {
-    if (isCloudSyncDemoMode()) return false;
-    const clean = (Array.isArray(list) ? list : []).map(sanitizeQueueEntry).filter(Boolean).slice(-200);
-    window.__forecasterLifecyclePersisting = true;
-    try {
-      if (clean.length === 0) {
-        try { localStorage.removeItem(SYNC_QUEUE_KEY); } catch (_) {}
-        return true;
-      }
-      localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(clean));
-      return true;
-    } catch (_) {
-      return false;
-    } finally {
-      window.__forecasterLifecyclePersisting = false;
-    }
-  }
-
-  window.ForecasterSyncQueue = {
-    STORAGE_KEY: SYNC_QUEUE_KEY,
-    sanitizeEntry: sanitizeQueueEntry,
-    mapKeyToModule: mapStorageKeyToModule,
-
-    getAll: function() {
-      return readQueueRaw();
-    },
-
-    enqueue: function(module, entityKey, op = 'upsert') {
-      if (isCloudSyncDemoMode()) return null;
-      const mod = QUEUE_MODULES.has(module) ? module : '';
-      const cleanKey = sanitizeQueueToken(entityKey, 64);
-      if (!mod || !cleanKey) return null;
-      const list = readQueueRaw();
-      const queueId = sanitizeQueueToken(`${mod}:${cleanKey}`, 80);
-      const nowIso = new Date().toISOString();
-      const idx = list.findIndex((x) => x.queueId === queueId);
-      const next = sanitizeQueueEntry({
-        queueId,
-        module: mod,
-        entityKey: cleanKey,
-        op,
-        status: 'pending',
-        retries: idx >= 0 ? list[idx].retries : 0,
-        lastErrorCode: '',
-        updatedAt: nowIso
-      });
-      if (idx >= 0) list[idx] = next;
-      else list.push(next);
-      writeQueueRaw(list);
-      if (window.ForecasterStorageUI && typeof window.ForecasterStorageUI.scheduleRefresh === 'function') {
-        window.ForecasterStorageUI.scheduleRefresh();
-      }
-      return next;
-    },
-
-    enqueueKey: function(storageKey, op = 'upsert') {
-      const mod = mapStorageKeyToModule(storageKey);
-      if (!mod) return null;
-      return this.enqueue(mod, storageKey, op);
-    },
-
-    markSynced: function(module, entityKey) {
-      if (isCloudSyncDemoMode()) return;
-      const mod = QUEUE_MODULES.has(module) ? module : '';
-      const cleanKey = sanitizeQueueToken(entityKey, 64);
-      if (!mod || !cleanKey) return;
-      const queueId = sanitizeQueueToken(`${mod}:${cleanKey}`, 80);
-      const list = readQueueRaw();
-      let changed = false;
-      list.forEach((it) => {
-        if (it.queueId === queueId) {
-          it.status = 'synced';
-          it.lastErrorCode = '';
-          it.updatedAt = new Date().toISOString();
-          changed = true;
-        }
-      });
-      if (changed) writeQueueRaw(list);
-    },
-
-    markFailed: function(module, entityKey, errorCode = 'FAILED') {
-      if (isCloudSyncDemoMode()) return;
-      const mod = QUEUE_MODULES.has(module) ? module : '';
-      const cleanKey = sanitizeQueueToken(entityKey, 64);
-      if (!mod || !cleanKey) return;
-      const queueId = sanitizeQueueToken(`${mod}:${cleanKey}`, 80);
-      const list = readQueueRaw();
-      const idx = list.findIndex((x) => x.queueId === queueId);
-      const code = sanitizeQueueToken(errorCode || 'FAILED', 40) || 'FAILED';
-      if (idx >= 0) {
-        list[idx].status = 'failed';
-        list[idx].retries = Math.min(999, (Number(list[idx].retries) || 0) + 1);
-        list[idx].lastErrorCode = code;
-        list[idx].updatedAt = new Date().toISOString();
-      } else {
-        list.push(sanitizeQueueEntry({
-          queueId,
-          module: mod,
-          entityKey: cleanKey,
-          op: 'upsert',
-          status: 'failed',
-          retries: 1,
-          lastErrorCode: code,
-          updatedAt: new Date().toISOString()
-        }));
-      }
-      writeQueueRaw(list);
-      if (window.ForecasterStorageUI && typeof window.ForecasterStorageUI.scheduleRefresh === 'function') {
-        window.ForecasterStorageUI.scheduleRefresh();
-      }
-    },
-
-    markSyncedBefore: function(epochMs) {
-      if (isCloudSyncDemoMode()) return;
-      const cutoff = Number(epochMs) || Date.now();
-      const list = readQueueRaw();
-      let changed = false;
-      list.forEach((it) => {
-        if (it.module === 'attachments') return; // attachments are confirmed per-upload
-        const ts = Date.parse(it.updatedAt || '');
-        if ((it.status === 'pending' || it.status === 'failed') && (Number.isNaN(ts) || ts <= cutoff)) {
-          it.status = 'synced';
-          it.lastErrorCode = '';
-          it.updatedAt = new Date().toISOString();
-          changed = true;
-        }
-      });
-      if (changed) writeQueueRaw(list);
-    },
-
-    markAllPendingFailed: function(errorCode = 'SYNC_FAILED') {
-      if (isCloudSyncDemoMode()) return;
-      const code = sanitizeQueueToken(errorCode || 'SYNC_FAILED', 40) || 'SYNC_FAILED';
-      const list = readQueueRaw();
-      let changed = false;
-      list.forEach((it) => {
-        if (it.status === 'pending') {
-          it.status = 'failed';
-          it.retries = Math.min(999, (Number(it.retries) || 0) + 1);
-          it.lastErrorCode = code;
-          it.updatedAt = new Date().toISOString();
-          changed = true;
-        }
-      });
-      if (changed) writeQueueRaw(list);
-    },
-
-    removeEntity: function(module, entityKey) {
-      if (isCloudSyncDemoMode()) return;
-      const queueId = sanitizeQueueToken(`${module}:${entityKey}`, 80);
-      const list = readQueueRaw().filter((x) => x.queueId !== queueId);
-      writeQueueRaw(list);
-    },
-
-    clearConfirmed: function() {
-      if (isCloudSyncDemoMode()) return;
-      const remaining = readQueueRaw().filter((x) => x.status !== 'synced');
-      writeQueueRaw(remaining);
-    },
-
-    clearAll: function() {
-      try { localStorage.removeItem(SYNC_QUEUE_KEY); } catch (_) {}
-    },
-
-    getModuleCounts: function() {
-      const counts = {
-        medical: { pending: 0, failed: 0, synced: 0, active: 0 },
-        attachments: { pending: 0, failed: 0, synced: 0, active: 0 },
-        pharmacy_stock: { pending: 0, failed: 0, synced: 0, active: 0 },
-        vehicles: { pending: 0, failed: 0, synced: 0, active: 0 },
-        rentals: { pending: 0, failed: 0, synced: 0, active: 0 },
-        transactions: { pending: 0, failed: 0, synced: 0, active: 0 }
-      };
-      readQueueRaw().forEach((it) => {
-        const b = counts[it.module];
-        if (!b) return;
-        if (it.status === 'pending') { b.pending++; b.active++; }
-        else if (it.status === 'failed') { b.failed++; b.active++; }
-        else if (it.status === 'synced') { b.synced++; }
-      });
-      return counts;
-    }
-  };
-
-  // ---------------------------------------------------------------------------
-  // STORAGE & SYNC HEALTH UI CONTROLLER (EN/AR + Demo Isolation + Safe DOM)
-  // ---------------------------------------------------------------------------
-  const STORAGE_UI_STRINGS = {
-    en: {
-      title: 'Device Storage & Sync Health',
-      adminTitle: 'Workspace & Cloud Storage Health',
-      subtitle: 'Live browser storage budget, attachment staging, and per-module sync status.',
-      adminSubtitle: 'Cloud attachment footprint plus this device\'s local storage & sync queue telemetry.',
-      demoBadge: 'Demo Mode — Memory Only (0 B Saved Locally)',
-      usedLabel: 'Browser Storage Used',
-      freeLabel: 'Available Space',
-      rawHeadroomLabel: 'Raw File Headroom (~33% base64 overhead)',
-      lowWarn: 'Browser storage is running low. Sync to cloud or clean synced cache before uploading large files.',
-      idbLabel: 'IndexedDB Staged Files',
-      idbReady: 'Active',
-      idbUnavailable: 'Unavailable (Fallback)',
-      serverAttLabel: 'Server Attachment Store',
-      filesWord: 'file(s)',
-      syncNowBtn: 'Sync Now',
-      pruneBtn: 'Clean Synced Cache',
-      pruneBlockedDirty: 'Sync pending changes first before cleaning browser cache.',
-      pruneDone: 'Synced browser cache cleaned; active records preserved.',
-      moduleBreakdownTitle: 'Storage by Module',
-      syncQueueTitle: 'Sync Status by Module',
-      statusSynced: 'Synced',
-      statusPending: 'Pending',
-      statusFailed: 'Failed',
-      modules: {
-        medical: 'Medical Cases',
-        attachments: 'Attachments',
-        pharmacy_stock: 'Pharmacy & Stock',
-        vehicles: 'Vehicles & Fleet',
-        rentals: 'Property & Rentals',
-        transactions: 'Transactions & Accounts',
-        settings_other: 'Settings & Metadata'
-      }
-    },
-    ar: {
-      title: 'حالة التخزين والمزامنة على الجهاز',
-      adminTitle: 'صحة التخزين السحابي وتخزين الجهاز',
-      subtitle: 'سعة تخزين المتصفح الحالية، تخزين المرفقات المؤقت، وحالة المزامنة لكل قسم.',
-      adminSubtitle: 'حجم المرفقات على الخادم مع مؤشرات التخزين المحلي وطابور المزامنة على هذا الجهاز.',
-      demoBadge: 'الوضع التجريبي — في الذاكرة فقط (0 بايت محفوظة محلياً)',
-      usedLabel: 'المستخدم من تخزين المتصفح',
-      freeLabel: 'المساحة المتاحة',
-      rawHeadroomLabel: 'الحد الفعلي للملفات (بعد زيادة ~33% لـ base64)',
-      lowWarn: 'مساحة تخزين المتصفح منخفضة. قم بالمزامنة أو تنظيف الذاكرة المؤقتة قبل رفع ملفات كبيرة.',
-      idbLabel: 'المرفقات المحفوظة مؤقتاً (IndexedDB)',
-      idbReady: 'نشط',
-      idbUnavailable: 'غير متاح (وضع بديل)',
-      serverAttLabel: 'مرفقات الخادم',
-      filesWord: 'ملف',
-      syncNowBtn: 'مزامنة الآن',
-      pruneBtn: 'تنظيف الذاكرة المتزامنة',
-      pruneBlockedDirty: 'قم بمزامنة التغييرات المعلقة أولاً قبل تنظيف الذاكرة.',
-      pruneDone: 'تم تنظيف بيانات المتصفح المتزامنة مع الإبقاء على السجلات النشطة.',
-      moduleBreakdownTitle: 'التخزين حسب القسم',
-      syncQueueTitle: 'حالة المزامنة حسب القسم',
-      statusSynced: 'متزامن',
-      statusPending: 'قيد الانتظار',
-      statusFailed: 'فشل',
-      modules: {
-        medical: 'الملف الطبي',
-        attachments: 'المرفقات',
-        pharmacy_stock: 'الصيدلية والمخزون',
-        vehicles: 'المركبات والأسطول',
-        rentals: 'العقارات والإيجارات',
-        transactions: 'المعاملات والحسابات',
-        settings_other: 'الإعدادات والبيانات'
-      }
-    }
-  };
-
-  let _serverTelemetry = { attachmentsDiskCount: null, attachmentsDiskBytes: null };
-  let _uiRefreshTimer = null;
-
-  function uiLang() {
-    try {
-      if (window.ForecasterI18n && typeof window.ForecasterI18n.getLang === 'function') {
-        return window.ForecasterI18n.getLang() === 'ar' ? 'ar' : 'en';
-      }
-    } catch (_) {}
-    return 'en';
-  }
-
-  function fmtBytes(bytes) {
-    const b = Math.max(0, Number(bytes) || 0);
-    if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2)} MB`;
-    if (b >= 1024) return `${(b / 1024).toFixed(1)} KB`;
-    return `${Math.round(b)} B`;
-  }
-
-  function elNode(tag, cls, text) {
-    const n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (text !== undefined && text !== null) n.textContent = String(text);
-    return n;
-  }
-
-  function renderHealthCard(container, isAdminCard) {
-    if (!container || typeof document === 'undefined') return;
-    const lang = uiLang();
-    const t = STORAGE_UI_STRINGS[lang];
-    const isRtl = lang === 'ar';
-    const demo = isCloudSyncDemoMode();
-    const stats = (typeof window.estimateLocalStorageUsage === 'function')
-      ? window.estimateLocalStorageUsage()
-      : { usedChars: 0, quotaChars: 5242880, remainingChars: 5242880, usagePercent: 0, usedMb: 0, quotaMb: 5, remainingMb: 5, effectiveRawAttachmentHeadroomBytes: 3931830, storageLow: false, moduleBreakdown: {} };
-    const idb = (window.ForecasterAttachmentStaging && typeof window.ForecasterAttachmentStaging.getStagingStats === 'function')
-      ? window.ForecasterAttachmentStaging.getStagingStats()
-      : { usable: false, count: 0, totalBytes: 0 };
-    const summary = window.ForecasterStorageLifecycle.getPendingSummary();
-    const qCounts = summary.queueByModule || {};
-
-    container.setAttribute('dir', isRtl ? 'rtl' : 'ltr');
-    container.innerHTML = '';
-
-    // Header
-    const header = elNode('div', 'flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-200/70 dark:border-slate-700');
-    const titleWrap = elNode('div', '');
-    const h4 = elNode('h4', 'text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2', (isAdminCard ? '🖥️ ' : '💾 ') + (isAdminCard ? t.adminTitle : t.title));
-    const p = elNode('p', 'text-xs text-slate-500 dark:text-slate-400 mt-0.5', isAdminCard ? t.adminSubtitle : t.subtitle);
-    titleWrap.appendChild(h4);
-    titleWrap.appendChild(p);
-    header.appendChild(titleWrap);
-
-    if (demo) {
-      header.appendChild(elNode('span', 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 shrink-0', t.demoBadge));
-    } else {
-      const actions = elNode('div', 'flex flex-wrap items-center gap-2 shrink-0');
-      const syncBtn = elNode('button', 'px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition cursor-pointer', '🔄 ' + t.syncNowBtn);
-      syncBtn.type = 'button';
-      syncBtn.onclick = () => { if (window.ForecasterCloudSync) window.ForecasterCloudSync.syncNow(true); };
-
-      const pruneGuard = window.ForecasterStorageLifecycle.canPruneStorage({ confirmed: true });
-      const pruneBtn = elNode('button', 'px-3 py-1.5 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed', '🧹 ' + t.pruneBtn);
-      pruneBtn.type = 'button';
-      if (!pruneGuard.ok) pruneBtn.title = t.pruneBlockedDirty;
-      pruneBtn.onclick = () => { window.ForecasterStorageUI.cleanSyncedCache(); };
-
-      actions.appendChild(pruneBtn);
-      actions.appendChild(syncBtn);
-      header.appendChild(actions);
-    }
-    container.appendChild(header);
-
-    // Usage Bar + Summary KPIs
-    const usedMbStr = demo ? '0.00' : (Number(stats.usedMb ?? (stats.usedChars / (1024 * 1024))).toFixed(2));
-    const quotaMbStr = (Number(stats.quotaMb ?? (stats.quotaChars / (1024 * 1024))).toFixed(2));
-    const pct = demo ? 0 : Math.min(100, Number(stats.usagePercent || 0));
-    const remStr = demo ? quotaMbStr : (Number(stats.remainingMb ?? (stats.remainingChars / (1024 * 1024))).toFixed(2));
-    const rawHeadroomStr = demo ? fmtBytes(stats.effectiveRawAttachmentHeadroomBytes || 3931830) : fmtBytes(stats.effectiveRawAttachmentHeadroomBytes || 0);
-
-    const meterBox = elNode('div', 'bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2');
-    const meterTop = elNode('div', 'flex flex-wrap items-center justify-between gap-2 text-xs');
-    meterTop.appendChild(elNode('span', 'font-bold text-slate-700 dark:text-slate-200', t.usedLabel));
-    meterTop.appendChild(elNode('span', 'font-extrabold tabular-nums text-slate-900 dark:text-white', `${usedMbStr} MB / ${quotaMbStr} MB (${pct}%)`));
-    meterBox.appendChild(meterTop);
-
-    const barOuter = elNode('div', 'w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden');
-    const barColor = pct >= 85 ? 'bg-rose-500' : (pct >= 70 ? 'bg-amber-500' : 'bg-emerald-500');
-    const barInner = elNode('div', `h-full rounded-full transition-all ${barColor}`);
-    barInner.style.width = `${Math.max(pct > 0 ? 2 : 0, pct)}%`;
-    barOuter.appendChild(barInner);
-    meterBox.appendChild(barOuter);
-
-    const meterMeta = elNode('div', 'grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11px]');
-    meterMeta.appendChild(elNode('div', 'text-slate-600 dark:text-slate-300 tabular-nums', `${t.freeLabel}: ${remStr} MB`));
-    meterMeta.appendChild(elNode('div', 'text-slate-600 dark:text-slate-300 tabular-nums', `${t.rawHeadroomLabel}: ${rawHeadroomStr}`));
-    const idbStatusText = `${t.idbLabel}: ${idb.usable ? t.idbReady : t.idbUnavailable} (${idb.count} ${t.filesWord}, ${fmtBytes(idb.totalBytes)})`;
-    meterMeta.appendChild(elNode('div', 'text-slate-600 dark:text-slate-300 tabular-nums', idbStatusText));
-    meterBox.appendChild(meterMeta);
-
-    if (isAdminCard && _serverTelemetry.attachmentsDiskCount !== null) {
-      meterBox.appendChild(elNode('div', 'pt-1 border-t border-slate-100 dark:border-slate-800 text-[11px] font-semibold text-purple-700 dark:text-purple-300 tabular-nums', `${t.serverAttLabel}: ${_serverTelemetry.attachmentsDiskCount} ${t.filesWord} (${fmtBytes(_serverTelemetry.attachmentsDiskBytes || 0)})`));
-    }
-    container.appendChild(meterBox);
-
-    if (!demo && stats.storageLow) {
-      container.appendChild(elNode('div', 'p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs font-bold text-amber-800 dark:text-amber-200', '⚠️ ' + t.lowWarn));
-    }
-
-    // Per-module Storage + Sync Queue Grids
-    const grids = elNode('div', 'grid grid-cols-1 lg:grid-cols-2 gap-3');
-
-    // Module storage breakdown
-    const mbWrap = elNode('div', 'bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2');
-    mbWrap.appendChild(elNode('div', 'text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400', t.moduleBreakdownTitle));
-    const mbGrid = elNode('div', 'grid grid-cols-2 gap-1.5');
-    const breakdown = stats.moduleBreakdown || {};
-    ['medical', 'pharmacy_stock', 'transactions', 'vehicles', 'rentals', 'settings_other'].forEach((modKey) => {
-      const entry = breakdown[modKey] || { chars: 0 };
-      const row = elNode('div', 'flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 text-[11px]');
-      row.appendChild(elNode('span', 'text-slate-700 dark:text-slate-200 font-semibold truncate', t.modules[modKey] || modKey));
-      row.appendChild(elNode('span', 'font-bold tabular-nums text-slate-900 dark:text-white shrink-0', demo ? '0 B' : fmtBytes(entry.chars || 0)));
-      mbGrid.appendChild(row);
-    });
-    mbWrap.appendChild(mbGrid);
-    grids.appendChild(mbWrap);
-
-    // Per-module Sync Status
-    const sqWrap = elNode('div', 'bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2');
-    sqWrap.appendChild(elNode('div', 'text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400', t.syncQueueTitle));
-    const sqGrid = elNode('div', 'grid grid-cols-2 gap-1.5');
-    const modRows = [
-      { key: 'medical', pending: summary.medical, failed: Number(qCounts.medical?.failed || 0) },
-      { key: 'attachments', pending: summary.pendingAttachments, failed: Number(qCounts.attachments?.failed || 0) },
-      { key: 'pharmacy_stock', pending: summary.inventory, failed: Number(qCounts.pharmacy_stock?.failed || 0) },
-      { key: 'vehicles', pending: summary.vehicles, failed: Number(qCounts.vehicles?.failed || 0) },
-      { key: 'rentals', pending: summary.property, failed: Number(qCounts.rentals?.failed || 0) },
-      { key: 'transactions', pending: summary.transactions, failed: Number(qCounts.transactions?.failed || 0) }
-    ];
-    modRows.forEach((m) => {
-      const row = elNode('div', 'flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 text-[11px]');
-      row.appendChild(elNode('span', 'text-slate-700 dark:text-slate-200 font-semibold truncate', t.modules[m.key] || m.key));
-      let badgeCls = 'px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 shrink-0';
-      let badgeTxt = t.statusSynced;
-      if (!demo && m.failed > 0) {
-        badgeCls = 'px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300 shrink-0 tabular-nums';
-        badgeTxt = `${t.statusFailed} (${m.failed})`;
-      } else if (!demo && m.pending > 0) {
-        badgeCls = 'px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 shrink-0 tabular-nums';
-        badgeTxt = `${t.statusPending} (${m.pending})`;
-      }
-      row.appendChild(elNode('span', badgeCls, badgeTxt));
-      sqGrid.appendChild(row);
-    });
-    sqWrap.appendChild(sqGrid);
-    grids.appendChild(sqWrap);
-
-    container.appendChild(grids);
-  }
-
-  window.ForecasterStorageUI = {
-    setServerTelemetry: function(tel) {
-      if (!tel || typeof tel !== 'object') return;
-      _serverTelemetry.attachmentsDiskCount = (typeof tel.attachmentsDiskCount === 'number') ? tel.attachmentsDiskCount : null;
-      _serverTelemetry.attachmentsDiskBytes = (typeof tel.attachmentsDiskBytes === 'number') ? tel.attachmentsDiskBytes : null;
-    },
-
-    render: function() {
-      if (typeof document === 'undefined') return;
-      const devCard = document.getElementById('device-storage-sync-health-card');
-      if (devCard) renderHealthCard(devCard, false);
-      const adminCard = document.getElementById('admin-storage-sync-health-card');
-      if (adminCard) renderHealthCard(adminCard, true);
-    },
-
-    scheduleRefresh: function() {
-      if (typeof document === 'undefined') return;
-      if (_uiRefreshTimer) return;
-      _uiRefreshTimer = setTimeout(() => {
-        _uiRefreshTimer = null;
-        this.render();
-      }, 60);
-    },
-
-    cleanSyncedCache: function() {
-      const t = STORAGE_UI_STRINGS[uiLang()];
-      const res = window.ForecasterStorageLifecycle.pruneSyncedLocalStorage({ confirmed: true, source: 'manual_ui_clean' });
-      if (res && res.ok && res.pruned) {
-        if (typeof window.triggerToast === 'function') window.triggerToast(t.pruneDone, 'success');
-      } else {
-        if (typeof window.triggerToast === 'function') window.triggerToast(t.pruneBlockedDirty, 'info');
-      }
-      this.render();
-      return res;
-    }
-  };
-
   window.restoreMasterHistory = function(showFeedback = true, options = {}) {
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.restoreHistory === 'function') {
       return window.ForecasterCloudSync.restoreHistory(showFeedback, options);
@@ -2722,9 +2181,5 @@
   // Wire into lifecycle
   window.addEventListener('DOMContentLoaded', () => {
     window.ForecasterCloudSync.init();
-    if (window.ForecasterStorageUI) window.ForecasterStorageUI.render();
-  });
-  window.addEventListener('forecaster:storage-pruned', () => {
-    if (window.ForecasterStorageUI) window.ForecasterStorageUI.scheduleRefresh();
   });
 })();

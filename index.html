@@ -87,7 +87,6 @@
       // 4. Update mobile bottom nav items
       document.querySelectorAll('.mobile-nav-item').forEach(function(btn) {
         const targetView = btn.getAttribute('data-target-view');
-        if (!targetView) return;
         if (targetView === cleanId) {
           btn.classList.add('text-blue-600', 'dark:text-blue-400');
           btn.classList.remove('text-slate-500', 'dark:text-slate-400');
@@ -132,13 +131,6 @@
         } catch(err) {}
       }
 
-      if (typeof window.ForecasterAuth?.syncProfileMenuActiveState === 'function') {
-        try { window.ForecasterAuth.syncProfileMenuActiveState(cleanId); } catch(err) {}
-      }
-      if (typeof window.ForecasterAuth?.closeProfileDropdown === 'function') {
-        try { window.ForecasterAuth.closeProfileDropdown(); } catch(err) {}
-      }
-
       setTimeout(function() {
         try {
           if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
@@ -154,9 +146,6 @@
       const isCurrentlyOpen = !drawer.classList.contains('hidden');
       const shouldOpen = (typeof forceOpen === 'boolean') ? forceOpen : !isCurrentlyOpen;
       if (shouldOpen) {
-        if (typeof window.ForecasterAuth?.closeProfileDropdown === 'function') {
-          try { window.ForecasterAuth.closeProfileDropdown(); } catch (_) {}
-        }
         drawer.classList.remove('hidden');
         drawer.style.display = 'flex';
         document.body.classList.add('overflow-hidden');
@@ -343,7 +332,7 @@
         font-size: 16px !important;
       }
       main {
-        padding-bottom: 6.5rem !important;
+        padding-bottom: 1.5rem !important;
       }
     }
 
@@ -378,70 +367,19 @@
         </svg>
       </div>
       <div class="min-w-0">
-        <div id="header-brand-cluster" class="flex items-center gap-1.5 sm:gap-2 flex-nowrap min-w-0">
-          <h1 id="header-app-title" class="text-sm sm:text-base md:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight truncate">Forecaster Pro</h1>
-
-          <!-- Global Privacy Mask Toggle (Alt + H) -->
-          <button type="button" id="header-privacy-toggle-btn" onclick="window.ForecasterPrivacy?.toggle()" title="Toggle Privacy Mask (Alt + H)" aria-label="Toggle Privacy Mask (Alt + H)" aria-pressed="false" class="px-2 sm:px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition min-w-[36px]">
-            <span id="header-privacy-icon" class="text-sm leading-none" aria-hidden="true">👁</span>
-            <span id="header-privacy-label" class="hidden">Privacy On</span>
-          </button>
-
-          <!-- Notification Center Icon -->
-          <div class="relative shrink-0" id="notification-center">
-            <button aria-expanded="false" aria-label="Open notifications" class="relative p-2 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition shadow-xs cursor-pointer flex items-center justify-center min-w-[36px]" id="notification-bell-btn" onclick="toggleNotificationCenter(event)" title="Notifications" type="button">
-              <span class="text-base leading-none" aria-hidden="true">🔔</span>
-              <span class="hidden absolute -top-1 -end-1 min-w-[18px] h-[18px] px-1 bg-rose-600 text-white text-[10px] leading-[18px] font-black text-center rounded-full border-2 border-white dark:border-slate-900 shadow-xs" id="notification-unread-badge">0</span>
-            </button>
-
-            <!-- Responsive Notification Dropdown (Anchored to start on sm+ for LTR/RTL safety) -->
-            <div class="hidden fixed sm:absolute inset-x-3 sm:inset-x-auto sm:start-0 top-16 sm:top-full mt-1 sm:mt-2 w-auto sm:w-[400px] max-w-[calc(100vw-1.5rem)] sm:max-w-[420px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl z-[80] overflow-hidden divide-y divide-slate-100 dark:divide-slate-700/80" id="notification-dropdown">
-              <div class="flex items-center justify-between px-4 py-3 bg-slate-50/70 dark:bg-slate-900/50 border-b border-slate-100 dark:border-slate-700">
-                <div class="flex items-center gap-2">
-                  <span class="text-base">🔔</span>
-                  <div>
-                    <p id="notification-center-title" class="text-sm font-extrabold text-slate-900 dark:text-white leading-tight">Notification Center</p>
-                    <p id="notification-center-subtitle" class="text-[10px] font-semibold text-slate-400">Reorders, predictive warnings &amp; financial alerts</p>
-                  </div>
-                </div>
-                <div class="flex items-center gap-2">
-                  <button id="notification-mark-all-btn" class="text-[11px] font-bold text-blue-600 hover:text-blue-700 dark:text-blue-400 cursor-pointer" onclick="markAllNotificationsRead(event)" type="button">Mark all read</button>
-                  <button class="sm:hidden p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xl leading-none cursor-pointer" onclick="toggleNotificationCenter(event)" type="button" aria-label="Close notifications">&times;</button>
-                </div>
-              </div>
-
-              <!-- Retention notice bar: Auto-purges after 7 days -->
-              <div class="px-3.5 py-1.5 bg-blue-50/40 dark:bg-blue-950/20 flex items-center justify-between text-[10px] font-bold text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-700/60">
-                <div class="flex items-center gap-1.5">
-                  <span class="inline-flex w-2 h-2 rounded-full bg-emerald-500"></span>
-                  <span id="notification-retention-text">Read alerts auto-removed after 7 days</span>
-                </div>
-                <button id="notification-clear-read-btn" type="button" onclick="window.clearAllReadNotifications(event)" class="text-slate-400 hover:text-rose-600 transition underline cursor-pointer">
-                  Clear read
-                </button>
-              </div>
-
-              <!-- Pending Restock Check-Off Approvals Queue -->
-              <div id="notification-pending-approvals" class="hidden p-3 space-y-2.5 border-b border-slate-100 dark:border-slate-700/80 max-h-[45vh] overflow-y-auto custom-scrollbar"></div>
-
-              <!-- Notification Items List -->
-              <div class="max-h-[60vh] sm:max-h-[420px] overflow-y-auto custom-scrollbar p-3 space-y-2.5" id="notification-list">
-                <div class="text-center py-8 text-xs font-semibold text-slate-400">No active notifications.</div>
-              </div>
-            </div>
-          </div>
-
+        <div class="flex items-center gap-1.5 sm:gap-2 flex-nowrap">
+          <h1 class="text-sm sm:text-base md:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight truncate">Forecaster Pro</h1>
           <span class="hidden sm:inline text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">V. 01.06.12</span>
-          <span class="hidden sm:inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded-md text-[9px] sm:text-[10px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300/80 dark:border-amber-700/70 shrink-0" title="Forecaster Pro Beta Evaluation Release">BETA</span>
-          <a href="/landing" class="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition shrink-0" title="View Product Landing Page & Tour">
+          <span class="inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded-md text-[9px] sm:text-[10px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300/80 dark:border-amber-700/70 shrink-0" title="Forecaster Pro Beta Evaluation Release">BETA</span>
+          <a href="/landing" class="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition shrink-0" title="View Product Landing Page & Tour">
             <span>🌐</span> Landing Page
           </a>
         </div>
-        <p id="header-app-subtitle" class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400 font-medium hidden sm:block">Unified Financial Ledger, Intelligent Depletion &amp; Expiry Guard</p>
+        <p class="text-[10px] md:text-xs text-slate-500 dark:text-slate-400 font-medium hidden sm:block">Unified Financial Ledger, Intelligent Depletion &amp; Expiry Guard</p>
       </div>
     </div>
 
-    <!-- Header Actions (Top End: Status Pill + Beta Feedback + Theme Toggle + Sign In) -->
+    <!-- Header Actions (Top Right: Status Pill + Feedback + Theme Toggle + Notification Bell + Profile Dropdown) -->
     <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
       <!-- Subtle Cloud / Local Mode Status Pill -->
       <div id="header-sync-status-pill" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300 transition-colors whitespace-nowrap" title="Workspace synchronization mode">
@@ -451,10 +389,16 @@
         <span id="header-sync-status-text">Local Mode</span>
       </div>
 
-      <!-- Report Bug / Missing Feature (Visible for eligible beta users on sm+ header) -->
-      <button type="button" id="header-beta-feedback-btn" onclick="window.ForecasterSupabase?.openFeedbackModal()" class="hidden px-2.5 py-1.5 border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/70 dark:bg-amber-950/40 rounded-xl text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition text-xs font-bold items-center gap-1.5 cursor-pointer shrink-0" title="Beta Feedback — Report Bug or Missing Feature" aria-label="Beta Feedback — Report Bug or Missing Feature">
-        <span aria-hidden="true">🐛</span>
-        <span id="header-beta-feedback-label" class="hidden lg:inline">Beta Feedback</span>
+      <!-- Report Bug / Missing Feature -->
+      <button type="button" onclick="window.ForecasterSupabase?.openFeedbackModal()" class="hidden sm:flex px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition text-xs font-bold items-center gap-1.5 cursor-pointer" title="Report Bug or Missing Feature">
+        <span>🐛</span>
+        <span class="hidden lg:inline">Report Bug / Missing Feature</span>
+      </button>
+
+      <!-- Global Privacy Mask Toggle (Alt + H) -->
+      <button type="button" id="header-privacy-toggle-btn" onclick="window.ForecasterPrivacy?.toggle()" title="Toggle Privacy Mask (Alt + H)" aria-pressed="false" class="px-2 sm:px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition">
+        <span id="header-privacy-icon" class="text-sm leading-none">👁</span>
+        <span id="header-privacy-label" class="hidden">Privacy On</span>
       </button>
 
       <!-- Theme Toggle (Sun & Moon Icon) -->
@@ -463,9 +407,165 @@
         <span class="sun-icon text-base leading-none hidden">☀️</span>
       </button>
 
+      <!-- Notification Center Icon -->
+      <div class="relative" id="notification-center">
+        <button aria-expanded="false" aria-label="Open notifications" class="relative p-2 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition shadow-xs cursor-pointer" id="notification-bell-btn" onclick="toggleNotificationCenter(event)" title="Notifications" type="button">
+          <span class="text-base leading-none">🔔</span>
+          <span class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-rose-600 text-white text-[10px] leading-[18px] font-black text-center rounded-full border-2 border-white dark:border-slate-900 shadow-xs" id="notification-unread-badge">0</span>
+        </button>
+
+        <!-- Responsive Notification Dropdown (Optimized for Mobile, Tablet, Desktop) -->
+        <div class="hidden fixed sm:absolute inset-x-3 sm:inset-x-auto sm:right-0 top-16 sm:top-full mt-1 sm:mt-2 w-auto sm:w-[400px] max-w-[calc(100vw-1.5rem)] sm:max-w-[420px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl z-[80] overflow-hidden divide-y divide-slate-100 dark:divide-slate-700/80" id="notification-dropdown">
+          <div class="flex items-center justify-between px-4 py-3 bg-slate-50/70 dark:bg-slate-900/50 border-b border-slate-100 dark:border-slate-700">
+            <div class="flex items-center gap-2">
+              <span class="text-base">🔔</span>
+              <div>
+                <p class="text-sm font-extrabold text-slate-900 dark:text-white leading-tight">Notification Center</p>
+                <p class="text-[10px] font-semibold text-slate-400">Reorders, predictive warnings &amp; financial alerts</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              <button class="text-[11px] font-bold text-blue-600 hover:text-blue-700 dark:text-blue-400 cursor-pointer" onclick="markAllNotificationsRead(event)" type="button">Mark all read</button>
+              <button class="sm:hidden p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xl leading-none cursor-pointer" onclick="toggleNotificationCenter(event)" type="button" aria-label="Close notifications">&times;</button>
+            </div>
+          </div>
+
+          <!-- Retention notice bar: Auto-purges after 7 days -->
+          <div class="px-3.5 py-1.5 bg-blue-50/40 dark:bg-blue-950/20 flex items-center justify-between text-[10px] font-bold text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-700/60">
+            <div class="flex items-center gap-1.5">
+              <span class="inline-flex w-2 h-2 rounded-full bg-emerald-500"></span>
+              <span>Read alerts auto-removed after 7 days</span>
+            </div>
+            <button type="button" onclick="window.clearAllReadNotifications(event)" class="text-slate-400 hover:text-rose-600 transition underline cursor-pointer">
+              Clear read
+            </button>
+          </div>
+
+          <!-- Pending Restock Check-Off Approvals Queue -->
+          <div id="notification-pending-approvals" class="hidden p-3 space-y-2.5 border-b border-slate-100 dark:border-slate-700/80 max-h-[45vh] overflow-y-auto custom-scrollbar"></div>
+
+          <!-- Notification Items List -->
+          <div class="max-h-[60vh] sm:max-h-[420px] overflow-y-auto custom-scrollbar p-3 space-y-2.5" id="notification-list">
+            <div class="text-center py-8 text-xs font-semibold text-slate-400">No active notifications.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Logged-In Profile Avatar & Consolidated Unified Dropdown Menu (Accessible on Phone, Tablet, Laptop, Desktop) -->
+      <div class="relative hidden" id="header-profile-menu-wrap">
+        <button type="button" id="header-profile-btn" aria-expanded="false" aria-haspopup="menu" onclick="window.ForecasterAuth.toggleProfileDropdown(event)" class="flex items-center gap-2 p-1 pl-1.5 pr-2.5 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-blue-400 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700/80 transition shadow-xs focus:outline-none cursor-pointer" title="Account Profile, Settings & Navigation Menu">
+          <div class="flex flex-col items-center shrink-0">
+            <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-xs flex items-center justify-center shadow-xs" id="header-profile-avatar">
+              FP
+            </div>
+            <span id="header-profile-avatar-sync-badge" class="mt-0.5 inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-full text-[8px] leading-none font-extrabold uppercase tracking-tight border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 whitespace-nowrap transition-colors" title="Cloud Sync Status">
+              <span data-sync-dot class="w-1 h-1 rounded-full bg-emerald-500"></span>
+              <span data-sync-short>Synced</span>
+            </span>
+          </div>
+          <div class="hidden md:block text-left leading-tight">
+            <div class="text-xs font-bold text-slate-900 dark:text-white truncate max-w-[120px]" id="header-profile-label">Account</div>
+            <div id="header-profile-sync-status" class="text-[9px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
+              <span data-sync-dot class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span data-sync-text>Cloud Synced</span>
+            </div>
+          </div>
+          <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"></path></svg>
+        </button>
+
+        <!-- Consolidated Unified Profile Dropdown Menu -->
+        <div class="hidden fixed sm:absolute inset-x-3 sm:inset-x-auto sm:right-0 sm:end-0 top-16 sm:top-full mt-1 sm:mt-2 w-auto sm:w-80 max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto custom-scrollbar bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl z-[75] divide-y divide-slate-100 dark:divide-slate-700/80" id="profile-dropdown-menu" role="menu" aria-label="User Account & Workspace Menu">
+          <!-- 1. User Info Header -->
+          <div class="p-4 bg-gradient-to-b from-slate-50 to-white dark:from-slate-800/90 dark:to-slate-800 flex items-center gap-3">
+            <div class="w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0" id="dropdown-user-avatar">
+              FP
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5">
+                <h4 class="text-sm font-extrabold text-slate-900 dark:text-white truncate" id="dropdown-user-name">Not signed in</h4>
+                <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Active Session"></span>
+              </div>
+              <p class="text-xs text-slate-500 dark:text-slate-400 truncate" id="dropdown-user-email">Sign in to sync your workspace</p>
+              <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+                <span class="inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold border" id="dropdown-user-role">
+                  Regular User
+                </span>
+                <span class="saas-subscription-badge inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider border bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800" id="dropdown-user-tier">
+                  Free Tier
+                </span>
+                <button type="button" id="dropdown-cloud-sync-badge" onclick="window.ForecasterSettings?.openModal('sync'); window.ForecasterAuth.closeProfileDropdown()" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:opacity-90 transition cursor-pointer" title="Open Sync &amp; Backups settings">
+                  <span data-sync-dot class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                  <span data-sync-text>☁️ Cloud Synced</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2–5. Settings & Consolidated Workspace Modules -->
+          <div class="p-2 space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200" id="profile-menu-primary-items">
+            <button type="button" id="profile-menu-settings-btn" data-profile-menu-item="settings" role="menuitem" class="w-full min-h-[44px] text-left px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 transition flex items-center justify-between gap-2.5 cursor-pointer" onclick="window.ForecasterSettings?.openModal('general'); window.ForecasterAuth.closeProfileDropdown()">
+              <span class="flex items-center gap-2.5 min-w-0">
+                <span class="text-base shrink-0">⚙️</span>
+                <span class="min-w-0">
+                  <span class="block font-bold text-slate-900 dark:text-white truncate">Settings</span>
+                  <span class="block text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">Preferences &amp; profile configuration</span>
+                </span>
+              </span>
+              <span data-active-indicator class="hidden px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-blue-600 text-white shrink-0">Active</span>
+            </button>
+
+            <button type="button" id="profile-menu-accounts-btn" data-profile-menu-item="accounts" role="menuitem" class="w-full min-h-[44px] text-left px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 transition flex items-center justify-between gap-2.5 cursor-pointer" onclick="switchView('accounts'); window.ForecasterAuth.closeProfileDropdown()">
+              <span class="flex items-center gap-2.5 min-w-0">
+                <span class="text-base shrink-0">💳</span>
+                <span class="min-w-0">
+                  <span class="block font-bold text-slate-900 dark:text-white truncate">Payment Accounts Manager</span>
+                  <span class="block text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">Billing methods, payouts &amp; gateways</span>
+                </span>
+              </span>
+              <span data-active-indicator class="hidden px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-blue-600 text-white shrink-0">Active</span>
+            </button>
+
+            <button type="button" id="profile-menu-inventory-btn" data-profile-menu-item="stock" role="menuitem" class="w-full min-h-[44px] text-left px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 transition flex items-center justify-between gap-2.5 cursor-pointer" onclick="window.openInventoryAndMedicinesView(); window.ForecasterAuth.closeProfileDropdown()">
+              <span class="flex items-center gap-2.5 min-w-0">
+                <span class="text-base shrink-0">📦</span>
+                <span class="min-w-0">
+                  <span class="block font-bold text-slate-900 dark:text-white truncate">Inventory / Medicines</span>
+                  <span class="block text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">Stock batches, pharmacy &amp; expiry guard</span>
+                </span>
+              </span>
+              <span data-active-indicator class="hidden px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-blue-600 text-white shrink-0">Active</span>
+            </button>
+
+            <button type="button" id="profile-menu-subscription-btn" data-profile-menu-item="subscription" role="menuitem" class="w-full min-h-[44px] text-left px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 transition flex items-center justify-between gap-2.5 cursor-pointer" onclick="window.ForecasterSubscription.openModal(); window.ForecasterAuth.closeProfileDropdown()">
+              <span class="flex items-center gap-2.5 min-w-0">
+                <span class="text-base shrink-0">💎</span>
+                <span class="min-w-0">
+                  <span class="block font-bold text-slate-900 dark:text-white truncate">SaaS Subscription Plans</span>
+                  <span class="block text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">Current tier, upgrades &amp; billing</span>
+                </span>
+              </span>
+              <span class="flex items-center gap-1 shrink-0">
+                <span class="saas-subscription-badge px-1.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase border">Free Tier</span>
+                <span data-active-indicator class="hidden px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-blue-600 text-white">Active</span>
+              </span>
+            </button>
+          </div>
+
+          <!-- 6. Admin Panel Container (Conditionally rendered exclusively for Admin / Super Admin roles by auth-manager.js) -->
+
+          <!-- 7. Sign Out Option -->
+          <div class="p-2 bg-slate-50 dark:bg-slate-900/40">
+            <button type="button" id="profile-menu-signout-btn" role="menuitem" class="w-full min-h-[44px] text-left px-3 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition flex items-center justify-between cursor-pointer" onclick="window.ForecasterAuth.logout()">
+              <span class="flex items-center gap-2"><span>🚪</span> Sign Out</span>
+              <span class="text-[10px] text-slate-400 font-normal">Switch account</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
       <!-- Logged-Out Sign In / Register Button -->
       <button type="button" id="header-login-btn" onclick="window.ForecasterAuth.openAuthModal('login')" class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer">
-        <span aria-hidden="true">👤</span> <span id="header-login-label-desktop" class="hidden sm:inline">Sign In / Register</span><span id="header-login-label-mobile" class="sm:hidden">Sign In</span>
+        <span>👤</span> <span class="hidden sm:inline">Sign In / Register</span><span class="sm:hidden">Sign In</span>
       </button>
 
       <div id="fp-profile-auth-root"></div>
@@ -484,7 +584,7 @@
   </nav>
 
   <!-- TOAST NOTIFICATION HOST -->
-  <div class="hidden fixed bottom-24 md:bottom-6 end-3 md:end-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-4 rounded-xl shadow-2xl max-w-[calc(100vw-1.5rem)] sm:max-w-md flex items-center gap-3 transition-all duration-300 transform translate-y-2 opacity-0" id="toast" style="display: none;">
+  <div class="hidden fixed bottom-6 right-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-4 rounded-xl shadow-2xl max-w-md flex items-center gap-3 transition-all duration-300 transform translate-y-2 opacity-0" id="toast" style="display: none;">
     <span id="toast-icon">💡</span>
     <span class="text-sm font-semibold text-slate-800 dark:text-slate-200" id="toast-message"></span>
   </div>
@@ -2624,158 +2724,32 @@
   </footer>
 
   <!-- =================== MOBILE BOTTOM NAVIGATION BAR =================== -->
-  <nav id="mobile-bottom-nav" class="md:hidden fixed bottom-0 inset-x-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 z-40 px-1 py-1.5 flex items-center justify-around gap-0.5">
-    <button data-mobile-auth-nav="true" class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-blue-600 dark:text-blue-400 text-[10px] font-bold px-0.5 py-1 min-h-[44px] min-w-0 flex-1 transition cursor-pointer" data-target-view="dashboard" onclick="switchView('dashboard')">
-      <i class="w-5 h-5 shrink-0" data-lucide="layout-dashboard"></i>
-      <span id="mobile-nav-dashboard-label" class="truncate max-w-full leading-tight">Dashboard</span>
+  <nav id="mobile-bottom-nav" class="hidden md:hidden fixed bottom-0 inset-x-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 z-40 px-1.5 py-1.5 flex items-center justify-around">
+    <button class="mobile-nav-item flex flex-col items-center gap-0.5 text-blue-600 dark:text-blue-400 text-[10px] font-bold p-1 transition cursor-pointer" data-target-view="dashboard" onclick="switchView('dashboard')">
+      <i class="w-5 h-5" data-lucide="layout-dashboard"></i>
+      <span>Dashboard</span>
     </button>
-    <button data-mobile-auth-nav="true" class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold px-0.5 py-1 min-h-[44px] min-w-0 flex-1 transition cursor-pointer" data-target-view="transactions" onclick="switchView('transactions')">
-      <i class="w-5 h-5 shrink-0" data-lucide="receipt"></i>
-      <span id="mobile-nav-ledger-label" class="truncate max-w-full leading-tight">Ledger</span>
+    <button class="mobile-nav-item flex flex-col items-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold p-1 transition cursor-pointer" data-target-view="transactions" onclick="switchView('transactions')">
+      <i class="w-5 h-5" data-lucide="receipt"></i>
+      <span>Ledger</span>
     </button>
-    <button data-mobile-auth-nav="true" class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold px-0.5 py-1 min-h-[44px] min-w-0 flex-1 transition cursor-pointer" data-target-view="stock" onclick="switchView('stock')">
-      <i class="w-5 h-5 shrink-0" data-lucide="package"></i>
-      <span id="mobile-nav-stock-label" class="truncate max-w-full leading-tight">Stock</span>
+    <button class="mobile-nav-item flex flex-col items-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold p-1 transition cursor-pointer" data-target-view="stock" onclick="switchView('stock')">
+      <i class="w-5 h-5" data-lucide="package"></i>
+      <span>Stock</span>
     </button>
-    <button data-mobile-auth-nav="true" class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold px-0.5 py-1 min-h-[44px] min-w-0 flex-1 transition cursor-pointer" data-target-view="vehicles" onclick="switchView('vehicles')">
-      <i class="w-5 h-5 shrink-0" data-lucide="car"></i>
-      <span id="mobile-nav-vehicles-label" class="truncate max-w-full leading-tight">Vehicles</span>
+    <button class="mobile-nav-item flex flex-col items-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold p-1 transition cursor-pointer" data-target-view="vehicles" onclick="switchView('vehicles')">
+      <i class="w-5 h-5" data-lucide="car"></i>
+      <span>Vehicles</span>
     </button>
-    <button id="mobile-nav-more-btn" data-mobile-auth-nav="true" class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold px-0.5 py-1 min-h-[44px] min-w-0 flex-1 transition cursor-pointer" onclick="window.toggleMobileDrawer(true)">
-      <i class="w-5 h-5 shrink-0" data-lucide="menu"></i>
-      <span id="mobile-nav-more-label" class="truncate max-w-full leading-tight">More</span>
+    <button class="mobile-nav-item flex flex-col items-center gap-0.5 text-slate-500 dark:text-slate-400 text-[10px] font-bold p-1 transition cursor-pointer" onclick="window.toggleMobileDrawer(true)">
+      <i class="w-5 h-5" data-lucide="menu"></i>
+      <span>More</span>
     </button>
-    <button id="mobile-nav-profile-btn" type="button" aria-expanded="false" aria-haspopup="menu" aria-controls="profile-dropdown-menu" class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 text-slate-600 dark:text-slate-300 text-[10px] font-bold px-0.5 py-1 min-h-[44px] min-w-0 flex-1 transition cursor-pointer" onclick="window.ForecasterAuth.toggleProfileDropdown(event, 'mobile')" title="Profile &amp; Workspace Menu">
-      <span id="mobile-nav-profile-avatar" class="w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-[9px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden" aria-hidden="true">
-        <svg class="w-3.5 h-3.5 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M20 21a8 8 0 0 0-16 0" />
-          <circle cx="12" cy="7" r="4" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </span>
-      <span id="mobile-nav-profile-label" class="truncate max-w-full leading-tight">Profile</span>
+    <button id="mobile-nav-settings-btn" type="button" class="mobile-nav-item flex flex-col items-center gap-0.5 text-slate-600 dark:text-slate-300 text-[10px] font-bold p-1 transition cursor-pointer" onclick="window.ForecasterSettings?.openModal('general')">
+      <i class="w-5 h-5" data-lucide="settings"></i>
+      <span id="mobile-nav-settings-label">Settings</span>
     </button>
   </nav>
-
-  <!-- Mobile Profile Sheet Backdrop -->
-  <div id="profile-menu-backdrop" class="hidden fixed inset-0 z-[74] bg-slate-900/50 backdrop-blur-[1px]" style="display: none;" onclick="if (event) { event.preventDefault(); event.stopPropagation(); } window.ForecasterAuth.closeProfileDropdown()" aria-hidden="true"></div>
-
-  <!-- Consolidated Unified Profile Menu (Bottom Sheet anchored cleanly above #mobile-bottom-nav) -->
-  <div class="hidden fixed inset-x-3 sm:inset-x-auto sm:end-4 bottom-20 w-auto sm:w-80 max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-6.5rem)] overflow-y-auto custom-scrollbar bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl z-[75] divide-y divide-slate-100 dark:divide-slate-700/80" style="display: none;" id="profile-dropdown-menu" role="menu" aria-label="User Account & Workspace Menu">
-    <!-- 1. User Info Header -->
-    <div class="p-4 bg-gradient-to-b from-slate-50 to-white dark:from-slate-800/90 dark:to-slate-800 flex items-center gap-3">
-      <div class="w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0" id="dropdown-user-avatar">
-        FP
-      </div>
-      <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-1.5">
-          <h4 class="text-sm font-extrabold text-slate-900 dark:text-white truncate" id="dropdown-user-name">Not signed in</h4>
-          <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Active Session"></span>
-        </div>
-        <p class="text-xs text-slate-500 dark:text-slate-400 truncate" id="dropdown-user-email">Sign in to sync your workspace</p>
-        <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
-          <span class="inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold border" id="dropdown-user-role">
-            Regular User
-          </span>
-          <span class="saas-subscription-badge inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider border bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800" id="dropdown-user-tier">
-            Free Tier
-          </span>
-          <button type="button" id="dropdown-cloud-sync-badge" onclick="window.ForecasterSettings?.openModal('sync'); window.ForecasterAuth.closeProfileDropdown()" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:opacity-90 transition cursor-pointer" title="Open Sync &amp; Backups settings">
-            <span data-sync-dot class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-            <span data-sync-text>☁️ Cloud Synced</span>
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 2–5. Settings & Consolidated Workspace Modules -->
-    <div class="p-2 space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200" id="profile-menu-primary-items">
-      <button type="button" id="profile-menu-settings-btn" data-profile-menu-item="settings" role="menuitem" class="w-full min-h-[44px] text-start px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 transition flex items-center justify-between gap-2.5 cursor-pointer" onclick="window.ForecasterSettings?.openModal('general'); window.ForecasterAuth.closeProfileDropdown()">
-        <span class="flex items-center gap-2.5 min-w-0">
-          <span class="text-base shrink-0">⚙️</span>
-          <span class="min-w-0">
-            <span id="profile-menu-settings-title" class="block font-bold text-slate-900 dark:text-white truncate">Settings</span>
-            <span id="profile-menu-settings-sub" class="block text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">Preferences &amp; profile configuration</span>
-          </span>
-        </span>
-        <span data-active-indicator class="hidden px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-blue-600 text-white shrink-0">Active</span>
-      </button>
-
-      <button type="button" id="profile-menu-accounts-btn" data-profile-menu-item="accounts" role="menuitem" class="w-full min-h-[44px] text-start px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 transition flex items-center justify-between gap-2.5 cursor-pointer" onclick="switchView('accounts'); window.ForecasterAuth.closeProfileDropdown()">
-        <span class="flex items-center gap-2.5 min-w-0">
-          <span class="text-base shrink-0">💳</span>
-          <span class="min-w-0">
-            <span id="profile-menu-accounts-title" class="block font-bold text-slate-900 dark:text-white truncate">Payment Accounts Manager</span>
-            <span id="profile-menu-accounts-sub" class="block text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">Billing methods, payouts &amp; gateways</span>
-          </span>
-        </span>
-        <span data-active-indicator class="hidden px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-blue-600 text-white shrink-0">Active</span>
-      </button>
-
-      <button type="button" id="profile-menu-inventory-btn" data-profile-menu-item="stock" role="menuitem" class="w-full min-h-[44px] text-start px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 transition flex items-center justify-between gap-2.5 cursor-pointer" onclick="window.openInventoryAndMedicinesView(); window.ForecasterAuth.closeProfileDropdown()">
-        <span class="flex items-center gap-2.5 min-w-0">
-          <span class="text-base shrink-0">📦</span>
-          <span class="min-w-0">
-            <span id="profile-menu-inventory-title" class="block font-bold text-slate-900 dark:text-white truncate">Inventory / Medicines</span>
-            <span id="profile-menu-inventory-sub" class="block text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">Stock batches, pharmacy &amp; expiry guard</span>
-          </span>
-        </span>
-        <span data-active-indicator class="hidden px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-blue-600 text-white shrink-0">Active</span>
-      </button>
-
-      <button type="button" id="profile-menu-subscription-btn" data-profile-menu-item="subscription" role="menuitem" class="w-full min-h-[44px] text-start px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 transition flex items-center justify-between gap-2.5 cursor-pointer" onclick="window.ForecasterSubscription.openModal(); window.ForecasterAuth.closeProfileDropdown()">
-        <span class="flex items-center gap-2.5 min-w-0">
-          <span class="text-base shrink-0">💎</span>
-          <span class="min-w-0">
-            <span id="profile-menu-subscription-title" class="block font-bold text-slate-900 dark:text-white truncate">SaaS Subscription Plans</span>
-            <span id="profile-menu-subscription-sub" class="block text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">Current tier, upgrades &amp; billing</span>
-          </span>
-        </span>
-        <span class="flex items-center gap-1 shrink-0">
-          <span class="saas-subscription-badge px-1.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase border">Free Tier</span>
-          <span data-active-indicator class="hidden px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-blue-600 text-white">Active</span>
-        </span>
-      </button>
-
-      <button type="button" id="profile-menu-feedback-btn" data-profile-menu-item="feedback" role="menuitem" class="hidden w-full min-h-[44px] text-start px-3 py-2 rounded-xl bg-amber-50/70 hover:bg-amber-100/80 dark:bg-amber-950/30 dark:hover:bg-amber-900/40 border border-amber-200/70 dark:border-amber-800/50 transition flex items-center justify-between gap-2.5 cursor-pointer" onclick="window.ForecasterAuth.closeProfileDropdown(); window.ForecasterSupabase?.openFeedbackModal()">
-        <span class="flex items-center gap-2.5 min-w-0">
-          <span class="text-base shrink-0">🐛</span>
-          <span class="min-w-0">
-            <span id="profile-menu-feedback-title" class="block font-bold text-amber-900 dark:text-amber-200 truncate">Beta Feedback &amp; Bug Report</span>
-            <span id="profile-menu-feedback-sub" class="block text-[10px] font-medium text-amber-700/80 dark:text-amber-300/80 truncate">Report issues or request features</span>
-          </span>
-        </span>
-        <span class="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-amber-200/80 dark:bg-amber-800 text-amber-900 dark:text-amber-100 shrink-0">BETA</span>
-      </button>
-    </div>
-
-    <!-- Quick Appearance & Language Switcher -->
-    <div class="px-3 py-2 bg-slate-50/60 dark:bg-slate-900/30 flex items-center gap-2">
-      <button type="button" id="profile-menu-theme-btn" onclick="toggleDarkMode()" class="flex-1 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer transition">
-        <span class="moon-icon">🌙</span><span class="sun-icon hidden">☀️</span>
-        <span id="profile-menu-theme-label">Theme</span>
-      </button>
-      <button type="button" id="profile-menu-lang-btn" onclick="window.ForecasterI18n?.setLang(window.ForecasterI18n?.isRtl() ? 'en' : 'ar')" class="flex-1 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer transition">
-        <span>🌐</span>
-        <span id="profile-menu-lang-label">عربي / EN</span>
-      </button>
-    </div>
-
-    <!-- 6. Admin Panel Container (Conditionally rendered exclusively for Admin / Super Admin roles by auth-manager.js) -->
-
-    <!-- 7. Sign In / Sign Out Option -->
-    <div class="p-2 bg-slate-50 dark:bg-slate-900/40">
-      <button type="button" id="profile-menu-signout-btn" role="menuitem" class="w-full min-h-[44px] text-start px-3 py-2 rounded-xl text-xs font-bold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition flex items-center justify-between cursor-pointer" onclick="if (window.ForecasterAuth?.isLoggedIn?.()) { window.ForecasterAuth.logout(); } else { window.ForecasterAuth?.closeProfileDropdown(); window.ForecasterAuth?.openAuthModal('login'); }">
-        <span class="flex items-center gap-2"><span id="profile-menu-signout-icon">🔓</span> <span id="profile-menu-signout-label">Sign In / Register</span></span>
-        <span id="profile-menu-signout-sub" class="text-[10px] text-slate-400 font-normal">Access workspace</span>
-      </button>
-    </div>
-  </div>
-
-  <!-- Mobile Beta Feedback Floating Button (Safely positioned above #mobile-bottom-nav, RTL/LTR aware) -->
-  <button type="button" id="mobile-beta-feedback-btn" onclick="window.ForecasterSupabase?.openFeedbackModal()" class="hidden fixed z-[38] px-3 py-2 rounded-full bg-white/95 dark:bg-slate-800/95 backdrop-blur-md border border-amber-300 dark:border-amber-700/80 text-amber-900 dark:text-amber-200 shadow-lg hover:shadow-xl text-xs font-extrabold items-center gap-1.5 cursor-pointer transition" title="Beta Feedback — Report Bug or Missing Feature" aria-label="Beta Feedback">
-    <span aria-hidden="true">🐛</span>
-    <span id="mobile-beta-feedback-label">Beta Feedback</span>
-  </button>
 
   <!-- =================== MOBILE "MORE" DRAWER =================== -->
   <div id="mobile-more-drawer" class="hidden md:hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex flex-col justify-end" style="display: none;" onclick="if (event.target === this) window.toggleMobileDrawer(false)">
@@ -2855,9 +2829,6 @@
         </button>
         <button type="button" id="drawer-android-apk-btn" class="w-full p-3 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer shadow-sm" onclick="window.openAndroidAPKModal(); window.toggleMobileDrawer(false)">
           <i class="fa-brands fa-android text-base"></i> Download Android APK
-        </button>
-        <button type="button" id="drawer-beta-feedback-btn" class="hidden w-full p-2.5 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer" onclick="window.toggleMobileDrawer(false); window.ForecasterSupabase?.openFeedbackModal()">
-          <span>🐛</span> <span id="drawer-beta-feedback-label">Beta Feedback / Report Bug</span>
         </button>
         <button type="button" class="w-full p-2.5 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer" onclick="window.ForecasterSubscription.openModal(); window.toggleMobileDrawer(false)">
           <span>💎</span> SaaS Subscription Plans
@@ -4453,9 +4424,6 @@
             </div>
           </div>
 
-          <!-- Workspace & Cloud Storage Health Monitor -->
-          <div id="admin-storage-sync-health-card" class="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3"></div>
-
           <!-- Environment Readiness, Sessions & System Backup Controls -->
           <div class="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -5017,9 +4985,6 @@
             </div>
           </div>
 
-          <!-- Card 1b: Device Storage & Sync Health Monitor -->
-          <div id="device-storage-sync-health-card" class="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3.5"></div>
-
           <!-- Card 2: GitHub Cloud Sync & Decentralized Repository Backup -->
           <div class="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-4">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-200/70 dark:border-slate-700">
@@ -5562,18 +5527,18 @@
   </div>
 
   <!-- TESTER FEEDBACK / BUG REPORT MODAL -->
-  <div id="tester-feedback-modal" class="hidden fixed inset-0 z-[145] overflow-y-auto bg-slate-950/80 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center" style="display: none;" onclick="if (event.target === this) window.ForecasterSupabase?.closeFeedbackModal()" role="dialog" aria-modal="true" aria-labelledby="tester-feedback-modal-title">
+  <div id="tester-feedback-modal" class="hidden fixed inset-0 z-[145] overflow-y-auto bg-slate-950/80 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center" style="display: none;" onclick="if (event.target === this) window.ForecasterSupabase?.closeFeedbackModal()" role="dialog" aria-modal="true">
     <div class="w-full max-w-md bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 p-5 sm:p-6 space-y-4 my-auto" onclick="event.stopPropagation()">
       <div class="flex items-start justify-between gap-3">
         <div>
-          <h4 id="tester-feedback-modal-title" class="text-base font-extrabold text-slate-900 dark:text-white">🐛 Report Bug or Missing Feature</h4>
-          <p id="tester-feedback-modal-subtitle" class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Send tester feedback directly to the Admin review queue.</p>
+          <h4 class="text-base font-extrabold text-slate-900 dark:text-white">🐛 Report Bug or Missing Feature</h4>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Send tester feedback directly to the Admin review queue.</p>
         </div>
-        <button type="button" aria-label="Close" onclick="window.ForecasterSupabase?.closeFeedbackModal()" class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer shrink-0">&times;</button>
+        <button type="button" onclick="window.ForecasterSupabase?.closeFeedbackModal()" class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer">&times;</button>
       </div>
       <form id="tester-feedback-form" class="space-y-3" onsubmit="window.ForecasterSupabase?.submitTesterFeedbackForm(event)">
         <div>
-          <label id="tester-feedback-type-label" for="tester-feedback-type" class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Report Type</label>
+          <label for="tester-feedback-type" class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Report Type</label>
           <select id="tester-feedback-type" class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-xs font-semibold text-slate-900 dark:text-white">
             <option value="bug">Bug / Unexpected Behavior</option>
             <option value="feature">Missing Feature / Enhancement</option>
@@ -5582,16 +5547,16 @@
           </select>
         </div>
         <div>
-          <label id="tester-feedback-title-label" for="tester-feedback-title" class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Summary Title</label>
+          <label for="tester-feedback-title" class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Summary Title</label>
           <input id="tester-feedback-title" type="text" required placeholder="e.g., Export dialog button unresponsive on mobile" class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-xs font-semibold text-slate-900 dark:text-white"/>
         </div>
         <div>
-          <label id="tester-feedback-desc-label" for="tester-feedback-description" class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Details &amp; Steps</label>
+          <label for="tester-feedback-description" class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Details &amp; Steps</label>
           <textarea id="tester-feedback-description" rows="4" required placeholder="Describe what happened or what capability is missing..." class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-xs text-slate-900 dark:text-white"></textarea>
         </div>
         <div class="flex items-center justify-end gap-2 pt-1">
-          <button id="tester-feedback-cancel-btn" type="button" onclick="window.ForecasterSupabase?.closeFeedbackModal()" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">Cancel</button>
-          <button id="tester-feedback-submit-btn" type="submit" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold cursor-pointer">Submit Feedback</button>
+          <button type="button" onclick="window.ForecasterSupabase?.closeFeedbackModal()" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold cursor-pointer">Submit Feedback</button>
         </div>
       </form>
     </div>

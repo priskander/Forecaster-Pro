@@ -537,55 +537,6 @@
       return this.isSuperAdmin();
     },
 
-    isEligibleBetaUser: function() {
-      if (!this.isLoggedIn()) return false;
-      const user = this.getUser();
-      if (!user || this.isDemoMode() || user.isDemo === true) return false;
-      const hasExplicitBetaFlag = Boolean(
-        user.isBeta === true ||
-        user.is_beta === true ||
-        user.isBetaUser === true ||
-        user.betaTester === true ||
-        user.beta_tester === true ||
-        (typeof window !== 'undefined' && window.__forecasterBetaFlags && window.__forecasterBetaFlags.enabled === true)
-      );
-      if (user.authProvider === 'supabase') {
-        const hasPlatformRole = Boolean(
-          this.isSuperAdmin() ||
-          user.isAppAdmin === true ||
-          user.platformRole === 'super_admin' ||
-          user.platformRole === 'app_admin'
-        );
-        const hasVerifiedWorkspaceRole = Boolean(user.hasWorkspaceMembership && user.workspaceRole);
-        return Boolean(hasPlatformRole || hasVerifiedWorkspaceRole || hasExplicitBetaFlag);
-      }
-      return Boolean(user.id || user.role || hasExplicitBetaFlag);
-    },
-
-    syncBetaFeedbackButtons: function() {
-      if (typeof document === 'undefined') return;
-      const showBeta = this.isEligibleBetaUser();
-      const headerBtn = document.getElementById('header-beta-feedback-btn');
-      if (headerBtn) {
-        headerBtn.classList.add('hidden');
-        headerBtn.classList.toggle('sm:flex', showBeta);
-      }
-      const mobileBtn = document.getElementById('mobile-beta-feedback-btn');
-      if (mobileBtn) {
-        mobileBtn.classList.toggle('hidden', !showBeta);
-        mobileBtn.classList.toggle('flex', showBeta);
-        mobileBtn.classList.toggle('sm:hidden', showBeta);
-      }
-      const profileMenuBtn = document.getElementById('profile-menu-feedback-btn');
-      if (profileMenuBtn) {
-        profileMenuBtn.classList.toggle('hidden', !showBeta);
-      }
-      const drawerBtn = document.getElementById('drawer-beta-feedback-btn');
-      if (drawerBtn) {
-        drawerBtn.classList.toggle('hidden', !showBeta);
-      }
-    },
-
     isPrimaryUser: function() {
       const user = this.getUser();
       if (!user) return false;
@@ -1484,7 +1435,7 @@
           'forecaster_cloud_pending_changes', 'forecaster_cloud_autosync_enabled', 'forecaster_cloud_upload_error',
           'forecaster_pre_pull_local_snapshot_v1', 'forecaster_pre_pull_local_snapshot_staging_v1',
           'forecaster_pre_pull_local_snapshot_prev_v1', 'forecaster_restock_checklists_v1',
-          'forecaster_tester_feedback_v1', 'forecaster_offline_mode', 'forecaster_sync_queue_v1', 'pro_offline_mode',
+          'forecaster_tester_feedback_v1', 'forecaster_offline_mode', 'pro_offline_mode',
           'pro_transactions', 'pro_expenses', 'pro_income', 'pro_accounts', 'pro_account_transfers',
           'pro_budget_limits', 'pro_allocations_mode', 'pro_allocations_month',
           'pro_custom_categories', 'pro_custom_subcategories', 'pro_installment_plans_v1', 'pro_category_icon_overrides_v1', 'pro_stock', 'pro_pharmacy',
@@ -1619,74 +1570,34 @@
       });
     },
 
-    toggleProfileDropdown: function(event, _source) {
+    toggleProfileDropdown: function(event) {
       if (event) {
         event.preventDefault();
         event.stopPropagation();
       }
       const menu = document.getElementById('profile-dropdown-menu');
-      const mobileBtn = document.getElementById('mobile-nav-profile-btn');
-      const backdrop = document.getElementById('profile-menu-backdrop');
+      const btn = document.getElementById('header-profile-btn');
       if (!menu) return;
+      const isHidden = menu.classList.contains('hidden');
 
-      const isHidden = menu.classList.contains('hidden') || menu.style.display === 'none';
-
+      // Close notifications if opening profile dropdown
       if (isHidden) {
         const notif = document.getElementById('notification-dropdown');
         const bell = document.getElementById('notification-bell-btn');
         if (notif) notif.classList.add('hidden');
         if (bell) bell.setAttribute('aria-expanded', 'false');
-        if (typeof window !== 'undefined' && typeof window.toggleMobileDrawer === 'function') {
-          try { window.toggleMobileDrawer(false); } catch (_) {}
-        }
-
-        menu.setAttribute('data-anchor', 'mobile-bottom');
-        menu.setAttribute('data-open', 'true');
-
-        if (backdrop) {
-          backdrop.setAttribute('data-open', 'true');
-          backdrop.classList.remove('hidden');
-          if (backdrop.style) backdrop.style.display = 'block';
-        }
-
         this.syncProfileMenuActiveState();
-        menu.classList.remove('hidden');
-        if (menu.style) menu.style.display = 'block';
-
-        if (mobileBtn) {
-          mobileBtn.setAttribute('aria-expanded', 'true');
-          mobileBtn.classList.remove('text-slate-600', 'dark:text-slate-300', 'text-slate-500', 'dark:text-slate-400');
-          mobileBtn.classList.add('text-blue-600', 'dark:text-blue-400');
-        }
-      } else {
-        this.closeProfileDropdown();
       }
+
+      menu.classList.toggle('hidden', !isHidden);
+      if (btn) btn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
     },
 
     closeProfileDropdown: function() {
       const menu = document.getElementById('profile-dropdown-menu');
-      const mobileBtn = document.getElementById('mobile-nav-profile-btn');
-      const backdrop = document.getElementById('profile-menu-backdrop');
-      if (menu) {
-        menu.classList.add('hidden');
-        if (menu.style) menu.style.display = 'none';
-        if (typeof menu.removeAttribute === 'function') {
-          menu.removeAttribute('data-anchor');
-          menu.removeAttribute('data-open');
-        }
-      }
-      if (backdrop) {
-        backdrop.classList.add('hidden');
-        if (backdrop.style) backdrop.style.display = 'none';
-        if (typeof backdrop.removeAttribute === 'function') {
-          backdrop.removeAttribute('data-open');
-        }
-      }
-      if (mobileBtn) {
-        mobileBtn.setAttribute('aria-expanded', 'false');
-        mobileBtn.classList.remove('text-blue-600', 'dark:text-blue-400', 'text-slate-500', 'dark:text-slate-400');
-        mobileBtn.classList.add('text-slate-600', 'dark:text-slate-300');
-      }
+      const btn = document.getElementById('header-profile-btn');
+      if (menu) menu.classList.add('hidden');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
     },
 
     /* -------------------------------------------------------------------------
@@ -2330,12 +2241,6 @@
         }
       }
 
-      if (tab === 'overview' || tab === 'sync') {
-        if (window.ForecasterStorageUI && typeof window.ForecasterStorageUI.render === 'function') {
-          window.ForecasterStorageUI.render();
-        }
-      }
-
       if (tab === 'feedback' && typeof window !== 'undefined' && window.ForecasterSupabase && typeof window.ForecasterSupabase.renderAdminFeedbackList === 'function') {
         window.ForecasterSupabase.renderAdminFeedbackList();
       }
@@ -2474,15 +2379,6 @@
         if (kpiTokens) kpiTokens.textContent = (data.telemetry?.activeTokensCount || 0).toString();
         if (kpiOutbox) kpiOutbox.textContent = (data.telemetry?.outboxCount || 0).toString();
         if (kpiMemory) kpiMemory.textContent = `${data.telemetry?.memoryRssMb || 0} MB`;
-
-        if (window.ForecasterStorageUI) {
-          if (typeof window.ForecasterStorageUI.setServerTelemetry === 'function') {
-            window.ForecasterStorageUI.setServerTelemetry(data.telemetry || {});
-          }
-          if (typeof window.ForecasterStorageUI.render === 'function') {
-            window.ForecasterStorageUI.render();
-          }
-        }
 
         // 1b. Security Readiness Strip
         const envSt = data.environmentStatus || {};
@@ -3865,10 +3761,13 @@
       const roleCfg = (role && ROLE_CONFIG[role]) ? ROLE_CONFIG[role] : ROLE_CONFIG.member;
 
       const loginBtn = document.getElementById('header-login-btn');
+      const profileMenuWrap = document.getElementById('header-profile-menu-wrap');
+      const avatarEl = document.getElementById('header-profile-avatar');
       const dropdownName = document.getElementById('dropdown-user-name');
       const dropdownEmail = document.getElementById('dropdown-user-email');
       const dropdownTier = document.getElementById('dropdown-user-tier');
       const dropdownAvatar = document.getElementById('dropdown-user-avatar');
+      const headerLabel = document.getElementById('header-profile-label');
       const subuserHint = document.getElementById('auth-register-subuser-hint');
 
       const isChecklistRoute = (() => {
@@ -3897,91 +3796,42 @@
         mainShellEl.classList.toggle('hidden', !isAuthedOrDemo);
       }
       if (mobileBottomNavEl) {
-        mobileBottomNavEl.classList.remove('hidden');
-        if (typeof mobileBottomNavEl.querySelectorAll === 'function') {
-          mobileBottomNavEl.querySelectorAll('[data-mobile-auth-nav="true"]').forEach((navBtn) => {
-            navBtn.classList.toggle('hidden', !isAuthedOrDemo);
-          });
-        }
-        if (isAuthedOrDemo && typeof window !== 'undefined' && window.ForecasterModules && typeof window.ForecasterModules.applyModuleVisibility === 'function') {
-          try { window.ForecasterModules.applyModuleVisibility(); } catch (_) {}
-        }
+        mobileBottomNavEl.classList.toggle('hidden', !isAuthedOrDemo);
       }
       if (demoBannerEl) {
         demoBannerEl.classList.toggle('hidden', !(isAuthedOrDemo && isDemoSession));
       }
 
-      const buildFallbackUserIcon = (sizeClass) => {
-        if (typeof document !== 'undefined' && typeof document.createElementNS === 'function') {
-          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-          svg.setAttribute('class', `${sizeClass || 'w-3.5 h-3.5'} pointer-events-none`);
-          svg.setAttribute('fill', 'none');
-          svg.setAttribute('stroke', 'currentColor');
-          svg.setAttribute('stroke-width', '2.2');
-          svg.setAttribute('viewBox', '0 0 24 24');
-          svg.setAttribute('aria-hidden', 'true');
-          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-          path.setAttribute('stroke-linecap', 'round');
-          path.setAttribute('stroke-linejoin', 'round');
-          path.setAttribute('d', 'M20 21a8 8 0 0 0-16 0');
-          const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-          circle.setAttribute('cx', '12');
-          circle.setAttribute('cy', '7');
-          circle.setAttribute('r', '4');
-          circle.setAttribute('stroke-linecap', 'round');
-          circle.setAttribute('stroke-linejoin', 'round');
-          svg.appendChild(path);
-          svg.appendChild(circle);
-          return svg;
-        }
-        return makeEl('span', '', '👤');
-      };
-
-      const isArLang = typeof window !== 'undefined' && window.ForecasterI18n && typeof window.ForecasterI18n.isRtl === 'function' && window.ForecasterI18n.isRtl();
-      const syncWorkspaceMenuItems = (showWorkspaceItems) => {
-        [
-          'profile-menu-accounts-btn',
-          'profile-menu-inventory-btn',
-          'profile-menu-subscription-btn',
-          'dropdown-user-role',
-          'dropdown-user-tier',
-          'dropdown-cloud-sync-badge'
-        ].forEach((id) => {
-          const el = document.getElementById(id);
-          if (el) el.classList.toggle('hidden', !showWorkspaceItems);
-        });
-        const signBtn = document.getElementById('profile-menu-signout-btn');
-        const signIcon = document.getElementById('profile-menu-signout-icon');
-        const signLabel = document.getElementById('profile-menu-signout-label');
-        const signSub = document.getElementById('profile-menu-signout-sub');
-        if (signBtn) {
-          signBtn.className = showWorkspaceItems
-            ? 'w-full min-h-[44px] text-start px-3 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition flex items-center justify-between cursor-pointer'
-            : 'w-full min-h-[44px] text-start px-3 py-2 rounded-xl text-xs font-bold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition flex items-center justify-between cursor-pointer';
-        }
-        if (signIcon) signIcon.textContent = showWorkspaceItems ? '🚪' : '🔓';
-        if (signLabel) {
-          signLabel.textContent = showWorkspaceItems
-            ? (isArLang ? 'تسجيل الخروج' : 'Sign Out')
-            : (isArLang ? 'تسجيل الدخول / إنشاء حساب' : 'Sign In / Register');
-        }
-        if (signSub) {
-          signSub.textContent = showWorkspaceItems
-            ? (isArLang ? 'تبديل الحساب' : 'Switch account')
-            : (isArLang ? 'الوصول لمساحة العمل' : 'Access workspace');
-        }
-      };
-      syncWorkspaceMenuItems(isAuthedOrDemo);
-
       this.ensureModalsInjected();
 
       if (isLoggedIn && user) {
         if (loginBtn) loginBtn.classList.add('hidden');
+        if (profileMenuWrap) profileMenuWrap.classList.remove('hidden');
         if (subuserHint) subuserHint.classList.toggle('hidden', !isPrimary);
 
         const initials = getInitials(user.name);
         const avatarUrl = user.avatarUrl || '';
         const safeDataImage = sanitizeAvatarUrl(avatarUrl);
+        
+        const renderAvatarInto = (el, sizeClass = 'text-xs') => {
+          if (!el) return;
+          if (safeDataImage) {
+            el.className = 'w-8 h-8 rounded-xl overflow-hidden shadow-xs shrink-0';
+            const img = makeEl('img', 'w-full h-full object-cover');
+            img.src = safeDataImage;
+            img.alt = 'Profile';
+            el.replaceChildren(img);
+          } else if (typeof avatarUrl === 'string' && avatarUrl.startsWith('preset:')) {
+            const p = avatarUrl.replace('preset:', '');
+            const grads = { avatar_purple: 'from-purple-500 to-pink-500', avatar_emerald: 'from-emerald-500 to-teal-500', avatar_amber: 'from-amber-500 to-orange-500', avatar_cyan: 'from-cyan-500 to-blue-600' };
+            const icons = { avatar_purple: '✨', avatar_emerald: '🌿', avatar_amber: '⚡', avatar_cyan: '🌊' };
+            el.className = `w-8 h-8 rounded-xl bg-gradient-to-tr ${grads[p] || 'from-blue-600 to-indigo-600'} text-white font-black ${sizeClass} flex items-center justify-center shadow-xs shrink-0`;
+            el.replaceChildren(makeEl('span', '', icons[p] || '👤'));
+          } else {
+            el.className = `w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black ${sizeClass} flex items-center justify-center shadow-xs shrink-0`;
+            el.textContent = initials;
+          }
+        };
 
         const renderDropdownAvatarInto = (el) => {
           if (!el) return;
@@ -4003,25 +3853,15 @@
           }
         };
 
-        const mobileProfileAvatar = document.getElementById('mobile-nav-profile-avatar');
+        renderAvatarInto(avatarEl, 'text-xs');
         renderDropdownAvatarInto(dropdownAvatar);
-        if (mobileProfileAvatar) {
-          if (safeDataImage) {
-            mobileProfileAvatar.className = 'w-5 h-5 rounded-full overflow-hidden shadow-xs shrink-0';
-            const img = makeEl('img', 'w-full h-full object-cover');
-            img.src = safeDataImage;
-            img.alt = 'Profile';
-            mobileProfileAvatar.replaceChildren(img);
-          } else if (typeof avatarUrl === 'string' && avatarUrl.startsWith('preset:')) {
-            const p = avatarUrl.replace('preset:', '');
-            const grads = { avatar_purple: 'from-purple-500 to-pink-500', avatar_emerald: 'from-emerald-500 to-teal-500', avatar_amber: 'from-amber-500 to-orange-500', avatar_cyan: 'from-cyan-500 to-blue-600' };
-            const icons = { avatar_purple: '✨', avatar_emerald: '🌿', avatar_amber: '⚡', avatar_cyan: '🌊' };
-            mobileProfileAvatar.className = `w-5 h-5 rounded-full bg-gradient-to-tr ${grads[p] || 'from-blue-600 to-indigo-600'} text-white font-black text-[10px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden`;
-            mobileProfileAvatar.replaceChildren(makeEl('span', '', icons[p] || '👤'));
-          } else {
-            mobileProfileAvatar.className = 'w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-[9px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden';
-            mobileProfileAvatar.textContent = initials;
-          }
+        
+        // Show Name & Role in Header Label
+        if (headerLabel) {
+          const shortName = user.name ? user.name.split(' ')[0] : 'Member';
+          const nameSpan = makeEl('span', '', shortName);
+          const roleSpan = makeEl('span', 'text-[9px] font-bold text-blue-600 dark:text-blue-400', `(${roleCfg.label})`);
+          headerLabel.replaceChildren(nameSpan, document.createTextNode(' '), roleSpan);
         }
 
         if (dropdownName) dropdownName.textContent = user.name || 'Member';
@@ -4116,18 +3956,19 @@
         this.applyRoleRestrictions(role);
       } else {
         if (loginBtn) loginBtn.classList.remove('hidden');
+        if (profileMenuWrap) profileMenuWrap.classList.add('hidden');
         if (subuserHint) subuserHint.classList.add('hidden');
+        if (avatarEl) {
+          avatarEl.className = 'w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-xs flex items-center justify-center shadow-xs shrink-0';
+          avatarEl.textContent = 'FP';
+        }
         if (dropdownAvatar) {
           dropdownAvatar.className = 'w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0';
-          dropdownAvatar.replaceChildren(buildFallbackUserIcon('w-5 h-5'));
+          dropdownAvatar.textContent = 'FP';
         }
-        const mobileProfileAvatar = document.getElementById('mobile-nav-profile-avatar');
-        if (mobileProfileAvatar) {
-          mobileProfileAvatar.className = 'w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-[9px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden';
-          mobileProfileAvatar.replaceChildren(buildFallbackUserIcon('w-3.5 h-3.5'));
-        }
-        if (dropdownName) dropdownName.textContent = isArLang ? 'غير مسجل الدخول' : 'Not signed in';
-        if (dropdownEmail) dropdownEmail.textContent = isArLang ? 'سجل الدخول لمزامنة مساحة عملك' : 'Sign in to sync your workspace';
+        if (headerLabel) headerLabel.textContent = 'Account';
+        if (dropdownName) dropdownName.textContent = 'Not signed in';
+        if (dropdownEmail) dropdownEmail.textContent = 'Sign in to sync your workspace';
         const sampleDataBtn = document.getElementById('btn-load-sample-data');
         if (sampleDataBtn) sampleDataBtn.classList.add('hidden');
         const refreshSandboxBtn = document.getElementById('menu-refresh-sandbox-btn');
@@ -4140,7 +3981,6 @@
         this.syncMainAdminMenuButton(false);
         this.applyRoleRestrictions(null);
       }
-      this.syncBetaFeedbackButtons();
       if (typeof window !== 'undefined' && typeof window.updateHeaderSyncStatusPill === 'function') {
         window.updateHeaderSyncStatusPill();
       }
@@ -4192,11 +4032,7 @@
 
     syncMainAdminMenuButton: function(hasAdminAccess) {
       const isSuperAdmin = this.isSuperAdmin();
-      const isAr = typeof window !== 'undefined' && window.ForecasterI18n && typeof window.ForecasterI18n.isRtl === 'function' && window.ForecasterI18n.isRtl();
-      const roleLabel = isSuperAdmin ? (isAr ? 'مشرف أعلى' : 'Super Admin') : (isAr ? 'مدير' : 'Admin');
-      const adminTitleText = isAr ? 'لوحة الإدارة' : 'Admin Panel';
-      const adminSubText = isAr ? 'المستخدمون والحوكمة وضوابط المنصة' : 'Users, governance & platform controls';
-      const activeText = isAr ? 'نشط' : 'Active';
+      const roleLabel = isSuperAdmin ? 'Super Admin' : 'Admin';
 
       // In Consolidated Profile Dropdown (strictly gated & separated before Sign Out)
       const profileMenu = document.getElementById('profile-dropdown-menu');
@@ -4213,7 +4049,7 @@
             adminBtn.type = 'button';
             adminBtn.setAttribute('role', 'menuitem');
             adminBtn.setAttribute('data-profile-menu-item', 'admin');
-            adminBtn.className = 'w-full min-h-[44px] text-start px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100/80 dark:bg-purple-950/40 dark:hover:bg-purple-900/50 text-purple-900 dark:text-purple-200 transition flex items-center justify-between gap-2 cursor-pointer border border-purple-200/80 dark:border-purple-800/60 shadow-xs';
+            adminBtn.className = 'w-full min-h-[44px] text-left px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100/80 dark:bg-purple-950/40 dark:hover:bg-purple-900/50 text-purple-900 dark:text-purple-200 transition flex items-center justify-between gap-2 cursor-pointer border border-purple-200/80 dark:border-purple-800/60 shadow-xs';
             adminBtn.onclick = () => {
               window.ForecasterAuth.openMainAdminPanel();
               window.ForecasterAuth.closeProfileDropdown();
@@ -4227,13 +4063,11 @@
             const textWrap = document.createElement('span');
             textWrap.className = 'min-w-0';
             const titleEl = document.createElement('span');
-            titleEl.id = 'profile-menu-admin-title';
             titleEl.className = 'block font-extrabold text-xs text-purple-700 dark:text-purple-300 truncate';
-            titleEl.textContent = adminTitleText;
+            titleEl.textContent = 'Admin Panel';
             const subEl = document.createElement('span');
-            subEl.id = 'profile-menu-admin-sub';
             subEl.className = 'block text-[10px] text-purple-600/80 dark:text-purple-400 truncate';
-            subEl.textContent = adminSubText;
+            subEl.textContent = 'Users, governance & platform controls';
             textWrap.appendChild(titleEl);
             textWrap.appendChild(subEl);
             left.appendChild(icon);
@@ -4248,7 +4082,7 @@
             const activePill = document.createElement('span');
             activePill.setAttribute('data-active-indicator', '');
             activePill.className = 'hidden px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-purple-600 text-white';
-            activePill.textContent = activeText;
+            activePill.textContent = 'Active';
             right.appendChild(roleBadge);
             right.appendChild(activePill);
 
@@ -4264,11 +4098,7 @@
               profileMenu.appendChild(adminWrap);
             }
           } else {
-            const titleEl = document.getElementById('profile-menu-admin-title');
-            const subEl = document.getElementById('profile-menu-admin-sub');
             const roleBadge = document.getElementById('profile-menu-admin-role-badge');
-            if (titleEl) titleEl.textContent = adminTitleText;
-            if (subEl) subEl.textContent = adminSubText;
             if (roleBadge) roleBadge.textContent = roleLabel;
           }
         } else {
@@ -4786,18 +4616,19 @@
     }
   };
 
-  // Close profile bottom-sheet menu when clicking or tapping outside
+  // Close profile dropdown when clicking or tapping outside (desktop, laptop, tablet, phone)
   function handleOutsideProfileInteraction(event) {
+    const wrap = document.getElementById('header-profile-menu-wrap');
     const menu = document.getElementById('profile-dropdown-menu');
-    const mobileProfileBtn = document.getElementById('mobile-nav-profile-btn');
-    if (!menu || menu.classList.contains('hidden')) return;
+    if (!wrap || !menu || menu.classList.contains('hidden')) return;
 
-    if (!menu.contains(event.target) && !(mobileProfileBtn && mobileProfileBtn.contains(event.target))) {
+    if (!wrap.contains(event.target)) {
       window.ForecasterAuth.closeProfileDropdown();
     }
   }
 
   document.addEventListener('click', handleOutsideProfileInteraction);
+  document.addEventListener('touchstart', handleOutsideProfileInteraction, { passive: true });
 
   // Close on Escape key
   document.addEventListener('keydown', function(event) {
@@ -4858,6 +4689,8 @@
     if (typeof document === 'undefined') return;
     const pill = document.getElementById('header-sync-status-pill');
     const textEl = document.getElementById('header-sync-status-text');
+    const avatarBadge = document.getElementById('header-profile-avatar-sync-badge');
+    const profileLine = document.getElementById('header-profile-sync-status');
     const dropdownBadge = document.getElementById('dropdown-cloud-sync-badge');
 
     const loggedIn = !!(
@@ -4981,6 +4814,24 @@
       textEl.textContent = state.label;
       pill.className = state.pillClass;
       pill.title = state.title;
+    }
+
+    if (avatarBadge) {
+      avatarBadge.className = `mt-0.5 inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-full text-[8px] leading-none font-extrabold uppercase tracking-tight border whitespace-nowrap transition-colors ${state.badgeTone}`;
+      avatarBadge.title = state.title;
+      const shortEl = avatarBadge.querySelector('[data-sync-short]');
+      const dotEl = avatarBadge.querySelector('[data-sync-dot]');
+      if (shortEl) shortEl.textContent = state.shortLabel;
+      if (dotEl) dotEl.className = `w-1 h-1 rounded-full ${state.dotClass}`;
+    }
+
+    if (profileLine) {
+      profileLine.className = `text-[9px] font-semibold flex items-center gap-1 ${state.lineTone}`;
+      profileLine.title = state.title;
+      const txtEl = profileLine.querySelector('[data-sync-text]');
+      const dotEl = profileLine.querySelector('[data-sync-dot]');
+      if (txtEl) txtEl.textContent = state.label;
+      if (dotEl) dotEl.className = `w-1.5 h-1.5 rounded-full ${state.dotClass}`;
     }
 
     if (dropdownBadge) {

@@ -165,9 +165,6 @@
           if (typeof window.renderPharmacyLedger === 'function') {
             try { window.renderPharmacyLedger(); } catch (_) {}
           }
-          if (window.ForecasterStorageUI && typeof window.ForecasterStorageUI.render === 'function') {
-            try { window.ForecasterStorageUI.render(); } catch (_) {}
-          }
         }
       }
       if ((!opts || !opts.silent) && typeof window !== 'undefined' && typeof window.triggerToast === 'function') {
@@ -178,121 +175,14 @@
     applyDocumentDirection: function (langOverride) {
       if (!hasDoc()) return;
       const lang = langOverride === 'ar' || langOverride === 'en' ? langOverride : this.getLang();
-      const isAr = lang === 'ar';
       document.documentElement.lang = lang;
-      document.documentElement.dir = isAr ? 'rtl' : 'ltr';
-      const setTxt = (id, arTxt, enTxt) => {
-        const el = document.getElementById(id);
-        if (el) el.textContent = isAr ? arTxt : enTxt;
-      };
-      setTxt('unified-settings-modal-title', '⚙️ إعدادات مساحة العمل', '⚙️ Workspace Settings');
-      setTxt('header-app-title', 'فوركاستر برو', 'Forecaster Pro');
-      setTxt('header-app-subtitle', 'دفتر مالي موحد وتنبيهات النفاد والصلاحية الذكية', 'Unified Financial Ledger, Intelligent Depletion & Expiry Guard');
-      setTxt('header-login-label-desktop', 'تسجيل الدخول / إنشاء حساب', 'Sign In / Register');
-      setTxt('header-login-label-mobile', 'دخول', 'Sign In');
-
-      const notifBellBtn = document.getElementById('notification-bell-btn');
-      if (notifBellBtn) {
-        notifBellBtn.title = isAr ? 'الإشعارات' : 'Notifications';
-        notifBellBtn.setAttribute('aria-label', isAr ? 'فتح الإشعارات' : 'Open notifications');
-      }
-      setTxt('notification-center-title', 'مركز الإشعارات', 'Notification Center');
-      setTxt('notification-center-subtitle', 'إعادة الطلب والتنبيهات الذكية والمالية', 'Reorders, predictive warnings & financial alerts');
-      setTxt('notification-mark-all-btn', 'تحديد الكل كمقروء', 'Mark all read');
-      setTxt('notification-retention-text', 'تُحذف التنبيهات المقروءة تلقائياً بعد ٧ أيام', 'Read alerts auto-removed after 7 days');
-      setTxt('notification-clear-read-btn', 'مسح المقروء', 'Clear read');
-
-      // Mobile Bottom Nav labels (including Profile tab)
-      setTxt('mobile-nav-dashboard-label', 'الرئيسية', 'Dashboard');
-      setTxt('mobile-nav-ledger-label', 'السجل', 'Ledger');
-      setTxt('mobile-nav-stock-label', 'المخزون', 'Stock');
-      setTxt('mobile-nav-vehicles-label', 'المركبات', 'Vehicles');
-      setTxt('mobile-nav-more-label', 'المزيد', 'More');
-      setTxt('mobile-nav-profile-label', 'الحساب', 'Profile');
-      const mobileProfileBtn = document.getElementById('mobile-nav-profile-btn');
-      if (mobileProfileBtn) {
-        mobileProfileBtn.title = isAr ? 'الملف الشخصي وقائمة مساحة العمل' : 'Profile & Workspace Menu';
-      }
-
-      // Beta Feedback buttons (Header, Mobile FAB, Profile Menu, Mobile Drawer)
-      setTxt('header-beta-feedback-label', 'ملاحظات بيتا', 'Beta Feedback');
-      setTxt('mobile-beta-feedback-label', 'ملاحظات بيتا', 'Beta Feedback');
-      setTxt('drawer-beta-feedback-label', 'ملاحظات بيتا / إبلاغ عن خطأ', 'Beta Feedback / Report Bug');
-      setTxt('profile-menu-feedback-title', 'ملاحظات النسخة التجريبية', 'Beta Feedback & Bug Report');
-      setTxt('profile-menu-feedback-sub', 'إرسال بلاغ خطأ أو طلب ميزة', 'Report issues or request features');
-
-      const betaTitle = isAr ? 'ملاحظات بيتا — الإبلاغ عن خطأ أو طلب ميزة' : 'Beta Feedback — Report Bug or Missing Feature';
-      ['header-beta-feedback-btn', 'mobile-beta-feedback-btn'].forEach((id) => {
-        const btn = document.getElementById(id);
-        if (btn) {
-          btn.title = betaTitle;
-          btn.setAttribute('aria-label', betaTitle);
-        }
-      });
-
-      // Profile Menu items
-      const profileMenuEl = document.getElementById('profile-dropdown-menu');
-      if (profileMenuEl) {
-        profileMenuEl.setAttribute('aria-label', isAr ? 'قائمة الحساب ومساحة العمل' : 'User Account & Workspace Menu');
-        profileMenuEl.querySelectorAll('[data-active-indicator]').forEach((pill) => {
-          pill.textContent = isAr ? 'نشط' : 'Active';
-        });
-      }
-      setTxt('profile-menu-settings-title', 'الإعدادات', 'Settings');
-      setTxt('profile-menu-settings-sub', 'التفضيلات وإعدادات الملف الشخصي', 'Preferences & profile configuration');
-      setTxt('profile-menu-accounts-title', 'إدارة حسابات الدفع', 'Payment Accounts Manager');
-      setTxt('profile-menu-accounts-sub', 'وسائل الدفع والمدفوعات والبوابات', 'Billing methods, payouts & gateways');
-      setTxt('profile-menu-inventory-title', 'المخزون / الصيدلية', 'Inventory / Medicines');
-      setTxt('profile-menu-inventory-sub', 'المخزون والصيدلية ومراقبة الصلاحية', 'Stock batches, pharmacy & expiry guard');
-      setTxt('profile-menu-subscription-title', 'خطط الاشتراك', 'SaaS Subscription Plans');
-      setTxt('profile-menu-subscription-sub', 'الباقة الحالية والترقيات والفوترة', 'Current tier, upgrades & billing');
-      setTxt('profile-menu-admin-title', 'لوحة الإدارة', 'Admin Panel');
-      setTxt('profile-menu-admin-sub', 'المستخدمون والحوكمة وضوابط المنصة', 'Users, governance & platform controls');
-      const adminRoleBadge = document.getElementById('profile-menu-admin-role-badge');
-      if (adminRoleBadge) {
-        const isSuper = isSuperAdminSafe();
-        adminRoleBadge.textContent = isSuper ? (isAr ? 'مشرف أعلى' : 'Super Admin') : (isAr ? 'مدير' : 'Admin');
-      }
-      setTxt('profile-menu-theme-label', 'المظهر', 'Theme');
-      setTxt('profile-menu-lang-label', 'English', 'عربي');
-      const isSignedInForMenu = Boolean(typeof window !== 'undefined' && window.ForecasterAuth && window.ForecasterAuth.isLoggedIn && window.ForecasterAuth.isLoggedIn());
-      if (isSignedInForMenu) {
-        setTxt('profile-menu-signout-label', 'تسجيل الخروج', 'Sign Out');
-        setTxt('profile-menu-signout-sub', 'تبديل الحساب', 'Switch account');
-      } else {
-        setTxt('profile-menu-signout-label', 'تسجيل الدخول / إنشاء حساب', 'Sign In / Register');
-        setTxt('profile-menu-signout-sub', 'الوصول لمساحة العمل', 'Access workspace');
-        setTxt('dropdown-user-name', 'غير مسجل الدخول', 'Not signed in');
-        setTxt('dropdown-user-email', 'سجل الدخول لمزامنة مساحة عملك', 'Sign in to sync your workspace');
-      }
-
-      // Tester Feedback Modal
-      setTxt('tester-feedback-modal-title', '🐛 الإبلاغ عن خطأ أو طلب ميزة', '🐛 Report Bug or Missing Feature');
-      setTxt('tester-feedback-modal-subtitle', 'إرسال ملاحظات الاختبار مباشرة إلى قائمة مراجعة الإدارة.', 'Send tester feedback directly to the Admin review queue.');
-      setTxt('tester-feedback-type-label', 'نوع البلاغ', 'Report Type');
-      setTxt('tester-feedback-title-label', 'ملخص المشكلة أو الطلب', 'Summary Title');
-      setTxt('tester-feedback-desc-label', 'التفاصيل والخطوات', 'Details & Steps');
-      setTxt('tester-feedback-cancel-btn', 'إلغاء', 'Cancel');
-      setTxt('tester-feedback-submit-btn', 'إرسال الملاحظات', 'Submit Feedback');
-
-      const fbTitleInput = document.getElementById('tester-feedback-title');
-      if (fbTitleInput) fbTitleInput.placeholder = isAr ? 'مثال: زر التصدير لا يستجيب على الهاتف' : 'e.g., Export dialog button unresponsive on mobile';
-      const fbDescInput = document.getElementById('tester-feedback-description');
-      if (fbDescInput) fbDescInput.placeholder = isAr ? 'اشرح ما حدث أو الميزة المطلوب إضافتها...' : 'Describe what happened or what capability is missing...';
-
-      const fbTypeSel = document.getElementById('tester-feedback-type');
-      if (fbTypeSel && fbTypeSel.options && fbTypeSel.options.length >= 4) {
-        fbTypeSel.options[0].textContent = isAr ? 'خطأ / سلوك غير متوقع' : 'Bug / Unexpected Behavior';
-        fbTypeSel.options[1].textContent = isAr ? 'ميزة مفقودة / تحسين' : 'Missing Feature / Enhancement';
-        fbTypeSel.options[2].textContent = isAr ? 'تحسين تجربة الاستخدام والتصميم' : 'UX / Layout Improvement';
-        fbTypeSel.options[3].textContent = isAr ? 'ملاحظات أخرى' : 'Other Feedback';
-      }
-
+      document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+      const modalTitle = document.getElementById('unified-settings-modal-title');
+      if (modalTitle) modalTitle.textContent = lang === 'ar' ? '⚙️ إعدادات مساحة العمل' : '⚙️ Workspace Settings';
+      const mobileBottomSettingsLabel = document.getElementById('mobile-nav-settings-label');
+      if (mobileBottomSettingsLabel) mobileBottomSettingsLabel.textContent = lang === 'ar' ? 'الإعدادات' : 'Settings';
       if (typeof window !== 'undefined' && typeof window.applyMedicalFileI18n === 'function') {
         try { window.applyMedicalFileI18n(); } catch (_) {}
-      }
-      if (typeof ForecasterPrivacy !== 'undefined' && typeof ForecasterPrivacy.syncHeaderButton === 'function') {
-        try { ForecasterPrivacy.syncHeaderButton(); } catch (_) {}
       }
     }
   };
@@ -403,25 +293,21 @@
     syncHeaderButton: function () {
       if (!hasDoc()) return;
       const masked = this.isMasked();
-      const isAr = ForecasterI18n.getLang() === 'ar';
       const btn = document.getElementById('header-privacy-toggle-btn');
       const iconEl = document.getElementById('header-privacy-icon');
       const labelEl = document.getElementById('header-privacy-label');
-      const privacyTitle = isAr ? 'تبديل قناع الخصوصية (Alt + H)' : 'Toggle Privacy Mask (Alt + H)';
       if (btn) {
         btn.setAttribute('aria-pressed', masked ? 'true' : 'false');
-        btn.setAttribute('aria-label', privacyTitle);
-        btn.title = privacyTitle;
         if (masked) {
-          btn.className = 'px-2 sm:px-2.5 py-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition min-w-[36px]';
+          btn.className = 'px-2.5 py-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition';
         } else {
-          btn.className = 'px-2 sm:px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition min-w-[36px]';
+          btn.className = 'px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition';
         }
       }
       if (iconEl) iconEl.textContent = masked ? '🙈' : '👁';
       if (labelEl) {
-        labelEl.textContent = masked ? (isAr ? 'الخصوصية مفعلة' : 'Privacy On') : '';
-        labelEl.className = masked ? 'hidden sm:inline' : 'hidden';
+        labelEl.textContent = masked ? 'Privacy On' : '';
+        labelEl.classList.toggle('hidden', !masked);
       }
 
       const modalBtn = document.getElementById('unified-settings-privacy-btn');
@@ -512,21 +398,10 @@
         btn.classList.toggle('hidden', mod ? !viewEnabled(mod) : false);
       });
 
-      const isSignedInOrDemo = Boolean(
-        typeof window === 'undefined' ||
-        !window.ForecasterAuth ||
-        (typeof window.ForecasterAuth.isLoggedIn === 'function' && window.ForecasterAuth.isLoggedIn())
-      );
       document.querySelectorAll('#mobile-bottom-nav [data-target-view]').forEach(btn => {
-        if (!isSignedInOrDemo) {
-          btn.classList.add('hidden');
-          return;
-        }
         const mod = btn.getAttribute('data-target-view');
         if (mod === 'stock' || mod === 'vehicles') {
           btn.classList.toggle('hidden', !viewEnabled(mod));
-        } else {
-          btn.classList.remove('hidden');
         }
       });
 
@@ -1705,9 +1580,6 @@
         this.mountSharedSyncPanel('settings');
         if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.updateUI === 'function') {
           window.ForecasterCloudSync.updateUI(false);
-        }
-        if (window.ForecasterStorageUI && typeof window.ForecasterStorageUI.render === 'function') {
-          window.ForecasterStorageUI.render();
         }
         if (window.ForecasterGitHubSync && typeof window.ForecasterGitHubSync.populateForm === 'function') {
           window.ForecasterGitHubSync.populateForm();

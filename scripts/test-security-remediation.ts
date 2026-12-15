@@ -51,28 +51,6 @@ async function request(
 let passedTests = 0;
 let totalTests = 0;
 
-function makeTestCredential(tag = 'sec'): string {
-  return ['Test', tag, crypto.randomBytes(6).toString('hex'), 'Aa1!'].join('_');
-}
-
-function makeWeakTestInput(kind: 'short' | 'noupper' | 'nodigit' | 'nospecial' | 'weak'): string {
-  if (kind === 'short') return ['Sh', 'ort1!'].join('');
-  if (kind === 'noupper') return ['pass', 'word123!'].join('');
-  if (kind === 'nodigit') return ['Pass', 'word!@#'].join('');
-  if (kind === 'nospecial') return ['Pass', 'word123'].join('');
-  return ['we', 'ak'].join('');
-}
-
-function makeLegacyBannedInput(kind: 'common' | 'demo' | 'attacker'): string {
-  if (kind === 'demo') return ['Demo', 'Password123!'].join('');
-  if (kind === 'attacker') return ['AttackerNew', 'Password123!'].join('');
-  return ['Password', '123!'].join('');
-}
-
-function makeTestPatFixture(tag: string): string {
-  return ['ghp', 'REDACTED', 'TEST', tag].join('_');
-}
-
 function assert(condition: boolean, testName: string, details?: string) {
   totalTests++;
   if (condition) {
@@ -101,11 +79,11 @@ async function runSecurityTestSuite() {
 
     const fakeLogin = await request('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email: syntheticAdminEmail, password: makeLegacyBannedInput('common') })
+      body: JSON.stringify({ email: syntheticAdminEmail, password: 'Password123!' })
     });
     assert(
       fakeLogin.status === 401 && fakeLogin.body.ok === false,
-      'Vulnerability 1.1: Fallback login with hardcoded legacy credential rejected with HTTP 401',
+      'Vulnerability 1.1: Fallback login with hardcoded "Password123!" rejected with HTTP 401',
       `Received status: ${fakeLogin.status}`
     );
 
@@ -124,8 +102,8 @@ async function runSecurityTestSuite() {
       method: 'POST',
       body: JSON.stringify({
         email: syntheticAdminEmail,
-        currentPassword: makeLegacyBannedInput('common'),
-        newPassword: makeLegacyBannedInput('attacker')
+        currentPassword: 'Password123!',
+        newPassword: 'AttackerNewPassword123!'
       })
     });
     assert(
@@ -142,7 +120,7 @@ async function runSecurityTestSuite() {
     // 2.0a Missing secret skips admin creation safely
     const noAdminRes = await request('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email: 'admin@forecasterpro.com', password: makeLegacyBannedInput('common') })
+      body: JSON.stringify({ email: 'admin@forecasterpro.com', password: 'Password123!' })
     });
     assert(
       noAdminRes.status === 401,
@@ -153,13 +131,13 @@ async function runSecurityTestSuite() {
     const weakBootServer = await startIsolatedTestServer({
       env: {
         INITIAL_ADMIN_EMAIL: 'weak-boot@testcorp.local',
-        INITIAL_ADMIN_PASSWORD: makeWeakTestInput('weak')
+        INITIAL_ADMIN_PASSWORD: 'weak'
       }
     });
     try {
       const weakBootLogin = await request(
         '/api/auth/login',
-        { method: 'POST', body: JSON.stringify({ email: 'weak-boot@testcorp.local', password: makeWeakTestInput('weak') }) },
+        { method: 'POST', body: JSON.stringify({ email: 'weak-boot@testcorp.local', password: 'weak' }) },
         weakBootServer.baseUrl
       );
       assert(
@@ -172,8 +150,8 @@ async function runSecurityTestSuite() {
 
     // 2.0c Strong INITIAL_ADMIN_PASSWORD provisions admin, custom password persists across restart
     const bootAdminEmail = 'boot-admin@testcorp.local';
-    const bootAdminInitialPass = makeTestCredential('boot_init');
-    const bootAdminRotatedPass = makeTestCredential('boot_rot');
+    const bootAdminInitialPass = 'StrongAdminBootstrap#2026!';
+    const bootAdminRotatedPass = 'CustomAdminPermanent#2026!';
     const sharedBootDir = path.join(os.tmpdir(), `forecaster_boot_${Date.now()}`);
     const sharedBootDb = path.join(sharedBootDir, 'boot-test-db.json');
 
@@ -277,7 +255,7 @@ async function runSecurityTestSuite() {
         '/api/auth/register',
         {
           method: 'POST',
-          body: JSON.stringify({ name: 'Target Member', email: 'target@testcorp.local', password: makeTestCredential('target_mem') })
+          body: JSON.stringify({ name: 'Target Member', email: 'target@testcorp.local', password: 'TargetUserPass#2026!' })
         },
         bootServer2.baseUrl
       );
@@ -287,7 +265,7 @@ async function runSecurityTestSuite() {
         {
           method: 'POST',
           headers: { Authorization: `Bearer ${masterAdminToken}` },
-          body: JSON.stringify({ newPassword: makeWeakTestInput('weak') })
+          body: JSON.stringify({ newPassword: 'weak' })
         },
         bootServer2.baseUrl
       );
@@ -298,7 +276,7 @@ async function runSecurityTestSuite() {
         {
           method: 'POST',
           headers: { Authorization: `Bearer ${masterAdminToken}` },
-          body: JSON.stringify({ newPassword: makeTestCredential('admin_set') })
+          body: JSON.stringify({ newPassword: 'AdminSetStrong#2026!' })
         },
         bootServer2.baseUrl
       );
@@ -310,7 +288,7 @@ async function runSecurityTestSuite() {
 
     // Standard primary owner password lifecycle on main isolated server
     const synthOwnerEmail = `synth_owner_${Date.now()}@testcorp.local`;
-    const initialSecret = makeTestCredential('owner_init');
+    const initialSecret = 'StrongSecret#2026!';
     const regSynth = await request('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({ name: 'Synthetic Primary Owner', email: synthOwnerEmail, password: initialSecret })
@@ -321,7 +299,7 @@ async function runSecurityTestSuite() {
     );
     const synthToken = regSynth.body.token;
 
-    const newSecret = makeTestCredential('owner_new');
+    const newSecret = 'UpdatedPermanentPass#2026!';
     const changePassRes = await request('/api/auth/change-password', {
       method: 'POST',
       headers: { Authorization: `Bearer ${synthToken}` },
@@ -647,7 +625,7 @@ async function runSecurityTestSuite() {
     const owner2Email = `tenant2_${Date.now()}@tenantcorp.local`;
     const reg2 = await request('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ name: 'Tenant Two Owner', email: owner2Email, password: makeTestCredential('tenant2') })
+      body: JSON.stringify({ name: 'Tenant Two Owner', email: owner2Email, password: 'Password123#Tenant2' })
     });
     assert(reg2.status === 200 || reg2.status === 201, 'Setup 4.1: Register Tenant 2');
     const token2 = reg2.body.token;
@@ -697,11 +675,9 @@ async function runSecurityTestSuite() {
     console.log('\n--- Test Category 5: Session Creation, Validation & Revocation ---');
 
     const sessionUserEmail = `session_${Date.now()}@testcorp.local`;
-    const sessionInitInput = makeTestCredential('sess_init');
-    const sessionNextInput = makeTestCredential('sess_next');
     const regSession = await request('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ name: 'Session User', email: sessionUserEmail, password: sessionInitInput })
+      body: JSON.stringify({ name: 'Session User', email: sessionUserEmail, password: 'InitialSessionPass#1' })
     });
     const sessionToken1 = regSession.body.token;
 
@@ -713,7 +689,7 @@ async function runSecurityTestSuite() {
     const sessionChange = await request('/api/auth/change-password', {
       method: 'POST',
       headers: { Authorization: `Bearer ${sessionToken1}` },
-      body: JSON.stringify({ currentPassword: sessionInitInput, newPassword: sessionNextInput })
+      body: JSON.stringify({ currentPassword: 'InitialSessionPass#1', newPassword: 'SecondSessionPass#2' })
     });
     assert(sessionChange.status === 200, 'Session 5.2: Password changed successfully');
     const sessionToken2 = sessionChange.body.token;
@@ -762,7 +738,7 @@ async function runSecurityTestSuite() {
 
     const legacyDemoPwdLogin = await request('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email: 'demo@forecasterpro.com', password: makeLegacyBannedInput('demo') })
+      body: JSON.stringify({ email: 'demo@forecasterpro.com', password: 'DemoPassword123!' })
     });
     assert(
       legacyDemoPwdLogin.status === 401 || legacyDemoPwdLogin.status === 403,
@@ -842,7 +818,7 @@ async function runSecurityTestSuite() {
     const csrfAttack = await request('/api/auth/register', {
       method: 'POST',
       headers: { Origin: 'https://evil-phishing.org' },
-      body: JSON.stringify({ name: 'CSRF Attack', email: 'csrf@evil.org', password: makeLegacyBannedInput('common') })
+      body: JSON.stringify({ name: 'CSRF Attack', email: 'csrf@evil.org', password: 'Password123!' })
     });
     assert(csrfAttack.status === 403, 'CORS 7.3: Mutation request from untrusted origin blocked by CSRF check (HTTP 403)');
 
@@ -884,7 +860,7 @@ async function runSecurityTestSuite() {
           body: JSON.stringify({
             name: 'Prod Same Origin User',
             email: `sameorigin_${Date.now()}@testcorp.local`,
-            password: makeTestCredential('prod_same')
+            password: `ProdStrong#${Date.now()}!`
           })
         },
         prodFailClosedServer.baseUrl
@@ -905,7 +881,7 @@ async function runSecurityTestSuite() {
             'X-Forwarded-Proto': 'https',
             'Sec-Fetch-Site': 'same-origin'
           },
-          body: JSON.stringify({ email: 'nonexistent@testcorp.local', password: makeTestCredential('proxy_none') })
+          body: JSON.stringify({ email: 'nonexistent@testcorp.local', password: 'SomePassword#2026!' })
         },
         prodFailClosedServer.baseUrl
       );
@@ -927,7 +903,7 @@ async function runSecurityTestSuite() {
           body: JSON.stringify({
             name: 'Cross Site Attacker',
             email: `crosssite_${Date.now()}@evil.local`,
-            password: makeTestCredential('cross_site')
+            password: `ProdStrong#${Date.now()}!`
           })
         },
         prodFailClosedServer.baseUrl
@@ -975,31 +951,30 @@ async function runSecurityTestSuite() {
 
     const shortPassRes = await request('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ name: 'Short Pass User', email: `short_${Date.now()}@test.local`, password: makeWeakTestInput('short') })
+      body: JSON.stringify({ name: 'Short Pass User', email: `short_${Date.now()}@test.local`, password: 'Short1!' })
     });
     assert(shortPassRes.status === 400, 'Password 8.1: Password shorter than 8 characters rejected (HTTP 400)');
 
     const noUpperRes = await request('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ name: 'No Upper User', email: `noupper_${Date.now()}@test.local`, password: makeWeakTestInput('noupper') })
+      body: JSON.stringify({ name: 'No Upper User', email: `noupper_${Date.now()}@test.local`, password: 'password123!' })
     });
     assert(noUpperRes.status === 400, 'Password 8.2: Password missing uppercase letter rejected (HTTP 400)');
 
     const noDigitRes = await request('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ name: 'No Digit User', email: `nodigit_${Date.now()}@test.local`, password: makeWeakTestInput('nodigit') })
+      body: JSON.stringify({ name: 'No Digit User', email: `nodigit_${Date.now()}@test.local`, password: 'Password!@#' })
     });
     assert(noDigitRes.status === 400, 'Password 8.3: Password missing numeric digit rejected (HTTP 400)');
 
     const noSpecialRes = await request('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ name: 'No Special User', email: `nospecial_${Date.now()}@test.local`, password: makeWeakTestInput('nospecial') })
+      body: JSON.stringify({ name: 'No Special User', email: `nospecial_${Date.now()}@test.local`, password: 'Password123' })
     });
     assert(noSpecialRes.status === 400, 'Password 8.4: Password missing special character rejected (HTTP 400)');
 
     const lockoutTargetEmail = `lockout_target_${Date.now()}@lockout.local`;
-    const validStrongPass = makeTestCredential('lock_target');
-    const wrongLockPass = makeTestCredential('lock_wrong');
+    const validStrongPass = 'SecureTargetPass#2026!';
     const strongRegRes = await request('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({ name: 'Lockout Target', email: lockoutTargetEmail, password: validStrongPass })
@@ -1009,14 +984,14 @@ async function runSecurityTestSuite() {
     for (let attempt = 1; attempt <= 4; attempt++) {
       const failRes = await request('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email: lockoutTargetEmail, password: wrongLockPass })
+        body: JSON.stringify({ email: lockoutTargetEmail, password: 'WrongPassword#999!' })
       });
       assert(failRes.status === 401, `Lockout 8.6a: Failed attempt #${attempt} returns HTTP 401`);
     }
 
     const lockTriggerRes = await request('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email: lockoutTargetEmail, password: wrongLockPass })
+      body: JSON.stringify({ email: lockoutTargetEmail, password: 'WrongPassword#999!' })
     });
     assert(lockTriggerRes.status === 423, 'Lockout 8.6b: 5th consecutive failed attempt triggers lockout (HTTP 423)');
 
@@ -1093,7 +1068,7 @@ async function runSecurityTestSuite() {
     await new Promise<void>((resolve) => smtpServer.listen(0, '127.0.0.1', () => resolve()));
     const smtpAddr = smtpServer.address() as net.AddressInfo;
     const smtpAdminEmail = 'smtp-admin@testcorp.local';
-    const smtpAdminPass = makeTestCredential('smtp_adm');
+    const smtpAdminPass = 'SmtpAdminPass#2026!';
     const smtpTestSrv = await startIsolatedTestServer({
       env: {
         INITIAL_ADMIN_EMAIL: smtpAdminEmail,
@@ -1114,7 +1089,7 @@ async function runSecurityTestSuite() {
         '/api/auth/register',
         {
           method: 'POST',
-          body: JSON.stringify({ name: 'SMTP Recovery User', email: smtpTargetEmail, password: makeTestCredential('smtp_usr') })
+          body: JSON.stringify({ name: 'SMTP Recovery User', email: smtpTargetEmail, password: 'InitialSmtpPass#2026!' })
         },
         smtpTestSrv.baseUrl
       );
@@ -1152,7 +1127,7 @@ async function runSecurityTestSuite() {
           body: JSON.stringify({
             email: smtpTargetEmail,
             temporaryPassword: deliveredCode,
-            newPassword: makeTestCredential('smtp_rec')
+            newPassword: 'RecoveredSmtpPass#2026!'
           })
         },
         smtpTestSrv.baseUrl
@@ -1257,7 +1232,7 @@ async function runSecurityTestSuite() {
     await new Promise<void>((resolve) => adminCfgSmtpServer.listen(0, '127.0.0.1', () => resolve()));
     const adminCfgSmtpAddr = adminCfgSmtpServer.address() as net.AddressInfo;
     const cfgAdminEmail = 'cfg-admin@testcorp.local';
-    const cfgAdminPass = makeTestCredential('cfg_adm');
+    const cfgAdminPass = 'CfgAdminPass#2026!';
     const adminCfgSrv = await startIsolatedTestServer({
       env: {
         INITIAL_ADMIN_EMAIL: cfgAdminEmail,
@@ -1269,13 +1244,13 @@ async function runSecurityTestSuite() {
         '/api/auth/register',
         {
           method: 'POST',
-          body: JSON.stringify({ name: 'NonAdmin Owner', email: 'nonadmin-cfg@testcorp.local', password: makeTestCredential('non_adm') })
+          body: JSON.stringify({ name: 'NonAdmin Owner', email: 'nonadmin-cfg@testcorp.local', password: 'NonAdminUser#2026!' })
         },
         adminCfgSrv.baseUrl
       );
       const unauthCfg = await request(
         '/api/admin/email/config',
-        { method: 'POST', body: JSON.stringify({ host: '127.0.0.1', port: adminCfgSmtpAddr.port, user: 'u', pass: ['p', '1'].join('') }) },
+        { method: 'POST', body: JSON.stringify({ host: '127.0.0.1', port: adminCfgSmtpAddr.port, user: 'u', pass: 'p' }) },
         adminCfgSrv.baseUrl
       );
       const nonAdminCfg = await request(
@@ -1283,7 +1258,7 @@ async function runSecurityTestSuite() {
         {
           method: 'POST',
           headers: { Authorization: `Bearer ${regNonAdmin.body.token}` },
-          body: JSON.stringify({ host: '127.0.0.1', port: adminCfgSmtpAddr.port, user: 'u', pass: ['p', '1'].join('') })
+          body: JSON.stringify({ host: '127.0.0.1', port: adminCfgSmtpAddr.port, user: 'u', pass: 'p' })
         },
         adminCfgSrv.baseUrl
       );
@@ -1298,12 +1273,7 @@ async function runSecurityTestSuite() {
         adminCfgSrv.baseUrl
       );
       const cfgAdminToken = cfgAdminLogin.body.token;
-      const secretAppPassword = [
-        crypto.randomBytes(2).toString('hex'),
-        crypto.randomBytes(2).toString('hex'),
-        crypto.randomBytes(2).toString('hex'),
-        crypto.randomBytes(2).toString('hex')
-      ].join(' ');
+      const secretAppPassword = 'abcd efgh ijkl mnop';
       const saveCfgRes = await request(
         '/api/admin/email/config',
         {
@@ -1437,7 +1407,7 @@ async function runSecurityTestSuite() {
         '/api/auth/reset-password',
         {
           method: 'POST',
-          body: JSON.stringify({ email: 'missing-exp@reset.local', temporaryPassword: recoveryCode, newPassword: makeTestCredential('rst_miss') })
+          body: JSON.stringify({ email: 'missing-exp@reset.local', temporaryPassword: recoveryCode, newPassword: 'BrandNewPass#2026!' })
         },
         resetServer.baseUrl
       );
@@ -1447,7 +1417,7 @@ async function runSecurityTestSuite() {
         '/api/auth/reset-password',
         {
           method: 'POST',
-          body: JSON.stringify({ email: 'past-exp@reset.local', temporaryPassword: recoveryCode, newPassword: makeTestCredential('rst_exp') })
+          body: JSON.stringify({ email: 'past-exp@reset.local', temporaryPassword: recoveryCode, newPassword: 'BrandNewPass#2026!' })
         },
         resetServer.baseUrl
       );
@@ -1466,7 +1436,7 @@ async function runSecurityTestSuite() {
         '/api/auth/reset-password',
         {
           method: 'POST',
-          body: JSON.stringify({ email: 'valid-exp@reset.local', temporaryPassword: recoveryCode, newPassword: makeTestCredential('rst_ok') })
+          body: JSON.stringify({ email: 'valid-exp@reset.local', temporaryPassword: recoveryCode, newPassword: 'BrandNewPass#2026!' })
         },
         resetServer.baseUrl
       );
@@ -1485,7 +1455,7 @@ async function runSecurityTestSuite() {
         '/api/auth/reset-password',
         {
           method: 'POST',
-          body: JSON.stringify({ email: 'valid-exp@reset.local', temporaryPassword: recoveryCode, newPassword: makeTestCredential('rst_rep') })
+          body: JSON.stringify({ email: 'valid-exp@reset.local', temporaryPassword: recoveryCode, newPassword: 'AnotherNewPass#2026!' })
         },
         resetServer.baseUrl
       );
@@ -1544,17 +1514,16 @@ async function runSecurityTestSuite() {
 
     // 10.4 Logout server-side session invalidation (single session & allSessions)
     const logoutEmail = `logout_user_${Date.now()}@testcorp.local`;
-    const logoutPass = makeTestCredential('logout');
     const regLogout = await request('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ name: 'Logout Test User', email: logoutEmail, password: logoutPass })
+      body: JSON.stringify({ name: 'Logout Test User', email: logoutEmail, password: 'LogoutStrong#2026!' })
     });
     const logoutTok1 = regLogout.body.token;
     const logoutVaultId = regLogout.body.user.vaultId;
 
     const loginSecond = await request('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email: logoutEmail, password: logoutPass })
+      body: JSON.stringify({ email: logoutEmail, password: 'LogoutStrong#2026!' })
     });
     const logoutTok2 = loginSecond.body.token;
 
@@ -1582,7 +1551,7 @@ async function runSecurityTestSuite() {
     // Create 3rd session then logout with allSessions: true
     const loginThird = await request('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email: logoutEmail, password: logoutPass })
+      body: JSON.stringify({ email: logoutEmail, password: 'LogoutStrong#2026!' })
     });
     const logoutTok3 = loginThird.body.token;
     await request('/api/auth/logout', {
@@ -1598,7 +1567,7 @@ async function runSecurityTestSuite() {
     // 10.5 Sub-user deletion immediately revokes active sub-user session
     const subDelOwner = await request('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ name: 'SubDel Owner', email: `subdel_own_${Date.now()}@testcorp.local`, password: makeTestCredential('subdel_own') })
+      body: JSON.stringify({ name: 'SubDel Owner', email: `subdel_own_${Date.now()}@testcorp.local`, password: 'OwnerStrong#2026!' })
     });
     const subDelOwnerTok = subDelOwner.body.token;
     const subDelCreate = await request('/api/auth/sub-users', {
@@ -1628,8 +1597,6 @@ async function runSecurityTestSuite() {
 
     const adminSalt = crypto.randomBytes(16).toString('hex');
     const userSalt = crypto.randomBytes(16).toString('hex');
-    const sessAdminInput = makeTestCredential('sess_adm');
-    const sessUserInput = makeTestCredential('sess_usr');
     const seedSessDb = {
       version: '1.0.0',
       vaults: {
@@ -1641,7 +1608,7 @@ async function runSecurityTestSuite() {
           id: 'usr_sess_admin',
           name: 'Sess Admin',
           email: 'sess-admin@test.local',
-          passwordHash: crypto.scryptSync(sessAdminInput, adminSalt, 64).toString('hex'),
+          passwordHash: crypto.scryptSync('AdminSessPass#2026!', adminSalt, 64).toString('hex'),
           salt: adminSalt,
           tier: 'Master Admin Suite',
           role: 'main_admin',
@@ -1656,7 +1623,7 @@ async function runSecurityTestSuite() {
           id: 'usr_sess_user',
           name: 'Sess User',
           email: 'sess-user@test.local',
-          passwordHash: crypto.scryptSync(sessUserInput, userSalt, 64).toString('hex'),
+          passwordHash: crypto.scryptSync('UserSessPass#2026!', userSalt, 64).toString('hex'),
           salt: userSalt,
           tier: 'Free Tier',
           role: 'owner',
@@ -1709,7 +1676,7 @@ async function runSecurityTestSuite() {
       // Re-login then suspend user -> session revoked automatically
       const reLogin = await request(
         '/api/auth/login',
-        { method: 'POST', body: JSON.stringify({ email: 'sess-user@test.local', password: sessUserInput }) },
+        { method: 'POST', body: JSON.stringify({ email: 'sess-user@test.local', password: 'UserSessPass#2026!' }) },
         sessServer.baseUrl
       );
       const reTok = reLogin.body.token;
@@ -2059,7 +2026,7 @@ async function runSecurityTestSuite() {
         const prodEmail = `prod_compat_${Date.now()}@testcorp.local`;
         const prodReg = await request('/api/auth/register', {
           method: 'POST',
-          body: JSON.stringify({ name: 'Prod Compat User', email: prodEmail, password: makeTestCredential('prod_cmp') })
+          body: JSON.stringify({ name: 'Prod Compat User', email: prodEmail, password: 'ProdStrong#2026!' })
         }, prodServer.baseUrl);
         assert(prodReg.status === 201 && !!prodReg.body.token, 'Compat-Prod 11.5c: Registration works in production mode');
         const prodTok = prodReg.body.token;
@@ -2656,10 +2623,10 @@ async function runSecurityTestSuite() {
         'DemoSec 13.7b: Enabled demo without DEMO_USER_PASSWORD uses non-owner role + scrypt hash'
       );
 
-      // Predictable legacy demo credential must NOT authenticate even when demo mode is enabled
+      // Predictable DemoPassword123! must NOT authenticate even when demo mode is enabled
       const legacyPassAttempt = await request(
         '/api/auth/login',
-        { method: 'POST', body: JSON.stringify({ email: 'demo@forecasterpro.com', password: makeLegacyBannedInput('demo') }) },
+        { method: 'POST', body: JSON.stringify({ email: 'demo@forecasterpro.com', password: 'DemoPassword123!' }) },
         demoAutoSrv.baseUrl
       );
       assert(legacyPassAttempt.status === 401, 'DemoSec 13.7c: Predictable DemoPassword123! rejected even when demo mode enabled');
@@ -2730,7 +2697,7 @@ async function runSecurityTestSuite() {
     const demoWeakSrv = await startIsolatedTestServer({
       env: {
         ENABLE_DEMO_MODE: 'true',
-        DEMO_USER_PASSWORD: makeWeakTestInput('weak')
+        DEMO_USER_PASSWORD: 'weak'
       }
     });
     try {
@@ -2741,7 +2708,7 @@ async function runSecurityTestSuite() {
       );
       const weakDemoLogin = await request(
         '/api/auth/login',
-        { method: 'POST', body: JSON.stringify({ email: 'demo@forecasterpro.com', password: makeWeakTestInput('weak') }) },
+        { method: 'POST', body: JSON.stringify({ email: 'demo@forecasterpro.com', password: 'weak' }) },
         demoWeakSrv.baseUrl
       );
       assert(weakDemoLogin.status === 401, 'DemoSec 13.7i: Weak explicit DEMO_USER_PASSWORD cannot authenticate');
@@ -2941,7 +2908,7 @@ async function runSecurityTestSuite() {
       for (let i = 0; i < 5; i++) {
         await request(
           '/api/auth/login',
-          { method: 'POST', body: JSON.stringify({ email: u1Email, password: makeTestCredential('wrong_lk') }) },
+          { method: 'POST', body: JSON.stringify({ email: u1Email, password: 'WrongLockPass#999!' }) },
           adminCtrlSrv.baseUrl
         );
       }
@@ -3160,7 +3127,7 @@ async function runSecurityTestSuite() {
         '/api/auth/register',
         {
           method: 'POST',
-          body: JSON.stringify({ name: 'CSPRNG Reset User', email: resetUserEmail, password: makeTestCredential('csprng_init') })
+          body: JSON.stringify({ name: 'CSPRNG Reset User', email: resetUserEmail, password: 'InitialUserPass#2026!' })
         },
         csprngResetSrv.baseUrl
       );
@@ -3218,7 +3185,7 @@ async function runSecurityTestSuite() {
           body: JSON.stringify({
             email: resetUserEmail,
             temporaryPassword: activeCode,
-            newPassword: makeTestCredential('csprng_new')
+            newPassword: 'PostCsprngReset#2026!'
           })
         },
         csprngResetSrv.baseUrl
@@ -3232,7 +3199,7 @@ async function runSecurityTestSuite() {
           body: JSON.stringify({
             email: resetUserEmail,
             temporaryPassword: activeCode,
-            newPassword: makeTestCredential('csprng_rep')
+            newPassword: 'SecondUseAttempt#2026!'
           })
         },
         csprngResetSrv.baseUrl
@@ -3254,7 +3221,7 @@ async function runSecurityTestSuite() {
     });
     try {
       const normalEmail = `ordinary_user_${Date.now()}@testcorp.local`;
-      const normalPass = makeTestCredential('ord_usr');
+      const normalPass = 'OrdinaryUserStrong#2026!';
       const regOrdinary = await request(
         '/api/auth/register',
         {
@@ -3499,7 +3466,7 @@ async function runSecurityTestSuite() {
     try {
       const org1Email = `org1_owner_${Date.now()}@testcorp.local`;
       const org2Email = `org2_owner_${Date.now()}@testcorp.local`;
-      const ownerPass = makeTestCredential('org_own');
+      const ownerPass = 'OrgOwnerStrong#2026!';
 
       const regOrg1 = await request(
         '/api/auth/register',
@@ -3910,8 +3877,9 @@ async function runSecurityTestSuite() {
       const adminOutboxListEl = authDom.getOrCreateEl('admin-outbox-list', 'div');
       const wsAccessRootEl = authDom.getOrCreateEl('vanilla-subusers-workspace-root', 'div');
       const avatarPreviewEl = authDom.getOrCreateEl('edit-profile-avatar-preview', 'div');
-      const mobileAvatarEl = authDom.getOrCreateEl('mobile-nav-profile-avatar', 'span');
+      const headerAvatarEl = authDom.getOrCreateEl('header-profile-avatar', 'div');
       const dropdownAvatarEl = authDom.getOrCreateEl('dropdown-user-avatar', 'div');
+      const headerLabelEl = authDom.getOrCreateEl('header-profile-label', 'span');
       const dropdownNameEl = authDom.getOrCreateEl('dropdown-user-name', 'div');
       const dropdownEmailEl = authDom.getOrCreateEl('dropdown-user-email', 'div');
 
@@ -4023,22 +3991,24 @@ async function runSecurityTestSuite() {
         svgRejected &&
         attrBreakRejected &&
         pngAllowed &&
-        !mobileAvatarEl.innerHTML.includes('<img') &&
+        !headerAvatarEl.innerHTML.includes('<img') &&
         !dropdownAvatarEl.innerHTML.includes('<img') &&
+        !headerLabelEl.innerHTML.includes('<script') &&
+        !headerLabelEl.innerHTML.includes('<img') &&
         dropdownNameEl.textContent.includes(xssPayloadName) &&
         dropdownEmailEl.textContent.includes(xssPayloadEmail),
-        'XSS 16.1e: Profile & Avatar rendering blocks unsafe SVG/quote-breakout URLs and escapes name/email labels via DOM nodes'
+        'XSS 16.1e: Profile & Avatar rendering blocks unsafe SVG/quote-breakout URLs and escapes name/role header labels via DOM nodes'
       );
 
       // 16.2 Server hardening: PUT /api/auth/profile avatar validation + POST /api/cloud-sync/transactions
       const regA = await request(
         '/api/auth/register',
-        { method: 'POST', body: JSON.stringify({ name: 'OrgA Owner', email: `orga_${Date.now()}@sec.local`, password: makeTestCredential('org_a') }) },
+        { method: 'POST', body: JSON.stringify({ name: 'OrgA Owner', email: `orga_${Date.now()}@sec.local`, password: 'StrongOwner#2026!' }) },
         p1123Srv.baseUrl
       );
       const regB = await request(
         '/api/auth/register',
-        { method: 'POST', body: JSON.stringify({ name: 'OrgB Owner', email: `orgb_${Date.now()}@sec.local`, password: makeTestCredential('org_b') }) },
+        { method: 'POST', body: JSON.stringify({ name: 'OrgB Owner', email: `orgb_${Date.now()}@sec.local`, password: 'StrongOwner#2026!' }) },
         p1123Srv.baseUrl
       );
       assert(regA.status === 201 && regB.status === 201, 'P1123 16.2a: Registered two isolated organizations');
@@ -5021,14 +4991,9 @@ async function runSecurityTestSuite() {
       // 16.4 Mirrored src/ and public/ file synchronization parity
       const mirrorPairs: Array<[string, string]> = [
         ['index.html', 'public/index.html'],
-        ['src/styles/forecaster.css', 'public/styles/forecaster.css'],
         ['src/scripts/auth-manager.js', 'public/scripts/auth-manager.js'],
         ['src/scripts/cloud-sync.js', 'public/scripts/cloud-sync.js'],
-        ['src/scripts/github-sync.js', 'public/scripts/github-sync.js'],
-        ['src/scripts/supabase-bridge.js', 'public/scripts/supabase-bridge.js'],
-        ['src/scripts/app-core.js', 'public/scripts/app-core.js'],
-        ['src/scripts/app-modules.js', 'public/scripts/app-modules.js'],
-        ['src/scripts/workspace-controls.js', 'public/scripts/workspace-controls.js']
+        ['src/scripts/github-sync.js', 'public/scripts/github-sync.js']
       ];
       const mirrorMismatches = mirrorPairs.filter(([a, b]) => {
         const aBuf = fs.readFileSync(path.resolve(process.cwd(), a));
@@ -5048,13 +5013,12 @@ async function runSecurityTestSuite() {
       const ghSyncCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/github-sync.js'), 'utf-8');
 
       // 17.1 PAT persistence, legacy scrubbing, non-exposure & session reload lifecycle
-      const legacyPatSecret = makeTestPatFixture('LEGACY_EXPOSED_9988');
-      const sessionPatSecret = makeTestPatFixture('SESSION_ONLY_445566');
-      const dupPatFixture = makeTestPatFixture('DUPLICATE_LEGACY');
+      const legacyPatSecret = 'ghp_LEGACY_EXPOSED_TOKEN_DO_NOT_LEAK_9988';
+      const sessionPatSecret = 'ghp_SESSION_ONLY_TOKEN_SECRET_445566';
       const legacyInitDom = createMockDomEnv({
         forecaster_github_sync_config: JSON.stringify({
           token: legacyPatSecret,
-          pat: dupPatFixture,
+          pat: 'ghp_duplicate_legacy_secret',
           mode: 'repo',
           gistId: 'gist_nonsecret_77',
           repo: 'alice/ledger-vault',
@@ -5080,7 +5044,7 @@ async function runSecurityTestSuite() {
 
       assert(
         !scrubbedStoredRaw.includes(legacyPatSecret) &&
-        !scrubbedStoredRaw.includes(dupPatFixture) &&
+        !scrubbedStoredRaw.includes('ghp_duplicate_legacy_secret') &&
         !Object.prototype.hasOwnProperty.call(scrubbedStoredObj, 'token') &&
         !Object.prototype.hasOwnProperty.call(scrubbedStoredObj, 'pat') &&
         scrubbedStoredObj.mode === 'repo' &&
@@ -5144,10 +5108,9 @@ async function runSecurityTestSuite() {
       );
 
       // Clear credentials button wipes volatile PAT and DOM inputs
-      const tempGhPhrase = makeTestCredential('gh_clear');
-      ghTokenEl.value = makeTestPatFixture('TYPED');
-      ghPassEl.value = tempGhPhrase;
-      ghPassConfirmEl.value = tempGhPhrase;
+      ghTokenEl.value = 'ghp_temp_typed';
+      ghPassEl.value = 'TempPass#2026';
+      ghPassConfirmEl.value = 'TempPass#2026';
       ghClearBtnEl.click();
       assert(
         legacyInitDom.sandbox.window.ForecasterGitHubSync.hasSessionToken() === false &&
@@ -5180,8 +5143,8 @@ async function runSecurityTestSuite() {
       logoutDom.sandbox.window.ForecasterGitHubSync.setSessionToken(sessionPatSecret);
       const tokenElLogout = logoutDom.getOrCreateEl('gh-sync-token', 'input');
       const passElLogout = logoutDom.getOrCreateEl('gh-sync-passphrase', 'input');
-      tokenElLogout.value = makeTestPatFixture('UNSENT');
-      passElLogout.value = makeTestCredential('gh_logout');
+      tokenElLogout.value = 'ghp_unsent';
+      passElLogout.value = 'SecretPass#99';
       await logoutDom.sandbox.window.ForecasterAuth.logout();
       assert(
         logoutDom.sandbox.window.ForecasterGitHubSync.hasSessionToken() === false &&
@@ -5191,8 +5154,8 @@ async function runSecurityTestSuite() {
       );
 
       // 17.2 Genuine Web Crypto AES-256-GCM + PBKDF2-SHA256 encryption, metadata, salt/IV uniqueness & tamper resistance
-      const strongPass = makeTestCredential('vault_master');
-      const wrongPass = makeTestCredential('vault_wrong');
+      const strongPass = 'VaultMaster#2026!Strong';
+      const wrongPass = 'WrongPassphrase#2026!';
       const cryptoApi = legacyInitDom.sandbox.window.ForecasterGitHubSync.crypto;
       const sampleUnicodePayload = {
         transactions: [
@@ -5414,12 +5377,12 @@ async function runSecurityTestSuite() {
       // Encryption failure (weak passphrase / confirm mismatch / missing crypto) NEVER falls back to plaintext upload
       flowMode.value = 'gist';
       flowToken.value = sessionPatSecret;
-      flowPass.value = makeWeakTestInput('weak');
-      flowPassConfirm.value = makeWeakTestInput('weak');
+      flowPass.value = 'weak';
+      flowPassConfirm.value = 'weak';
       const weakPushOk = await ghFlowDom.sandbox.window.ForecasterGitHubSync.pushToGitHub();
 
       flowPass.value = strongPass;
-      flowPassConfirm.value = makeTestCredential('mismatch');
+      flowPassConfirm.value = 'MismatchedPass#2026!';
       const mismatchPushOk = await ghFlowDom.sandbox.window.ForecasterGitHubSync.pushToGitHub();
 
       // Unavailable Web Crypto simulation must abort without calling fetch
@@ -6563,7 +6526,7 @@ async function runSecurityTestSuite() {
     }
 
     // 13.10 Hardcoded credential scan across runtime source & frontend assets
-    const forbiddenLiterals = [makeLegacyBannedInput('demo'), 'usr_peter_badir', 'peter@badir.com'];
+    const forbiddenLiterals = ['DemoPassword123!', 'usr_peter_badir', 'peter@badir.com'];
     const filesToScan = [
       path.resolve(process.cwd(), 'server.ts'),
       path.resolve(process.cwd(), 'index.html'),
@@ -6768,395 +6731,6 @@ async function runSecurityTestSuite() {
       lifecycleDom.sandbox.window.medicalCases[0].visits[0].attachments[0].dataUrl === 'data:application/pdf;base64,AAAA',
       'StorageLifecycle 18.3: Post-sync pruning removes confirmed keys, preserves pending/active-edit/reversal items, strips synced attachment base64, recalculates quota, and keeps memory live',
       `unconf=${unconfirmedPrune.pruned} dirty=${dirtyPrune.pruned} txns=${retainedTxns.length} maint=${retainedMaint.length} finalRem=${finalPrune.removedKeys.length}`
-    );
-
-    // 18.4 Cloud Attachment API Security (Auth, Tenant Isolation, Demo Block, MIME/Size/Traversal, Streaming & Delete)
-    const attUserA = await request('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ name: 'Att Owner A', email: `att_a_${Date.now()}@testcorp.local`, password: makeTestCredential('att_a') })
-    });
-    const attUserB = await request('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ name: 'Att Owner B', email: `att_b_${Date.now()}@testcorp.local`, password: makeTestCredential('att_b') })
-    });
-    const attTokA = attUserA.body.token;
-    const attVaultA = attUserA.body.user.vaultId;
-    const attTokB = attUserB.body.token;
-    const samplePdfB64 = Buffer.from('%PDF-1.4\n%ForecasterTest\n').toString('base64');
-    const validAttBody = {
-      docId: 'doc_sec_test_1',
-      fileName: 'lab.pdf',
-      mimeType: 'application/pdf',
-      category: 'lab_results',
-      dataUrl: `data:application/pdf;base64,${samplePdfB64}`
-    };
-
-    const attUnauth = await request(`/api/cloud-sync/vault/${attVaultA}/attachments`, { method: 'POST', body: JSON.stringify(validAttBody) });
-    const attCrossTenant = await request(`/api/cloud-sync/vault/${attVaultA}/attachments`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${attTokB}` },
-      body: JSON.stringify(validAttBody)
-    });
-    const attDemoBlocked = await request(`/api/cloud-sync/vault/demo-showcase-vault/attachments`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${attTokA}` },
-      body: JSON.stringify(validAttBody)
-    });
-    const attBadMime = await request(`/api/cloud-sync/vault/${attVaultA}/attachments`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${attTokA}` },
-      body: JSON.stringify({ ...validAttBody, mimeType: 'image/svg+xml', dataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' })
-    });
-    const tooLargeB64 = Buffer.alloc(5 * 1024 * 1024 + 64, 65).toString('base64');
-    const attTooLarge = await request(`/api/cloud-sync/vault/${attVaultA}/attachments`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${attTokA}` },
-      body: JSON.stringify({ ...validAttBody, docId: 'doc_too_big', dataUrl: `data:application/pdf;base64,${tooLargeB64}` })
-    });
-    const attTraversal = await request(`/api/cloud-sync/vault/${attVaultA}/attachments`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${attTokA}` },
-      body: JSON.stringify({ ...validAttBody, docId: '../etc/passwd' })
-    });
-    const attUploadOk = await request(`/api/cloud-sync/vault/${attVaultA}/attachments`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${attTokA}` },
-      body: JSON.stringify(validAttBody)
-    });
-    const attRawRes = await fetch(`${activeBaseUrl}${attUploadOk.body.cloudUrl}?raw=1`, {
-      headers: { Authorization: `Bearer ${attTokA}` }
-    });
-    const attRawCross = await request(`${attUploadOk.body.cloudUrl}?raw=1`, {
-      headers: { Authorization: `Bearer ${attTokB}` }
-    });
-    const attDelOk = await request(`${attUploadOk.body.cloudUrl}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${attTokA}` }
-    });
-    const attAfterDel = await request(`${attUploadOk.body.cloudUrl}`, {
-      headers: { Authorization: `Bearer ${attTokA}` }
-    });
-
-    assert(
-      attUnauth.status === 401 &&
-      attCrossTenant.status === 403 &&
-      attDemoBlocked.status === 403 &&
-      attBadMime.status === 400 &&
-      attTooLarge.status === 413 &&
-      attTraversal.status === 400 &&
-      attUploadOk.status === 200 &&
-      attUploadOk.body.storageBackend === 'cloud' &&
-      attRawRes.status === 200 &&
-      attRawRes.headers.get('x-content-type-options') === 'nosniff' &&
-      (attRawRes.headers.get('cache-control') || '').includes('no-store') &&
-      attRawCross.status === 403 &&
-      attDelOk.status === 200 &&
-      attAfterDel.status === 404,
-      'CloudAttach 18.4: Enforces auth (401), vault isolation (403), Demo blocking (403), MIME/size/traversal guards, nosniff binary fetch, and deletion',
-      `unauth=${attUnauth.status} cross=${attCrossTenant.status} demo=${attDemoBlocked.status} mime=${attBadMime.status} big=${attTooLarge.status} trav=${attTraversal.status} up=${attUploadOk.status} raw=${attRawRes.status} del=${attDelOk.status} afterDel=${attAfterDel.status}`
-    );
-
-    // 18.5 Sanitized Sync Queue (Zero PII), Demo Isolation & Feedback URL Privacy
-    const sqDom = createMockDomEnv({
-      forecaster_auth_token: 'tok_sq_test',
-      forecaster_auth_user: JSON.stringify({ id: 'usr_sq_1', vaultId: 'sq-vault', role: 'owner' })
-    });
-    vm.runInNewContext(cloudSyncCodeSec, sqDom.sandbox);
-    const sqApi = sqDom.sandbox.window.ForecasterSyncQueue;
-    sqApi.enqueue('medical', 'case_secret_123', 'upsert');
-    sqApi.enqueue('attachments', 'doc_secret_1', 'upload');
-    sqApi.enqueue('pharmacy_stock', 'pro_pharmacy', 'upsert');
-    sqApi.enqueue('vehicles', 'pro_vehicles', 'upsert');
-    sqApi.enqueue('rentals', 'pro_rental_contracts_v1', 'upsert');
-    sqApi.enqueue('transactions', 'pro_transactions', 'upsert');
-    const injectedSanitized = sqApi.sanitizeEntry({
-      module: 'medical',
-      entityKey: 'case_1',
-      op: 'upsert',
-      status: 'pending',
-      patientName: 'Sensitive Patient',
-      amount: 9999,
-      fileName: 'private.pdf',
-      plate: 'XYZ 123',
-      email: 'pii@example.com'
-    });
-    const preDemoQueue = sqApi.getAll();
-    const queueRawStr = sqDom.storage.get('forecaster_sync_queue_v1') || '';
-    const sbBridgeCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/supabase-bridge.js'), 'utf-8');
-    const noFeedbackHashLeak = !sbBridgeCode.includes('window.location.pathname + window.location.hash');
-
-    sqDom.storage.set('forecaster_is_demo', 'true');
-    sqDom.sandbox.window.__forecasterClientDemoMode = true;
-    const demoEnqueue = sqApi.enqueue('transactions', 'tx_demo_noop', 'upsert');
-    const demoQueue = sqApi.getAll();
-
-    assert(
-      preDemoQueue.length === 6 &&
-      injectedSanitized &&
-      !('patientName' in injectedSanitized) &&
-      !('amount' in injectedSanitized) &&
-      !('fileName' in injectedSanitized) &&
-      !('plate' in injectedSanitized) &&
-      !('email' in injectedSanitized) &&
-      !queueRawStr.includes('Sensitive Patient') &&
-      demoEnqueue === null &&
-      demoQueue.length === 0 &&
-      noFeedbackHashLeak,
-      'SyncQueue 18.5: Tracks all 5 operational modules + attachments with zero PII, blocks Demo writes, and excludes location.hash from feedback context',
-      `preLen=${preDemoQueue.length} demoLen=${demoQueue.length} demoNull=${demoEnqueue === null} noHashLeak=${noFeedbackHashLeak}`
-    );
-
-    // 18.6 Beta Feedback Visibility Gating & Mobile Bottom Nav Profile Menu
-    const authManagerUiCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/auth-manager.js'), 'utf-8');
-    const betaDom = createMockDomEnv();
-    const headerBetaBtn = betaDom.getOrCreateEl('header-beta-feedback-btn', 'button');
-    headerBetaBtn.className = 'hidden items-center';
-    const mobileBetaBtn = betaDom.getOrCreateEl('mobile-beta-feedback-btn', 'button');
-    mobileBetaBtn.className = 'hidden fixed';
-    const profileMenuBetaBtn = betaDom.getOrCreateEl('profile-menu-feedback-btn', 'button');
-    profileMenuBetaBtn.className = 'hidden w-full';
-    const drawerBetaBtn = betaDom.getOrCreateEl('drawer-beta-feedback-btn', 'button');
-    drawerBetaBtn.className = 'hidden w-full';
-
-    const profileMenuEl = betaDom.getOrCreateEl('profile-dropdown-menu', 'div');
-    profileMenuEl.className = 'hidden';
-    (profileMenuEl as any).removeAttribute = function(k: string) { delete this.attributes[k]; };
-    const settingsMenuBtn = betaDom.getOrCreateEl('profile-menu-settings-btn', 'button');
-    settingsMenuBtn.setAttribute('data-profile-menu-item', 'settings');
-    (settingsMenuBtn as any).querySelector = () => null;
-    (profileMenuEl as any).querySelectorAll = (sel: string) => (sel === '[data-profile-menu-item]' ? [settingsMenuBtn] : []);
-
-    const mobileNavProfileBtn = betaDom.getOrCreateEl('mobile-nav-profile-btn', 'button');
-    mobileNavProfileBtn.className = 'mobile-nav-item text-slate-600 dark:text-slate-300';
-    const profileBackdrop = betaDom.getOrCreateEl('profile-menu-backdrop', 'div');
-    profileBackdrop.className = 'hidden';
-    (profileBackdrop as any).removeAttribute = function(k: string) { delete this.attributes[k]; };
-    const settingsModal = betaDom.getOrCreateEl('unified-settings-modal', 'div');
-    settingsModal.className = 'hidden';
-    (profileMenuEl as any).appendChild = function() {};
-    (profileMenuEl as any).insertBefore = function() {};
-
-    vm.runInNewContext(authManagerUiCode, betaDom.sandbox);
-    const authApi = betaDom.sandbox.window.ForecasterAuth;
-
-    // Logged out -> not eligible
-    authApi.syncBetaFeedbackButtons();
-    const loggedOutHidden =
-      !authApi.isEligibleBetaUser() &&
-      !headerBetaBtn.classList.contains('sm:flex') &&
-      mobileBetaBtn.classList.contains('hidden') &&
-      profileMenuBetaBtn.classList.contains('hidden') &&
-      drawerBetaBtn.classList.contains('hidden');
-
-    // Spoofed profiles.role / user_metadata without app_admins, org membership, or beta flag -> denied
-    betaDom.storage.set('forecaster_auth_token', 'tok_spoof');
-    betaDom.storage.set('forecaster_auth_user', JSON.stringify({
-      id: 'usr_spoof_1',
-      authProvider: 'supabase',
-      role: 'super_admin',
-      isSuperAdmin: false,
-      isAppAdmin: false,
-      platformRole: null,
-      hasWorkspaceMembership: false,
-      workspaceRole: null,
-      user_metadata: { role: 'app_admin' }
-    }));
-    authApi.syncBetaFeedbackButtons();
-    const spoofedDenied = !authApi.isEligibleBetaUser() && mobileBetaBtn.classList.contains('hidden');
-
-    // Demo Mode -> always denied even if beta flag is present
-    betaDom.storage.set('forecaster_is_demo', 'true');
-    betaDom.sandbox.window.__forecasterClientDemoMode = true;
-    betaDom.storage.set('forecaster_auth_user', JSON.stringify({
-      id: 'demo-user',
-      isDemo: true,
-      isBeta: true
-    }));
-    authApi.syncBetaFeedbackButtons();
-    const demoDenied = !authApi.isEligibleBetaUser() && mobileBetaBtn.classList.contains('hidden');
-
-    // Verified app_admin -> eligible
-    betaDom.storage.delete('forecaster_is_demo');
-    betaDom.sandbox.window.__forecasterClientDemoMode = false;
-    betaDom.storage.set('forecaster_auth_user', JSON.stringify({
-      id: 'usr_admin_1',
-      authProvider: 'supabase',
-      isSuperAdmin: false,
-      isAppAdmin: true,
-      platformRole: 'app_admin',
-      hasWorkspaceMembership: false,
-      workspaceRole: null
-    }));
-    authApi.syncBetaFeedbackButtons();
-    const adminAllowed =
-      authApi.isEligibleBetaUser() &&
-      headerBetaBtn.classList.contains('sm:flex') &&
-      !mobileBetaBtn.classList.contains('hidden') &&
-      mobileBetaBtn.classList.contains('sm:hidden') &&
-      !profileMenuBetaBtn.classList.contains('hidden') &&
-      !drawerBetaBtn.classList.contains('hidden');
-
-    // Verified organization_members role -> eligible
-    betaDom.storage.set('forecaster_auth_user', JSON.stringify({
-      id: 'usr_org_1',
-      authProvider: 'supabase',
-      isSuperAdmin: false,
-      isAppAdmin: false,
-      platformRole: null,
-      hasWorkspaceMembership: true,
-      workspaceRole: 'contributor'
-    }));
-    const orgMemberAllowed = authApi.isEligibleBetaUser();
-
-    // Explicit beta user flag -> eligible
-    betaDom.storage.set('forecaster_auth_user', JSON.stringify({
-      id: 'usr_beta_1',
-      authProvider: 'supabase',
-      isSuperAdmin: false,
-      isAppAdmin: false,
-      platformRole: null,
-      hasWorkspaceMembership: false,
-      workspaceRole: null,
-      isBeta: true
-    }));
-    const explicitBetaAllowed = authApi.isEligibleBetaUser();
-
-    // Mobile bottom-sheet profile toggle + active blue highlight + explicit display/data-open + Settings active state + cleanup
-    settingsModal.classList.remove('hidden');
-    authApi.toggleProfileDropdown({ preventDefault() {}, stopPropagation() {} }, 'mobile');
-    const mobileSheetOpened =
-      profileMenuEl.getAttribute('data-anchor') === 'mobile-bottom' &&
-      profileMenuEl.getAttribute('data-open') === 'true' &&
-      profileMenuEl.style.display === 'block' &&
-      profileBackdrop.getAttribute('data-open') === 'true' &&
-      profileBackdrop.style.display === 'block' &&
-      !profileMenuEl.classList.contains('hidden') &&
-      !profileBackdrop.classList.contains('hidden') &&
-      mobileNavProfileBtn.getAttribute('aria-expanded') === 'true' &&
-      mobileNavProfileBtn.classList.contains('text-blue-600') &&
-      !mobileNavProfileBtn.classList.contains('text-slate-600') &&
-      settingsMenuBtn.getAttribute('aria-current') === 'true';
-
-    authApi.closeProfileDropdown();
-    const mobileSheetClosed =
-      profileMenuEl.getAttribute('data-anchor') === null &&
-      profileMenuEl.getAttribute('data-open') === null &&
-      profileMenuEl.style.display === 'none' &&
-      profileMenuEl.classList.contains('hidden') &&
-      profileBackdrop.style.display === 'none' &&
-      profileBackdrop.classList.contains('hidden') &&
-      mobileNavProfileBtn.getAttribute('aria-expanded') === 'false' &&
-      !mobileNavProfileBtn.classList.contains('text-blue-600') &&
-      mobileNavProfileBtn.classList.contains('text-slate-600');
-
-    // Signed-out updateUI keeps #mobile-bottom-nav visible (no .hidden) so #mobile-nav-profile-btn remains accessible
-    const signedOutDom = createMockDomEnv();
-    const soMobileNav = signedOutDom.getOrCreateEl('mobile-bottom-nav', 'nav');
-    soMobileNav.className = 'md:hidden fixed bottom-0 flex';
-    const soAuthTab = signedOutDom.getOrCreateEl('mobile-nav-more-btn', 'button');
-    (soMobileNav as any).querySelectorAll = (sel: string) => (sel === '[data-mobile-auth-nav="true"]' ? [soAuthTab] : []);
-    const soSignBtn = signedOutDom.getOrCreateEl('profile-menu-signout-btn', 'button');
-    const soSignLabel = signedOutDom.getOrCreateEl('profile-menu-signout-label', 'span');
-    vm.runInNewContext(authManagerUiCode, signedOutDom.sandbox);
-    signedOutDom.sandbox.window.ForecasterAuth.updateUI();
-    const signedOutNavVisible =
-      !soMobileNav.classList.contains('hidden') &&
-      soAuthTab.classList.contains('hidden') &&
-      Boolean(soSignBtn) &&
-      soSignLabel.textContent === 'Sign In / Register';
-
-    // Markup assertions on both index.html and public/index.html
-    const rootHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
-    const pubHtml = fs.readFileSync(path.resolve(process.cwd(), 'public/index.html'), 'utf-8');
-    const checkNavMarkup = (html: string) => {
-      const headerStart = html.indexOf('<header');
-      const headerEnd = html.indexOf('</header>', headerStart);
-      const headerSlice = headerStart !== -1 && headerEnd !== -1 ? html.slice(headerStart, headerEnd) : '';
-      const navStart = html.indexOf('<nav id="mobile-bottom-nav"');
-      const navEnd = html.indexOf('</nav>', navStart);
-      const navSlice = navStart !== -1 && navEnd !== -1 ? html.slice(navStart, navEnd) : '';
-      const footerEnd = html.indexOf('</footer>');
-      const navOpenTag = navSlice.slice(0, navSlice.indexOf('>') + 1);
-      const titleIdx = headerSlice.indexOf('id="header-app-title"');
-      const privacyIdx = headerSlice.indexOf('id="header-privacy-toggle-btn"');
-      const notifIdx = headerSlice.indexOf('id="notification-center"');
-      return (
-        titleIdx !== -1 &&
-        privacyIdx !== -1 &&
-        notifIdx !== -1 &&
-        titleIdx < privacyIdx &&
-        privacyIdx < notifIdx &&
-        !headerSlice.includes('id="header-profile-menu-wrap"') &&
-        !headerSlice.includes('id="header-profile-btn"') &&
-        !headerSlice.includes('id="profile-dropdown-menu"') &&
-        headerSlice.includes('sm:start-0') &&
-        !headerSlice.includes('sm:right-0') &&
-        footerEnd !== -1 &&
-        navStart > footerEnd &&
-        !navOpenTag.includes('class="hidden') &&
-        navSlice.includes('id="mobile-nav-profile-btn"') &&
-        navSlice.includes('id="mobile-nav-profile-avatar"') &&
-        navSlice.includes('<svg') &&
-        navSlice.includes('id="mobile-nav-profile-label"') &&
-        !navSlice.includes('id="mobile-nav-settings-btn"') &&
-        html.includes('id="profile-dropdown-menu"') &&
-        html.includes('id="profile-menu-backdrop"') &&
-        html.includes('id="dropdown-user-name"') &&
-        html.includes('id="dropdown-user-email"') &&
-        html.includes('id="dropdown-user-role"') &&
-        html.includes('id="dropdown-user-tier"') &&
-        html.includes('id="mobile-beta-feedback-btn"') &&
-        html.includes('id="header-beta-feedback-btn"') &&
-        html.includes('id="profile-menu-settings-btn"') &&
-        html.includes('id="profile-menu-feedback-btn"') &&
-        html.includes('id="profile-menu-theme-btn"') &&
-        html.includes('id="profile-menu-lang-btn"') &&
-        html.includes('id="profile-menu-signout-btn"')
-      );
-    };
-    const markupValid = checkNavMarkup(rootHtml) && checkNavMarkup(pubHtml);
-
-    // Bilingual header + mobile profile label & menu RTL i18n check
-    const wkCtrlUiCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/workspace-controls.js'), 'utf-8');
-    const hdrI18nDom = createMockDomEnv({ forecaster_lang: 'ar', forecaster_privacy_masked: 'true' });
-    (hdrI18nDom.sandbox.document as any).documentElement = { lang: 'en', dir: 'ltr' };
-    const hdrTitleEl = hdrI18nDom.getOrCreateEl('header-app-title', 'h1');
-    const hdrPrivacyBtnEl = hdrI18nDom.getOrCreateEl('header-privacy-toggle-btn', 'button');
-    const hdrPrivacyIconEl = hdrI18nDom.getOrCreateEl('header-privacy-icon', 'span');
-    const hdrPrivacyLabelEl = hdrI18nDom.getOrCreateEl('header-privacy-label', 'span');
-    const hdrBellBtnEl = hdrI18nDom.getOrCreateEl('notification-bell-btn', 'button');
-    const mobileProfileLabelEl = hdrI18nDom.getOrCreateEl('mobile-nav-profile-label', 'span');
-    const profileSettingsTitleEl = hdrI18nDom.getOrCreateEl('profile-menu-settings-title', 'span');
-    const profileAdminTitleEl = hdrI18nDom.getOrCreateEl('profile-menu-admin-title', 'span');
-    vm.runInNewContext(wkCtrlUiCode, hdrI18nDom.sandbox);
-    hdrI18nDom.sandbox.window.ForecasterI18n.applyDocumentDirection('ar');
-    hdrI18nDom.sandbox.window.ForecasterPrivacy.syncHeaderButton();
-    const headerI18nValid =
-      hdrI18nDom.sandbox.document.documentElement.dir === 'rtl' &&
-      hdrTitleEl.textContent === 'فوركاستر برو' &&
-      hdrPrivacyIconEl.textContent === '🙈' &&
-      hdrPrivacyLabelEl.textContent === 'الخصوصية مفعلة' &&
-      hdrPrivacyLabelEl.className.includes('sm:inline') &&
-      hdrBellBtnEl.getAttribute('aria-label') === 'فتح الإشعارات' &&
-      hdrPrivacyBtnEl.getAttribute('aria-pressed') === 'true' &&
-      mobileProfileLabelEl.textContent === 'الحساب' &&
-      profileSettingsTitleEl.textContent === 'الإعدادات' &&
-      profileAdminTitleEl.textContent === 'لوحة الإدارة';
-
-    assert(
-      loggedOutHidden &&
-      spoofedDenied &&
-      demoDenied &&
-      adminAllowed &&
-      orgMemberAllowed &&
-      explicitBetaAllowed &&
-      mobileSheetOpened &&
-      mobileSheetClosed &&
-      signedOutNavVisible &&
-      markupValid &&
-      headerI18nValid,
-      'BetaUiNav 18.6: Beta Feedback gating works, simplified header keeps App Name -> Privacy -> Notifications without upper profile dropdown, and mobile bottom nav opens Profile sheet cleanly',
-      `loggedOut=${loggedOutHidden} spoofDenied=${spoofedDenied} demoDenied=${demoDenied} admin=${adminAllowed} org=${orgMemberAllowed} beta=${explicitBetaAllowed} open=${mobileSheetOpened} close=${mobileSheetClosed} signedOutNav=${signedOutNavVisible} markup=${markupValid} hdrI18n=${headerI18nValid}`
     );
 
     console.log('\n======================================================');

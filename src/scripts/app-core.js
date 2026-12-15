@@ -29,38 +29,15 @@
       /quota/i.test(String(err.message || err.name || ''));
   }
 
-  function _categorizeStorageKeyForUsage(key) {
-    const k = String(key || '').toLowerCase();
-    if (!k) return 'settings_other';
-    if (k.startsWith('pro_medical_') || k === 'pro_family_members_v1') return 'medical';
-    if (k === 'pro_pharmacy' || k === 'pro_stock' || k === 'pro_spare_parts' || k === 'pro_hidden_items' || k === 'forecaster_restock_checklists_v1') return 'pharmacy_stock';
-    if (k === 'pro_transactions' || k === 'pro_accounts' || k === 'pro_account_transfers' || k === 'pro_expenses' || k === 'pro_income' || k === 'pro_installment_plans_v1' || k === 'pro_budget_limits' || k.startsWith('pro_custom_') || k === 'pro_category_icon_overrides_v1') return 'transactions';
-    if (k === 'pro_vehicles' || k === 'pro_vehicle_fuel' || k === 'pro_vehicle_maintenance') return 'vehicles';
-    if (k.startsWith('pro_rental_')) return 'rentals';
-    return 'settings_other';
-  }
-
   function estimateLocalStorageUsage() {
     let usedChars = 0;
-    const moduleBreakdown = {
-      medical: { chars: 0, bytes: 0 },
-      pharmacy_stock: { chars: 0, bytes: 0 },
-      transactions: { chars: 0, bytes: 0 },
-      vehicles: { chars: 0, bytes: 0 },
-      rentals: { chars: 0, bytes: 0 },
-      settings_other: { chars: 0, bytes: 0 }
-    };
     try {
       if (typeof localStorage !== 'undefined' && typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
         for (let i = 0; i < localStorage.length; i++) {
           const k = localStorage.key(i);
           if (!k) continue;
           const v = localStorage.getItem(k);
-          const chars = String(k).length + (v ? String(v).length : 0);
-          usedChars += chars;
-          const bucket = _categorizeStorageKeyForUsage(k);
-          moduleBreakdown[bucket].chars += chars;
-          moduleBreakdown[bucket].bytes += chars * 2;
+          usedChars += String(k).length + (v ? String(v).length : 0);
         }
       }
     } catch (_) {}
@@ -69,24 +46,7 @@
       : 5242880;
     const remainingChars = Math.max(0, quotaChars - usedChars);
     const usagePercent = quotaChars > 0 ? Math.min(100, Math.round((usedChars / quotaChars) * 1000) / 10) : 0;
-    const usedMb = Math.round((usedChars / (1024 * 1024)) * 100) / 100;
-    const quotaMb = Math.round((quotaChars / (1024 * 1024)) * 100) / 100;
-    const remainingMb = Math.round((remainingChars / (1024 * 1024)) * 100) / 100;
-    const effectiveRawAttachmentHeadroomBytes = Math.floor(Math.max(0, remainingChars - 440) / 4) * 3;
-    const storageLow = Boolean(usagePercent >= 80 || remainingChars < 768 * 1024);
-    const stats = {
-      usedChars,
-      quotaChars,
-      remainingChars,
-      usagePercent,
-      usedMb,
-      quotaMb,
-      remainingMb,
-      effectiveRawAttachmentHeadroomBytes,
-      storageLow,
-      moduleBreakdown,
-      updatedAt: new Date().toISOString()
-    };
+    const stats = { usedChars, quotaChars, remainingChars, usagePercent, updatedAt: new Date().toISOString() };
     if (typeof window !== 'undefined') window.lastLocalStorageUsageStats = stats;
     return stats;
   }
@@ -184,16 +144,8 @@
       localStorage.setItem(key, value);
       // Any user-data write bumps the change sequence so post-sync pruning never treats
       // an edit made while a sync was in flight as confirmed (lifecycle writes are exempt).
-      if (!window.__forecasterLifecyclePersisting && /^pro_/.test(String(key)) && !(window.ForecasterCloudSync && window.ForecasterCloudSync._isApplyingRemote)) {
-        if (window.ForecasterCloudSync) {
-          window.ForecasterCloudSync._changeSeq = (window.ForecasterCloudSync._changeSeq || 0) + 1;
-        }
-        if (window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.enqueueKey === 'function') {
-          window.ForecasterSyncQueue.enqueueKey(String(key), 'upsert');
-        }
-      }
-      if (!window.__forecasterLifecyclePersisting && window.ForecasterStorageUI && typeof window.ForecasterStorageUI.scheduleRefresh === 'function') {
-        window.ForecasterStorageUI.scheduleRefresh();
+      if (!window.__forecasterLifecyclePersisting && /^pro_/.test(String(key)) && window.ForecasterCloudSync && !window.ForecasterCloudSync._isApplyingRemote) {
+        window.ForecasterCloudSync._changeSeq = (window.ForecasterCloudSync._changeSeq || 0) + 1;
       }
       return true;
     } catch (err) {
@@ -954,13 +906,13 @@
 
     if (variant === "success") {
       toastIcon.innerText = "🟢";
-      toast.className = "fixed bottom-24 md:bottom-6 end-3 md:end-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 border-s-4 border-s-emerald-500 p-4 rounded-xl shadow-2xl max-w-[calc(100vw-1.5rem)] sm:max-w-md flex items-center gap-3 transition-all duration-300";
+      toast.className = "fixed bottom-6 right-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 border-l-4 border-l-emerald-500 p-4 rounded-xl shadow-2xl max-w-md flex items-center gap-3 transition-all duration-300";
     } else if (variant === "error") {
       toastIcon.innerText = "🔴";
-      toast.className = "fixed bottom-24 md:bottom-6 end-3 md:end-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 border-s-4 border-s-rose-500 p-4 rounded-xl shadow-2xl max-w-[calc(100vw-1.5rem)] sm:max-w-md flex items-center gap-3 transition-all duration-300";
+      toast.className = "fixed bottom-6 right-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 border-l-4 border-l-rose-500 p-4 rounded-xl shadow-2xl max-w-md flex items-center gap-3 transition-all duration-300";
     } else {
       toastIcon.innerText = "💡";
-      toast.className = "fixed bottom-24 md:bottom-6 end-3 md:end-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 border-s-4 border-s-blue-500 p-4 rounded-xl shadow-2xl max-w-[calc(100vw-1.5rem)] sm:max-w-md flex items-center gap-3 transition-all duration-300";
+      toast.className = "fixed bottom-6 right-6 z-50 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 border-l-4 border-l-blue-500 p-4 rounded-xl shadow-2xl max-w-md flex items-center gap-3 transition-all duration-300";
     }
 
     if (window._toastHideTimer) clearTimeout(window._toastHideTimer);
@@ -1036,7 +988,6 @@
     // 4. Sync mobile bottom nav items if present
     document.querySelectorAll('.mobile-nav-item').forEach(btn => {
       const targetView = btn.getAttribute('data-target-view');
-      if (!targetView) return;
       if (targetView === cleanId) {
         btn.classList.add('text-blue-600', 'dark:text-blue-400');
         btn.classList.remove('text-slate-500', 'dark:text-slate-400');
@@ -1046,7 +997,7 @@
       }
     });
 
-    // 5. Close mobile drawer and profile dropdown, and sync profile menu active state
+    // 5. Close mobile drawer if open
     if (typeof window.toggleMobileDrawer === 'function') {
       window.toggleMobileDrawer(false);
     } else {
@@ -1055,10 +1006,6 @@
         drawer.classList.add('hidden');
         if (drawer.style) drawer.style.display = 'none';
       }
-    }
-    if (window.ForecasterAuth) {
-      try { window.ForecasterAuth.syncProfileMenuActiveState?.(cleanId); } catch (_) {}
-      try { window.ForecasterAuth.closeProfileDropdown?.(); } catch (_) {}
     }
 
     // 6. Scroll to top safely
@@ -10876,19 +10823,6 @@
       });
     }
 
-    if (window.ForecasterAttachmentStaging && typeof window.ForecasterAttachmentStaging.cleanupDeletedAttachments === 'function') {
-      const deletedAtts = [];
-      if (Array.isArray(target.attachments)) deletedAtts.push(...target.attachments);
-      if (Array.isArray(target.visits)) {
-        target.visits.forEach((v) => {
-          if (v && Array.isArray(v.attachments)) deletedAtts.push(...v.attachments);
-        });
-      }
-      if (deletedAtts.length > 0) {
-        window.ForecasterAttachmentStaging.cleanupDeletedAttachments(deletedAtts);
-      }
-    }
-
     if (document.getElementById('medcase-edit-id')?.value === caseId) {
       window.resetMedicalCaseForm();
     }
@@ -14043,32 +13977,6 @@
     });
   }
 
-  const _idbStats = { count: 0, totalBytes: 0, updatedAt: null };
-  function _refreshIdbStats() {
-    if (!canStageBinary()) {
-      _idbStats.count = 0;
-      _idbStats.totalBytes = 0;
-      _idbStats.updatedAt = new Date().toISOString();
-      return Promise.resolve({ ..._idbStats, usable: false });
-    }
-    return idbTx('readonly', (s) => (typeof s.getAll === 'function' ? s.getAll() : s.getAllKeys())).then((res) => {
-      const items = (res && res.ok && Array.isArray(res.value)) ? res.value : [];
-      let totalBytes = 0;
-      items.forEach((it) => {
-        if (it && typeof it === 'object') {
-          totalBytes += Number(it.sizeBytes || (it.buf && it.buf.byteLength) || 0);
-        }
-      });
-      _idbStats.count = items.length;
-      _idbStats.totalBytes = totalBytes;
-      _idbStats.updatedAt = new Date().toISOString();
-      if (window.ForecasterStorageUI && typeof window.ForecasterStorageUI.scheduleRefresh === 'function') {
-        window.ForecasterStorageUI.scheduleRefresh();
-      }
-      return { ..._idbStats, usable: true };
-    });
-  }
-
   const Store = {
     put: function(docId, dataUrl, meta) {
       const bytes = dataUrlToBytes(dataUrl);
@@ -14077,20 +13985,20 @@
         key: String(docId), docId: String(docId), buf: bytes.buf,
         mimeType: bytes.mime, sizeBytes: bytes.size,
         vaultId: vaultId(), stagedAt: Date.now(), meta: meta || null
-      })).then((r) => { if (r.ok) _refreshIdbStats(); return r; });
+      }));
     },
     get: function(docId) {
       return idbTx('readonly', (s) => s.get(String(docId))).then((res) => (res.ok && res.value) ? res.value : null);
     },
     remove: function(docId) {
-      return idbTx('readwrite', (s) => s.delete(String(docId))).then((r) => { _refreshIdbStats(); return r; });
+      return idbTx('readwrite', (s) => s.delete(String(docId)));
     },
     keys: function() {
       return idbTx('readonly', (s) => s.getAllKeys()).then((res) => (res.ok && Array.isArray(res.value)) ? res.value : []);
     },
     clearAll: function() {
       _stagedOk.clear();
-      return idbTx('readwrite', (s) => s.clear()).then((r) => { _refreshIdbStats(); return r; });
+      return idbTx('readwrite', (s) => s.clear());
     }
   };
 
@@ -14318,9 +14226,6 @@
         _stagedOk.add(id);
         att.stagedIn = 'idb';
         if (!att.syncStatus) att.syncStatus = 'pending';
-        if (window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.enqueue === 'function') {
-          window.ForecasterSyncQueue.enqueue('attachments', id, 'upload');
-        }
         persistLightCases(); // drop the base64 copy from localStorage now that the blob is safe
         refreshAllHeadroom();
         return { ok: true };
@@ -14387,11 +14292,7 @@
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data || data.ok !== true || !CLOUD_URL_RE.test(String(data.cloudUrl || ''))) {
-          const isPermFail = (res.status >= 400 && res.status < 500 && res.status !== 401 && res.status !== 403 && res.status !== 408 && res.status !== 429);
-          att.syncStatus = isPermFail ? 'failed' : 'pending';
-          if (window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.markFailed === 'function') {
-            window.ForecasterSyncQueue.markFailed('attachments', id, `HTTP_${res.status || 0}`);
-          }
+          att.syncStatus = (res.status >= 400 && res.status < 500 && res.status !== 401 && res.status !== 403 && res.status !== 408 && res.status !== 429) ? 'failed' : 'pending';
           return { ok: false, error: (data && data.error) || `HTTP ${res.status}` };
         }
         const ref = { cloudUrl: data.cloudUrl, storagePath: String(data.storagePath || ''), storageBackend: 'cloud' };
@@ -14400,14 +14301,8 @@
         [att, found && found.att].forEach((a) => { if (a) applyRefToAtt(a, ref); });
         await Store.remove(id);
         _stagedOk.delete(id);
-        if (window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.markSynced === 'function') {
-          window.ForecasterSyncQueue.markSynced('attachments', id);
-        }
         return { ok: true, ref };
       } catch (e) {
-        if (window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.markFailed === 'function') {
-          window.ForecasterSyncQueue.markFailed('attachments', id, 'NETWORK_ERROR');
-        }
         return { ok: false, error: (e && e.message) || 'UPLOAD_ERROR' };
       } finally {
         _uploading.delete(id);
@@ -14548,27 +14443,6 @@
     return { removed };
   }
 
-  function cleanupDeletedAttachments(list) {
-    if (isDemo()) return;
-    (Array.isArray(list) ? list : []).forEach((att) => {
-      if (!att || typeof att !== 'object') return;
-      const docId = String(att.docId || att.id || '');
-      if (!docId) return;
-      try {
-        Store.remove(docId);
-        _stagedOk.delete(docId);
-        _refRegistry.delete(docId);
-        if (hasCloudRef(att) && canUploadNow()) {
-          fetch(att.cloudUrl, { method: 'DELETE', credentials: 'same-origin', headers: authHeaders() }).catch(() => {});
-        }
-        if (window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.removeEntity === 'function') {
-          window.ForecasterSyncQueue.removeEntity('attachments', docId);
-        }
-      } catch (_) {}
-    });
-    refreshAllHeadroom();
-  }
-
   // ---------------------------------------------------------------------
   // Public API
   // ---------------------------------------------------------------------
@@ -14579,8 +14453,6 @@
     getHeadroom,
     getHeadroomText: headroomText,
     refreshHeadroom: refreshAllHeadroom,
-    getStagingStats: function() { return { usable: canStageBinary(), count: _idbStats.count, totalBytes: _idbStats.totalBytes, updatedAt: _idbStats.updatedAt }; },
-    refreshStagingStats: _refreshIdbStats,
     estimateSerializedChars: serializedChars,
     preflight,
     serializeCasesForLocal,
@@ -14594,7 +14466,6 @@
     resolveDataUrl,
     hydrateCasesForExport,
     gcStagedBlobs,
-    cleanupDeletedAttachments,
     clearAll: function() { return Store.clearAll(); },
     isProtectedAttachment: function(id) { return protectedAttachmentIds().has(String(id)); },
     hasCloudRef,
@@ -14609,7 +14480,7 @@
       }));
       return n;
     },
-    ready: function() { return openDb().then(() => { if (canStageBinary()) _refreshIdbStats(); return _idbReady; }); }
+    ready: function() { return openDb().then(() => _idbReady); }
   };
 
   // ---------------------------------------------------------------------
@@ -14667,9 +14538,6 @@
         if (cloudDoc && canUploadNow()) {
           fetch(cloudDoc.cloudUrl, { method: 'DELETE', credentials: 'same-origin', headers: authHeaders() }).catch(() => {});
         }
-        if (window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.removeEntity === 'function') {
-          window.ForecasterSyncQueue.removeEntity('attachments', String(docId));
-        }
         refreshAllHeadroom();
       } catch (_) {}
       return r;
@@ -14714,7 +14582,6 @@
       if (canStageBinary()) {
         // Re-confirm staged blobs after a reload so pointers stay valid
         Store.keys().then((keys) => keys.forEach((k) => _stagedOk.add(String(k))));
-        _refreshIdbStats();
         scheduleUpload();
       }
     });
