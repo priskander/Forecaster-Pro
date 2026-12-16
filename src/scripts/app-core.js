@@ -982,11 +982,13 @@
     }
     const normalizedInput = String(viewId || 'dashboard').toLowerCase();
     const requestedStockModule =
-      (normalizedInput === 'pharmacy' || normalizedInput === 'medicines')
-        ? 'pharmacy'
-        : (normalizedInput === 'inventory' || normalizedInput === 'spareparts')
-          ? normalizedInput
-          : null;
+      (normalizedInput === 'medical' || normalizedInput === 'medical-cases' || normalizedInput === 'medical-file' || normalizedInput === 'medicalcases' || normalizedInput === 'medicalfile')
+        ? 'medical'
+        : (normalizedInput === 'pharmacy' || normalizedInput === 'medicines')
+          ? 'pharmacy'
+          : (normalizedInput === 'inventory' || normalizedInput === 'spareparts')
+            ? normalizedInput
+            : null;
     if (requestedStockModule) viewId = 'stock';
 
     const requestedInsightsReport = (normalizedInput === 'insights' || normalizedInput === 'view-insights') ? 'insights' : null;
@@ -1117,7 +1119,9 @@
     } catch (_) {}
     const stockNav = document.getElementById('nav-tab-stock');
     if (stockNav) stockNav.classList.remove('hidden');
-    document.querySelectorAll('.btn-switch-pharmacy, .btn-switch-medical').forEach(btn => btn.classList.remove('hidden'));
+    const pharmTabs = document.getElementById('pharmacy-workspace-tabs');
+    if (pharmTabs) pharmTabs.classList.remove('hidden');
+    document.querySelectorAll('.btn-switch-pharmacy, .btn-switch-medical, #pharm-subtab-btn-medical').forEach(btn => btn.classList.remove('hidden'));
     window.switchView('stock', stockNav || undefined);
     if (typeof window.setStockPharmacyModule === 'function') {
       const sub = (preferredSubModule === 'pharmacy' || preferredSubModule === 'spareparts' || preferredSubModule === 'medical') ? preferredSubModule : 'inventory';
@@ -1137,6 +1141,8 @@
     const inventoryPanel = document.getElementById('stock-module-panel');
     const pharmacyPanel = document.getElementById('pharmacy-module-panel');
     const sparepartsPanel = document.getElementById('spareparts-module-panel');
+    const pharmTabs = document.getElementById('pharmacy-workspace-tabs');
+    const medTabBtn = document.getElementById('pharm-subtab-btn-medical');
 
     if (inventoryPanel) {
       inventoryPanel.classList.toggle('hidden', panelKey !== 'inventory');
@@ -1145,6 +1151,12 @@
     if (pharmacyPanel) {
       pharmacyPanel.classList.toggle('hidden', panelKey !== 'pharmacy');
       if (pharmacyPanel.style) pharmacyPanel.style.display = panelKey === 'pharmacy' ? '' : 'none';
+    }
+    if (pharmTabs && panelKey === 'pharmacy') {
+      pharmTabs.classList.remove('hidden');
+    }
+    if (medTabBtn) {
+      medTabBtn.classList.remove('hidden');
     }
     if (sparepartsPanel) {
       sparepartsPanel.classList.toggle('hidden', panelKey !== 'spareparts');

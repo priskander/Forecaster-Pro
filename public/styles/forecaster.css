@@ -175,7 +175,7 @@ button, a, input, select, textarea {
   50% { opacity: 0.45; color: #ef4444; }
 }
 
-/* Mobile Bottom Navigation Bar */
+/* Mobile Bottom Navigation Bar & Profile Access (immune to Tailwind CDN order & .hidden) */
 #mobile-bottom-nav {
   display: flex;
   position: fixed;
@@ -189,16 +189,36 @@ button, a, input, select, textarea {
 }
 
 @media (max-width: 767.98px) {
-  #mobile-bottom-nav {
+  #mobile-bottom-nav,
+  #mobile-bottom-nav.hidden {
     display: flex !important;
     visibility: visible !important;
     opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+  #app-primary-nav[data-signed-in="false"] {
+    display: none !important;
   }
 }
 
 @media (min-width: 768px) {
   #mobile-bottom-nav {
     display: none !important;
+  }
+  #app-primary-nav,
+  #app-primary-nav.hidden,
+  #app-primary-nav.md\:flex {
+    display: flex !important;
+  }
+  #desktop-nav-profile-btn,
+  #desktop-nav-profile-btn.hidden {
+    display: inline-flex !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    position: sticky;
+    inset-inline-end: 0;
+    z-index: 2;
   }
 }
 
@@ -207,7 +227,8 @@ button, a, input, select, textarea {
   flex: 1 1 0%;
 }
 
-#mobile-nav-profile-btn {
+#mobile-nav-profile-btn,
+#mobile-nav-profile-btn.hidden {
   display: flex !important;
   visibility: visible !important;
   opacity: 1 !important;
@@ -229,7 +250,7 @@ button, a, input, select, textarea {
   z-index: 74;
 }
 
-#profile-menu-backdrop.hidden {
+#profile-menu-backdrop.hidden:not([data-open="true"]) {
   display: none !important;
 }
 
@@ -242,7 +263,7 @@ button, a, input, select, textarea {
   z-index: 75;
 }
 
-#profile-dropdown-menu.hidden {
+#profile-dropdown-menu.hidden:not([data-open="true"]) {
   display: none !important;
 }
 
@@ -271,10 +292,11 @@ button, a, input, select, textarea {
   animation: settingsSheetSlideUp 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-#profile-dropdown-menu[data-anchor="desktop-nav"][data-open="true"] {
+#profile-dropdown-menu[data-anchor="desktop-nav"][data-open="true"],
+#profile-dropdown-menu[data-anchor="desktop-nav"]:not(.hidden) {
   display: block !important;
   position: fixed !important;
-  top: 7.25rem !important;
+  top: 7.25rem;
   bottom: auto !important;
   inset-inline-start: auto !important;
   inset-inline-end: 1.5rem !important;
@@ -286,7 +308,8 @@ button, a, input, select, textarea {
   z-index: 75 !important;
 }
 
-html[dir="rtl"] #profile-dropdown-menu[data-anchor="desktop-nav"][data-open="true"] {
+html[dir="rtl"] #profile-dropdown-menu[data-anchor="desktop-nav"][data-open="true"],
+html[dir="rtl"] #profile-dropdown-menu[data-anchor="desktop-nav"]:not(.hidden) {
   left: 1.5rem !important;
   right: auto !important;
 }
@@ -296,17 +319,39 @@ html[dir="rtl"] #profile-dropdown-menu[data-anchor="desktop-nav"][data-open="tru
     inset-inline-start: 0;
     inset-inline-end: auto;
   }
-  #profile-dropdown-menu[data-anchor="mobile-bottom"] {
+  #profile-dropdown-menu[data-anchor="mobile-bottom"]:not(.hidden),
+  #profile-dropdown-menu[data-anchor="mobile-bottom"][data-open="true"] {
     inset-inline-start: auto !important;
     inset-inline-end: 1rem !important;
     left: auto !important;
     right: 1rem !important;
     width: 20rem !important;
   }
-  html[dir="rtl"] #profile-dropdown-menu[data-anchor="mobile-bottom"] {
+  html[dir="rtl"] #profile-dropdown-menu[data-anchor="mobile-bottom"]:not(.hidden),
+  html[dir="rtl"] #profile-dropdown-menu[data-anchor="mobile-bottom"][data-open="true"] {
     left: 1rem !important;
     right: auto !important;
   }
+}
+
+/* Pharmacy & Medical Cases Panel Visibility (immune to Tailwind CDN utility cascade) */
+#pharmacy-workspace-tabs {
+  display: flex !important;
+}
+
+#stock-module-panel:not(.hidden),
+#pharmacy-module-panel:not(.hidden),
+#pharmacy-stock-subpanel:not(.hidden),
+#pharmacy-medical-subpanel:not(.hidden),
+#pharmacy-history-subpanel:not(.hidden),
+#spareparts-module-panel:not(.hidden) {
+  display: block !important;
+}
+
+#pharm-subtab-btn-medical,
+.btn-switch-medical {
+  display: inline-flex !important;
+  visibility: visible !important;
 }
 
 /* Safe padding on bottom of body when mobile nav is active, plus safe toast offset */

@@ -253,6 +253,9 @@
       setTxt('profile-menu-subscription-sub', 'الباقة الحالية والترقيات والفوترة', 'Current tier, upgrades & billing');
       setTxt('profile-menu-admin-title', 'لوحة الإدارة', 'Admin Panel');
       setTxt('profile-menu-admin-sub', 'المستخدمون والحوكمة وضوابط المنصة', 'Users, governance & platform controls');
+      setTxt('profile-menu-team-title', 'فريق مساحة العمل والوصول', 'Workspace Team & Access');
+      setTxt('profile-menu-team-sub', 'تبديل مساحة العمل ودعوة الأعضاء', 'organization_members & invites');
+      setTxt('profile-menu-team-badge', 'المالك', 'Owner');
       const adminRoleBadge = document.getElementById('profile-menu-admin-role-badge');
       if (adminRoleBadge) {
         const isSuper = isSuperAdminSafe();
@@ -507,7 +510,17 @@
         return true;
       };
 
+      const hasForecasterAuth = typeof window !== 'undefined' && Boolean(window.ForecasterAuth);
+      const isSignedInOrDemo = !hasForecasterAuth || Boolean(
+        (typeof window.ForecasterAuth.isLoggedIn !== 'function' || window.ForecasterAuth.isLoggedIn()) &&
+        (typeof window.ForecasterAuth.getUser !== 'function' || window.ForecasterAuth.getUser())
+      );
+
       document.querySelectorAll('nav .nav-link').forEach(link => {
+        if (!isSignedInOrDemo) {
+          link.classList.add('hidden');
+          return;
+        }
         const oc = link.getAttribute('onclick') || '';
         const match = oc.match(/switchView\(['"]([^'"]+)['"]/);
         const viewKey = match && match[1];
@@ -520,11 +533,6 @@
         btn.classList.toggle('hidden', mod ? !viewEnabled(mod) : false);
       });
 
-      const isSignedInOrDemo = Boolean(
-        typeof window === 'undefined' ||
-        !window.ForecasterAuth ||
-        (typeof window.ForecasterAuth.isLoggedIn === 'function' && window.ForecasterAuth.isLoggedIn())
-      );
       document.querySelectorAll('#mobile-bottom-nav [data-target-view]').forEach(btn => {
         if (!isSignedInOrDemo) {
           btn.classList.add('hidden');
@@ -538,9 +546,11 @@
         }
       });
 
-      document.querySelectorAll('.btn-switch-pharmacy, .btn-switch-medical').forEach(btn => {
+      document.querySelectorAll('.btn-switch-pharmacy, .btn-switch-medical, #pharm-subtab-btn-medical').forEach(btn => {
         btn.classList.remove('hidden');
       });
+      const pharmTabsBar = document.getElementById('pharmacy-workspace-tabs');
+      if (pharmTabsBar) pharmTabsBar.classList.remove('hidden');
       document.querySelectorAll('.btn-switch-spareparts').forEach(btn => {
         btn.classList.toggle('hidden', !mods.spareparts);
       });
@@ -548,6 +558,10 @@
       if (mobileProfileBtn) {
         mobileProfileBtn.classList.remove('hidden');
         if (mobileProfileBtn.style) mobileProfileBtn.style.display = 'flex';
+      }
+      const desktopProfileBtn = document.getElementById('desktop-nav-profile-btn');
+      if (desktopProfileBtn) {
+        desktopProfileBtn.classList.remove('hidden');
       }
     }
   };
@@ -1696,6 +1710,9 @@
       this.syncRoleVisibility();
       ForecasterPrivacy.syncHeaderButton();
       ForecasterPresets.syncPresetCardsUI();
+      if (typeof window !== 'undefined' && window.ForecasterAuth && typeof window.ForecasterAuth.syncAuthFallbackUI === 'function') {
+        try { window.ForecasterAuth.syncAuthFallbackUI(); } catch (_) {}
+      }
       const canAccessAdminTab = hasAdminPanelAccessSafe();
       const targetTab = (tab === 'admin' && !canAccessAdminTab) ? 'general' : (tab || 'general');
       this.switchTab(targetTab);

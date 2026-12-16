@@ -522,7 +522,8 @@
           user.isSuperAdmin === true ||
           user.isAppAdmin === true ||
           user.platformRole === 'super_admin' ||
-          user.platformRole === 'app_admin'
+          user.platformRole === 'app_admin' ||
+          user.platformRole === 'admin'
         );
       }
       const r = String(user.role || '').trim().toLowerCase();
@@ -1630,7 +1631,7 @@
       const backdrop = document.getElementById('profile-menu-backdrop');
       if (!menu) return;
 
-      const isHidden = menu.classList.contains('hidden') || menu.style.display === 'none';
+      const isHidden = menu.classList.contains('hidden') || menu.style.display === 'none' || menu.getAttribute('data-open') !== 'true';
 
       if (isHidden) {
         const notif = document.getElementById('notification-dropdown');
@@ -1644,6 +1645,19 @@
         const useDesktopAnchor = source === 'desktop' && (typeof window === 'undefined' || typeof window.innerWidth !== 'number' || window.innerWidth >= 768);
         menu.setAttribute('data-anchor', useDesktopAnchor ? 'desktop-nav' : 'mobile-bottom');
         menu.setAttribute('data-open', 'true');
+        if (menu.style) {
+          menu.style.top = '';
+          if (useDesktopAnchor && desktopBtn && typeof desktopBtn.getBoundingClientRect === 'function') {
+            try {
+              const rect = desktopBtn.getBoundingClientRect();
+              if (rect && rect.height > 0 && rect.bottom > 0) {
+                const maxVh = (typeof window !== 'undefined' && typeof window.innerHeight === 'number') ? window.innerHeight : 800;
+                const clampedTop = Math.max(8, Math.min(Math.max(8, maxVh - 180), Math.round(rect.bottom + 8)));
+                menu.style.top = `${clampedTop}px`;
+              }
+            } catch (_) {}
+          }
+        }
 
         if (backdrop) {
           backdrop.setAttribute('data-open', 'true');
@@ -1676,7 +1690,10 @@
       const backdrop = document.getElementById('profile-menu-backdrop');
       if (menu) {
         menu.classList.add('hidden');
-        if (menu.style) menu.style.display = 'none';
+        if (menu.style) {
+          menu.style.display = 'none';
+          menu.style.top = '';
+        }
         if (typeof menu.removeAttribute === 'function') {
           menu.removeAttribute('data-anchor');
           menu.removeAttribute('data-open');
@@ -3902,7 +3919,19 @@
         landingGateEl.classList.toggle('hidden', isAuthedOrDemo || isChecklistRoute);
       }
       if (primaryNavEl) {
+        primaryNavEl.setAttribute('data-signed-in', isAuthedOrDemo ? 'true' : 'false');
         primaryNavEl.classList.toggle('hidden', !isAuthedOrDemo);
+        primaryNavEl.classList.add('md:flex');
+        if (typeof primaryNavEl.querySelectorAll === 'function') {
+          primaryNavEl.querySelectorAll('[data-desktop-auth-nav="true"], .nav-link').forEach((navLink) => {
+            navLink.classList.toggle('hidden', !isAuthedOrDemo);
+          });
+        }
+      }
+      const desktopProfileBtnEl = document.getElementById('desktop-nav-profile-btn');
+      if (desktopProfileBtnEl) {
+        desktopProfileBtnEl.classList.remove('hidden');
+        desktopProfileBtnEl.classList.add('inline-flex');
       }
       if (mainShellEl) {
         mainShellEl.classList.toggle('hidden', !isAuthedOrDemo);
@@ -3919,7 +3948,7 @@
           mobileProfileBtnEl.classList.remove('hidden');
           if (mobileProfileBtnEl.style) mobileProfileBtnEl.style.display = 'flex';
         }
-        if (isAuthedOrDemo && typeof window !== 'undefined' && window.ForecasterModules && typeof window.ForecasterModules.applyModuleVisibility === 'function') {
+        if (typeof window !== 'undefined' && window.ForecasterModules && typeof window.ForecasterModules.applyModuleVisibility === 'function') {
           try { window.ForecasterModules.applyModuleVisibility(); } catch (_) {}
         }
       }
@@ -4007,6 +4036,7 @@
             : (isArLang ? 'غير مسجل الدخول' : 'Not signed in');
         }
       };
+      this.syncAuthFallbackUI = () => syncWorkspaceMenuItems(Boolean(this.isLoggedIn() && this.getUser()));
       syncWorkspaceMenuItems(isAuthedOrDemo);
 
       this.ensureModalsInjected();
@@ -4203,9 +4233,86 @@
     },
 
     syncSubUserMenuButton: function(isPrimary) {
-      // Remove any legacy Team button from profile dropdown so the menu retains its 7 consolidated items
+      // Remove any legacy Team button id cleanly
       const legacyTeamBtn = document.getElementById('profile-menu-sub-users-btn');
       if (legacyTeamBtn) legacyTeamBtn.remove();
+
+      const isAr = typeof window !== 'undefined' && window.ForecasterI18n && typeof window.ForecasterI18n.isRtl === 'function' && window.ForecasterI18n.isRtl();
+      const teamTitle = isAr ? 'فريق مساحة العمل والوصول' : 'Workspace Team & Access';
+      const teamSub = isAr ? 'تبديل مساحة العمل ودعوة الأعضاء' : 'organization_members & invites';
+      const teamBadge = isAr ? 'المالك' : 'Owner';
+
+      // Inside Consolidated Profile Dropdown (exclusively for verified organization_members owner / primary owner)
+      const profileMenu = document.getElementById('profile-dropdown-menu');
+      if (profileMenu) {
+        let teamWrap = document.getElementById('profile-menu-team-wrap');
+        if (isPrimary) {
+          if (!teamWrap) {
+            teamWrap = document.createElement('div');
+            teamWrap.id = 'profile-menu-team-wrap';
+            teamWrap.className = 'p-2';
+
+            const teamBtn = document.createElement('button');
+            teamBtn.id = 'profile-menu-team-btn';
+            teamBtn.type = 'button';
+            teamBtn.setAttribute('role', 'menuitem');
+            teamBtn.setAttribute('data-profile-menu-item', 'team');
+            teamBtn.className = 'w-full min-h-[44px] text-start px-3 py-2 rounded-xl bg-blue-50/70 hover:bg-blue-100/80 dark:bg-blue-950/35 dark:hover:bg-blue-900/50 text-blue-900 dark:text-blue-200 transition flex items-center justify-between gap-2 cursor-pointer border border-blue-200/80 dark:border-blue-800/60';
+            teamBtn.onclick = () => {
+              window.ForecasterAuth.closeProfileDropdown();
+              window.ForecasterAuth.openSubUsersModal('access');
+            };
+
+            const left = document.createElement('span');
+            left.className = 'flex items-center gap-2.5 min-w-0';
+            const icon = document.createElement('span');
+            icon.className = 'text-base shrink-0';
+            icon.textContent = '👥';
+            const textWrap = document.createElement('span');
+            textWrap.className = 'min-w-0';
+            const titleEl = document.createElement('span');
+            titleEl.id = 'profile-menu-team-title';
+            titleEl.className = 'block font-bold text-xs text-blue-800 dark:text-blue-200 truncate';
+            titleEl.textContent = teamTitle;
+            const subEl = document.createElement('span');
+            subEl.id = 'profile-menu-team-sub';
+            subEl.className = 'block text-[10px] text-blue-700/80 dark:text-blue-300/80 truncate';
+            subEl.textContent = teamSub;
+            textWrap.appendChild(titleEl);
+            textWrap.appendChild(subEl);
+            left.appendChild(icon);
+            left.appendChild(textWrap);
+
+            const badge = document.createElement('span');
+            badge.id = 'profile-menu-team-badge';
+            badge.className = 'text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/70 text-emerald-800 dark:text-emerald-200 shrink-0';
+            badge.textContent = teamBadge;
+
+            teamBtn.appendChild(left);
+            teamBtn.appendChild(badge);
+            teamWrap.appendChild(teamBtn);
+
+            const adminWrap = document.getElementById('profile-menu-admin-wrap');
+            const signOutBtn = document.getElementById('profile-menu-signout-btn');
+            const signOutWrap = signOutBtn ? signOutBtn.closest('div') : null;
+            const insertAnchor = (adminWrap && adminWrap.parentElement === profileMenu) ? adminWrap : signOutWrap;
+            if (insertAnchor && insertAnchor.parentElement === profileMenu) {
+              profileMenu.insertBefore(teamWrap, insertAnchor);
+            } else {
+              profileMenu.appendChild(teamWrap);
+            }
+          } else {
+            const titleEl = document.getElementById('profile-menu-team-title');
+            const subEl = document.getElementById('profile-menu-team-sub');
+            const badge = document.getElementById('profile-menu-team-badge');
+            if (titleEl) titleEl.textContent = teamTitle;
+            if (subEl) subEl.textContent = teamSub;
+            if (badge) badge.textContent = teamBadge;
+          }
+        } else if (teamWrap) {
+          teamWrap.remove();
+        }
+      }
 
       // In Mobile More Drawer
       const mobileDrawer = document.getElementById('mobile-more-drawer');
@@ -4834,7 +4941,7 @@
     const menu = document.getElementById('profile-dropdown-menu');
     const mobileProfileBtn = document.getElementById('mobile-nav-profile-btn');
     const desktopProfileBtn = document.getElementById('desktop-nav-profile-btn');
-    if (!menu || menu.classList.contains('hidden')) return;
+    if (!menu || (menu.classList.contains('hidden') && menu.getAttribute('data-open') !== 'true')) return;
 
     if (
       !menu.contains(event.target) &&
