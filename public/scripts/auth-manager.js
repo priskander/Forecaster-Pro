@@ -3920,8 +3920,7 @@
       }
       if (primaryNavEl) {
         primaryNavEl.setAttribute('data-signed-in', isAuthedOrDemo ? 'true' : 'false');
-        primaryNavEl.classList.toggle('hidden', !isAuthedOrDemo);
-        primaryNavEl.classList.add('md:flex');
+        primaryNavEl.classList.add('hidden', 'md:flex');
         if (typeof primaryNavEl.querySelectorAll === 'function') {
           primaryNavEl.querySelectorAll('[data-desktop-auth-nav="true"], .nav-link').forEach((navLink) => {
             navLink.classList.toggle('hidden', !isAuthedOrDemo);

@@ -196,7 +196,9 @@ button, a, input, select, textarea {
     opacity: 1 !important;
     pointer-events: auto !important;
   }
-  #app-primary-nav[data-signed-in="false"] {
+  #app-primary-nav,
+  #app-primary-nav.hidden,
+  #app-primary-nav.md\:flex {
     display: none !important;
   }
 }
@@ -316,8 +318,8 @@ html[dir="rtl"] #profile-dropdown-menu[data-anchor="desktop-nav"]:not(.hidden) {
 
 @media (min-width: 640px) {
   #notification-dropdown {
-    inset-inline-start: 0;
-    inset-inline-end: auto;
+    inset-inline-start: auto;
+    inset-inline-end: 0;
   }
   #profile-dropdown-menu[data-anchor="mobile-bottom"]:not(.hidden),
   #profile-dropdown-menu[data-anchor="mobile-bottom"][data-open="true"] {

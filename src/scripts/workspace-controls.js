@@ -206,6 +206,7 @@
       setTxt('mobile-nav-dashboard-label', 'الرئيسية', 'Dashboard');
       setTxt('mobile-nav-ledger-label', 'السجل', 'Ledger');
       setTxt('mobile-nav-stock-label', 'المخزون', 'Stock');
+      setTxt('desktop-nav-stock-label', 'المخزون', 'Stock');
       setTxt('mobile-nav-vehicles-label', 'المركبات', 'Vehicles');
       setTxt('mobile-nav-more-label', 'المزيد', 'More');
       setTxt('mobile-nav-profile-label', 'الحساب', 'Profile');

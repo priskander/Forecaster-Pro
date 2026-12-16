@@ -7075,25 +7075,46 @@ async function runSecurityTestSuite() {
       const navStart = html.indexOf('<nav id="mobile-bottom-nav"');
       const navEnd = html.indexOf('</nav>', navStart);
       const navSlice = navStart !== -1 && navEnd !== -1 ? html.slice(navStart, navEnd) : '';
+      const primaryNavStart = html.indexOf('<nav id="app-primary-nav"');
+      const primaryNavEnd = html.indexOf('</nav>', primaryNavStart);
+      const primaryNavSlice = primaryNavStart !== -1 && primaryNavEnd !== -1 ? html.slice(primaryNavStart, primaryNavEnd) : '';
+      const primaryNavOpenTag = primaryNavSlice.slice(0, primaryNavSlice.indexOf('>') + 1);
       const footerEnd = html.indexOf('</footer>');
       const navOpenTag = navSlice.slice(0, navSlice.indexOf('>') + 1);
+      const brandWrapIdx = headerSlice.indexOf('id="header-brand-wrap"');
+      const actionsWrapIdx = headerSlice.indexOf('id="header-actions-wrap"');
+      const privacyNotifGroupIdx = headerSlice.indexOf('id="header-privacy-notif-group"');
       const titleIdx = headerSlice.indexOf('id="header-app-title"');
       const privacyIdx = headerSlice.indexOf('id="header-privacy-toggle-btn"');
       const notifIdx = headerSlice.indexOf('id="notification-center"');
       return (
+        brandWrapIdx !== -1 &&
+        actionsWrapIdx !== -1 &&
+        privacyNotifGroupIdx !== -1 &&
         titleIdx !== -1 &&
         privacyIdx !== -1 &&
         notifIdx !== -1 &&
-        titleIdx < privacyIdx &&
+        brandWrapIdx < titleIdx &&
+        titleIdx < actionsWrapIdx &&
+        actionsWrapIdx < privacyNotifGroupIdx &&
+        privacyNotifGroupIdx < privacyIdx &&
         privacyIdx < notifIdx &&
         !headerSlice.includes('id="header-profile-menu-wrap"') &&
         !headerSlice.includes('id="header-profile-btn"') &&
         !headerSlice.includes('id="profile-dropdown-menu"') &&
-        headerSlice.includes('sm:start-0') &&
+        headerSlice.includes('sm:end-0') &&
         !headerSlice.includes('sm:right-0') &&
+        primaryNavOpenTag.includes('hidden md:flex') &&
+        !primaryNavOpenTag.includes(' flex ') &&
+        primaryNavSlice.includes('id="nav-tab-stock"') &&
+        primaryNavSlice.includes('id="desktop-nav-stock-label">Stock</span>') &&
+        !primaryNavSlice.includes('Inventory &amp; Supply Hub') &&
         footerEnd !== -1 &&
         navStart > footerEnd &&
+        navOpenTag.includes('md:hidden') &&
         !navOpenTag.includes('class="hidden') &&
+        navSlice.includes('id="mobile-nav-stock-label"') &&
+        navSlice.includes('>Stock</span>') &&
         navSlice.includes('id="mobile-nav-profile-btn"') &&
         navSlice.includes('id="mobile-nav-profile-avatar"') &&
         navSlice.includes('<svg') &&
@@ -7116,7 +7137,7 @@ async function runSecurityTestSuite() {
     };
     const markupValid = checkNavMarkup(rootHtml) && checkNavMarkup(pubHtml);
 
-    // Bilingual header + mobile profile label & menu RTL i18n check
+    // Bilingual header + mobile/desktop stock & profile label & menu RTL i18n check
     const wkCtrlUiCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/workspace-controls.js'), 'utf-8');
     const hdrI18nDom = createMockDomEnv({ forecaster_lang: 'ar', forecaster_privacy_masked: 'true' });
     (hdrI18nDom.sandbox.document as any).documentElement = { lang: 'en', dir: 'ltr' };
@@ -7125,6 +7146,8 @@ async function runSecurityTestSuite() {
     const hdrPrivacyIconEl = hdrI18nDom.getOrCreateEl('header-privacy-icon', 'span');
     const hdrPrivacyLabelEl = hdrI18nDom.getOrCreateEl('header-privacy-label', 'span');
     const hdrBellBtnEl = hdrI18nDom.getOrCreateEl('notification-bell-btn', 'button');
+    const mobileStockLabelEl = hdrI18nDom.getOrCreateEl('mobile-nav-stock-label', 'span');
+    const desktopStockLabelEl = hdrI18nDom.getOrCreateEl('desktop-nav-stock-label', 'span');
     const mobileProfileLabelEl = hdrI18nDom.getOrCreateEl('mobile-nav-profile-label', 'span');
     const profileSettingsTitleEl = hdrI18nDom.getOrCreateEl('profile-menu-settings-title', 'span');
     const profileAdminTitleEl = hdrI18nDom.getOrCreateEl('profile-menu-admin-title', 'span');
@@ -7139,6 +7162,8 @@ async function runSecurityTestSuite() {
       hdrPrivacyLabelEl.className.includes('sm:inline') &&
       hdrBellBtnEl.getAttribute('aria-label') === 'فتح الإشعارات' &&
       hdrPrivacyBtnEl.getAttribute('aria-pressed') === 'true' &&
+      mobileStockLabelEl.textContent === 'المخزون' &&
+      desktopStockLabelEl.textContent === 'المخزون' &&
       mobileProfileLabelEl.textContent === 'الحساب' &&
       profileSettingsTitleEl.textContent === 'الإعدادات' &&
       profileAdminTitleEl.textContent === 'لوحة الإدارة';
@@ -7155,7 +7180,7 @@ async function runSecurityTestSuite() {
       signedOutNavVisible &&
       markupValid &&
       headerI18nValid,
-      'BetaUiNav 18.6: Beta Feedback gating works, simplified header keeps App Name -> Privacy -> Notifications without upper profile dropdown, and mobile bottom nav opens Profile sheet cleanly',
+      'BetaUiNav 18.6: Beta Feedback gating works, header places App Name opposite Privacy + Notifications, nav splits mobile bottom vs desktop top, Stock tab matches, and mobile bottom nav opens Profile sheet cleanly',
       `loggedOut=${loggedOutHidden} spoofDenied=${spoofedDenied} demoDenied=${demoDenied} admin=${adminAllowed} org=${orgMemberAllowed} beta=${explicitBetaAllowed} open=${mobileSheetOpened} close=${mobileSheetClosed} signedOutNav=${signedOutNavVisible} markup=${markupValid} hdrI18n=${headerI18nValid}`
     );
 
