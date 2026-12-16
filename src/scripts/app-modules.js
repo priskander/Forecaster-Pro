@@ -1659,11 +1659,17 @@
       }
       return;
     }
-    const tr = (window.accountTransfers || []).find(t => t.id === id);
+    const tr = (window.accountTransfers || []).find(t => t && t.id === id);
     if (!tr) return;
 
     const sure = confirm(`Delete transfer of EGP ${parseFloat(tr.amount || 0).toFixed(2)} from ${tr.fromLabel || tr.fromId} to ${tr.toLabel || tr.toId}?`);
     if (!sure) return;
+
+    const isDemoSession = Boolean(
+      (typeof window.isDemoUser === 'function' && window.isDemoUser()) ||
+      window.__forecasterClientDemoMode === true ||
+      (window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.isDemoMode === 'function' && window.ForecasterStorageSecurity.isDemoMode())
+    );
 
     const pairedFeeIds = (window.transactions || []).filter(t =>
       t && (
@@ -1673,17 +1679,73 @@
       )
     ).map(t => t.id);
 
+    if (window.ForecasterStorageLifecycle) {
+      if (typeof window.ForecasterStorageLifecycle.markPendingReversal === 'function') {
+        window.ForecasterStorageLifecycle.markPendingReversal('transfer', id);
+        pairedFeeIds.forEach((fid) => window.ForecasterStorageLifecycle.markPendingReversal('txn', fid));
+      }
+      if (typeof window.ForecasterStorageLifecycle.recordDeletedIds === 'function') {
+        window.ForecasterStorageLifecycle.recordDeletedIds('transfer', [id]);
+        if (pairedFeeIds.length > 0) window.ForecasterStorageLifecycle.recordDeletedIds('txn', pairedFeeIds);
+      }
+    }
+
+    if (!isDemoSession && window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.enqueue === 'function') {
+      window.ForecasterSyncQueue.enqueue('transactions', `tr:${id}`, 'delete');
+      pairedFeeIds.forEach((fid) => window.ForecasterSyncQueue.enqueue('transactions', String(fid), 'delete'));
+    }
+
     if (pairedFeeIds.length > 0) {
       const feeSet = new Set(pairedFeeIds);
       window.transactions = (window.transactions || []).filter(t => t && !feeSet.has(t.id));
       if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
-      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+      if (!isDemoSession && window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
         feeSet.forEach(fid => window.ForecasterSupabase.deleteTransaction(fid));
       }
     }
 
-    window.accountTransfers = (window.accountTransfers || []).filter(t => t.id !== id);
+    window.accountTransfers = (window.accountTransfers || []).filter(t => t && t.id !== id);
     window.saveAccountsDatabase();
+
+    if (!isDemoSession) {
+      const isSupabaseActive = Boolean(
+        window.ForecasterSupabase &&
+        typeof window.ForecasterSupabase.isConnected === 'function' &&
+        window.ForecasterSupabase.isConnected()
+      );
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransfer === 'function') {
+        window.ForecasterSupabase.deleteTransfer(id);
+      }
+      if (!isSupabaseActive && typeof fetch === 'function') {
+        const vaultId = (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.getVaultId === 'function')
+          ? window.ForecasterCloudSync.getVaultId()
+          : 'shared-main-vault';
+        let token = '';
+        if (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function') {
+          token = window.ForecasterAuth.getToken() || '';
+        } else {
+          try { token = localStorage.getItem('forecaster_auth_token') || ''; } catch (_) {}
+        }
+        const headers = { 'Accept': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+
+        fetch(`/api/cloud-sync/transfers/${encodeURIComponent(id)}?vaultId=${encodeURIComponent(vaultId)}&cascade=true`, {
+          method: 'DELETE',
+          headers
+        }).then(async (res) => {
+          if (!res.ok) {
+            const errBody = await res.json().catch(() => ({}));
+            console.warn('[Delete Transfer Cloud Notice]', `HTTP_${res.status}`);
+            if (res.status === 403 && typeof window.triggerToast === 'function') {
+              window.triggerToast(errBody.error || 'Deleted locally; cloud deletion restricted for this role.', 'warning');
+            }
+          }
+        }).catch((err) => {
+          console.warn('[Delete Transfer Offline Notice]', err?.name || 'NETWORK_ERROR');
+        });
+      }
+    }
+
     if (typeof window.triggerToast === 'function') {
       window.triggerToast(pairedFeeIds.length > 0 ? 'Transfer and linked InstaPay fee deleted.' : 'Transfer entry deleted.', 'info');
     }
@@ -1695,7 +1757,7 @@
   };
 
   window.editAccountTransfer = function(id) {
-    const tr = (window.accountTransfers || []).find(t => t.id === id);
+    const tr = (window.accountTransfers || []).find(t => t && t.id === id);
     if (!tr) return;
 
     if (typeof window.switchView === 'function') window.switchView('transactions');
@@ -1729,6 +1791,12 @@
       window.toggleTransferInstaPayFeeVisibility();
     }
 
+    const isDemoSession = Boolean(
+      (typeof window.isDemoUser === 'function' && window.isDemoUser()) ||
+      window.__forecasterClientDemoMode === true ||
+      (window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.isDemoMode === 'function' && window.ForecasterStorageSecurity.isDemoMode())
+    );
+
     // Remove the previous record and any paired InstaPay fee so resubmitting replaces cleanly
     const pairedFeeIds = (window.transactions || []).filter(t =>
       t && (
@@ -1737,17 +1805,58 @@
         (tr.transferGroupId && t.transferGroupId === tr.transferGroupId && t.isInstaPayFee)
       )
     ).map(t => t.id);
+
+    if (window.ForecasterStorageLifecycle) {
+      if (typeof window.ForecasterStorageLifecycle.markPendingReversal === 'function') {
+        window.ForecasterStorageLifecycle.markPendingReversal('transfer', id);
+        pairedFeeIds.forEach((fid) => window.ForecasterStorageLifecycle.markPendingReversal('txn', fid));
+      }
+      if (typeof window.ForecasterStorageLifecycle.recordDeletedIds === 'function') {
+        window.ForecasterStorageLifecycle.recordDeletedIds('transfer', [id]);
+        if (pairedFeeIds.length > 0) window.ForecasterStorageLifecycle.recordDeletedIds('txn', pairedFeeIds);
+      }
+    }
+
     if (pairedFeeIds.length > 0) {
       const feeSet = new Set(pairedFeeIds);
       window.transactions = (window.transactions || []).filter(t => t && !feeSet.has(t.id));
       if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
-      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+      if (!isDemoSession && window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
         feeSet.forEach(fid => window.ForecasterSupabase.deleteTransaction(fid));
       }
     }
 
-    window.accountTransfers = (window.accountTransfers || []).filter(t => t.id !== id);
+    window.accountTransfers = (window.accountTransfers || []).filter(t => t && t.id !== id);
     window.saveAccountsDatabase();
+
+    if (!isDemoSession) {
+      const isSupabaseActive = Boolean(
+        window.ForecasterSupabase &&
+        typeof window.ForecasterSupabase.isConnected === 'function' &&
+        window.ForecasterSupabase.isConnected()
+      );
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransfer === 'function') {
+        window.ForecasterSupabase.deleteTransfer(id);
+      }
+      if (!isSupabaseActive && typeof fetch === 'function') {
+        const vaultId = (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.getVaultId === 'function')
+          ? window.ForecasterCloudSync.getVaultId()
+          : 'shared-main-vault';
+        let token = '';
+        if (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function') {
+          token = window.ForecasterAuth.getToken() || '';
+        } else {
+          try { token = localStorage.getItem('forecaster_auth_token') || ''; } catch (_) {}
+        }
+        const headers = { 'Accept': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+
+        fetch(`/api/cloud-sync/transfers/${encodeURIComponent(id)}?vaultId=${encodeURIComponent(vaultId)}&cascade=true`, {
+          method: 'DELETE',
+          headers
+        }).catch(() => {});
+      }
+    }
 
     if (typeof window.triggerToast === 'function') {
       window.triggerToast('Transfer loaded into form. Modify fields and click Save Log.', 'info');

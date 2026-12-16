@@ -7159,6 +7159,234 @@ async function runSecurityTestSuite() {
       `loggedOut=${loggedOutHidden} spoofDenied=${spoofedDenied} demoDenied=${demoDenied} admin=${adminAllowed} org=${orgMemberAllowed} beta=${explicitBetaAllowed} open=${mobileSheetOpened} close=${mobileSheetClosed} signedOutNav=${signedOutNavVisible} markup=${markupValid} hdrI18n=${headerI18nValid}`
     );
 
+    // 18.7: Desktop nav profile button + Settings Sign-Out fallback + Tailwind CDN load order + PWA SW update flags
+    const desktopDom = createMockDomEnv();
+    desktopDom.sandbox.window.innerWidth = 1280;
+    const dskBtn = desktopDom.getOrCreateEl('desktop-nav-profile-btn', 'button');
+    const dskMenu = desktopDom.getOrCreateEl('profile-dropdown-menu', 'div');
+    dskMenu.className = 'hidden';
+    (dskMenu as any).removeAttribute = function(k: string) { delete this.attributes[k]; };
+    (dskMenu as any).querySelectorAll = () => [];
+    const dskBackdrop = desktopDom.getOrCreateEl('profile-menu-backdrop', 'div');
+    dskBackdrop.className = 'hidden';
+    (dskBackdrop as any).removeAttribute = function(k: string) { delete this.attributes[k]; };
+    const dskFallbackBtn = desktopDom.getOrCreateEl('settings-signout-fallback-btn', 'button');
+    const dskFallbackLabel = desktopDom.getOrCreateEl('settings-signout-fallback-label', 'span');
+    desktopDom.storage.set('forecaster_auth_token', 'tok_dsk_1');
+    desktopDom.storage.set('forecaster_auth_user', JSON.stringify({ id: 'usr_dsk_1', name: 'Desk Owner', email: 'desk@testcorp.local', workspaceRole: 'owner' }));
+    vm.runInNewContext(authManagerUiCode, desktopDom.sandbox);
+    desktopDom.sandbox.window.ForecasterAuth.updateUI();
+    desktopDom.sandbox.window.ForecasterAuth.toggleProfileDropdown({ preventDefault() {}, stopPropagation() {} }, 'desktop');
+    const desktopOpened =
+      dskMenu.getAttribute('data-anchor') === 'desktop-nav' &&
+      dskMenu.getAttribute('data-open') === 'true' &&
+      dskMenu.style.display === 'block' &&
+      dskBtn.getAttribute('aria-expanded') === 'true' &&
+      dskFallbackBtn &&
+      dskFallbackLabel.textContent === 'Sign Out';
+    desktopDom.sandbox.window.ForecasterAuth.closeProfileDropdown();
+    const viteCfgText = fs.readFileSync(path.resolve(process.cwd(), 'vite.config.ts'), 'utf-8');
+    const checkCssOrderAndMarkup = (html: string) => {
+      const twIdx = html.indexOf('https://cdn.tailwindcss.com');
+      const cssIdx = html.indexOf('href="/styles/forecaster.css"');
+      return (
+        twIdx !== -1 &&
+        cssIdx > twIdx &&
+        html.includes('id="desktop-nav-profile-btn"') &&
+        html.includes('id="desktop-nav-profile-avatar"') &&
+        html.includes('id="desktop-nav-profile-label"') &&
+        html.includes('id="settings-signout-fallback-btn"') &&
+        html.includes('id="settings-auth-session-status"')
+      );
+    };
+    const pwaSwFlagsOk =
+      viteCfgText.includes('cleanupOutdatedCaches: true') &&
+      viteCfgText.includes('skipWaiting: true') &&
+      viteCfgText.includes('clientsClaim: true');
+    assert(
+      desktopOpened && checkCssOrderAndMarkup(rootHtml) && checkCssOrderAndMarkup(pubHtml) && pwaSwFlagsOk,
+      'ProfileFallback 18.7: Desktop Profile dropdown & Settings Sign-Out fallback active, forecaster.css loads after Tailwind CDN, and PWA Workbox skips waiting',
+      `desktopOpened=${desktopOpened} rootOk=${checkCssOrderAndMarkup(rootHtml)} pubOk=${checkCssOrderAndMarkup(pubHtml)} pwa=${pwaSwFlagsOk}`
+    );
+
+    // 18.8: Medical Cases restored directly in Stock/Pharmacy view with i18n integrity
+    const countMedicalSwitchers = (html: string) => (html.match(/class="[^"]*btn-switch-medical[^"]*"/g) || []).length;
+    const medHtmlValid =
+      countMedicalSwitchers(rootHtml) >= 3 &&
+      countMedicalSwitchers(pubHtml) >= 3 &&
+      rootHtml.includes('id="pharmacy-medical-subpanel"') &&
+      pubHtml.includes('id="pharmacy-medical-subpanel"');
+    const appCoreCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/app-core.js'), 'utf-8');
+    const medUiDom = createMockDomEnv();
+    const viewStockEl = medUiDom.getOrCreateEl('view-stock', 'section');
+    const stockPanelEl = medUiDom.getOrCreateEl('stock-module-panel', 'div');
+    const pharmPanelEl = medUiDom.getOrCreateEl('pharmacy-module-panel', 'div');
+    const sparePanelEl = medUiDom.getOrCreateEl('spareparts-module-panel', 'div');
+    const pharmStockSub = medUiDom.getOrCreateEl('pharmacy-stock-subpanel', 'div');
+    const pharmMedSub = medUiDom.getOrCreateEl('pharmacy-medical-subpanel', 'div');
+    const pharmHistSub = medUiDom.getOrCreateEl('pharmacy-history-subpanel', 'div');
+    const btnMedSwitch = medUiDom.getOrCreateEl('btn-switch-med-mock', 'button');
+    (medUiDom.sandbox.document as any).querySelectorAll = (sel: string) => (sel === '.btn-switch-medical' ? [btnMedSwitch] : []);
+    medUiDom.sandbox.window.switchView = (v: string) => { if (v === 'stock') viewStockEl.classList.remove('hidden'); };
+    medUiDom.sandbox.window.renderPharmacyStock = () => {};
+    medUiDom.sandbox.window.renderMedicalCasesList = () => {};
+    medUiDom.sandbox.window.updateMedicalI18nLabels = () => {};
+    vm.runInNewContext(appCoreCode, medUiDom.sandbox);
+    medUiDom.sandbox.window.setStockPharmacyModule('medical', { skipSync: true });
+    const medOpened =
+      !pharmPanelEl.classList.contains('hidden') &&
+      pharmPanelEl.style.display === '' &&
+      stockPanelEl.classList.contains('hidden') &&
+      stockPanelEl.style.display === 'none' &&
+      sparePanelEl.classList.contains('hidden') &&
+      sparePanelEl.style.display === 'none' &&
+      !pharmMedSub.classList.contains('hidden') &&
+      pharmMedSub.style.display === '' &&
+      pharmStockSub.classList.contains('hidden') &&
+      pharmHistSub.classList.contains('hidden') &&
+      btnMedSwitch.classList.contains('border-emerald-600');
+    const enMedI18n = medUiDom.sandbox.window.getMedicalI18n();
+    medUiDom.storage.set('forecaster_lang', 'ar');
+    const arMedI18n = medUiDom.sandbox.window.getMedicalI18n();
+    assert(
+      medHtmlValid && medOpened && enMedI18n.tabMedicalCases === 'Medical Cases' && arMedI18n.tabMedicalCases === 'الحالات الطبية' && arMedI18n.tabMedical === 'الملف الطبي',
+      'MedicalUi 18.8: Medical Cases quick-switcher restored across Stock/Pharmacy/Spare Parts and activates #pharmacy-medical-subpanel cleanly',
+      `medHtmlValid=${medHtmlValid} medOpened=${medOpened} enMed=${enMedI18n.tabMedicalCases} arMed=${arMedI18n.tabMedicalCases}`
+    );
+
+    // 18.9: Deleted transfers + paired fees do not resurrect across client sync pulls, server member syncs, or Demo Mode
+    const syncRegEmail = `sync_reg_${Date.now()}@testcorp.local`;
+    const syncRegPw = 'SynthTransferTest#9921';
+    const regSyncOwner = await request('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Sync Owner', email: syncRegEmail, password: syncRegPw })
+    });
+    const syncOwnerToken = regSyncOwner.body?.token;
+    const syncVaultId = regSyncOwner.body?.user?.vaultId;
+    const syncMemberEmail = `sync_mem_${Date.now()}@testcorp.local`;
+    const mkMemRes = await request('/api/auth/sub-users', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${syncOwnerToken}` },
+      body: JSON.stringify({ name: 'Sync Member', email: syncMemberEmail, role: 'member' })
+    });
+    const memLoginRes = await request('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: syncMemberEmail, password: mkMemRes.body?.temporaryPassword })
+    });
+    const syncMemToken = memLoginRes.body?.token;
+
+    const trId = 'tr_delete_test_1';
+    const feeId = 'txn_fee_delete_test_1';
+    const seedSyncRes = await request(`/api/cloud-sync/vault/${syncVaultId}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${syncOwnerToken}` },
+      body: JSON.stringify({
+        accounts: [{ id: 'acc_a', type: 'bank', label: 'Bank A', initialBalance: 1000 }],
+        transactions: [
+          { id: 'txn_keep_1', type: 'income', amount: 1000, date: '2026-12-10', category: 'Salary', description: 'Keep' },
+          { id: feeId, type: 'expense', amount: 5, date: '2026-12-11', category: 'Bank Fees', description: 'InstaPay fee', isInstaPayFee: true, linkedTransferId: trId }
+        ],
+        accountTransfers: [
+          { id: trId, amount: 250, date: '2026-12-11', fromId: 'acc_a', toId: 'acc_b', method: 'instapay', fee: 5, linkedFeeTxnId: feeId }
+        ]
+      })
+    });
+    const delTrRes = await request(`/api/cloud-sync/transfers/${trId}?vaultId=${syncVaultId}&cascade=true`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${syncOwnerToken}` }
+    });
+    // Simulate a second client (member) still holding the deleted transfer in local state and syncing non-destructively
+    const memStalePushRes = await request(`/api/cloud-sync/vault/${syncVaultId}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${syncMemToken}` },
+      body: JSON.stringify({
+        transactions: [
+          { id: 'txn_keep_1', type: 'income', amount: 1000, date: '2026-12-10', category: 'Salary', description: 'Keep' },
+          { id: feeId, type: 'expense', amount: 5, date: '2026-12-11', category: 'Bank Fees', description: 'InstaPay fee', isInstaPayFee: true, linkedTransferId: trId }
+        ],
+        accountTransfers: [
+          { id: trId, amount: 250, date: '2026-12-11', fromId: 'acc_a', toId: 'acc_b', method: 'instapay', fee: 5, linkedFeeTxnId: feeId }
+        ]
+      })
+    });
+    const serverVaultAfter = memStalePushRes.body?.vault;
+    const serverNoResurrect =
+      seedSyncRes.status === 200 &&
+      delTrRes.status === 200 &&
+      memStalePushRes.status === 200 &&
+      Array.isArray(serverVaultAfter?.accountTransfers) &&
+      !serverVaultAfter.accountTransfers.some((tr: any) => tr.id === trId) &&
+      Array.isArray(serverVaultAfter?.transactions) &&
+      !serverVaultAfter.transactions.some((tx: any) => tx.id === feeId) &&
+      Array.isArray(serverVaultAfter?.deletedTransferIds) &&
+      serverVaultAfter.deletedTransferIds.includes(trId) &&
+      Array.isArray(serverVaultAfter?.deletedTransactionIds) &&
+      serverVaultAfter.deletedTransactionIds.includes(feeId);
+
+    // Client VM test: deleteAccountTransfer tombstone + applyRemoteData non-resurrection + Demo Mode zero-localStorage
+    const cloudSyncCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/cloud-sync.js'), 'utf-8');
+    const appModulesCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/app-modules.js'), 'utf-8');
+    const trDom = createMockDomEnv({ forecaster_auth_token: 'tok_real', forecaster_cloud_pending_changes: 'true' });
+    const remoteDeleteCalls: string[] = [];
+    trDom.sandbox.confirm = () => true;
+    trDom.sandbox.fetch = (url: string) => { remoteDeleteCalls.push(String(url)); return Promise.resolve({ ok: true, json: async () => ({ ok: true }) }); };
+    trDom.sandbox.window.confirm = trDom.sandbox.confirm;
+    trDom.sandbox.window.fetch = trDom.sandbox.fetch;
+    trDom.sandbox.window.triggerToast = () => {};
+    trDom.sandbox.window.renderAccountsView = () => {};
+    trDom.sandbox.window.renderDashboardAccountsAnalysis = () => {};
+    trDom.sandbox.window.renderConsolidatedTableRegistry = () => {};
+    trDom.sandbox.window.renderAllViews = () => {};
+    trDom.sandbox.window.saveAccountsDatabase = () => { trDom.storage.set('pro_account_transfers', JSON.stringify(trDom.sandbox.window.accountTransfers)); };
+    trDom.sandbox.window.saveTransactionsDatabase = () => { trDom.storage.set('pro_transactions', JSON.stringify(trDom.sandbox.window.transactions)); };
+    vm.runInNewContext(cloudSyncCode, trDom.sandbox);
+    vm.runInNewContext(appModulesCode, trDom.sandbox);
+    trDom.sandbox.window.accountTransfers = [{ id: trId, amount: 250, fromId: 'a', toId: 'b', method: 'instapay', fee: 5, linkedFeeTxnId: feeId }];
+    trDom.sandbox.window.transactions = [{ id: feeId, type: 'expense', amount: 5, isInstaPayFee: true, linkedTransferId: trId }];
+    trDom.sandbox.window.deleteAccountTransfer(trId);
+    // Simulate pulling stale server payload that still has trId + feeId
+    trDom.sandbox.window.ForecasterCloudSync.applyRemoteData({
+      accountTransfers: [{ id: trId, amount: 250, fromId: 'a', toId: 'b' }],
+      transactions: [{ id: feeId, type: 'expense', amount: 5, isInstaPayFee: true, linkedTransferId: trId }]
+    });
+    const clientNoResurrect =
+      trDom.sandbox.window.accountTransfers.length === 0 &&
+      trDom.sandbox.window.transactions.length === 0 &&
+      trDom.sandbox.window.ForecasterStorageLifecycle.getDeletedIds('transfer').has(trId) &&
+      trDom.sandbox.window.ForecasterStorageLifecycle.getDeletedIds('txn').has(feeId) &&
+      remoteDeleteCalls.some((u) => u.includes(`/api/cloud-sync/transfers/${trId}?`) && u.includes('cascade=true'));
+
+    // Demo Mode isolation on transfer deletion
+    const demoTrDom = createMockDomEnv();
+    let demoStorageWrites = 0;
+    const origDemoSet = demoTrDom.sandbox.localStorage.setItem;
+    demoTrDom.sandbox.localStorage.setItem = (k: string, v: string) => { demoStorageWrites++; return origDemoSet(k, v); };
+    demoTrDom.sandbox.confirm = () => true;
+    demoTrDom.sandbox.window.confirm = demoTrDom.sandbox.confirm;
+    demoTrDom.sandbox.window.__forecasterClientDemoMode = true;
+    demoTrDom.sandbox.window.isDemoUser = () => true;
+    demoTrDom.sandbox.window.triggerToast = () => {};
+    demoTrDom.sandbox.window.renderAccountsView = () => {};
+    demoTrDom.sandbox.window.renderDashboardAccountsAnalysis = () => {};
+    demoTrDom.sandbox.window.saveAccountsDatabase = () => {};
+    demoTrDom.sandbox.window.saveTransactionsDatabase = () => {};
+    vm.runInNewContext(cloudSyncCode, demoTrDom.sandbox);
+    vm.runInNewContext(appModulesCode, demoTrDom.sandbox);
+    demoTrDom.sandbox.window.renderAccountsView = () => {};
+    demoTrDom.sandbox.window.renderDashboardAccountsAnalysis = () => {};
+    demoTrDom.storage.clear();
+    demoStorageWrites = 0;
+    demoTrDom.sandbox.window.accountTransfers = [{ id: 'tr_demo_1', amount: 100, fromId: 'd1', toId: 'd2' }];
+    demoTrDom.sandbox.window.transactions = [];
+    demoTrDom.sandbox.window.deleteAccountTransfer('tr_demo_1');
+    const demoTrIsolated = demoTrDom.sandbox.window.accountTransfers.length === 0 && demoStorageWrites === 0 && demoTrDom.storage.size === 0;
+
+    assert(
+      serverNoResurrect && clientNoResurrect && demoTrIsolated,
+      'TransferSync 18.9: Deleting a transfer tombstones transfer + linked fee, blocks server/client resurrection, and isolates Demo Mode with 0 localStorage writes',
+      `server=${serverNoResurrect} client=${clientNoResurrect} demo=${demoTrIsolated}`
+    );
+
     console.log('\n======================================================');
     console.log(`🏆 ALL SECURITY REMEDIATION TESTS PASSED: ${passedTests}/${totalTests}`);
     console.log('======================================================\n');

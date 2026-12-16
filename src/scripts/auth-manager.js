@@ -1484,7 +1484,7 @@
           'forecaster_cloud_pending_changes', 'forecaster_cloud_autosync_enabled', 'forecaster_cloud_upload_error',
           'forecaster_pre_pull_local_snapshot_v1', 'forecaster_pre_pull_local_snapshot_staging_v1',
           'forecaster_pre_pull_local_snapshot_prev_v1', 'forecaster_restock_checklists_v1',
-          'forecaster_tester_feedback_v1', 'forecaster_offline_mode', 'forecaster_sync_queue_v1', 'pro_offline_mode',
+          'forecaster_tester_feedback_v1', 'forecaster_offline_mode', 'forecaster_sync_queue_v1', 'forecaster_deleted_tombstones_v1', 'pro_offline_mode',
           'pro_transactions', 'pro_expenses', 'pro_income', 'pro_accounts', 'pro_account_transfers',
           'pro_budget_limits', 'pro_allocations_mode', 'pro_allocations_month',
           'pro_custom_categories', 'pro_custom_subcategories', 'pro_installment_plans_v1', 'pro_category_icon_overrides_v1', 'pro_stock', 'pro_pharmacy',
@@ -1619,13 +1619,14 @@
       });
     },
 
-    toggleProfileDropdown: function(event, _source) {
+    toggleProfileDropdown: function(event, source) {
       if (event) {
         event.preventDefault();
         event.stopPropagation();
       }
       const menu = document.getElementById('profile-dropdown-menu');
       const mobileBtn = document.getElementById('mobile-nav-profile-btn');
+      const desktopBtn = document.getElementById('desktop-nav-profile-btn');
       const backdrop = document.getElementById('profile-menu-backdrop');
       if (!menu) return;
 
@@ -1640,7 +1641,8 @@
           try { window.toggleMobileDrawer(false); } catch (_) {}
         }
 
-        menu.setAttribute('data-anchor', 'mobile-bottom');
+        const useDesktopAnchor = source === 'desktop' && (typeof window === 'undefined' || typeof window.innerWidth !== 'number' || window.innerWidth >= 768);
+        menu.setAttribute('data-anchor', useDesktopAnchor ? 'desktop-nav' : 'mobile-bottom');
         menu.setAttribute('data-open', 'true');
 
         if (backdrop) {
@@ -1658,6 +1660,10 @@
           mobileBtn.classList.remove('text-slate-600', 'dark:text-slate-300', 'text-slate-500', 'dark:text-slate-400');
           mobileBtn.classList.add('text-blue-600', 'dark:text-blue-400');
         }
+        if (desktopBtn) {
+          desktopBtn.setAttribute('aria-expanded', 'true');
+          desktopBtn.classList.add('ring-2', 'ring-blue-500/30', 'text-blue-600', 'dark:text-blue-400');
+        }
       } else {
         this.closeProfileDropdown();
       }
@@ -1666,6 +1672,7 @@
     closeProfileDropdown: function() {
       const menu = document.getElementById('profile-dropdown-menu');
       const mobileBtn = document.getElementById('mobile-nav-profile-btn');
+      const desktopBtn = document.getElementById('desktop-nav-profile-btn');
       const backdrop = document.getElementById('profile-menu-backdrop');
       if (menu) {
         menu.classList.add('hidden');
@@ -1686,6 +1693,10 @@
         mobileBtn.setAttribute('aria-expanded', 'false');
         mobileBtn.classList.remove('text-blue-600', 'dark:text-blue-400', 'text-slate-500', 'dark:text-slate-400');
         mobileBtn.classList.add('text-slate-600', 'dark:text-slate-300');
+      }
+      if (desktopBtn) {
+        desktopBtn.setAttribute('aria-expanded', 'false');
+        desktopBtn.classList.remove('ring-2', 'ring-blue-500/30', 'text-blue-600', 'dark:text-blue-400');
       }
     },
 
@@ -3903,6 +3914,11 @@
             navBtn.classList.toggle('hidden', !isAuthedOrDemo);
           });
         }
+        const mobileProfileBtnEl = document.getElementById('mobile-nav-profile-btn');
+        if (mobileProfileBtnEl) {
+          mobileProfileBtnEl.classList.remove('hidden');
+          if (mobileProfileBtnEl.style) mobileProfileBtnEl.style.display = 'flex';
+        }
         if (isAuthedOrDemo && typeof window !== 'undefined' && window.ForecasterModules && typeof window.ForecasterModules.applyModuleVisibility === 'function') {
           try { window.ForecasterModules.applyModuleVisibility(); } catch (_) {}
         }
@@ -3970,6 +3986,26 @@
             ? (isArLang ? 'تبديل الحساب' : 'Switch account')
             : (isArLang ? 'الوصول لمساحة العمل' : 'Access workspace');
         }
+        const settingsSignBtn = document.getElementById('settings-signout-fallback-btn');
+        const settingsSignIcon = document.getElementById('settings-signout-fallback-icon');
+        const settingsSignLabel = document.getElementById('settings-signout-fallback-label');
+        const settingsStatusEl = document.getElementById('settings-auth-session-status');
+        if (settingsSignBtn) {
+          settingsSignBtn.className = showWorkspaceItems
+            ? 'px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shrink-0'
+            : 'px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shrink-0';
+        }
+        if (settingsSignIcon) settingsSignIcon.textContent = showWorkspaceItems ? '🚪' : '🔓';
+        if (settingsSignLabel) {
+          settingsSignLabel.textContent = showWorkspaceItems
+            ? (isDemoSession ? (isArLang ? 'إنهاء العرض التجريبي' : 'Exit Demo') : (isArLang ? 'تسجيل الخروج' : 'Sign Out'))
+            : (isArLang ? 'تسجيل الدخول / إنشاء حساب' : 'Sign In / Register');
+        }
+        if (settingsStatusEl) {
+          settingsStatusEl.textContent = showWorkspaceItems && user
+            ? (isArLang ? `الحساب: ${user.name || user.email || ''}` : `Signed in as ${user.name || user.email || 'Member'}`)
+            : (isArLang ? 'غير مسجل الدخول' : 'Not signed in');
+        }
       };
       syncWorkspaceMenuItems(isAuthedOrDemo);
 
@@ -4004,25 +4040,29 @@
         };
 
         const mobileProfileAvatar = document.getElementById('mobile-nav-profile-avatar');
-        renderDropdownAvatarInto(dropdownAvatar);
-        if (mobileProfileAvatar) {
+        const desktopProfileAvatar = document.getElementById('desktop-nav-profile-avatar');
+        const renderCompactAvatarInto = (el) => {
+          if (!el) return;
           if (safeDataImage) {
-            mobileProfileAvatar.className = 'w-5 h-5 rounded-full overflow-hidden shadow-xs shrink-0';
+            el.className = 'w-5 h-5 rounded-full overflow-hidden shadow-xs shrink-0';
             const img = makeEl('img', 'w-full h-full object-cover');
             img.src = safeDataImage;
             img.alt = 'Profile';
-            mobileProfileAvatar.replaceChildren(img);
+            el.replaceChildren(img);
           } else if (typeof avatarUrl === 'string' && avatarUrl.startsWith('preset:')) {
             const p = avatarUrl.replace('preset:', '');
             const grads = { avatar_purple: 'from-purple-500 to-pink-500', avatar_emerald: 'from-emerald-500 to-teal-500', avatar_amber: 'from-amber-500 to-orange-500', avatar_cyan: 'from-cyan-500 to-blue-600' };
             const icons = { avatar_purple: '✨', avatar_emerald: '🌿', avatar_amber: '⚡', avatar_cyan: '🌊' };
-            mobileProfileAvatar.className = `w-5 h-5 rounded-full bg-gradient-to-tr ${grads[p] || 'from-blue-600 to-indigo-600'} text-white font-black text-[10px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden`;
-            mobileProfileAvatar.replaceChildren(makeEl('span', '', icons[p] || '👤'));
+            el.className = `w-5 h-5 rounded-full bg-gradient-to-tr ${grads[p] || 'from-blue-600 to-indigo-600'} text-white font-black text-[10px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden`;
+            el.replaceChildren(makeEl('span', '', icons[p] || '👤'));
           } else {
-            mobileProfileAvatar.className = 'w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-[9px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden';
-            mobileProfileAvatar.textContent = initials;
+            el.className = 'w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-[9px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden';
+            el.textContent = initials;
           }
-        }
+        };
+        renderDropdownAvatarInto(dropdownAvatar);
+        renderCompactAvatarInto(mobileProfileAvatar);
+        renderCompactAvatarInto(desktopProfileAvatar);
 
         if (dropdownName) dropdownName.textContent = user.name || 'Member';
         if (dropdownEmail) {
@@ -4122,10 +4162,13 @@
           dropdownAvatar.replaceChildren(buildFallbackUserIcon('w-5 h-5'));
         }
         const mobileProfileAvatar = document.getElementById('mobile-nav-profile-avatar');
-        if (mobileProfileAvatar) {
-          mobileProfileAvatar.className = 'w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-[9px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden';
-          mobileProfileAvatar.replaceChildren(buildFallbackUserIcon('w-3.5 h-3.5'));
-        }
+        const desktopProfileAvatar = document.getElementById('desktop-nav-profile-avatar');
+        [mobileProfileAvatar, desktopProfileAvatar].forEach((av) => {
+          if (av) {
+            av.className = 'w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-[9px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden';
+            av.replaceChildren(buildFallbackUserIcon('w-3.5 h-3.5'));
+          }
+        });
         if (dropdownName) dropdownName.textContent = isArLang ? 'غير مسجل الدخول' : 'Not signed in';
         if (dropdownEmail) dropdownEmail.textContent = isArLang ? 'سجل الدخول لمزامنة مساحة عملك' : 'Sign in to sync your workspace';
         const sampleDataBtn = document.getElementById('btn-load-sample-data');
@@ -4790,9 +4833,14 @@
   function handleOutsideProfileInteraction(event) {
     const menu = document.getElementById('profile-dropdown-menu');
     const mobileProfileBtn = document.getElementById('mobile-nav-profile-btn');
+    const desktopProfileBtn = document.getElementById('desktop-nav-profile-btn');
     if (!menu || menu.classList.contains('hidden')) return;
 
-    if (!menu.contains(event.target) && !(mobileProfileBtn && mobileProfileBtn.contains(event.target))) {
+    if (
+      !menu.contains(event.target) &&
+      !(mobileProfileBtn && mobileProfileBtn.contains(event.target)) &&
+      !(desktopProfileBtn && desktopProfileBtn.contains(event.target))
+    ) {
       window.ForecasterAuth.closeProfileDropdown();
     }
   }

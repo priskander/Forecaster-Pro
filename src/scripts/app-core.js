@@ -1117,46 +1117,73 @@
     } catch (_) {}
     const stockNav = document.getElementById('nav-tab-stock');
     if (stockNav) stockNav.classList.remove('hidden');
-    document.querySelectorAll('.btn-switch-pharmacy').forEach(btn => btn.classList.remove('hidden'));
+    document.querySelectorAll('.btn-switch-pharmacy, .btn-switch-medical').forEach(btn => btn.classList.remove('hidden'));
     window.switchView('stock', stockNav || undefined);
     if (typeof window.setStockPharmacyModule === 'function') {
-      const sub = (preferredSubModule === 'pharmacy' || preferredSubModule === 'spareparts') ? preferredSubModule : 'inventory';
+      const sub = (preferredSubModule === 'pharmacy' || preferredSubModule === 'spareparts' || preferredSubModule === 'medical') ? preferredSubModule : 'inventory';
       window.setStockPharmacyModule(sub);
     }
   };
 
   /* STOCK, PHARMACY & SPARE PARTS SWITCHER */
-  window.setStockPharmacyModule = function(module) {
+  window.setStockPharmacyModule = function(module, opts) {
     module = module || 'inventory';
+    const isMedicalShortcut = module === 'medical';
+    const panelKey = isMedicalShortcut ? 'pharmacy' : module;
+    const requestedSubTab = isMedicalShortcut
+      ? 'medical'
+      : (opts && typeof opts === 'object' && opts.subTab ? opts.subTab : null);
+
     const inventoryPanel = document.getElementById('stock-module-panel');
     const pharmacyPanel = document.getElementById('pharmacy-module-panel');
     const sparepartsPanel = document.getElementById('spareparts-module-panel');
 
-    if (inventoryPanel) inventoryPanel.classList.toggle('hidden', module !== 'inventory');
-    if (pharmacyPanel) pharmacyPanel.classList.toggle('hidden', module !== 'pharmacy');
-    if (sparepartsPanel) sparepartsPanel.classList.toggle('hidden', module !== 'spareparts');
+    if (inventoryPanel) {
+      inventoryPanel.classList.toggle('hidden', panelKey !== 'inventory');
+      if (inventoryPanel.style) inventoryPanel.style.display = panelKey === 'inventory' ? '' : 'none';
+    }
+    if (pharmacyPanel) {
+      pharmacyPanel.classList.toggle('hidden', panelKey !== 'pharmacy');
+      if (pharmacyPanel.style) pharmacyPanel.style.display = panelKey === 'pharmacy' ? '' : 'none';
+    }
+    if (sparepartsPanel) {
+      sparepartsPanel.classList.toggle('hidden', panelKey !== 'spareparts');
+      if (sparepartsPanel.style) sparepartsPanel.style.display = panelKey === 'spareparts' ? '' : 'none';
+    }
 
-    const activeBtnClass = 'py-2 px-3 border-2 border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5';
-    const inactiveBtnClass = 'py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5';
+    const activeBtnClass = 'py-2 px-3 border-2 border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer';
+    const inactiveBtnClass = 'py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer';
+    const activeMedClass = 'py-2 px-3 border-2 border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer';
+    const inactiveMedClass = 'py-2 px-3 border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer';
+
+    const effectiveMedicalActive = panelKey === 'pharmacy' && (requestedSubTab === 'medical' || (!requestedSubTab && window.activePharmacySubTab === 'medical'));
 
     document.querySelectorAll('.btn-switch-inventory').forEach(b => {
-      b.className = `btn-switch-inventory ${module === 'inventory' ? activeBtnClass : inactiveBtnClass}`;
+      b.className = `btn-switch-inventory ${panelKey === 'inventory' ? activeBtnClass : inactiveBtnClass}`;
     });
     document.querySelectorAll('.btn-switch-pharmacy').forEach(b => {
-      b.className = `btn-switch-pharmacy ${module === 'pharmacy' ? activeBtnClass : inactiveBtnClass}`;
+      b.className = `btn-switch-pharmacy ${panelKey === 'pharmacy' && !effectiveMedicalActive ? activeBtnClass : inactiveBtnClass}`;
+    });
+    document.querySelectorAll('.btn-switch-medical').forEach(b => {
+      b.className = `btn-switch-medical ${effectiveMedicalActive ? activeMedClass : inactiveMedClass}`;
     });
     document.querySelectorAll('.btn-switch-spareparts').forEach(b => {
-      b.className = `btn-switch-spareparts ${module === 'spareparts' ? activeBtnClass : inactiveBtnClass}`;
+      b.className = `btn-switch-spareparts ${panelKey === 'spareparts' ? activeBtnClass : inactiveBtnClass}`;
     });
 
-    if (module === 'spareparts') {
+    if (panelKey === 'spareparts') {
       if (typeof window.populateSparePartTargets === 'function') window.populateSparePartTargets();
       if (typeof window.renderSparePartsLedger === 'function') window.renderSparePartsLedger();
-    } else if (module === 'pharmacy') {
-      if (typeof window.applyMedicalFileI18n === 'function') window.applyMedicalFileI18n();
-      if (typeof window.renderPharmacyLedger === 'function') window.renderPharmacyLedger();
+    } else if (panelKey === 'pharmacy') {
+      if (typeof window.setPharmacySubTab === 'function') {
+        const targetSub = requestedSubTab || (window.activePharmacySubTab === 'medical' || window.activePharmacySubTab === 'history' ? window.activePharmacySubTab : 'stock');
+        window.setPharmacySubTab(targetSub);
+      } else {
+        if (typeof window.applyMedicalFileI18n === 'function') window.applyMedicalFileI18n();
+        if (typeof window.renderPharmacyLedger === 'function') window.renderPharmacyLedger();
+        if (typeof window.renderMedicalFileViews === 'function') window.renderMedicalFileViews();
+      }
       if (typeof window.renderPharmacyScheduleManager === 'function') window.renderPharmacyScheduleManager();
-      if (typeof window.renderMedicalFileViews === 'function') window.renderMedicalFileViews();
     } else {
       if (typeof window.renderStockInventoryLedger === 'function') window.renderStockInventoryLedger();
     }
@@ -3824,6 +3851,7 @@
 
     const targetTxn = (window.transactions || []).find(t => t && t.id === id);
     const idsToDelete = new Set([id]);
+    const linkedTransferIdsToDelete = new Set();
 
     if (targetTxn) {
       if (targetTxn.transferGroupId && !targetTxn.isInstaPayFee) {
@@ -3846,12 +3874,40 @@
           delete linkedTr.transferGroupId;
           window.saveAccountsDatabase();
         }
+      } else if (!targetTxn.isInstaPayFee && targetTxn.linkedTransferId && Array.isArray(window.accountTransfers)) {
+        linkedTransferIdsToDelete.add(String(targetTxn.linkedTransferId));
       }
     }
 
-    if (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.markPendingReversal === 'function') {
-      idsToDelete.forEach((delId) => window.ForecasterStorageLifecycle.markPendingReversal('txn', delId));
+    const isDemoSession = Boolean(
+      (typeof window.isDemoUser === 'function' && window.isDemoUser()) ||
+      window.__forecasterClientDemoMode === true ||
+      (window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.isDemoMode === 'function' && window.ForecasterStorageSecurity.isDemoMode())
+    );
+
+    if (window.ForecasterStorageLifecycle) {
+      if (typeof window.ForecasterStorageLifecycle.markPendingReversal === 'function') {
+        idsToDelete.forEach((delId) => window.ForecasterStorageLifecycle.markPendingReversal('txn', delId));
+        linkedTransferIdsToDelete.forEach((trId) => window.ForecasterStorageLifecycle.markPendingReversal('transfer', trId));
+      }
+      if (typeof window.ForecasterStorageLifecycle.recordDeletedIds === 'function') {
+        window.ForecasterStorageLifecycle.recordDeletedIds('txn', Array.from(idsToDelete));
+        if (linkedTransferIdsToDelete.size > 0) {
+          window.ForecasterStorageLifecycle.recordDeletedIds('transfer', Array.from(linkedTransferIdsToDelete));
+        }
+      }
     }
+
+    if (!isDemoSession && window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.enqueue === 'function') {
+      idsToDelete.forEach((delId) => window.ForecasterSyncQueue.enqueue('transactions', String(delId), 'delete'));
+      linkedTransferIdsToDelete.forEach((trId) => window.ForecasterSyncQueue.enqueue('transactions', `tr:${trId}`, 'delete'));
+    }
+
+    if (linkedTransferIdsToDelete.size > 0 && Array.isArray(window.accountTransfers)) {
+      window.accountTransfers = window.accountTransfers.filter(tr => tr && !linkedTransferIdsToDelete.has(String(tr.id)));
+      window.saveAccountsDatabase();
+    }
+
     window.transactions = (window.transactions || []).filter(t => t && !idsToDelete.has(t.id));
     window.saveTransactionsDatabase();
 
@@ -3859,44 +3915,64 @@
       window.recalculateAllInstallmentPlans();
     }
 
-    const isSupabaseActive = Boolean(
-      window.ForecasterSupabase &&
-      typeof window.ForecasterSupabase.isConnected === 'function' &&
-      window.ForecasterSupabase.isConnected()
-    );
+    if (!isDemoSession) {
+      const isSupabaseActive = Boolean(
+        window.ForecasterSupabase &&
+        typeof window.ForecasterSupabase.isConnected === 'function' &&
+        window.ForecasterSupabase.isConnected()
+      );
 
-    const vaultId = (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.getVaultId === 'function')
-      ? window.ForecasterCloudSync.getVaultId()
-      : 'shared-main-vault';
-    const token = (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function')
-      ? window.ForecasterAuth.getToken()
-      : (localStorage.getItem('forecaster_auth_token') || '');
-
-    idsToDelete.forEach((delId) => {
-      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
-        window.ForecasterSupabase.deleteTransaction(delId);
+      const vaultId = (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.getVaultId === 'function')
+        ? window.ForecasterCloudSync.getVaultId()
+        : 'shared-main-vault';
+      let token = '';
+      if (window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function') {
+        token = window.ForecasterAuth.getToken() || '';
+      } else {
+        try { token = localStorage.getItem('forecaster_auth_token') || ''; } catch (_) {}
       }
 
-      if (!isSupabaseActive) {
-        fetch(`/api/cloud-sync/transactions/${encodeURIComponent(delId)}?vaultId=${encodeURIComponent(vaultId)}`, {
-          method: 'DELETE',
-          headers: {
-            'Accept': 'application/json',
-            'Authorization': token ? `Bearer ${token}` : ''
-          }
-        }).then(async (res) => {
-          if (!res.ok) {
-            const errBody = await res.json().catch(() => ({}));
-            console.warn('[Delete Transaction Cloud Notice]', `HTTP_${res.status}`);
-            if (res.status === 403 && typeof window.triggerToast === 'function') {
-              window.triggerToast(errBody.error || 'Deleted locally; cloud deletion restricted for this role.', 'warning');
+      idsToDelete.forEach((delId) => {
+        if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+          window.ForecasterSupabase.deleteTransaction(delId);
+        }
+
+        if (!isSupabaseActive && typeof fetch === 'function') {
+          fetch(`/api/cloud-sync/transactions/${encodeURIComponent(delId)}?vaultId=${encodeURIComponent(vaultId)}`, {
+            method: 'DELETE',
+            headers: {
+              'Accept': 'application/json',
+              'Authorization': token ? `Bearer ${token}` : ''
             }
-          }
-        }).catch((err) => {
-          console.warn('[Delete Transaction Offline Notice]', err?.name || 'NETWORK_ERROR');
-        });
-      }
-    });
+          }).then(async (res) => {
+            if (!res.ok) {
+              const errBody = await res.json().catch(() => ({}));
+              console.warn('[Delete Transaction Cloud Notice]', `HTTP_${res.status}`);
+              if (res.status === 403 && typeof window.triggerToast === 'function') {
+                window.triggerToast(errBody.error || 'Deleted locally; cloud deletion restricted for this role.', 'warning');
+              }
+            }
+          }).catch((err) => {
+            console.warn('[Delete Transaction Offline Notice]', err?.name || 'NETWORK_ERROR');
+          });
+        }
+      });
+
+      linkedTransferIdsToDelete.forEach((trId) => {
+        if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransfer === 'function') {
+          window.ForecasterSupabase.deleteTransfer(trId);
+        }
+        if (!isSupabaseActive && typeof fetch === 'function') {
+          fetch(`/api/cloud-sync/transfers/${encodeURIComponent(trId)}?vaultId=${encodeURIComponent(vaultId)}&cascade=true`, {
+            method: 'DELETE',
+            headers: {
+              'Accept': 'application/json',
+              'Authorization': token ? `Bearer ${token}` : ''
+            }
+          }).catch(() => {});
+        }
+      });
+    }
 
     window.triggerToast(idsToDelete.size > 1 ? "Transaction and linked InstaPay fee deleted safely." : "Transaction deleted safely.", "info");
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
@@ -6676,6 +6752,7 @@
     en: {
       tabStock: 'Pharmacy Stock',
       tabMedical: 'Medical File',
+      tabMedicalCases: 'Medical Cases',
       tabHistory: 'Stock Deduction History',
       newCaseTitle: 'New Medical Case',
       editCaseTitle: 'Edit Medical Case',
@@ -6864,6 +6941,7 @@
     ar: {
       tabStock: 'مخزون الصيدلية',
       tabMedical: 'الملف الطبي',
+      tabMedicalCases: 'الحالات الطبية',
       tabHistory: 'سجل خصم الصيدلية',
       newCaseTitle: 'حالة طبية جديدة',
       editCaseTitle: 'تعديل الحالة الطبية',
@@ -8405,9 +8483,18 @@
     const medSub = document.getElementById('pharmacy-medical-subpanel');
     const histSub = document.getElementById('pharmacy-history-subpanel');
 
-    if (stockSub) stockSub.classList.toggle('hidden', tab !== 'stock');
-    if (medSub) medSub.classList.toggle('hidden', tab !== 'medical');
-    if (histSub) histSub.classList.toggle('hidden', tab !== 'history');
+    if (stockSub) {
+      stockSub.classList.toggle('hidden', tab !== 'stock');
+      if (stockSub.style) stockSub.style.display = tab === 'stock' ? '' : 'none';
+    }
+    if (medSub) {
+      medSub.classList.toggle('hidden', tab !== 'medical');
+      if (medSub.style) medSub.style.display = tab === 'medical' ? '' : 'none';
+    }
+    if (histSub) {
+      histSub.classList.toggle('hidden', tab !== 'history');
+      if (histSub.style) histSub.style.display = tab === 'history' ? '' : 'none';
+    }
 
     const activeCls = 'px-3.5 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 bg-blue-600 text-white shadow-sm cursor-pointer';
     const inactiveCls = 'px-3.5 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer';
@@ -8418,6 +8505,21 @@
     if (btnStock) btnStock.className = tab === 'stock' ? activeCls : inactiveCls;
     if (btnMed) btnMed.className = tab === 'medical' ? activeCls : inactiveCls;
     if (btnHist) btnHist.className = tab === 'history' ? activeCls : inactiveCls;
+
+    const pharmPanel = document.getElementById('pharmacy-module-panel');
+    const isPharmVisible = Boolean(pharmPanel && !pharmPanel.classList.contains('hidden'));
+    if (isPharmVisible) {
+      const activeBtnClass = 'py-2 px-3 border-2 border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer';
+      const inactiveBtnClass = 'py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer';
+      const activeMedClass = 'py-2 px-3 border-2 border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer';
+      const inactiveMedClass = 'py-2 px-3 border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer';
+      document.querySelectorAll('.btn-switch-pharmacy').forEach(b => {
+        b.className = `btn-switch-pharmacy ${tab !== 'medical' ? activeBtnClass : inactiveBtnClass}`;
+      });
+      document.querySelectorAll('.btn-switch-medical').forEach(b => {
+        b.className = `btn-switch-medical ${tab === 'medical' ? activeMedClass : inactiveMedClass}`;
+      });
+    }
 
     window.applyMedicalFileI18n();
     if (tab === 'medical') {
@@ -13625,6 +13727,10 @@
         }
 
         if (newTransfers) {
+          if (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.unmarkDeletedIds === 'function') {
+            const restoredTrIds = newTransfers.map((tr) => tr && tr.id).filter(Boolean);
+            if (restoredTrIds.length > 0) window.ForecasterStorageLifecycle.unmarkDeletedIds('transfer', restoredTrIds);
+          }
           window.accountTransfers = newTransfers;
           safePersistLocalKey('pro_account_transfers', JSON.stringify(newTransfers));
         }

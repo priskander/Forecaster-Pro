@@ -1632,6 +1632,22 @@
       return { ok: true, deletedId: String(id) };
     },
 
+    deleteTransfer: async function (id) {
+      if (!id) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx) return { ok: false, skipped: true };
+      const { error } = await ctx.sbClient
+        .from('transfers')
+        .delete()
+        .eq('id', String(id))
+        .eq('organization_id', ctx.orgId);
+      if (error) {
+        console.warn('[ForecasterSupabase] deleteTransfer warning:', error?.code || error?.name || 'SUPABASE_WARN');
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, deletedId: String(id) };
+    },
+
     upsertStockItem: async function (item, explicitKind = null) {
       if (!item || typeof item !== 'object') return { ok: false, skipped: true };
       const ctx = await getSupabaseContext();
@@ -2026,13 +2042,26 @@
         ? (unifiedStock.parts.length > 0 ? unifiedStock.parts : (legacyParts || []))
         : legacyParts;
 
+      const deletedTxnSet = (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.getDeletedIds === 'function')
+        ? window.ForecasterStorageLifecycle.getDeletedIds('txn')
+        : new Set();
+      const deletedTransferSet = (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.getDeletedIds === 'function')
+        ? window.ForecasterStorageLifecycle.getDeletedIds('transfer')
+        : new Set();
+      const filteredTxns = Array.isArray(transactions)
+        ? transactions.filter((t) => !(t && t.id && deletedTxnSet.has(String(t.id))))
+        : null;
+      const filteredTransfers = Array.isArray(transfers)
+        ? transfers.filter((tr) => !(tr && tr.id && deletedTransferSet.has(String(tr.id))))
+        : null;
+
       return {
         ok: true,
         readErrors,
         vault: {
           ...(Array.isArray(finalAccounts) ? { accounts: finalAccounts } : {}),
-          ...(Array.isArray(transactions) ? { transactions } : {}),
-          ...(Array.isArray(transfers) ? { accountTransfers: transfers } : {}),
+          ...(Array.isArray(filteredTxns) ? { transactions: filteredTxns } : {}),
+          ...(Array.isArray(filteredTransfers) ? { accountTransfers: filteredTransfers } : {}),
           ...(Array.isArray(finalStockData) ? { stockData: finalStockData } : {}),
           ...(Array.isArray(finalPharmacyData) ? { pharmacyData: finalPharmacyData } : {}),
           ...(Array.isArray(finalSpareParts) ? { spareParts: finalSpareParts } : {}),
@@ -2113,16 +2142,43 @@
       (dataSrc.pharmacyData || []).forEach((m) => pushUnifiedStock(m, 'pharmacy'));
       (dataSrc.spareParts || []).forEach((p) => pushUnifiedStock(p, 'spare_part'));
 
+      const deletedTxnSet = (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.getDeletedIds === 'function')
+        ? window.ForecasterStorageLifecycle.getDeletedIds('txn')
+        : new Set();
+      const deletedTransferSet = (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.getDeletedIds === 'function')
+        ? window.ForecasterStorageLifecycle.getDeletedIds('transfer')
+        : new Set();
+
+      const filteredTxns = (dataSrc.transactions || []).filter((t) => !(t && t.id && deletedTxnSet.has(String(t.id))));
+      const filteredTransfers = (dataSrc.transfers || []).filter((tr) => !(tr && tr.id && deletedTransferSet.has(String(tr.id))));
+
       const accountRows = (dataSrc.accounts || []).map((a) => toPaymentAccountRow(a, orgId, uid));
-      const txnRows = (dataSrc.transactions || []).map((t) => toTransactionRow(t, orgId, uid));
+      const txnRows = filteredTxns.map((t) => toTransactionRow(t, orgId, uid));
+
+      const deleteByTombstone = async (tableName, idSet) => {
+        if (!idSet || idSet.size === 0 || overrideData) return { ok: true };
+        const ids = Array.from(idSet);
+        const { error } = await ctx.sbClient
+          .from(tableName)
+          .delete()
+          .in('id', ids)
+          .eq('organization_id', orgId);
+        if (error) {
+          console.warn(`[ForecasterSupabase] deleteByTombstone (${tableName}) warning:`, error?.code || error?.name || 'SUPABASE_WARN');
+          return { ok: false, error: error.message };
+        }
+        return { ok: true };
+      };
 
       const primaryResults = await Promise.all([
         safeUpsertTable('accounts', accountRows),
-        safeUpsertTable('transactions', txnRows)
+        safeUpsertTable('transactions', txnRows),
+        deleteByTombstone('transactions', deletedTxnSet)
       ]);
 
       const secondaryTasks = [
-        safeUpsertTable('transfers', (dataSrc.transfers || []).map((tr) => toTransferRow(tr, orgId, uid))),
+        safeUpsertTable('transfers', filteredTransfers.map((tr) => toTransferRow(tr, orgId, uid))),
+        deleteByTombstone('transfers', deletedTransferSet),
         safeUpsertTable('stock_items', unifiedStockRows),
         safeUpsertTable('hidden_items', (dataSrc.hiddenItems || []).map((h) => toHiddenItemRow(h, orgId, uid))),
         safeUpsertTable('vehicles', (dataSrc.vehicles || []).map((v) => toVehicleRow(v, orgId, uid))),

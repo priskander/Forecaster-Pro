@@ -209,7 +209,6 @@
   <!-- Typography & Component Libraries -->
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles/forecaster.css" />
 
   <!-- Engine Libraries -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -232,6 +231,7 @@
       }
     }
   </script>
+  <link rel="stylesheet" href="/styles/forecaster.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -481,6 +481,15 @@
     <a class="nav-link flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0" href="javascript:void(0)" onclick="switchView('stock', this); setStockPharmacyModule('inventory')" data-view="stock" id="nav-tab-stock"><span>📦</span> Inventory &amp; Supply Hub</a>
     <a class="nav-link flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0" href="javascript:void(0)" onclick="switchView('accounts', this)"><span>💳</span> Accounts</a>
     <a class="nav-link flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0" href="javascript:void(0)" onclick="switchView('reports', this)"><span>📄</span> Reports</a>
+    <button id="desktop-nav-profile-btn" type="button" aria-expanded="false" aria-haspopup="menu" aria-controls="profile-dropdown-menu" class="hidden md:inline-flex items-center gap-2 ms-auto px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/90 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition shrink-0 cursor-pointer" onclick="window.ForecasterAuth.toggleProfileDropdown(event, 'desktop')" title="Profile &amp; Workspace Menu">
+      <span id="desktop-nav-profile-avatar" class="w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-[9px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden" aria-hidden="true">
+        <svg class="w-3.5 h-3.5 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M20 21a8 8 0 0 0-16 0" />
+          <circle cx="12" cy="7" r="4" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </span>
+      <span id="desktop-nav-profile-label" class="whitespace-nowrap">Profile</span>
+    </button>
   </nav>
 
   <!-- TOAST NOTIFICATION HOST -->
@@ -1210,10 +1219,11 @@
             <h2 class="text-base font-bold text-slate-900 dark:text-white mb-4 flex items-center gap-2" id="stock-entry-title"><span>📦</span> Log New Stock Item</h2>
             <div>
               <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Stock Module</label>
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <button class="btn-switch-inventory py-2 px-3 border-2 border-blue-600 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5" id="stock-module-btn" onclick="setStockPharmacyModule('inventory')" type="button">📦 Inventory</button>
-                <button class="btn-switch-pharmacy py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5" id="pharmacy-module-btn" onclick="setStockPharmacyModule('pharmacy')" type="button">💊 Pharmacy</button>
-                <button class="btn-switch-spareparts py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5" id="spare-parts-module-btn" onclick="setStockPharmacyModule('spareparts')" type="button">🧰 Spare Parts</button>
+              <div class="grid grid-cols-2 gap-2">
+                <button class="btn-switch-inventory py-2 px-3 border-2 border-blue-600 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" id="stock-module-btn" onclick="setStockPharmacyModule('inventory')" type="button">📦 Inventory</button>
+                <button class="btn-switch-pharmacy py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" id="pharmacy-module-btn" onclick="setStockPharmacyModule('pharmacy')" type="button">💊 Pharmacy</button>
+                <button class="btn-switch-medical py-2 px-3 border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" id="stock-medical-cases-btn" onclick="setStockPharmacyModule('medical')" type="button">🩺 <span data-med-i18n="tabMedicalCases">Medical Cases</span></button>
+                <button class="btn-switch-spareparts py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" id="spare-parts-module-btn" onclick="setStockPharmacyModule('spareparts')" type="button">🧰 Spare Parts</button>
               </div>
             </div>
             <form class="space-y-4" id="stock-form" onsubmit="handleInventoryRegister(event)">
@@ -1348,10 +1358,11 @@
           <h2 class="text-base font-bold text-slate-900 dark:text-white mb-4 flex items-center gap-2"><span>💊</span> Log New Medication</h2>
           <div>
             <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Stock Module</label>
-            <div class="grid grid-cols-3 gap-2">
-              <button class="btn-switch-inventory py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5" onclick="setStockPharmacyModule('inventory')" type="button">📦 Inventory</button>
-              <button class="btn-switch-pharmacy py-2 px-3 border-2 border-blue-600 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5" onclick="setStockPharmacyModule('pharmacy')" type="button">💊 Pharmacy</button>
-              <button class="btn-switch-spareparts py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5" onclick="setStockPharmacyModule('spareparts')" type="button">🧰 Spare Parts</button>
+            <div class="grid grid-cols-2 gap-2">
+              <button class="btn-switch-inventory py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('inventory')" type="button">📦 Inventory</button>
+              <button class="btn-switch-pharmacy py-2 px-3 border-2 border-blue-600 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('pharmacy')" type="button">💊 Pharmacy</button>
+              <button class="btn-switch-medical py-2 px-3 border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('medical')" type="button">🩺 <span data-med-i18n="tabMedicalCases">Medical Cases</span></button>
+              <button class="btn-switch-spareparts py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('spareparts')" type="button">🧰 Spare Parts</button>
             </div>
           </div>
           <form class="space-y-4" id="pharmacy-form" onsubmit="handlePharmacyRegister(event)">
@@ -1699,10 +1710,11 @@
           <h2 class="text-base font-bold text-slate-900 dark:text-white mb-4 flex items-center gap-2"><span>🧰</span> Log Spare Part</h2>
           <div>
             <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Stock Module</label>
-            <div class="grid grid-cols-3 gap-2">
-              <button class="btn-switch-inventory py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5" onclick="setStockPharmacyModule('inventory')" type="button">📦 Inventory</button>
-              <button class="btn-switch-pharmacy py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5" onclick="setStockPharmacyModule('pharmacy')" type="button">💊 Pharmacy</button>
-              <button class="btn-switch-spareparts py-2 px-3 border-2 border-blue-600 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5" onclick="setStockPharmacyModule('spareparts')" type="button">🧰 Spare Parts</button>
+            <div class="grid grid-cols-2 gap-2">
+              <button class="btn-switch-inventory py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('inventory')" type="button">📦 Inventory</button>
+              <button class="btn-switch-pharmacy py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('pharmacy')" type="button">💊 Pharmacy</button>
+              <button class="btn-switch-medical py-2 px-3 border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('medical')" type="button">🩺 <span data-med-i18n="tabMedicalCases">Medical Cases</span></button>
+              <button class="btn-switch-spareparts py-2 px-3 border-2 border-blue-600 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('spareparts')" type="button">🧰 Spare Parts</button>
             </div>
           </div>
           <form class="space-y-4" id="spareparts-form" onsubmit="handleSparePartRegister(event)">
@@ -5557,6 +5569,14 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <div id="settings-auth-footer" class="px-4 sm:px-6 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/50 flex items-center justify-between gap-3 shrink-0 pb-safe sm:pb-3">
+        <span id="settings-auth-session-status" class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">Not signed in</span>
+        <button type="button" id="settings-signout-fallback-btn" onclick="window.ForecasterSettings?.closeModal(); if (window.ForecasterAuth?.isLoggedIn?.()) { window.ForecasterAuth.logout(); } else { window.ForecasterAuth?.openAuthModal?.('login'); }" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shrink-0">
+          <span id="settings-signout-fallback-icon">🔓</span>
+          <span id="settings-signout-fallback-label">Sign In / Register</span>
+        </button>
       </div>
     </div>
   </div>

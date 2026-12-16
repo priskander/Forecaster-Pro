@@ -253,6 +253,8 @@ interface VaultData {
   transactions: any[];
   accounts: any[];
   accountTransfers: any[];
+  deletedTransactionIds?: string[];
+  deletedTransferIds?: string[];
   installmentPlans?: any[];
   budgetLimits?: any;
   allocationsMode?: string;
@@ -4274,9 +4276,40 @@ async function startServer() {
     // Apply mutations to staged clone first
     const nextVault: VaultData = JSON.parse(JSON.stringify(current));
 
+    const normalizeTombstoneArray = (arr: any): string[] => {
+      if (!Array.isArray(arr)) return [];
+      return Array.from(new Set(arr.map((x) => String(x || '').trim()).filter(Boolean))).slice(-500);
+    };
+    const mergedDeletedTxnSet = new Set<string>(normalizeTombstoneArray(nextVault.deletedTransactionIds));
+    normalizeTombstoneArray((incoming as any).deletedTransactionIds).forEach((did) => mergedDeletedTxnSet.add(did));
+
+    const mergedDeletedTransferSet = new Set<string>(normalizeTombstoneArray(nextVault.deletedTransferIds));
+    normalizeTombstoneArray((incoming as any).deletedTransferIds).forEach((did) => mergedDeletedTransferSet.add(did));
+
+    if (!isMember) {
+      if (Array.isArray(incoming.transactions) && Array.isArray(current.transactions)) {
+        const incomingTxnIds = new Set(incoming.transactions.map((t: any) => t && t.id ? String(t.id) : '').filter(Boolean));
+        current.transactions.forEach((t: any) => {
+          if (t && t.id && !incomingTxnIds.has(String(t.id))) mergedDeletedTxnSet.add(String(t.id));
+        });
+      }
+      if (Array.isArray(incoming.accountTransfers) && Array.isArray(current.accountTransfers)) {
+        const incomingTrIds = new Set(incoming.accountTransfers.map((tr: any) => tr && tr.id ? String(tr.id) : '').filter(Boolean));
+        current.accountTransfers.forEach((tr: any) => {
+          if (tr && tr.id && !incomingTrIds.has(String(tr.id))) mergedDeletedTransferSet.add(String(tr.id));
+        });
+      }
+    }
+
+    nextVault.deletedTransactionIds = Array.from(mergedDeletedTxnSet).slice(-500);
+    nextVault.deletedTransferIds = Array.from(mergedDeletedTransferSet).slice(-500);
+
     if (Array.isArray(incoming.transactions)) {
       const cleaned = sanitizeNonDemo(incoming.transactions);
-      nextVault.transactions = isMember ? mergeNonDestructive(nextVault.transactions || [], cleaned, false) : cleaned;
+      const merged = isMember ? mergeNonDestructive(nextVault.transactions || [], cleaned, false) : cleaned;
+      nextVault.transactions = merged.filter((t: any) => !(t && t.id && mergedDeletedTxnSet.has(String(t.id))));
+    } else if (Array.isArray(nextVault.transactions) && mergedDeletedTxnSet.size > 0) {
+      nextVault.transactions = nextVault.transactions.filter((t: any) => !(t && t.id && mergedDeletedTxnSet.has(String(t.id))));
     }
 
     if (Array.isArray(incoming.accounts) && !isMember) {
@@ -4299,9 +4332,13 @@ async function startServer() {
     }
 
     if (Array.isArray(incoming.accountTransfers)) {
-      nextVault.accountTransfers = isMember
-        ? mergeNonDestructive(nextVault.accountTransfers || [], incoming.accountTransfers, false)
-        : incoming.accountTransfers;
+      const cleanedTransfers = sanitizeNonDemo(incoming.accountTransfers);
+      const mergedTransfers = isMember
+        ? mergeNonDestructive(nextVault.accountTransfers || [], cleanedTransfers, false)
+        : cleanedTransfers;
+      nextVault.accountTransfers = mergedTransfers.filter((tr: any) => !(tr && tr.id && mergedDeletedTransferSet.has(String(tr.id))));
+    } else if (Array.isArray(nextVault.accountTransfers) && mergedDeletedTransferSet.size > 0) {
+      nextVault.accountTransfers = nextVault.accountTransfers.filter((tr: any) => !(tr && tr.id && mergedDeletedTransferSet.has(String(tr.id))));
     }
 
     if (Array.isArray(incoming.installmentPlans)) {
@@ -4409,6 +4446,7 @@ async function startServer() {
       const prevSnapshot = JSON.parse(JSON.stringify(vault));
       const prevAuditLen = (db.auditLog || []).length;
       vault.transactions = vault.transactions.filter((t: any) => t.id !== id);
+      vault.deletedTransactionIds = Array.from(new Set([...(Array.isArray(vault.deletedTransactionIds) ? vault.deletedTransactionIds : []), String(id)])).slice(-500);
       vault.revision = Number(vault.revision || 0) + 1;
       vault.updatedAt = new Date().toISOString();
       if (!db.auditLog) db.auditLog = [];
@@ -4428,6 +4466,67 @@ async function startServer() {
       }
     }
     res.json({ ok: true, id, message: 'Transaction removed safely from cloud database.' });
+  });
+
+  // Dedicated endpoint to immediately delete a transfer (and optional paired fee txns) from cloud vault (Protected)
+  app.delete('/api/cloud-sync/transfers/:id', (req, res) => {
+    const id = String(req.params.id || '');
+    const vaultId = String(req.query.vaultId || DEFAULT_VAULT_ID).trim().toLowerCase();
+    const cascade = String(req.query.cascade || '').toLowerCase() === 'true';
+    const user = requireVaultAccess(req, res, vaultId, 'delete');
+    if (!user) return;
+
+    const vault = db.vaults[vaultId];
+    if (vault) {
+      const prevSnapshot = JSON.parse(JSON.stringify(vault));
+      const prevAuditLen = (db.auditLog || []).length;
+      const targetTr = Array.isArray(vault.accountTransfers)
+        ? vault.accountTransfers.find((tr: any) => tr && tr.id === id)
+        : null;
+
+      vault.accountTransfers = Array.isArray(vault.accountTransfers)
+        ? vault.accountTransfers.filter((tr: any) => tr && tr.id !== id)
+        : [];
+      vault.deletedTransferIds = Array.from(new Set([...(Array.isArray(vault.deletedTransferIds) ? vault.deletedTransferIds : []), id])).slice(-500);
+
+      if (cascade && Array.isArray(vault.transactions)) {
+        const pairedIds: string[] = [];
+        vault.transactions = vault.transactions.filter((t: any) => {
+          if (!t) return false;
+          const matchesTransfer =
+            t.linkedTransferId === id ||
+            Boolean(targetTr && targetTr.linkedFeeTxnId && t.id === targetTr.linkedFeeTxnId) ||
+            Boolean(targetTr && targetTr.transferGroupId && t.transferGroupId === targetTr.transferGroupId && t.isInstaPayFee);
+          if (matchesTransfer && t.id) {
+            pairedIds.push(String(t.id));
+            return false;
+          }
+          return true;
+        });
+        if (pairedIds.length > 0) {
+          vault.deletedTransactionIds = Array.from(new Set([...(Array.isArray(vault.deletedTransactionIds) ? vault.deletedTransactionIds : []), ...pairedIds])).slice(-500);
+        }
+      }
+
+      vault.revision = Number(vault.revision || 0) + 1;
+      vault.updatedAt = new Date().toISOString();
+      if (!db.auditLog) db.auditLog = [];
+      db.auditLog.unshift({
+        id: 'log_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
+        timestamp: new Date().toISOString(),
+        adminEmail: user.email,
+        action: 'TRANSFER_DELETED',
+        category: 'security',
+        details: `Deleted transfer ${id} from vault ${vaultId}.`
+      });
+      if (db.auditLog.length > 250) db.auditLog = db.auditLog.slice(0, 250);
+      if (!saveDatabase(db)) {
+        db.vaults[vaultId] = prevSnapshot;
+        if (db.auditLog.length > prevAuditLen) db.auditLog.shift();
+        return res.status(500).json({ ok: false, error: 'Failed to persist transfer deletion to disk database.' });
+      }
+    }
+    res.json({ ok: true, id, message: 'Transfer removed safely from cloud database.' });
   });
 
   // Dedicated endpoint to immediately delete a payment account from cloud vault (Protected)
@@ -5840,6 +5939,22 @@ async function startServer() {
     applyCollection('accounts', 'accounts', modules.financial.accounts, 'financial');
     applyCollection('accountTransfers', 'transfers', modules.financial.transfers, 'financial');
     applyCollection('installmentPlans', 'installmentPlans', modules.financial.installmentPlans || [], 'financial');
+
+    if (shouldProcess('financial')) {
+      if (mode === 'replace') {
+        stagedVault.deletedTransactionIds = [];
+        stagedVault.deletedTransferIds = [];
+      } else {
+        const restoredTxnSet = new Set((stagedVault.transactions || []).map((t: any) => t && t.id ? String(t.id) : '').filter(Boolean));
+        const restoredTrSet = new Set((stagedVault.accountTransfers || []).map((tr: any) => tr && tr.id ? String(tr.id) : '').filter(Boolean));
+        if (Array.isArray(stagedVault.deletedTransactionIds)) {
+          stagedVault.deletedTransactionIds = stagedVault.deletedTransactionIds.filter((id) => !restoredTxnSet.has(String(id)));
+        }
+        if (Array.isArray(stagedVault.deletedTransferIds)) {
+          stagedVault.deletedTransferIds = stagedVault.deletedTransferIds.filter((id) => !restoredTrSet.has(String(id)));
+        }
+      }
+    }
 
     // 2. Budgets & Allocations
     if (shouldProcess('budgets')) {

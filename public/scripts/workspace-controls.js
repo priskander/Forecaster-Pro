@@ -209,9 +209,14 @@
       setTxt('mobile-nav-vehicles-label', 'المركبات', 'Vehicles');
       setTxt('mobile-nav-more-label', 'المزيد', 'More');
       setTxt('mobile-nav-profile-label', 'الحساب', 'Profile');
+      setTxt('desktop-nav-profile-label', 'الحساب', 'Profile');
       const mobileProfileBtn = document.getElementById('mobile-nav-profile-btn');
       if (mobileProfileBtn) {
         mobileProfileBtn.title = isAr ? 'الملف الشخصي وقائمة مساحة العمل' : 'Profile & Workspace Menu';
+      }
+      const desktopProfileBtn = document.getElementById('desktop-nav-profile-btn');
+      if (desktopProfileBtn) {
+        desktopProfileBtn.title = isAr ? 'الملف الشخصي وقائمة مساحة العمل' : 'Profile & Workspace Menu';
       }
 
       // Beta Feedback buttons (Header, Mobile FAB, Profile Menu, Mobile Drawer)
@@ -259,9 +264,12 @@
       if (isSignedInForMenu) {
         setTxt('profile-menu-signout-label', 'تسجيل الخروج', 'Sign Out');
         setTxt('profile-menu-signout-sub', 'تبديل الحساب', 'Switch account');
+        setTxt('settings-signout-fallback-label', 'تسجيل الخروج', 'Sign Out');
       } else {
         setTxt('profile-menu-signout-label', 'تسجيل الدخول / إنشاء حساب', 'Sign In / Register');
         setTxt('profile-menu-signout-sub', 'الوصول لمساحة العمل', 'Access workspace');
+        setTxt('settings-signout-fallback-label', 'تسجيل الدخول / إنشاء حساب', 'Sign In / Register');
+        setTxt('settings-auth-session-status', 'غير مسجل الدخول', 'Not signed in');
         setTxt('dropdown-user-name', 'غير مسجل الدخول', 'Not signed in');
         setTxt('dropdown-user-email', 'سجل الدخول لمزامنة مساحة عملك', 'Sign in to sync your workspace');
       }
@@ -530,12 +538,17 @@
         }
       });
 
-      document.querySelectorAll('.btn-switch-pharmacy').forEach(btn => {
+      document.querySelectorAll('.btn-switch-pharmacy, .btn-switch-medical').forEach(btn => {
         btn.classList.remove('hidden');
       });
       document.querySelectorAll('.btn-switch-spareparts').forEach(btn => {
         btn.classList.toggle('hidden', !mods.spareparts);
       });
+      const mobileProfileBtn = document.getElementById('mobile-nav-profile-btn');
+      if (mobileProfileBtn) {
+        mobileProfileBtn.classList.remove('hidden');
+        if (mobileProfileBtn.style) mobileProfileBtn.style.display = 'flex';
+      }
     }
   };
 
@@ -1234,6 +1247,23 @@
               isAr ? 'عرض الباقة الحالية أو الترقية' : 'View current tier / Upgrade',
               caps.user?.tier || (isAr ? 'عرض' : 'Plan'),
               () => { window.ForecasterSubscription?.openModal?.(); }
+            )
+          );
+
+          panel.appendChild(
+            this.buildActionRow(
+              caps.isLoggedIn ? '🚪' : '🔓',
+              caps.isLoggedIn ? (isAr ? 'تسجيل الخروج' : 'Sign Out') : (isAr ? 'تسجيل الدخول / إنشاء حساب' : 'Sign In / Register'),
+              caps.isLoggedIn ? (isAr ? 'إنهاء الجلسة أو تبديل الحساب' : 'End session or switch account') : (isAr ? 'الوصول لمساحة العمل السحابية' : 'Access your workspace'),
+              null,
+              () => {
+                if (caps.isLoggedIn) {
+                  window.ForecasterAuth?.logout?.();
+                } else {
+                  window.ForecasterAuth?.openAuthModal?.('login');
+                }
+              },
+              { id: 'settings-acc-signout-btn', danger: caps.isLoggedIn }
             )
           );
         } else if (cat.id === 'workspace') {

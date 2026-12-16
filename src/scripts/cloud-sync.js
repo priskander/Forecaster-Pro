@@ -16,7 +16,10 @@
   const LOCAL_SAFETY_SNAPSHOT_KEY = 'forecaster_pre_pull_local_snapshot_v1';
   const LOCAL_SAFETY_SNAPSHOT_STAGING_KEY = 'forecaster_pre_pull_local_snapshot_staging_v1';
   const LOCAL_SAFETY_SNAPSHOT_PREV_KEY = 'forecaster_pre_pull_local_snapshot_prev_v1';
+  const DELETED_TOMBSTONES_KEY = 'forecaster_deleted_tombstones_v1';
+  const MAX_DELETED_TOMBSTONES = 250;
   const DEFAULT_VAULT_ID = 'shared-main-vault';
+  const _demoDeletedTombstones = { txn: new Set(), transfer: new Set() };
 
   function isCloudSyncDemoMode() {
     if (typeof window !== 'undefined') {
@@ -748,8 +751,24 @@
 
           this._isApplyingRemote = true;
           try {
+            if (window.ForecasterStorageLifecycle) {
+              if (Array.isArray(remote.deletedTransactionIds) && typeof window.ForecasterStorageLifecycle.recordDeletedIds === 'function') {
+                window.ForecasterStorageLifecycle.recordDeletedIds('txn', remote.deletedTransactionIds);
+              }
+              if (Array.isArray(remote.deletedTransferIds) && typeof window.ForecasterStorageLifecycle.recordDeletedIds === 'function') {
+                window.ForecasterStorageLifecycle.recordDeletedIds('transfer', remote.deletedTransferIds);
+              }
+            }
+            const deletedTxnSet = (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.getDeletedIds === 'function')
+              ? window.ForecasterStorageLifecycle.getDeletedIds('txn')
+              : new Set();
+            const deletedTransferSet = (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.getDeletedIds === 'function')
+              ? window.ForecasterStorageLifecycle.getDeletedIds('transfer')
+              : new Set();
+
             // Complete authoritative database synchronization for cross-device sign-in & admin snapshot pull
-            window.transactions = Array.isArray(remote.transactions) ? remote.transactions : [];
+            window.transactions = (Array.isArray(remote.transactions) ? remote.transactions : [])
+              .filter((t) => !(t && t.id && deletedTxnSet.has(String(t.id))));
             localStorage.setItem('pro_transactions', JSON.stringify(window.transactions));
 
             if (Array.isArray(remote.accounts) && remote.accounts.length > 0) {
@@ -766,7 +785,8 @@
               localStorage.setItem('pro_accounts', JSON.stringify([]));
             }
 
-            window.accountTransfers = Array.isArray(remote.accountTransfers) ? remote.accountTransfers : [];
+            window.accountTransfers = (Array.isArray(remote.accountTransfers) ? remote.accountTransfers : [])
+              .filter((tr) => !(tr && tr.id && deletedTransferSet.has(String(tr.id))));
             localStorage.setItem('pro_account_transfers', JSON.stringify(window.accountTransfers));
 
             window.budgetLimits = (remote.budgetLimits && typeof remote.budgetLimits === 'object') ? remote.budgetLimits : { income: 0, expense: 0 };
@@ -927,11 +947,24 @@
       const rentalMem = (typeof window.getRentalInMemoryState === 'function') ? window.getRentalInMemoryState() : null;
       const rpmPropsMem = (typeof window.rpmGetProperties === 'function') ? window.rpmGetProperties() : null;
 
+      const deletedTxnSet = (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.getDeletedIds === 'function')
+        ? window.ForecasterStorageLifecycle.getDeletedIds('txn')
+        : new Set();
+      const deletedTransferSet = (window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.getDeletedIds === 'function')
+        ? window.ForecasterStorageLifecycle.getDeletedIds('transfer')
+        : new Set();
+      const localTransactions = (Array.isArray(window.transactions) ? window.transactions : A('pro_transactions'))
+        .filter((t) => !(t && t.id && deletedTxnSet.has(String(t.id))));
+      const localTransfers = (Array.isArray(window.accountTransfers) ? window.accountTransfers : A('pro_account_transfers'))
+        .filter((tr) => !(tr && tr.id && deletedTransferSet.has(String(tr.id))));
+
       return {
         // 1. Financial
-        transactions: Array.isArray(window.transactions) ? window.transactions : A('pro_transactions'),
+        transactions: localTransactions,
         accounts: Array.isArray(window.accounts) ? window.accounts : A('pro_accounts'),
-        accountTransfers: Array.isArray(window.accountTransfers) ? window.accountTransfers : A('pro_account_transfers'),
+        accountTransfers: localTransfers,
+        deletedTransactionIds: Array.from(deletedTxnSet),
+        deletedTransferIds: Array.from(deletedTransferSet),
         installmentPlans: Array.isArray(window.installmentPlans) ? window.installmentPlans : A('pro_installment_plans_v1'),
         // 2. Budgets
         budgetLimits: (window.budgetLimits && typeof window.budgetLimits === 'object') ? window.budgetLimits : O('pro_budget_limits', { income: 0, expense: 0 }),
@@ -982,9 +1015,41 @@
         try { this.savePrePullLocalSnapshot('merge_with_pending_local', this.getVaultId()); } catch (_) {}
       }
 
-      const mergePendingArray = (localArr, remoteArr) => {
-        const curList = Array.isArray(localArr) ? localArr : [];
-        const remList = Array.isArray(remoteArr) ? remoteArr : [];
+      if (window.ForecasterStorageLifecycle) {
+        if (Array.isArray(remoteVault.deletedTransactionIds) && typeof window.ForecasterStorageLifecycle.recordDeletedIds === 'function') {
+          window.ForecasterStorageLifecycle.recordDeletedIds('txn', remoteVault.deletedTransactionIds);
+        }
+        if (Array.isArray(remoteVault.deletedTransferIds) && typeof window.ForecasterStorageLifecycle.recordDeletedIds === 'function') {
+          window.ForecasterStorageLifecycle.recordDeletedIds('transfer', remoteVault.deletedTransferIds);
+        }
+      }
+
+      const deletedTxnSet = new Set(
+        window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.getDeletedIds === 'function'
+          ? window.ForecasterStorageLifecycle.getDeletedIds('txn')
+          : []
+      );
+      if (Array.isArray(remoteVault.deletedTransactionIds)) {
+        remoteVault.deletedTransactionIds.forEach((did) => {
+          if (did) deletedTxnSet.add(String(did));
+        });
+      }
+
+      const deletedTransferSet = new Set(
+        window.ForecasterStorageLifecycle && typeof window.ForecasterStorageLifecycle.getDeletedIds === 'function'
+          ? window.ForecasterStorageLifecycle.getDeletedIds('transfer')
+          : []
+      );
+      if (Array.isArray(remoteVault.deletedTransferIds)) {
+        remoteVault.deletedTransferIds.forEach((did) => {
+          if (did) deletedTransferSet.add(String(did));
+        });
+      }
+
+      const mergePendingArray = (localArr, remoteArr, deletedIdSet = null) => {
+        const isDeleted = (item) => Boolean(deletedIdSet && deletedIdSet.size > 0 && item && item.id && deletedIdSet.has(String(item.id)));
+        const curList = (Array.isArray(localArr) ? localArr : []).filter((item) => !isDeleted(item));
+        const remList = (Array.isArray(remoteArr) ? remoteArr : []).filter((item) => !isDeleted(item));
         if (!hasPendingLocal || curList.length === 0) return remList;
         const remoteMap = new Map();
         remList.forEach((item) => {
@@ -1044,7 +1109,7 @@
             if (Array.isArray(storedTxns) && storedTxns.length > 0) curTxns = storedTxns;
           } catch (_) {}
         }
-        const targetTxns = mergePendingArray(curTxns, remoteVault.transactions);
+        const targetTxns = mergePendingArray(curTxns, remoteVault.transactions, deletedTxnSet);
         if (isDiff(window.transactions, targetTxns)) {
           window.transactions = targetTxns;
           localStorage.setItem('pro_transactions', JSON.stringify(window.transactions));
@@ -1079,7 +1144,7 @@
             if (Array.isArray(storedTr) && storedTr.length > 0) curTransfers = storedTr;
           } catch (_) {}
         }
-        const targetTransfers = mergePendingArray(curTransfers, remoteVault.accountTransfers);
+        const targetTransfers = mergePendingArray(curTransfers, remoteVault.accountTransfers, deletedTransferSet);
         if (isDiff(window.accountTransfers, targetTransfers)) {
           window.accountTransfers = targetTransfers;
           localStorage.setItem('pro_account_transfers', JSON.stringify(window.accountTransfers));
@@ -1315,6 +1380,22 @@
         throw new Error(data.error || `HTTP ${res.status}`);
       }
 
+      if (window.ForecasterStorageLifecycle) {
+        const mods = Array.isArray(selectedModules) ? selectedModules : ['all'];
+        const restoresFinancial = mods.includes('all') || mods.includes('financial');
+        if (mode === 'replace' && restoresFinancial && typeof window.ForecasterStorageLifecycle.clearDeletedIds === 'function') {
+          window.ForecasterStorageLifecycle.clearDeletedIds();
+        } else if (backupData && typeof backupData === 'object' && typeof window.ForecasterStorageLifecycle.unmarkDeletedIds === 'function') {
+          const fin = (backupData.modules && backupData.modules.financial) || {};
+          const restoredTxns = (Array.isArray(fin.transactions) ? fin.transactions : (Array.isArray(backupData.transactions) ? backupData.transactions : []))
+            .map((t) => t && t.id).filter(Boolean);
+          const restoredTransfers = (Array.isArray(fin.transfers) ? fin.transfers : (Array.isArray(backupData.accountTransfers) ? backupData.accountTransfers : []))
+            .map((t) => t && t.id).filter(Boolean);
+          if (restoredTxns.length > 0) window.ForecasterStorageLifecycle.unmarkDeletedIds('txn', restoredTxns);
+          if (restoredTransfers.length > 0) window.ForecasterStorageLifecycle.unmarkDeletedIds('transfer', restoredTransfers);
+        }
+      }
+
       // Re-hydrate local state from updated vault
       if (data.vault) {
         if (typeof data.vault.revision === 'number') {
@@ -1435,6 +1516,8 @@
           syncPayload = {
             transactions: fullLocal.transactions,
             accountTransfers: fullLocal.accountTransfers,
+            deletedTransactionIds: fullLocal.deletedTransactionIds,
+            deletedTransferIds: fullLocal.deletedTransferIds,
             stockData: fullLocal.stockData,
             pharmacyData: fullLocal.pharmacyData,
             medicalCases: fullLocal.medicalCases,
@@ -1809,8 +1892,56 @@
     stock: new Set(),
     maint: new Set(),
     txn: new Set(),
+    transfer: new Set(),
     rental: new Set()
   };
+
+  function _normalizeTombstoneKind(kind) {
+    const raw = String(kind || '').trim().toLowerCase();
+    if (raw === 'transfer' || raw === 'transfers') return 'transfer';
+    if (raw === 'txn' || raw === 'transaction' || raw === 'transactions') return 'txn';
+    return '';
+  }
+
+  function _readDeletedTombstones() {
+    if (isCloudSyncDemoMode()) {
+      return {
+        txn: Array.from(_demoDeletedTombstones.txn),
+        transfer: Array.from(_demoDeletedTombstones.transfer)
+      };
+    }
+    try {
+      const parsed = JSON.parse(localStorage.getItem(DELETED_TOMBSTONES_KEY) || '{}');
+      return {
+        txn: Array.isArray(parsed.txn) ? parsed.txn.map(String).filter(Boolean).slice(-MAX_DELETED_TOMBSTONES) : [],
+        transfer: Array.isArray(parsed.transfer) ? parsed.transfer.map(String).filter(Boolean).slice(-MAX_DELETED_TOMBSTONES) : []
+      };
+    } catch (_) {
+      return { txn: [], transfer: [] };
+    }
+  }
+
+  function _writeDeletedTombstones(data) {
+    if (isCloudSyncDemoMode()) {
+      _demoDeletedTombstones.txn = new Set(Array.isArray(data.txn) ? data.txn.map(String).filter(Boolean) : []);
+      _demoDeletedTombstones.transfer = new Set(Array.isArray(data.transfer) ? data.transfer.map(String).filter(Boolean) : []);
+      return true;
+    }
+    const payload = {
+      txn: Array.from(new Set((Array.isArray(data.txn) ? data.txn : []).map(String).filter(Boolean))).slice(-MAX_DELETED_TOMBSTONES),
+      transfer: Array.from(new Set((Array.isArray(data.transfer) ? data.transfer : []).map(String).filter(Boolean))).slice(-MAX_DELETED_TOMBSTONES)
+    };
+    if (payload.txn.length === 0 && payload.transfer.length === 0) {
+      try { localStorage.removeItem(DELETED_TOMBSTONES_KEY); } catch (_) {}
+      return true;
+    }
+    try {
+      localStorage.setItem(DELETED_TOMBSTONES_KEY, JSON.stringify(payload));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   function _readInputVal(id) {
     try {
@@ -1931,6 +2062,53 @@
       return out;
     },
 
+    recordDeletedId: function(kind, id) {
+      return this.recordDeletedIds(kind, [id]);
+    },
+
+    recordDeletedIds: function(kind, ids) {
+      const k = _normalizeTombstoneKind(kind);
+      if (!k || !Array.isArray(ids) || ids.length === 0) return;
+      const store = _readDeletedTombstones();
+      const merged = new Set(store[k]);
+      ids.forEach((id) => {
+        if (id !== null && id !== undefined && String(id).trim()) {
+          merged.add(String(id).trim());
+        }
+      });
+      store[k] = Array.from(merged);
+      _writeDeletedTombstones(store);
+    },
+
+    getDeletedIds: function(kind) {
+      const k = _normalizeTombstoneKind(kind);
+      if (!k) return new Set();
+      const store = _readDeletedTombstones();
+      return new Set(store[k]);
+    },
+
+    unmarkDeletedIds: function(kind, ids) {
+      const k = _normalizeTombstoneKind(kind);
+      if (!k || !Array.isArray(ids) || ids.length === 0) return;
+      const removeSet = new Set(ids.map((id) => String(id || '').trim()).filter(Boolean));
+      if (removeSet.size === 0) return;
+      const store = _readDeletedTombstones();
+      store[k] = store[k].filter((id) => !removeSet.has(id));
+      _writeDeletedTombstones(store);
+    },
+
+    clearDeletedIds: function(kind) {
+      if (kind) {
+        const k = _normalizeTombstoneKind(kind);
+        if (!k) return;
+        const store = _readDeletedTombstones();
+        store[k] = [];
+        _writeDeletedTombstones(store);
+        return;
+      }
+      _writeDeletedTombstones({ txn: [], transfer: [] });
+    },
+
     // Per-module view of what is still unsynchronized (flags, dirty state, reversals, staged binaries, sync queue)
     getPendingSummary: function() {
       const countPending = (key, mem) => _safeReadJsonArray(key, mem).filter((i) => i && typeof i === 'object' && _isPendingRecordStatus(i)).length;
@@ -1948,7 +2126,7 @@
         inventory: countPending('pro_stock', window.stockData) + countPending('pro_pharmacy', window.pharmacyData) + countPending('pro_spare_parts', null) + (reversals.stock || []).length + (reversals.pharmacy || []).length + Number(qCounts.pharmacy_stock?.active || 0),
         vehicles: countPending('pro_vehicles', window.vehicles) + countPending('pro_vehicle_fuel', window.fuels) + countPending('pro_vehicle_maintenance', window.maint) + (reversals.maint || []).length + Number(qCounts.vehicles?.active || 0),
         property: countPending('pro_rental_properties_v1', null) + countPending('pro_rental_contracts_v1', null) + (reversals.rental || []).length + Number(qCounts.rentals?.active || 0),
-        transactions: countPending('pro_transactions', window.transactions) + countPending('pro_account_transfers', window.accountTransfers) + (reversals.txn || []).length + Number(qCounts.transactions?.active || 0),
+        transactions: countPending('pro_transactions', window.transactions) + countPending('pro_account_transfers', window.accountTransfers) + (reversals.txn || []).length + (reversals.transfer || []).length + Number(qCounts.transactions?.active || 0),
         queueByModule: qCounts
       };
     },
@@ -2016,6 +2194,7 @@
         protectedAttIds,
         hasDraftAttachments,
         protectedTxnIds,
+        protectedTransferIds: new Set(_pendingReversals.transfer),
         protectedPharmacyIds,
         protectedStockIds,
         protectedVehicleIds,
@@ -2113,7 +2292,7 @@
           removedKeys.push('pro_income');
         }
       } catch (_) {}
-      pruneArrayKey('pro_account_transfers', window.accountTransfers, (tr) => prot.protectedTxnIds.has(String(tr.id || '')));
+      pruneArrayKey('pro_account_transfers', window.accountTransfers, (tr) => prot.protectedTxnIds.has(String(tr.id || '')) || (prot.protectedTransferIds && prot.protectedTransferIds.has(String(tr.id || ''))));
       pruneArrayKey('pro_installment_plans_v1', window.installmentPlans, () => false);
 
       // 2. Pharmacy, Inventory & Spare Parts
