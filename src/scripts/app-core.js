@@ -1711,6 +1711,10 @@
     "Bank / Credit Card Installment": "🏦",
     "Other Installments": "📆",
     "Bank & Transfer Fees": "💸",
+    "Delivery & Shipping Fees": "🚚",
+    "Fees & Taxes": "🧾",
+    "Rental / Property Taxes": "🏛️",
+    "Property / Rental Taxes": "🏛️",
     "Others": "🏷️",
     "Salary": "💼",
     "Freelance": "💻",
@@ -1754,6 +1758,10 @@
     "Bank / Credit Card Installment": ["Credit Card EPP", "Personal Loan Installment", "Auto Loan Installment"],
     "Other Installments": ["Monthly Installment", "Down Payment", "BNPL Plan"],
     "Bank & Transfer Fees": ["InstaPay Fee", "Wire / ACH Fee", "ATM / Card Fee", "Wallet Transfer Fee"],
+    "Delivery & Shipping Fees": ["Delivery Fee", "Shipping Fee", "Service Fee", "Order Tax"],
+    "Fees & Taxes": ["Delivery & Shipping Fees", "Service Fee", "Order Tax / VAT", "Platform Fee"],
+    "Rental / Property Taxes": ["Rental Tax", "Property Tax", "VAT on Rent", "Withholding Tax"],
+    "Property / Rental Taxes": ["Rental Tax", "Property Tax", "VAT on Rent", "Withholding Tax"],
     "Spare Parts": ["Vehicle Parts", "Residential Maintenance", "Hardware & Tools"],
     "Others": ["General Miscellaneous", "Gifts & Shopping", "Household Sundries"],
     "Salary": ["Base Salary", "Performance Bonus", "Overtime Pay", "Allowance"],
@@ -2525,37 +2533,334 @@
     window.toggleEditExpenseInstaPayFeeVisibility(null, false);
   };
 
-  window.recordExpenseWithOptionalInstaPayFee = function(txnData, feeAmount) {
+  /* =========================================================================
+   * SECURITY, VALIDATION & ORDERING CHANNEL READ-ONLY HELPERS
+   * ========================================================================= */
+  const DEFAULT_ORDERING_CHANNEL = 'Unspecified / Direct';
+  const MAX_ORDERING_CHANNEL_LENGTH = 64;
+  const BLOCKED_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+  window.isFiniteMoney = function(val, allowZero = false) {
+    if (val === null || val === undefined || typeof val === 'boolean' || val === '') return false;
+    const n = typeof val === 'number' ? val : Number(val);
+    if (!Number.isFinite(n) || n >= 1e12) return false;
+    return allowZero ? n >= 0 : n > 0;
+  };
+
+  window.isFiniteTaxPct = function(val) {
+    if (val === null || val === undefined || typeof val === 'boolean' || val === '') return false;
+    const n = typeof val === 'number' ? val : Number(val);
+    return Number.isFinite(n) && n >= 0 && n <= 100;
+  };
+
+  window.normalizeRoleEnum = function(val, allowBoth = true) {
+    const norm = String(val || '').trim().toLowerCase();
+    if (norm === 'landlord') return 'landlord';
+    if (norm === 'tenant') return 'tenant';
+    if (allowBoth && norm === 'both') return 'both';
+    return allowBoth ? 'tenant' : 'landlord';
+  };
+
+  window.safeMergeNoProto = function(target, ...sources) {
+    const base = (target && typeof target === 'object' && !Array.isArray(target)) ? target : {};
+    for (const src of sources) {
+      if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
+      for (const key of Object.keys(src)) {
+        if (BLOCKED_PROTO_KEYS.has(key)) continue;
+        const val = src[key];
+        if (val !== undefined) {
+          if (val && typeof val === 'object' && !Array.isArray(val) && Object.getPrototypeOf(val) === Object.prototype) {
+            base[key] = window.safeMergeNoProto({}, val);
+          } else {
+            base[key] = val;
+          }
+        }
+      }
+    }
+    return base;
+  };
+
+  window.sanitizeSensitiveMetadataText = function(input, maxLen = 500) {
+    if (input === null || input === undefined) return '';
+    let s = String(input);
+    s = s.replace(/[<>]/g, '');
+    s = s.replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]');
+    s = s.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/g, '[REDACTED_TOKEN]');
+    s = s.replace(/\b(pin|cvv2?|cvc|security[_-]?code|password|passcode|secret|token|api[_-]?key|ssn|national[_-]?id)\s*[:=]\s*[^\s,;\]|]+/gi, '$1=[REDACTED]');
+    s = s.replace(/(?:\d[\s-]?){13,19}/g, (match) => {
+      const digits = match.replace(/[\s-]/g, '');
+      if (digits.length >= 13 && digits.length <= 19) {
+        return `••••${digits.slice(-4)}`;
+      }
+      return match;
+    });
+    s = s.replace(/\s+/g, ' ').trim();
+    if (maxLen > 0 && s.length > maxLen) {
+      s = s.slice(0, maxLen).trim();
+    }
+    return s;
+  };
+
+  function normalizeChannelLabel(raw) {
+    let s = window.sanitizeSensitiveMetadataText(raw, MAX_ORDERING_CHANNEL_LENGTH);
+    s = s.replace(/[\[\]\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!s || s.toLowerCase() === DEFAULT_ORDERING_CHANNEL.toLowerCase() || s.toLowerCase() === 'unspecified') {
+      return '';
+    }
+    return s.slice(0, MAX_ORDERING_CHANNEL_LENGTH).trim();
+  }
+
+  window.extractOrderingChannel = function(txnOrNotes) {
+    if (!txnOrNotes) return DEFAULT_ORDERING_CHANNEL;
+    const tagRegex = /\[\s*Channel\s*:\s*([^\]\r\n]{1,120})\s*\]/i;
+
+    if (typeof txnOrNotes === 'string') {
+      const m = tagRegex.exec(txnOrNotes);
+      const clean = m ? normalizeChannelLabel(m[1]) : '';
+      return clean || DEFAULT_ORDERING_CHANNEL;
+    }
+
+    if (typeof txnOrNotes === 'object') {
+      if (typeof txnOrNotes.notes === 'string') {
+        const m = tagRegex.exec(txnOrNotes.notes);
+        const clean = m ? normalizeChannelLabel(m[1]) : '';
+        if (clean) return clean;
+      }
+      if (Array.isArray(txnOrNotes.tags)) {
+        for (const tag of txnOrNotes.tags) {
+          if (typeof tag !== 'string') continue;
+          const mBracket = tagRegex.exec(tag);
+          if (mBracket) {
+            const clean = normalizeChannelLabel(mBracket[1]);
+            if (clean) return clean;
+          }
+          const mPrefix = /^\s*channel\s*:\s*(.+)$/i.exec(tag);
+          if (mPrefix) {
+            const clean = normalizeChannelLabel(mPrefix[1]);
+            if (clean) return clean;
+          }
+        }
+      } else if (typeof txnOrNotes.tags === 'string') {
+        const m = tagRegex.exec(txnOrNotes.tags) || /^\s*channel\s*:\s*([^,\r\n]+)/i.exec(txnOrNotes.tags);
+        const clean = m ? normalizeChannelLabel(m[1]) : '';
+        if (clean) return clean;
+      }
+      if (typeof txnOrNotes.description === 'string') {
+        const m = tagRegex.exec(txnOrNotes.description);
+        const clean = m ? normalizeChannelLabel(m[1]) : '';
+        if (clean) return clean;
+      }
+    }
+    return DEFAULT_ORDERING_CHANNEL;
+  };
+
+  window.formatOrderingChannelTag = function(channel) {
+    const clean = normalizeChannelLabel(channel);
+    return clean ? `[Channel: ${clean}]` : '';
+  };
+
+  window.upsertOrderingChannelInNotes = function(notes, channel) {
+    const cleanedBase = window.sanitizeSensitiveMetadataText(notes || '', 420)
+      .replace(/\[\s*Channel\s*:\s*[^\]\r\n]*\]/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const tag = window.formatOrderingChannelTag(channel);
+    if (!tag) return cleanedBase;
+    return cleanedBase ? `${cleanedBase} ${tag}` : tag;
+  };
+
+  window.upsertOrderingChannelInTags = function(tags, channel) {
+    const list = Array.isArray(tags) ? tags.slice() : [];
+    const filtered = list.filter((item) => {
+      if (typeof item !== 'string') return false;
+      const trimmed = item.trim();
+      return trimmed && !/^\[\s*Channel\s*:/i.test(trimmed) && !/^channel\s*:/i.test(trimmed);
+    });
+    const tag = window.formatOrderingChannelTag(channel);
+    if (tag) filtered.push(tag);
+    return filtered;
+  };
+
+  window.filterTransactionsByChannel = function(txnsOrChannel, maybeChannel) {
+    const hasExplicitList = Array.isArray(txnsOrChannel);
+    const list = hasExplicitList ? txnsOrChannel : (Array.isArray(window.transactions) ? window.transactions : []);
+    const targetRaw = hasExplicitList ? maybeChannel : txnsOrChannel;
+    const normTarget = normalizeChannelLabel(targetRaw).toLowerCase() || DEFAULT_ORDERING_CHANNEL.toLowerCase();
+
+    return list.filter((t) => {
+      if (!t || typeof t !== 'object') return false;
+      const extracted = window.extractOrderingChannel(t).toLowerCase();
+      return extracted === normTarget;
+    });
+  };
+
+  window.summarizeTransactionsByChannel = function(txns) {
+    const list = Array.isArray(txns) ? txns : (Array.isArray(window.transactions) ? window.transactions : []);
+    const byChannel = {};
+    const canonicalMap = {};
+    let overallCount = 0;
+    let overallTotal = 0;
+
+    list.forEach((t) => {
+      if (!t || typeof t !== 'object') return;
+      const amt = Number(t.amount);
+      if (!Number.isFinite(amt)) return;
+
+      const rawChannel = window.extractOrderingChannel(t);
+      const normKey = rawChannel.toLowerCase();
+      if (!canonicalMap[normKey]) {
+        canonicalMap[normKey] = rawChannel;
+        byChannel[rawChannel] = {
+          channel: rawChannel,
+          count: 0,
+          totalAmount: 0,
+          totalExpense: 0,
+          totalIncome: 0,
+          categories: {},
+          accounts: {}
+        };
+      }
+      const canonical = canonicalMap[normKey];
+      const bucket = byChannel[canonical];
+      const roundedAmt = Math.round(amt * 100) / 100;
+
+      bucket.count += 1;
+      bucket.totalAmount = Math.round((bucket.totalAmount + roundedAmt) * 100) / 100;
+      if (String(t.type || 'expense').toLowerCase() === 'income') {
+        bucket.totalIncome = Math.round((bucket.totalIncome + roundedAmt) * 100) / 100;
+      } else {
+        bucket.totalExpense = Math.round((bucket.totalExpense + roundedAmt) * 100) / 100;
+      }
+
+      const cat = String((window.cleanCategoryLabel ? window.cleanCategoryLabel(t.category) : t.category) || 'Others').trim() || 'Others';
+      if (!bucket.categories[cat]) bucket.categories[cat] = { count: 0, total: 0 };
+      bucket.categories[cat].count += 1;
+      bucket.categories[cat].total = Math.round((bucket.categories[cat].total + roundedAmt) * 100) / 100;
+
+      const accId = String(t.paymentMethodId || t.accountId || 'unassigned').trim() || 'unassigned';
+      if (!bucket.accounts[accId]) bucket.accounts[accId] = { count: 0, total: 0 };
+      bucket.accounts[accId].count += 1;
+      bucket.accounts[accId].total = Math.round((bucket.accounts[accId].total + roundedAmt) * 100) / 100;
+
+      overallCount += 1;
+      overallTotal = Math.round((overallTotal + roundedAmt) * 100) / 100;
+    });
+
+    const channels = Object.values(byChannel).sort((a, b) => b.totalAmount - a.totalAmount);
+    return {
+      overallCount,
+      overallTotal,
+      byChannel,
+      channels
+    };
+  };
+
+  function generateOpaqueGroupId(prefix) {
+    return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  }
+
+  window.recordExpenseWithOptionalInstaPayFee = function(txnData, feeAmount, extraOrderOpts) {
     if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
       if (typeof window.triggerToast === 'function') {
         window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
       }
       return null;
     }
+    if (!txnData || typeof txnData !== 'object') return null;
     if (!Array.isArray(window.transactions)) window.transactions = [];
-    const mainTxn = window.normalizeTransactionPaymentAccount({
-      ...txnData,
-      id: txnData.id || ('tx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
-      type: txnData.type || 'expense'
-    });
-    const fee = Math.max(0, parseFloat(feeAmount) || 0);
-    let feeTxn = null;
 
+    const safeInput = window.safeMergeNoProto({}, txnData);
+    const channelRaw = (extraOrderOpts && extraOrderOpts.channel) || safeInput.orderingChannel || safeInput.channel || '';
+    const cleanChannel = normalizeChannelLabel(channelRaw);
+    const hasChannelProvided = Boolean(cleanChannel);
+    const cleanDesc = window.sanitizeSensitiveMetadataText(safeInput.description || '', 260);
+    const cleanNotes = hasChannelProvided
+      ? window.upsertOrderingChannelInNotes(safeInput.notes || '', cleanChannel)
+      : window.sanitizeSensitiveMetadataText(safeInput.notes || '', 420);
+
+    delete safeInput.orderingChannel;
+    delete safeInput.channel;
+
+    const rawItemAmt = Number(safeInput.amount);
+    if (!Number.isFinite(rawItemAmt) || rawItemAmt < 0) return null;
+
+    const rawOrderFee = extraOrderOpts && extraOrderOpts.orderFeeAmount !== undefined
+      ? extraOrderOpts.orderFeeAmount
+      : safeInput.orderFeeAmount;
+    const orderFee = (rawOrderFee !== undefined && rawOrderFee !== null && rawOrderFee !== '' && window.isFiniteMoney(rawOrderFee, true))
+      ? Math.round(Number(rawOrderFee) * 100) / 100
+      : 0;
+
+    const mainTxn = window.normalizeTransactionPaymentAccount({
+      ...safeInput,
+      id: safeInput.id || ('tx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
+      type: safeInput.type || 'expense',
+      amount: Math.round(rawItemAmt * 100) / 100,
+      description: cleanDesc,
+      ...(cleanNotes ? { notes: cleanNotes } : {}),
+      ...(hasChannelProvided ? { tags: window.upsertOrderingChannelInTags(safeInput.tags, cleanChannel) } : {})
+    });
+
+    const fee = (feeAmount !== undefined && feeAmount !== null && feeAmount !== '' && window.isFiniteMoney(feeAmount, true))
+      ? Math.round(Number(feeAmount) * 100) / 100
+      : 0;
+
+    let orderFeeTxn = null;
+    if (mainTxn.type === 'expense' && orderFee > 0) {
+      const orderGroupId = mainTxn.orderGroupId || generateOpaqueGroupId('ordg');
+      mainTxn.orderGroupId = orderGroupId;
+      mainTxn.isOrderFee = false;
+      mainTxn.orderFeeAmount = orderFee;
+
+      const feeCatRaw = (extraOrderOpts && extraOrderOpts.feeCategory) || safeInput.orderFeeCategory || 'Delivery & Shipping Fees';
+      const feeCat = (feeCatRaw === 'Fees & Taxes') ? 'Fees & Taxes' : 'Delivery & Shipping Fees';
+      const feeSubcat = window.sanitizeSensitiveMetadataText(
+        (extraOrderOpts && extraOrderOpts.feeSubcategory) || safeInput.orderFeeSubcategory || 'Delivery & Service Fees',
+        80
+      ) || 'Delivery & Service Fees';
+      const orderLabelRef = cleanDesc || mainTxn.category || 'Order';
+      const channelLabel = cleanChannel || (window.extractOrderingChannel(mainTxn) !== DEFAULT_ORDERING_CHANNEL ? window.extractOrderingChannel(mainTxn) : '');
+      const feeNotes = channelLabel
+        ? window.upsertOrderingChannelInNotes(safeInput.notes || '', channelLabel)
+        : (cleanNotes || '');
+
+      orderFeeTxn = window.normalizeTransactionPaymentAccount({
+        id: 'tx_ofee_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        date: mainTxn.date,
+        category: feeCat,
+        subcategory: feeSubcat,
+        icon: window.getCategoryIcon ? window.getCategoryIcon(feeCat) : '🚚',
+        amount: orderFee,
+        description: window.sanitizeSensitiveMetadataText(`Order Fees & Taxes — ${orderLabelRef}`, 260),
+        type: 'expense',
+        accountId: mainTxn.accountId || '',
+        paymentMethodId: mainTxn.paymentMethodId || mainTxn.accountId || '',
+        orderGroupId: orderGroupId,
+        isOrderFee: true,
+        linkedMainTxnId: mainTxn.id,
+        ...(feeNotes ? { notes: feeNotes } : {}),
+        ...(channelLabel ? { tags: window.upsertOrderingChannelInTags(undefined, channelLabel) } : {}),
+        ...(mainTxn.installmentPlanId ? { installmentPlanId: mainTxn.installmentPlanId } : {}),
+        ...(mainTxn.batchId ? { batchId: mainTxn.batchId } : {})
+      });
+    }
+
+    let feeTxn = null;
     if (mainTxn.type === 'expense' && fee > 0) {
-      const groupId = mainTxn.transferGroupId || ('ipg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+      const groupId = mainTxn.transferGroupId || generateOpaqueGroupId('ipg');
       mainTxn.transferGroupId = groupId;
       mainTxn.isInstaPayFee = false;
-      mainTxn.instaPayFeeAmount = Number(fee.toFixed(2));
+      mainTxn.instaPayFeeAmount = fee;
 
-      const labelRef = mainTxn.description || mainTxn.category || 'InstaPay Payment';
+      const labelRef = cleanDesc || mainTxn.category || 'InstaPay Payment';
       feeTxn = window.normalizeTransactionPaymentAccount({
         id: 'tx_fee_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         date: mainTxn.date,
         category: 'Bank & Transfer Fees',
         subcategory: 'InstaPay Fee',
         icon: window.getCategoryIcon ? window.getCategoryIcon('Bank & Transfer Fees') : '💸',
-        amount: Number(fee.toFixed(2)),
-        description: `InstaPay Fee — ${labelRef}`,
+        amount: fee,
+        description: window.sanitizeSensitiveMetadataText(`InstaPay Fee — ${labelRef}`, 260),
         type: 'expense',
         accountId: mainTxn.accountId || '',
         paymentMethodId: mainTxn.paymentMethodId || mainTxn.accountId || '',
@@ -2568,15 +2873,69 @@
 
     window._lastAddedTxnId = mainTxn.id;
     window.transactions.push(mainTxn);
+    if (orderFeeTxn) window.transactions.push(orderFeeTxn);
     if (feeTxn) window.transactions.push(feeTxn);
     window.saveTransactionsDatabase();
 
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
       window.ForecasterSupabase.upsertTransaction(mainTxn);
+      if (orderFeeTxn) window.ForecasterSupabase.upsertTransaction(orderFeeTxn);
       if (feeTxn) window.ForecasterSupabase.upsertTransaction(feeTxn);
     }
 
-    return { mainTxn, feeTxn };
+    return { mainTxn, feeTxn, orderFeeTxn };
+  };
+
+  window.recordOrderTransactionWithOptionalFeeSplit = function(orderInput) {
+    if (!orderInput || typeof orderInput !== 'object') return null;
+    const itemAmt = orderInput.itemAmount !== undefined ? orderInput.itemAmount : orderInput.amount;
+    if (!window.isFiniteMoney(itemAmt, false)) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Please enter a valid order item amount greater than zero.', 'error');
+      }
+      return null;
+    }
+    const feeAmt = (orderInput.feeAmount !== undefined && orderInput.feeAmount !== null && orderInput.feeAmount !== '')
+      ? orderInput.feeAmount
+      : 0;
+    if (!window.isFiniteMoney(feeAmt, true)) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Please enter a valid non-negative delivery/service/tax fee.', 'error');
+      }
+      return null;
+    }
+    const instaPayFeeAmt = (orderInput.instaPayFee !== undefined && orderInput.instaPayFee !== null && orderInput.instaPayFee !== '')
+      ? orderInput.instaPayFee
+      : 0;
+
+    const category = window.cleanCategoryLabel
+      ? window.cleanCategoryLabel(orderInput.category || 'Groceries')
+      : (orderInput.category || 'Groceries');
+
+    return window.recordExpenseWithOptionalInstaPayFee({
+      id: orderInput.id,
+      date: orderInput.date || new Date().toISOString().split('T')[0],
+      category: category,
+      subcategory: orderInput.subcategory || '',
+      icon: orderInput.icon || (window.getCategoryIcon ? window.getCategoryIcon(category) : '🏷️'),
+      amount: Math.round(Number(itemAmt) * 100) / 100,
+      description: orderInput.description || `${category} Order`,
+      type: 'expense',
+      accountId: orderInput.accountId || orderInput.paymentMethodId || '',
+      paymentMethodId: orderInput.paymentMethodId || orderInput.accountId || '',
+      notes: orderInput.notes || '',
+      tags: Array.isArray(orderInput.tags) ? orderInput.tags : undefined,
+      batchId: orderInput.batchId || undefined,
+      installmentPlanId: orderInput.installmentPlanId || undefined,
+      medicalCaseId: orderInput.medicalCaseId || undefined,
+      outOfPocketAmount: orderInput.outOfPocketAmount !== undefined ? orderInput.outOfPocketAmount : undefined,
+      insuranceCoveredAmount: orderInput.insuranceCoveredAmount !== undefined ? orderInput.insuranceCoveredAmount : undefined
+    }, instaPayFeeAmt, {
+      channel: orderInput.channel || orderInput.orderingChannel || '',
+      orderFeeAmount: Math.round(Number(feeAmt) * 100) / 100,
+      feeCategory: orderInput.feeCategory || 'Delivery & Shipping Fees',
+      feeSubcategory: orderInput.feeSubcategory || 'Delivery & Service Fees'
+    });
   };
 
   window.recordTransferWithOptionalInstaPayFee = function(transferData) {
@@ -3196,6 +3555,17 @@
         if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a valid amount greater than zero.', 'error');
         return;
       }
+      const rawOrderFeeVal = document.getElementById('form-txn-order-fee')?.value;
+      const orderFee = (rawOrderFeeVal !== undefined && rawOrderFeeVal !== '' && window.isFiniteMoney(rawOrderFeeVal, true))
+        ? Math.round(Number(rawOrderFeeVal) * 100) / 100
+        : 0;
+      const orderFeeCat = document.getElementById('form-txn-order-fee-category')?.value || 'Delivery & Shipping Fees';
+      const channelVal = document.getElementById('form-txn-channel')?.value || '';
+      const notesVal = document.getElementById('form-txn-notes')?.value || '';
+      const cleanNotes = channelVal
+        ? window.upsertOrderingChannelInNotes(notesVal, channelVal)
+        : window.sanitizeSensitiveMetadataText(notesVal, 420);
+
       const entryData = {
         date: date,
         category: category,
@@ -3205,11 +3575,21 @@
         description: desc || `${type.charAt(0).toUpperCase() + type.slice(1)} Entry`,
         type: type,
         accountId: accountId,
-        paymentMethodId: accountId
+        paymentMethodId: accountId,
+        ...(cleanNotes ? { notes: cleanNotes } : {}),
+        ...(normalizeChannelLabel(channelVal) ? { tags: window.upsertOrderingChannelInTags(undefined, channelVal) } : {})
       };
       if (type === 'expense') {
-        const res = window.recordExpenseWithOptionalInstaPayFee(entryData, instaPayFee);
-        if (res && res.feeTxn) {
+        const res = window.recordExpenseWithOptionalInstaPayFee(entryData, instaPayFee, {
+          channel: channelVal,
+          orderFeeAmount: orderFee,
+          feeCategory: orderFeeCat
+        });
+        if (res && res.orderFeeTxn && res.feeTxn) {
+          window.triggerToast(`Order + Fees (EGP ${res.orderFeeTxn.amount.toFixed(2)}) + InstaPay fee (EGP ${res.feeTxn.amount.toFixed(2)}) recorded as linked entries!`, 'success');
+        } else if (res && res.orderFeeTxn) {
+          window.triggerToast(`Order + Delivery/Tax fee (EGP ${res.orderFeeTxn.amount.toFixed(2)}) recorded as linked entries!`, 'success');
+        } else if (res && res.feeTxn) {
           window.triggerToast(`Expense + InstaPay fee (EGP ${res.feeTxn.amount.toFixed(2)}) recorded as linked entries!`, 'success');
         } else {
           window.triggerToast('Expense captured successfully!', 'success');
@@ -3217,7 +3597,8 @@
       } else {
         const incEntry = window.normalizeTransactionPaymentAccount({
           id: 'tx_' + Date.now(),
-          ...entryData
+          ...entryData,
+          description: window.sanitizeSensitiveMetadataText(entryData.description, 260)
         });
         window._lastAddedTxnId = incEntry.id;
         window.transactions.push(incEntry);
@@ -3718,16 +4099,35 @@
 
     const index = window.transactions.findIndex(t => t.id === id);
     if (index !== -1) {
+      if (!window.isFiniteMoney(amount, false)) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a valid finite amount greater than zero.', 'error');
+        return;
+      }
       const txn = window.transactions[index];
       const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(category) : category;
+      const notesEl = document.getElementById('edit-expense-notes');
+      const channelEl = document.getElementById('edit-expense-channel');
+      const orderFeeEl = document.getElementById('edit-expense-order-fee');
+      const safeDesc = window.sanitizeSensitiveMetadataText(desc, 260);
+      const existingChannel = window.extractOrderingChannel(txn);
+      const nextChannel = channelEl ? normalizeChannelLabel(channelEl.value) : (existingChannel !== DEFAULT_ORDERING_CHANNEL ? existingChannel : '');
+      const rawNotes = notesEl ? notesEl.value : (txn.notes || '');
+      const nextNotes = nextChannel
+        ? window.upsertOrderingChannelInNotes(rawNotes, nextChannel)
+        : (notesEl ? window.sanitizeSensitiveMetadataText(rawNotes, 420) : window.sanitizeSensitiveMetadataText(txn.notes || '', 420));
+
       txn.date = date;
       txn.category = cleanCat;
       txn.subcategory = subcategory;
       txn.icon = window.getCategoryIcon ? window.getCategoryIcon(cleanCat, txn.icon) : '🏷️';
-      txn.amount = amount;
-      txn.description = desc;
+      txn.amount = Math.round(amount * 100) / 100;
+      txn.description = safeDesc;
       txn.accountId = accountId;
       txn.paymentMethodId = accountId;
+      if (nextNotes) txn.notes = nextNotes;
+      else if (notesEl || channelEl) delete txn.notes;
+      if (nextChannel) txn.tags = window.upsertOrderingChannelInTags(txn.tags, nextChannel);
+      else if (channelEl && Array.isArray(txn.tags)) txn.tags = window.upsertOrderingChannelInTags(txn.tags, '');
 
       // Sync paired InstaPay fee transaction if applicable
       const feeWrap = document.getElementById('edit-expense-instapay-fee-wrap');
@@ -3742,11 +4142,11 @@
         );
 
         if (newFee > 0) {
-          const groupId = txn.transferGroupId || ('ipg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+          const groupId = txn.transferGroupId || generateOpaqueGroupId('ipg');
           txn.transferGroupId = groupId;
           txn.isInstaPayFee = false;
           txn.instaPayFeeAmount = Number(newFee.toFixed(2));
-          const feeDesc = `InstaPay Fee — ${desc || cleanCat}`;
+          const feeDesc = window.sanitizeSensitiveMetadataText(`InstaPay Fee — ${safeDesc || cleanCat}`, 260);
 
           if (pairedIdx !== -1) {
             const pTxn = window.transactions[pairedIdx];
@@ -3797,6 +4197,83 @@
         }
       }
 
+      // Sync paired Order Fee / Tax transaction if applicable
+      if (!txn.isOrderFee && (txn.orderGroupId || orderFeeEl)) {
+        const pairedOrderIdx = window.transactions.findIndex(t =>
+          t.id !== txn.id &&
+          ((txn.orderGroupId && t.orderGroupId === txn.orderGroupId) || t.linkedMainTxnId === txn.id) &&
+          t.isOrderFee
+        );
+        const rawNewOrderFee = orderFeeEl && orderFeeEl.value !== ''
+          ? orderFeeEl.value
+          : (pairedOrderIdx !== -1 ? window.transactions[pairedOrderIdx].amount : 0);
+        const newOrderFee = window.isFiniteMoney(rawNewOrderFee, true) ? Math.round(Number(rawNewOrderFee) * 100) / 100 : 0;
+
+        if (newOrderFee > 0 && (orderFeeEl || pairedOrderIdx !== -1)) {
+          const oGroupId = txn.orderGroupId || generateOpaqueGroupId('ordg');
+          txn.orderGroupId = oGroupId;
+          txn.isOrderFee = false;
+          txn.orderFeeAmount = newOrderFee;
+          const oFeeDesc = window.sanitizeSensitiveMetadataText(`Order Fees & Taxes — ${safeDesc || cleanCat}`, 260);
+          if (pairedOrderIdx !== -1) {
+            const oFeeTxn = window.transactions[pairedOrderIdx];
+            oFeeTxn.date = date;
+            oFeeTxn.amount = newOrderFee;
+            oFeeTxn.accountId = accountId;
+            oFeeTxn.paymentMethodId = accountId;
+            oFeeTxn.description = oFeeDesc;
+            oFeeTxn.orderGroupId = oGroupId;
+            if (nextNotes) oFeeTxn.notes = nextNotes;
+            if (nextChannel) oFeeTxn.tags = window.upsertOrderingChannelInTags(oFeeTxn.tags, nextChannel);
+            if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+              window.ForecasterSupabase.upsertTransaction(oFeeTxn);
+            }
+          } else {
+            const newOFeeTxn = window.normalizeTransactionPaymentAccount({
+              id: 'tx_ofee_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+              date: date,
+              category: 'Delivery & Shipping Fees',
+              subcategory: 'Delivery & Service Fees',
+              icon: window.getCategoryIcon ? window.getCategoryIcon('Delivery & Shipping Fees') : '🚚',
+              amount: newOrderFee,
+              description: oFeeDesc,
+              type: 'expense',
+              accountId: accountId,
+              paymentMethodId: accountId,
+              orderGroupId: oGroupId,
+              isOrderFee: true,
+              linkedMainTxnId: txn.id,
+              ...(nextNotes ? { notes: nextNotes } : {}),
+              ...(nextChannel ? { tags: window.upsertOrderingChannelInTags(undefined, nextChannel) } : {})
+            });
+            window.transactions.push(newOFeeTxn);
+            if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+              window.ForecasterSupabase.upsertTransaction(newOFeeTxn);
+            }
+          }
+        } else if (pairedOrderIdx !== -1) {
+          const removedOrderFee = window.transactions.splice(pairedOrderIdx, 1)[0];
+          txn.orderFeeAmount = 0;
+          delete txn.orderGroupId;
+          if (removedOrderFee && window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+            window.ForecasterSupabase.deleteTransaction(removedOrderFee.id);
+          }
+        }
+      } else if (txn.isOrderFee && txn.linkedMainTxnId) {
+        const mainOrderTxn = window.transactions.find(t => t && t.id === txn.linkedMainTxnId);
+        if (mainOrderTxn) {
+          mainOrderTxn.orderFeeAmount = Math.round(amount * 100) / 100;
+          if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+            window.ForecasterSupabase.upsertTransaction(mainOrderTxn);
+          }
+        }
+      }
+
+      // Sync linked rental payment or linked rental tax transaction if applicable
+      if (typeof window.syncRentalPaymentOnTransactionEdit === 'function' && (txn.contractId || txn.rentalGroupId || txn.isRentalTax)) {
+        window.syncRentalPaymentOnTransactionEdit(txn);
+      }
+
       window.saveTransactionsDatabase();
       if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
         window.ForecasterSupabase.upsertTransaction(txn);
@@ -3826,18 +4303,26 @@
 
     const index = window.transactions.findIndex(t => t.id === id);
     if (index !== -1) {
+      if (!window.isFiniteMoney(amount, false)) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a valid finite amount greater than zero.', 'error');
+        return;
+      }
+      const txn = window.transactions[index];
       const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(category) : category;
-      window.transactions[index].date = date;
-      window.transactions[index].category = cleanCat;
-      window.transactions[index].subcategory = subcategory;
-      window.transactions[index].icon = window.getCategoryIcon ? window.getCategoryIcon(cleanCat, window.transactions[index].icon) : '🏷️';
-      window.transactions[index].amount = amount;
-      window.transactions[index].description = desc;
-      window.transactions[index].accountId = accountId;
-      window.transactions[index].paymentMethodId = accountId;
+      txn.date = date;
+      txn.category = cleanCat;
+      txn.subcategory = subcategory;
+      txn.icon = window.getCategoryIcon ? window.getCategoryIcon(cleanCat, txn.icon) : '🏷️';
+      txn.amount = Math.round(amount * 100) / 100;
+      txn.description = window.sanitizeSensitiveMetadataText(desc, 260);
+      txn.accountId = accountId;
+      txn.paymentMethodId = accountId;
+      if (typeof window.syncRentalPaymentOnTransactionEdit === 'function' && (txn.contractId || txn.rentalGroupId)) {
+        window.syncRentalPaymentOnTransactionEdit(txn);
+      }
       window.saveTransactionsDatabase();
       if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
-        window.ForecasterSupabase.upsertTransaction(window.transactions[index]);
+        window.ForecasterSupabase.upsertTransaction(txn);
       }
       window.triggerToast("Income modified successfully!", "success");
     }
@@ -3889,6 +4374,34 @@
       } else if (!targetTxn.isInstaPayFee && targetTxn.linkedTransferId && Array.isArray(window.accountTransfers)) {
         linkedTransferIdsToDelete.add(String(targetTxn.linkedTransferId));
       }
+
+      if (targetTxn.orderGroupId && !targetTxn.isOrderFee) {
+        (window.transactions || []).forEach(t => {
+          if (t && (t.orderGroupId === targetTxn.orderGroupId || t.linkedMainTxnId === targetTxn.id)) {
+            idsToDelete.add(t.id);
+          }
+        });
+      } else if (targetTxn.isOrderFee && targetTxn.linkedMainTxnId) {
+        const mainOrderTxn = (window.transactions || []).find(t => t && t.id === targetTxn.linkedMainTxnId);
+        if (mainOrderTxn) {
+          mainOrderTxn.orderFeeAmount = 0;
+          delete mainOrderTxn.orderGroupId;
+        }
+      }
+
+      if (targetTxn.rentalGroupId && !targetTxn.isRentalTax) {
+        (window.transactions || []).forEach(t => {
+          if (t && (t.rentalGroupId === targetTxn.rentalGroupId || t.linkedMainTxnId === targetTxn.id)) {
+            idsToDelete.add(t.id);
+          }
+        });
+      } else if (targetTxn.isRentalTax && targetTxn.linkedMainTxnId) {
+        const mainRentTxn = (window.transactions || []).find(t => t && t.id === targetTxn.linkedMainTxnId);
+        if (mainRentTxn) {
+          mainRentTxn.taxAmount = 0;
+          delete mainRentTxn.rentalGroupId;
+        }
+      }
     }
 
     const isDemoSession = Boolean(
@@ -3923,6 +4436,10 @@
     window.transactions = (window.transactions || []).filter(t => t && !idsToDelete.has(t.id));
     window.saveTransactionsDatabase();
 
+    if (typeof window.syncRentalContractOnTransactionDelete === 'function') {
+      window.syncRentalContractOnTransactionDelete(Array.from(idsToDelete), targetTxn);
+    }
+
     if (typeof window.recalculateAllInstallmentPlans === 'function') {
       window.recalculateAllInstallmentPlans();
     }
@@ -3950,7 +4467,7 @@
         }
 
         if (!isSupabaseActive && typeof fetch === 'function') {
-          fetch(`/api/cloud-sync/transactions/${encodeURIComponent(delId)}?vaultId=${encodeURIComponent(vaultId)}`, {
+          fetch(`/api/cloud-sync/transactions/${encodeURIComponent(delId)}?vaultId=${encodeURIComponent(vaultId)}&cascade=true`, {
             method: 'DELETE',
             headers: {
               'Accept': 'application/json',
@@ -3986,7 +4503,7 @@
       });
     }
 
-    window.triggerToast(idsToDelete.size > 1 ? "Transaction and linked InstaPay fee deleted safely." : "Transaction deleted safely.", "info");
+    window.triggerToast(idsToDelete.size > 1 ? "Transaction and linked companion entries deleted safely." : "Transaction deleted safely.", "info");
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
   };
 
@@ -5581,6 +6098,8 @@
       records = records.filter(r => 
         (r.description || '').toLowerCase().includes(searchVal) || 
         (r.category || '').toLowerCase().includes(searchVal) ||
+        (r.notes || '').toLowerCase().includes(searchVal) ||
+        (!r.isTransfer && window.extractOrderingChannel(r).toLowerCase().includes(searchVal)) ||
         (r.isTransfer && (
           (r.fromLabel || '').toLowerCase().includes(searchVal) || 
           (r.toLabel || '').toLowerCase().includes(searchVal) ||
@@ -5599,9 +6118,10 @@
     tbody.innerHTML = '';
     records.forEach(r => {
       if (r.isTransfer) {
+        const safeTrId = window.escapeHtml(r.id);
         tbody.innerHTML += `
           <tr class="hover:bg-slate-50 dark:hover:bg-slate-800 transition border-b border-slate-100 dark:border-slate-800 font-medium">
-            <td class="py-3 px-2 whitespace-nowrap text-slate-500 font-bold">${r.date}</td>
+            <td class="py-3 px-2 whitespace-nowrap text-slate-500 font-bold">${window.escapeHtml(r.date)}</td>
             <td class="py-3 px-2">
               <span class="inline-flex px-2 py-0.5 rounded-md text-[10px] font-black uppercase text-indigo-700 bg-indigo-50 dark:text-indigo-300 dark:bg-indigo-950 border border-indigo-200/50 dark:border-indigo-800/50">
                 transfer
@@ -5629,8 +6149,8 @@
               EGP ${r.amount.toFixed(2)}
             </td>
             <td class="py-3 px-2 text-center whitespace-nowrap space-x-1.5">
-              <button type="button" onclick="window.editAccountTransfer('${r.id}')" class="p-1 hover:text-blue-600 transition" title="Modify Transfer">✏️</button>
-              <button type="button" onclick="window.deleteAccountTransfer('${r.id}')" class="p-1 hover:text-rose-600 transition" title="Delete Transfer">🗑️</button>
+              <button type="button" onclick="window.editAccountTransfer('${safeTrId}')" class="p-1 hover:text-blue-600 transition" title="Modify Transfer">✏️</button>
+              <button type="button" onclick="window.deleteAccountTransfer('${safeTrId}')" class="p-1 hover:text-rose-600 transition" title="Delete Transfer">🗑️</button>
             </td>
           </tr>
         `;
@@ -5640,19 +6160,22 @@
         const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(r.category) : r.category;
         const rAccId = r.paymentMethodId || r.accountId || '';
         const acc = (window.accounts || []).find(a => a.id === rAccId);
-        const accLabel = acc ? `${window.accountIcon ? window.accountIcon(acc.type) : '💳'} ${acc.label}` : (rAccId ? `💳 ${rAccId}` : '<span class="text-slate-400 font-normal">—</span>');
+        const accLabel = acc
+          ? `${window.accountIcon ? window.accountIcon(acc.type) : '💳'} ${window.escapeHtml(acc.label)}`
+          : (rAccId ? `💳 ${window.escapeHtml(rAccId)}` : '<span class="text-slate-400 font-normal">—</span>');
+        const safeRowId = window.escapeHtml(r.id);
 
         tbody.innerHTML += `
           <tr class="hover:bg-slate-50 dark:hover:bg-slate-800 transition border-b border-slate-100 dark:border-slate-800 font-medium">
-            <td class="py-3 px-2 whitespace-nowrap text-slate-500 font-bold">${r.date}</td>
+            <td class="py-3 px-2 whitespace-nowrap text-slate-500 font-bold">${window.escapeHtml(r.date)}</td>
             <td class="py-3 px-2">
               <span class="inline-flex px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${colorTag}">
-                ${r.type}
+                ${window.escapeHtml(r.type)}
               </span>
             </td>
             <td class="py-3 px-2 whitespace-nowrap">
               <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/60 font-bold text-slate-700 dark:text-slate-200 text-xs shadow-xs">
-                <span class="text-sm select-none leading-none">${icon}</span>
+                <span class="text-sm select-none leading-none">${window.escapeHtml(icon)}</span>
                 <span>${window.escapeHtml(cleanCat)}</span>
                 ${r.subcategory ? `<span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-200/60 dark:bg-slate-700/60 px-1.5 py-0.5 rounded-md">• ${window.escapeHtml(r.subcategory)}</span>` : ''}
               </span>
@@ -5665,8 +6188,8 @@
               EGP ${r.amount.toFixed(2)}
             </td>
             <td class="py-3 px-2 text-center whitespace-nowrap space-x-1.5">
-              <button type="button" onclick="editTransaction('${r.id}', event)" class="p-1 hover:text-blue-600 transition" title="Modify Record">✏️</button>
-              <button type="button" onclick="deleteTransaction('${r.id}', event)" class="p-1 hover:text-rose-600 transition" title="Delete Record">🗑️</button>
+              <button type="button" onclick="editTransaction('${safeRowId}', event)" class="p-1 hover:text-blue-600 transition" title="Modify Record">✏️</button>
+              <button type="button" onclick="deleteTransaction('${safeRowId}', event)" class="p-1 hover:text-rose-600 transition" title="Delete Record">🗑️</button>
             </td>
           </tr>
         `;
@@ -5709,23 +6232,23 @@
           <div class="flex items-center justify-between p-2 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl transition-all duration-300 font-medium ${animClass}">
             <div class="flex items-center gap-2.5">
               <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-base shadow-xs" style="background-color: ${catColor}15; border: 1px solid ${catColor}35">
-                ${icon}
+                ${window.escapeHtml(icon)}
               </div>
               <div>
                 <div class="flex items-center gap-1.5">
-                  <p class="text-xs font-bold text-slate-900 dark:text-white">${td.description}</p>
+                  <p class="text-xs font-bold text-slate-900 dark:text-white">${window.escapeHtml(td.description)}</p>
                   ${isNew ? '<span class="text-[9px] font-extrabold uppercase px-1 py-0.2 rounded bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-300">New</span>' : ''}
                 </div>
                 <span class="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded" style="color: ${catColor}; background-color: ${catColor}15">
-                  ${cleanCat}
+                  ${window.escapeHtml(cleanCat)}
                 </span>
               </div>
             </div>
             <div class="text-right">
               <p data-privacy-field="money" class="text-xs font-black ${amountColor}">
-                ${prefix}EGP ${td.amount.toFixed(2)}
+                ${prefix}EGP ${(parseFloat(td.amount) || 0).toFixed(2)}
               </p>
-              <span class="text-[9px] text-slate-400 font-semibold">${td.date}</span>
+              <span class="text-[9px] text-slate-400 font-semibold">${window.escapeHtml(td.date)}</span>
             </div>
           </div>
         `;
@@ -13933,7 +14456,18 @@
         )
       : 0;
 
-    if (amount <= 0 || !description || !date) return;
+    if (!window.isFiniteMoney(amount, false) || !description || !date) return;
+
+    const rawOrderFeeVal = document.getElementById('input-order-fee')?.value;
+    const orderFee = (rawOrderFeeVal !== undefined && rawOrderFeeVal !== '' && window.isFiniteMoney(rawOrderFeeVal, true))
+      ? Math.round(Number(rawOrderFeeVal) * 100) / 100
+      : 0;
+    const orderFeeCat = document.getElementById('input-order-fee-category')?.value || 'Delivery & Shipping Fees';
+    const channelVal = document.getElementById('input-channel')?.value || '';
+    const notesVal = document.getElementById('input-notes')?.value || '';
+    const cleanNotes = channelVal
+      ? window.upsertOrderingChannelInNotes(notesVal, channelVal)
+      : window.sanitizeSensitiveMetadataText(notesVal, 420);
 
     if (type === 'expense') {
       const res = window.recordExpenseWithOptionalInstaPayFee({
@@ -13944,21 +14478,33 @@
         type,
         amount,
         accountId,
-        paymentMethodId: accountId
-      }, instaPayFee);
+        paymentMethodId: accountId,
+        ...(cleanNotes ? { notes: cleanNotes } : {}),
+        ...(normalizeChannelLabel(channelVal) ? { tags: window.upsertOrderingChannelInTags(undefined, channelVal) } : {})
+      }, instaPayFee, {
+        channel: channelVal,
+        orderFeeAmount: orderFee,
+        feeCategory: orderFeeCat
+      });
       window.closeAddTransactionModal();
-      window.triggerToast(res && res.feeTxn ? `Expense + InstaPay fee (EGP ${res.feeTxn.amount.toFixed(2)}) posted to ledger!` : "Transaction entry posted to audit ledger!", "success");
+      if (res && res.orderFeeTxn) {
+        window.triggerToast(`Order + Delivery/Tax fee (EGP ${res.orderFeeTxn.amount.toFixed(2)}) posted to ledger!`, "success");
+      } else {
+        window.triggerToast(res && res.feeTxn ? `Expense + InstaPay fee (EGP ${res.feeTxn.amount.toFixed(2)}) posted to ledger!` : "Transaction entry posted to audit ledger!", "success");
+      }
     } else {
       const entry = window.normalizeTransactionPaymentAccount({
         id: 'tx_' + Date.now(),
         date,
-        description,
+        description: window.sanitizeSensitiveMetadataText(description, 260),
         category,
         icon,
         type,
-        amount,
+        amount: Math.round(amount * 100) / 100,
         accountId,
-        paymentMethodId: accountId
+        paymentMethodId: accountId,
+        ...(cleanNotes ? { notes: cleanNotes } : {}),
+        ...(normalizeChannelLabel(channelVal) ? { tags: window.upsertOrderingChannelInTags(undefined, channelVal) } : {})
       });
       window._lastAddedTxnId = entry.id;
       window.transactions.push(entry);

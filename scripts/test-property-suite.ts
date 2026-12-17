@@ -1294,6 +1294,339 @@ async function main() {
       'Merged Portfolio & Contracts: overview routes into register panel and renders unit rows with Pay action'
     );
 
+    // 9. Role-Aware Rental Tax Calculation, Auto-Split, Edit/Delete Sync & Multi-Contract Isolation
+    currentIsDemo = false;
+    currentTestUser = { id: 'owner_1', workspaceRole: 'owner', role: 'owner' };
+    currentCanEdit = true;
+    currentIsViewer = false;
+    currentCanDelete = true;
+    extSandbox.transactions.length = 0;
+    extSandbox.loadRentalDatabase();
+    let activeTestPropRole: 'landlord' | 'tenant' | 'both' = 'landlord';
+    extSandbox.getPropertyRole = () => activeTestPropRole;
+
+    // 9a. Landlord profile with taxPaidBy: 'landlord' (14% of 9,000 = 1,260)
+    makeExtEl('rental-edit-id').value = '';
+    makeExtEl('rental-tenant-name').value = 'Landlord Tax Tenant';
+    makeExtEl('rental-tenant-phone').value = '+201011112222';
+    makeExtEl('rental-tenant-email').value = 'tax-ll@example.com';
+    makeExtEl('rental-property').value = 'Maadi Villa A';
+    makeExtEl('rental-start-date').value = '2026-01-01';
+    makeExtEl('rental-end-date').value = '2026-12-31';
+    makeExtEl('rental-rent').value = '9000';
+    makeExtEl('rental-deposit').value = '9000';
+    makeExtEl('rental-frequency').value = 'Monthly';
+    makeExtEl('rental-next-payment').value = '2026-05-01';
+    makeExtEl('rental-status').value = 'Active';
+    makeExtEl('rental-alert-days').value = '60';
+    makeExtEl('rental-tax-rate').value = '14';
+    makeExtEl('rental-tax-paid-by').value = 'landlord';
+    makeExtEl('rental-contract-role').value = 'landlord';
+    extSandbox.handleRentalSubmit({ preventDefault() {} });
+    const ctrLLTax = extSandbox.getRentalContracts()[0];
+
+    extSandbox.openRentalPaymentModal(ctrLLTax.id);
+    makeExtEl('rental-pay-amount').value = '9000';
+    makeExtEl('rental-pay-date').value = '2026-05-01';
+    makeExtEl('rental-pay-account').value = 'acc_bank_1';
+    makeExtEl('rental-pay-desc').value = 'May Rent Maadi';
+    makeExtEl('rental-pay-issue-receipt').checked = false;
+    extSandbox.handleRentalPaymentSubmit({ preventDefault() {} });
+
+    const llMain = extSandbox.transactions.find((t: any) => t.contractId === ctrLLTax.id && !t.isRentalTax);
+    const llTax = extSandbox.transactions.find((t: any) => t.contractId === ctrLLTax.id && t.isRentalTax);
+    assert(
+      Boolean(llMain && llTax) &&
+        llMain.type === 'income' &&
+        llMain.category === 'Rental Income' &&
+        llMain.amount === 9000 &&
+        llTax.type === 'expense' &&
+        llTax.category === 'Property / Rental Taxes' &&
+        llTax.amount === 1260 &&
+        llTax.accountId === 'acc_bank_1' &&
+        llTax.rentalGroupId === llMain.rentalGroupId,
+      'Rental Tax Split (Landlord pays tax): credits +9,000 Rental Income and deducts -1,260 Property / Rental Taxes on same account'
+    );
+
+    // 9b. Landlord profile when taxPaidBy: 'tenant' -> ONLY Rental Income (+9,000), ZERO landlord tax expense
+    makeExtEl('rental-edit-id').value = '';
+    makeExtEl('rental-tenant-name').value = 'Tenant Covers Tax';
+    makeExtEl('rental-property').value = 'Dokki Office B';
+    makeExtEl('rental-rent').value = '9000';
+    makeExtEl('rental-tax-rate').value = '14';
+    makeExtEl('rental-tax-paid-by').value = 'tenant';
+    makeExtEl('rental-contract-role').value = 'landlord';
+    extSandbox.handleRentalSubmit({ preventDefault() {} });
+    const ctrLLNoTax = extSandbox.getRentalContracts()[0];
+
+    const countBeforeLLNoTax = extSandbox.transactions.length;
+    extSandbox.openRentalPaymentModal(ctrLLNoTax.id);
+    makeExtEl('rental-pay-amount').value = '9000';
+    makeExtEl('rental-pay-date').value = '2026-05-02';
+    makeExtEl('rental-pay-account').value = 'acc_bank_1';
+    extSandbox.handleRentalPaymentSubmit({ preventDefault() {} });
+    assert(
+      extSandbox.transactions.length === countBeforeLLNoTax + 1 &&
+        !extSandbox.transactions.some((t: any) => t.contractId === ctrLLNoTax.id && t.isRentalTax),
+      'Rental Tax Split (Landlord role, tenant pays tax): creates ONLY +9,000 Rental Income without landlord tax expense'
+    );
+
+    // 9c. Tenant profile (and Both profile with tenant contract) when taxPaidBy: 'tenant' -> Rent expense + Rental / Property Taxes
+    activeTestPropRole = 'both';
+    makeExtEl('rental-edit-id').value = '';
+    makeExtEl('rental-tenant-name').value = 'My Leased Flat';
+    makeExtEl('rental-property').value = 'Heliopolis Apt C';
+    makeExtEl('rental-rent').value = '9000';
+    makeExtEl('rental-tax-rate').value = '14';
+    makeExtEl('rental-tax-paid-by').value = 'tenant';
+    makeExtEl('rental-contract-role').value = 'tenant';
+    extSandbox.handleRentalSubmit({ preventDefault() {} });
+    const ctrTenant = extSandbox.getRentalContracts()[0];
+
+    extSandbox.openRentalPaymentModal(ctrTenant.id);
+    makeExtEl('rental-pay-amount').value = '9000';
+    makeExtEl('rental-pay-date').value = '2026-05-03';
+    makeExtEl('rental-pay-account').value = 'acc_wallet_1';
+    extSandbox.handleRentalPaymentSubmit({ preventDefault() {} });
+    const tenMain = extSandbox.transactions.find((t: any) => t.contractId === ctrTenant.id && !t.isRentalTax);
+    const tenTax = extSandbox.transactions.find((t: any) => t.contractId === ctrTenant.id && t.isRentalTax);
+    assert(
+      Boolean(tenMain && tenTax) &&
+        tenMain.type === 'expense' &&
+        tenMain.category === 'Rent' &&
+        tenMain.amount === 9000 &&
+        tenTax.type === 'expense' &&
+        tenTax.category === 'Rental / Property Taxes' &&
+        tenTax.amount === 1260 &&
+        tenTax.accountId === 'acc_wallet_1',
+      'Rental Tax Split (Both/Tenant role, tenant pays tax): deducts 9,000 Rent and 1,260 Rental / Property Taxes from same wallet'
+    );
+
+    // 9d. Rental payment edit & delete synchronization
+    const updPayRes = extSandbox.updateRentalPayment(ctrTenant.id, tenMain.id, { amount: 10000, taxRate: 14 });
+    const tenTaxAfterUpd = extSandbox.transactions.find((t: any) => t.contractId === ctrTenant.id && t.isRentalTax);
+    assert(
+      Boolean(updPayRes) && tenMain.amount === 10000 && tenTaxAfterUpd.amount === 1400 && updPayRes.contract.lastPaidAmount === 10000,
+      'Rental Payment Edit Sync: recalculates and updates linked tax transaction and contract summary'
+    );
+
+    // Edit payment taxRate -> 0 removes tax transaction cleanly
+    extSandbox.updateRentalPayment(ctrTenant.id, tenMain.id, { amount: 10000, taxRate: 0 });
+    assert(
+      !extSandbox.transactions.some((t: any) => t.contractId === ctrTenant.id && t.isRentalTax),
+      'Rental Payment Edit Sync (0% tax): removes orphaned tax transaction when tax becomes 0'
+    );
+
+    // Restore tax and verify deleteRentalPayment removes both primary + tax
+    extSandbox.updateRentalPayment(ctrTenant.id, tenMain.id, { amount: 9000, taxRate: 14 });
+    extSandbox.deleteRentalPayment(ctrTenant.id, tenMain.id);
+    const ctrTenantAfterDel = extSandbox.getRentalContracts().find((c: any) => c.id === ctrTenant.id);
+    assert(
+      !extSandbox.transactions.some((t: any) => t.contractId === ctrTenant.id) &&
+        ctrTenantAfterDel.paymentHistory.length === 0 &&
+        ctrTenantAfterDel.lastPaidAmount === 0,
+      'Rental Payment Delete Sync: removes both rent and linked tax transactions and updates contract paymentHistory/summary'
+    );
+
+    // Contract delete cleanly detaches historical ledger transactions without broken contractId references
+    extSandbox.deleteRentalContract(ctrLLTax.id, { skipConfirm: true });
+    assert(
+      llMain.contractId === null && llMain.detachedContractId === ctrLLTax.id && llMain.contractDetached === true,
+      'Rental Contract Delete Sync: detaches linked ledger transactions cleanly without broken references'
+    );
+
+    // 10. app-core.js Ordering Channels, Order Fee/Tax Auto-Split & Edit/Delete Sync VM Tests
+    const coreCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/app-core.js'), 'utf8');
+    const coreElements: Record<string, any> = {};
+    const makeCoreEl = (id: string) => {
+      if (!coreElements[id]) {
+        coreElements[id] = {
+          id,
+          value: '',
+          innerHTML: '',
+          innerText: '',
+          textContent: '',
+          checked: false,
+          dataset: {},
+          style: {},
+          classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+          appendChild() {},
+          addEventListener() {},
+          querySelector: () => null,
+          querySelectorAll: () => [],
+          reset() {}
+        };
+      }
+      return coreElements[id];
+    };
+    const coreStorage = new Map<string, string>();
+    coreStorage.set('forecaster_auth_user', JSON.stringify({ id: 'owner_core', role: 'owner', workspaceRole: 'owner' }));
+    coreStorage.set('forecaster_auth_token', 'tok_core');
+    let syncedEditCalls = 0;
+    let syncedDeleteCalls = 0;
+    const coreSandbox: any = {
+      console,
+      Math,
+      Date,
+      JSON,
+      Number,
+      String,
+      Array,
+      Object,
+      Set,
+      Map,
+      RegExp,
+      WeakMap,
+      parseFloat,
+      parseInt,
+      isNaN,
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      requestAnimationFrame: () => 0,
+      fetch: async () => ({ ok: true, json: async () => ({ ok: true }) }),
+      localStorage: {
+        getItem: (k: string) => (coreStorage.has(k) ? coreStorage.get(k)! : null),
+        setItem: (k: string, v: string) => { coreStorage.set(k, String(v)); },
+        removeItem: (k: string) => { coreStorage.delete(k); }
+      },
+      document: {
+        readyState: 'complete',
+        getElementById: (id: string) => makeCoreEl(id),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        createElement: () => makeCoreEl('tmp'),
+        documentElement: { classList: { contains: () => false } }
+      },
+      ForecasterAuth: {
+        canEdit: () => true,
+        canDeleteOrRestore: () => true,
+        getToken: () => 'tok_core'
+      },
+      ForecasterSupabase: {
+        isConnected: () => false,
+        upsertTransaction() {},
+        deleteTransaction() {}
+      },
+      syncRentalPaymentOnTransactionEdit() { syncedEditCalls++; },
+      syncRentalContractOnTransactionDelete() { syncedDeleteCalls++; },
+      triggerToast() {},
+      closeModal() {},
+      renderAllViews() {}
+    };
+    coreSandbox.window = coreSandbox;
+    coreSandbox.window.addEventListener = () => {};
+    vm.runInNewContext(coreCode, coreSandbox);
+
+    coreSandbox.accounts = [
+      { id: 'acc_card_1', label: 'Credit Card', type: 'card', initialBalance: 5000 },
+      { id: 'acc_cash_1', label: 'Cash Wallet', type: 'cash', initialBalance: 2000 }
+    ];
+    coreSandbox.transactions = [];
+
+    // 10a. Ordering Channel extraction, case-normalized filtering, redaction & read-only summary
+    const talabatRes = coreSandbox.recordOrderTransactionWithOptionalFeeSplit({
+      date: '2026-06-01',
+      category: 'Groceries',
+      subcategory: 'Fresh Produce',
+      description: 'Weekly groceries pin=9988 card=4111111111111111',
+      itemAmount: 450,
+      feeAmount: 35,
+      feeCategory: 'Delivery & Shipping Fees',
+      accountId: 'acc_card_1',
+      channel: 'Talabat',
+      notes: 'Bearer secret_jwt_token_here fast delivery'
+    });
+    const carrefourRes = coreSandbox.recordOrderTransactionWithOptionalFeeSplit({
+      date: '2026-06-02',
+      category: 'Groceries',
+      description: 'Carrefour pantry',
+      itemAmount: 300,
+      feeAmount: 0,
+      accountId: 'acc_cash_1',
+      channel: 'Carrefour'
+    });
+    const directRes = coreSandbox.recordExpenseWithOptionalInstaPayFee({
+      date: '2026-06-03',
+      category: 'Others',
+      description: 'Neighborhood kiosk',
+      amount: 50,
+      accountId: 'acc_cash_1'
+    }, 0);
+
+    assert(
+      Boolean(talabatRes?.mainTxn && talabatRes?.orderFeeTxn) &&
+        talabatRes.mainTxn.amount === 450 &&
+        talabatRes.orderFeeTxn.amount === 35 &&
+        talabatRes.orderFeeTxn.category === 'Delivery & Shipping Fees' &&
+        talabatRes.mainTxn.accountId === 'acc_card_1' &&
+        talabatRes.orderFeeTxn.accountId === 'acc_card_1' &&
+        talabatRes.mainTxn.orderGroupId === talabatRes.orderFeeTxn.orderGroupId &&
+        carrefourRes?.mainTxn && !carrefourRes?.orderFeeTxn &&
+        directRes?.mainTxn && !directRes?.orderFeeTxn,
+      'Order Fee Auto-Split: feeAmount > 0 creates 2 linked entries on same account; feeAmount == 0 creates 1 entry'
+    );
+    assert(
+      !talabatRes.mainTxn.description.includes('9988') &&
+        !talabatRes.mainTxn.description.includes('4111111111111111') &&
+        !talabatRes.mainTxn.notes.includes('secret_jwt_token_here'),
+      'Security Metadata Hygiene: redacts PINs, full PAN digits, and Bearer tokens from transaction descriptions and notes'
+    );
+
+    const talabatFiltered = coreSandbox.filterTransactionsByChannel('  tAlAbAt ');
+    const unspecifiedFiltered = coreSandbox.filterTransactionsByChannel('Unspecified / Direct');
+    const channelSummary = coreSandbox.summarizeTransactionsByChannel(coreSandbox.transactions);
+    assert(
+      talabatFiltered.length === 2 &&
+        unspecifiedFiltered.length === 1 &&
+        coreSandbox.extractOrderingChannel(directRes.mainTxn) === 'Unspecified / Direct' &&
+        channelSummary.byChannel['Talabat'].totalAmount === 485 &&
+        channelSummary.byChannel['Talabat'].categories['Groceries'].total === 450 &&
+        channelSummary.byChannel['Talabat'].categories['Delivery & Shipping Fees'].total === 35 &&
+        channelSummary.byChannel['Carrefour'].totalAmount === 300,
+      'Ordering Channel Read-Only Helpers: case-normalized filtering, Unspecified / Direct default, and non-mutating summaries'
+    );
+
+    // 10b. Order edit & delete synchronization + XSS escaping in consolidated table
+    makeCoreEl('edit-expense-id').value = talabatRes.mainTxn.id;
+    makeCoreEl('edit-expense-date').value = '2026-06-01';
+    makeCoreEl('edit-expense-category').value = 'Groceries';
+    makeCoreEl('edit-expense-subcategory').value = 'Fresh Produce';
+    makeCoreEl('edit-expense-amount').value = '500';
+    makeCoreEl('edit-expense-desc').value = '<img src=x onerror=alert(1)> Edited Groceries';
+    makeCoreEl('edit-expense-account').value = 'acc_cash_1';
+    makeCoreEl('edit-expense-order-fee').value = '45';
+    coreSandbox.handleEditExpenseSubmit({ preventDefault() {} });
+    assert(
+      talabatRes.mainTxn.amount === 500 &&
+        talabatRes.orderFeeTxn.amount === 45 &&
+        talabatRes.orderFeeTxn.accountId === 'acc_cash_1' &&
+        !talabatRes.mainTxn.description.includes('<img'),
+      'Transaction Edit Sync: updates primary + linked order fee entry account/amount and strips raw HTML tags'
+    );
+
+    coreSandbox.renderConsolidatedTableRegistry();
+    const renderedTableHtml = makeCoreEl('transactions-table-body').innerHTML;
+    assert(
+      !renderedTableHtml.includes('<script>') && !renderedTableHtml.includes('<img '),
+      'XSS Protection: transactions table safely escapes HTML payloads'
+    );
+
+    // Prototype pollution guard check
+    const pollutedSrc = JSON.parse('{"__proto__":{"polluted":true},"safeKey":123}');
+    const mergedObj = coreSandbox.safeMergeNoProto({}, pollutedSrc);
+    assert(
+      mergedObj.safeKey === 123 && ({} as any).polluted === undefined,
+      'Prototype Pollution Guard: safeMergeNoProto blocks __proto__ injection'
+    );
+
+    // Delete primary order txn cascades to linked order fee entry
+    coreSandbox.deleteTransaction(talabatRes.mainTxn.id);
+    assert(
+      !coreSandbox.transactions.some((t: any) => t.id === talabatRes.mainTxn.id || t.id === talabatRes.orderFeeTxn.id) &&
+        syncedDeleteCalls >= 1,
+      'Transaction Delete Sync: deleting primary order removes linked order fee entry with zero orphans'
+    );
+
     console.log('\nALL PROPERTY SUITE & RBAC TESTS PASSED');
   } finally {
     srv.kill('SIGTERM');

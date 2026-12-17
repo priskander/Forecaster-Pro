@@ -4434,10 +4434,11 @@ async function startServer() {
     });
   });
 
-  // Dedicated endpoint to immediately delete a transaction from cloud vault (Protected)
+  // Dedicated endpoint to immediately delete a transaction (and optional linked fee/tax entries) from cloud vault (Protected)
   app.delete('/api/cloud-sync/transactions/:id', (req, res) => {
-    const id = req.params.id;
+    const id = String(req.params.id || '');
     const vaultId = String(req.query.vaultId || DEFAULT_VAULT_ID).trim().toLowerCase();
+    const cascade = String(req.query.cascade || '').toLowerCase() === 'true';
     const user = requireVaultAccess(req, res, vaultId, 'delete');
     if (!user) return;
 
@@ -4445,8 +4446,24 @@ async function startServer() {
     if (vault && Array.isArray(vault.transactions)) {
       const prevSnapshot = JSON.parse(JSON.stringify(vault));
       const prevAuditLen = (db.auditLog || []).length;
-      vault.transactions = vault.transactions.filter((t: any) => t.id !== id);
-      vault.deletedTransactionIds = Array.from(new Set([...(Array.isArray(vault.deletedTransactionIds) ? vault.deletedTransactionIds : []), String(id)])).slice(-500);
+      const targetTxn = vault.transactions.find((t: any) => t && t.id === id) || null;
+      const deletedIds = new Set<string>([id]);
+
+      if (cascade && targetTxn) {
+        for (const t of vault.transactions) {
+          if (!t || !t.id) continue;
+          const matchesInstaPay = Boolean(targetTxn.transferGroupId && !targetTxn.isInstaPayFee && t.transferGroupId === targetTxn.transferGroupId);
+          const matchesOrder = Boolean(targetTxn.orderGroupId && !targetTxn.isOrderFee && t.orderGroupId === targetTxn.orderGroupId);
+          const matchesRental = Boolean(targetTxn.rentalGroupId && !targetTxn.isRentalTax && t.rentalGroupId === targetTxn.rentalGroupId);
+          const matchesLinkedMain = Boolean(!targetTxn.isInstaPayFee && !targetTxn.isOrderFee && !targetTxn.isRentalTax && t.linkedMainTxnId === id);
+          if (matchesInstaPay || matchesOrder || matchesRental || matchesLinkedMain) {
+            deletedIds.add(String(t.id));
+          }
+        }
+      }
+
+      vault.transactions = vault.transactions.filter((t: any) => t && !deletedIds.has(String(t.id)));
+      vault.deletedTransactionIds = Array.from(new Set([...(Array.isArray(vault.deletedTransactionIds) ? vault.deletedTransactionIds : []), ...Array.from(deletedIds)])).slice(-500);
       vault.revision = Number(vault.revision || 0) + 1;
       vault.updatedAt = new Date().toISOString();
       if (!db.auditLog) db.auditLog = [];
@@ -4456,7 +4473,7 @@ async function startServer() {
         adminEmail: user.email,
         action: 'TRANSACTION_DELETED',
         category: 'security',
-        details: `Deleted transaction ${id} from vault ${vaultId}.`
+        details: `Deleted transaction ${id} (${deletedIds.size} entry/entries) from vault ${vaultId}.`
       });
       if (db.auditLog.length > 250) db.auditLog = db.auditLog.slice(0, 250);
       if (!saveDatabase(db)) {
@@ -4869,9 +4886,22 @@ async function startServer() {
     return { valid: true, sanitized };
   }
 
+  function hasPrototypePollutionKeys(obj: any): boolean {
+    if (!obj || typeof obj !== 'object') return false;
+    if (Array.isArray(obj)) return obj.some(hasPrototypePollutionKeys);
+    for (const k of Object.keys(obj)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') return true;
+      if (obj[k] && typeof obj[k] === 'object' && hasPrototypePollutionKeys(obj[k])) return true;
+    }
+    return false;
+  }
+
   function validateRecord(moduleType: string, item: any): { valid: boolean; reason?: string } {
     if (!isPlainObject(item)) {
       return { valid: false, reason: 'Record must be a valid JSON object' };
+    }
+    if (hasPrototypePollutionKeys(item)) {
+      return { valid: false, reason: 'Prohibited prototype pollution key detected in record payload' };
     }
 
     switch (moduleType) {
@@ -4879,6 +4909,21 @@ async function startServer() {
         if (!item.id || typeof item.id !== 'string' || !item.id.trim()) return { valid: false, reason: 'Missing or invalid transaction ID' };
         if (item.amount === undefined || item.amount === null || typeof item.amount === 'boolean' || !Number.isFinite(Number(item.amount)) || Number(item.amount) < 0) {
           return { valid: false, reason: 'Amount must be a finite non-negative number' };
+        }
+        if (item.orderFeeAmount !== undefined && item.orderFeeAmount !== null && (typeof item.orderFeeAmount === 'boolean' || !Number.isFinite(Number(item.orderFeeAmount)) || Number(item.orderFeeAmount) < 0)) {
+          return { valid: false, reason: 'orderFeeAmount must be a finite non-negative number' };
+        }
+        if (item.instaPayFeeAmount !== undefined && item.instaPayFeeAmount !== null && (typeof item.instaPayFeeAmount === 'boolean' || !Number.isFinite(Number(item.instaPayFeeAmount)) || Number(item.instaPayFeeAmount) < 0)) {
+          return { valid: false, reason: 'instaPayFeeAmount must be a finite non-negative number' };
+        }
+        if (item.taxAmount !== undefined && item.taxAmount !== null && (typeof item.taxAmount === 'boolean' || !Number.isFinite(Number(item.taxAmount)) || Number(item.taxAmount) < 0)) {
+          return { valid: false, reason: 'taxAmount must be a finite non-negative number' };
+        }
+        if (item.taxRate !== undefined && item.taxRate !== null && (typeof item.taxRate === 'boolean' || !Number.isFinite(Number(item.taxRate)) || Number(item.taxRate) < 0 || Number(item.taxRate) > 100)) {
+          return { valid: false, reason: 'taxRate must be a finite percentage between 0 and 100' };
+        }
+        if (item.taxPaidBy !== undefined && item.taxPaidBy !== null && item.taxPaidBy !== '' && !['landlord', 'tenant'].includes(String(item.taxPaidBy).toLowerCase())) {
+          return { valid: false, reason: 'taxPaidBy must be "landlord" or "tenant"' };
         }
         if (!item.type || !['income', 'expense'].includes(String(item.type).toLowerCase())) {
           return { valid: false, reason: 'Transaction type must be "income" or "expense"' };
@@ -5017,6 +5062,15 @@ async function startServer() {
         if (!item.propertyId || typeof item.propertyId !== 'string' || !item.propertyId.trim()) return { valid: false, reason: 'Contract requires propertyId' };
         if (item.rentAmount !== undefined && item.rentAmount !== null && (typeof item.rentAmount === 'boolean' || !Number.isFinite(Number(item.rentAmount)) || Number(item.rentAmount) < 0)) {
           return { valid: false, reason: 'Contract rentAmount must be a finite non-negative number' };
+        }
+        if (item.taxRate !== undefined && item.taxRate !== null && (typeof item.taxRate === 'boolean' || !Number.isFinite(Number(item.taxRate)) || Number(item.taxRate) < 0 || Number(item.taxRate) > 100)) {
+          return { valid: false, reason: 'Contract taxRate must be a finite percentage between 0 and 100' };
+        }
+        if (item.taxPaidBy !== undefined && item.taxPaidBy !== null && item.taxPaidBy !== '' && !['landlord', 'tenant'].includes(String(item.taxPaidBy).toLowerCase())) {
+          return { valid: false, reason: 'Contract taxPaidBy must be "landlord" or "tenant"' };
+        }
+        if (item.contractRole !== undefined && item.contractRole !== null && item.contractRole !== '' && !['landlord', 'tenant'].includes(String(item.contractRole).toLowerCase())) {
+          return { valid: false, reason: 'Contract contractRole must be "landlord" or "tenant"' };
         }
         return { valid: true };
 
