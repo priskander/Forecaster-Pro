@@ -652,7 +652,9 @@
       ? rentalClampTaxRate(existingContract.taxRate)
       : modTaxCfg.taxRate;
     if (taxRateEl && taxRateEl.value !== '') {
-      const parsedTaxRate = rentalFiniteNumber(taxRateEl.value, 0, 100);
+      const parsedTaxRate = (typeof window.isFiniteTaxPct === 'function' && !window.isFiniteTaxPct(taxRateEl.value))
+        ? null
+        : rentalFiniteNumber(taxRateEl.value, 0, 100);
       if (parsedTaxRate === null) {
         if (typeof window.triggerToast === 'function') window.triggerToast('Tax rate must be a finite percentage between 0 and 100.', 'error');
         return;
@@ -748,6 +750,11 @@
     document.getElementById('rental-cancel-btn')?.classList.add('hidden');
     document.getElementById('rental-save-btn').textContent = 'Save Contract';
     document.getElementById('rental-alert-days').value = '60';
+    const modTaxCfg = getRentalModuleTaxSettings();
+    const taxRateEl = document.getElementById('rental-tax-rate');
+    if (taxRateEl) taxRateEl.value = String(modTaxCfg.taxRate ?? 0);
+    const taxPaidByEl = document.getElementById('rental-tax-paid-by');
+    if (taxPaidByEl) taxPaidByEl.value = modTaxCfg.taxPaidBy || 'landlord';
     window.updateRentalDurationPreview();
   }
 
@@ -772,10 +779,11 @@
     document.getElementById('rental-next-payment').value = rentalDateInput(c.nextPaymentDate);
     document.getElementById('rental-status').value = c.status || 'Active';
     document.getElementById('rental-alert-days').value = String(c.alertDays || 60);
+    const modTaxCfg = getRentalModuleTaxSettings();
     const taxRateEl = document.getElementById('rental-tax-rate');
-    if (taxRateEl) taxRateEl.value = c.taxRate ?? '';
+    if (taxRateEl) taxRateEl.value = c.taxRate !== undefined ? String(c.taxRate) : String(modTaxCfg.taxRate ?? 0);
     const taxPaidByEl = document.getElementById('rental-tax-paid-by');
-    if (taxPaidByEl) taxPaidByEl.value = c.taxPaidBy || 'landlord';
+    if (taxPaidByEl) taxPaidByEl.value = c.taxPaidBy || modTaxCfg.taxPaidBy || 'landlord';
     const contractRoleEl = document.getElementById('rental-contract-role');
     if (contractRoleEl) contractRoleEl.value = c.contractRole || '';
     const docLinkEl = document.getElementById('rental-document-link');
@@ -1106,6 +1114,44 @@
           : 'Advances the contract schedule automatically when left blank.';
       }
     }
+    if (typeof window.updateRentalPaymentTaxPreview === 'function') {
+      window.updateRentalPaymentTaxPreview();
+    }
+  };
+
+  window.updateRentalPaymentTaxPreview = function () {
+    const amountPreviewEl = document.getElementById('rental-pay-tax-preview-amount');
+    const metaPreviewEl = document.getElementById('rental-pay-tax-preview-meta');
+    if (!amountPreviewEl && !metaPreviewEl) return;
+
+    const rawAmt = document.getElementById('rental-pay-amount')?.value;
+    const baseRentAmount = (rawAmt !== undefined && rawAmt !== '' && Number.isFinite(Number(rawAmt)) && Number(rawAmt) >= 0)
+      ? Number(rawAmt)
+      : 0;
+    const subcat = String(document.getElementById('rental-pay-subcategory')?.value || '').trim();
+    const isDeposit = subcat === 'Security Deposit';
+
+    const modTaxCfg = getRentalModuleTaxSettings();
+    const ctx = _rentalPayContext;
+    const rawRate = isDeposit
+      ? 0
+      : ((ctx && ctx.taxRate !== undefined) ? rentalClampTaxRate(ctx.taxRate) : modTaxCfg.taxRate);
+    const resolvedPaidBy = (ctx && ctx.taxPaidBy)
+      ? rentalNormalizeTaxPaidBy(ctx.taxPaidBy, modTaxCfg.taxPaidBy)
+      : modTaxCfg.taxPaidBy;
+
+    const taxAmt = (typeof window.calculateRentalTax === 'function')
+      ? window.calculateRentalTax(baseRentAmount, rawRate)
+      : calculateRentalTax(baseRentAmount, rawRate);
+
+    if (amountPreviewEl) {
+      amountPreviewEl.textContent = rentalFormatMoney(taxAmt);
+    }
+    if (metaPreviewEl) {
+      metaPreviewEl.textContent = isDeposit
+        ? '0% · Security Deposit (tax-exempt)'
+        : `${rawRate}% · Paid by ${resolvedPaidBy === 'tenant' ? 'Tenant' : 'Landlord'}`;
+    }
   };
 
   window.toggleRentalPayType = function(type) {
@@ -1149,6 +1195,9 @@
         </span>
       `;
     }
+    if (typeof window.updateRentalPaymentTaxPreview === 'function') {
+      window.updateRentalPaymentTaxPreview();
+    }
   };
 
   window.openRentalPaymentModal = function(contractId, unitOverride) {
@@ -1159,6 +1208,7 @@
     const c = contractId ? rentalContracts.find(x => x.id === contractId) : null;
     if (!c && !unitOverride) return;
 
+    const modTaxCfg = getRentalModuleTaxSettings();
     _rentalPayContext = c
       ? {
           contractId: c.id,
@@ -1170,6 +1220,8 @@
           email: c.email || '',
           rentAmount: Number(c.rentAmount || 0),
           deposit: Number(c.deposit || 0),
+          taxRate: c.taxRate !== undefined ? rentalClampTaxRate(c.taxRate) : modTaxCfg.taxRate,
+          taxPaidBy: c.taxPaidBy ? rentalNormalizeTaxPaidBy(c.taxPaidBy, modTaxCfg.taxPaidBy) : modTaxCfg.taxPaidBy,
           frequency: c.frequency || 'Monthly',
           nextPaymentDate: c.nextPaymentDate || '',
           lastPaidDate: c.lastPaidDate || '',
@@ -1185,6 +1237,8 @@
           email: unitOverride.email || '',
           rentAmount: Number(unitOverride.monthlyRent || 0),
           deposit: Number(unitOverride.defaultDeposit || unitOverride.monthlyRent || 0),
+          taxRate: unitOverride.taxRate !== undefined ? rentalClampTaxRate(unitOverride.taxRate) : modTaxCfg.taxRate,
+          taxPaidBy: unitOverride.taxPaidBy ? rentalNormalizeTaxPaidBy(unitOverride.taxPaidBy, modTaxCfg.taxPaidBy) : modTaxCfg.taxPaidBy,
           frequency: 'Monthly',
           nextPaymentDate: '',
           lastPaidDate: '',
@@ -1269,6 +1323,9 @@
 
     if (typeof window.populatePaymentAccountSelects === 'function') {
       window.populatePaymentAccountSelects();
+    }
+    if (typeof window.updateRentalPaymentTaxPreview === 'function') {
+      window.updateRentalPaymentTaxPreview();
     }
   };
 

@@ -2301,6 +2301,9 @@
       }
     }
 
+    const orderWrap = document.getElementById('form-txn-order-wrap');
+    if (orderWrap) orderWrap.classList.toggle('hidden', type !== 'expense');
+
     if (typeof window.toggleExpenseInstaPayFeeVisibility === 'function') {
       window.toggleExpenseInstaPayFeeVisibility();
     }
@@ -3556,6 +3559,10 @@
         return;
       }
       const rawOrderFeeVal = document.getElementById('form-txn-order-fee')?.value;
+      if (rawOrderFeeVal !== undefined && rawOrderFeeVal !== '' && !window.isFiniteMoney(rawOrderFeeVal, true)) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a valid non-negative delivery/tax fee.', 'error');
+        return;
+      }
       const orderFee = (rawOrderFeeVal !== undefined && rawOrderFeeVal !== '' && window.isFiniteMoney(rawOrderFeeVal, true))
         ? Math.round(Number(rawOrderFeeVal) * 100) / 100
         : 0;
@@ -4029,6 +4036,22 @@
       window.updateSubcategoryOptions(txn.category, txn.subcategory || '', 'edit-expense-subcategory');
       document.getElementById('edit-expense-amount').value = txn.amount;
       document.getElementById('edit-expense-desc').value = txn.description;
+      const editChannelEl = document.getElementById('edit-expense-channel');
+      if (editChannelEl) {
+        const extractedCh = window.extractOrderingChannel ? window.extractOrderingChannel(txn) : '';
+        editChannelEl.value = (extractedCh && extractedCh !== DEFAULT_ORDERING_CHANNEL) ? extractedCh : '';
+      }
+      const editOrderFeeWrap = document.getElementById('edit-expense-order-fee-wrap');
+      const editOrderFeeEl = document.getElementById('edit-expense-order-fee');
+      const pairedOrderFee = (txn.orderGroupId && !txn.isOrderFee)
+        ? (window.transactions || []).find(t => t && t.id !== txn.id && (t.orderGroupId === txn.orderGroupId || t.linkedMainTxnId === txn.id) && t.isOrderFee)
+        : null;
+      if (editOrderFeeWrap) editOrderFeeWrap.classList.toggle('hidden', Boolean(txn.isOrderFee));
+      if (editOrderFeeEl) {
+        editOrderFeeEl.value = (!txn.isOrderFee && pairedOrderFee)
+          ? (parseFloat(pairedOrderFee.amount) || 0).toFixed(2)
+          : '';
+      }
       if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
       const expAccSel = document.getElementById('edit-expense-account');
       if (expAccSel && txnAccId) expAccSel.value = txnAccId;
@@ -14397,6 +14420,8 @@
         });
       }
     }
+    const modalOrderWrap = document.getElementById('modal-txn-order-wrap');
+    if (modalOrderWrap) modalOrderWrap.classList.toggle('hidden', type !== 'expense');
     if (typeof window.toggleQuickAddInstaPayFeeVisibility === 'function') {
       window.toggleQuickAddInstaPayFeeVisibility();
     }
@@ -14459,6 +14484,10 @@
     if (!window.isFiniteMoney(amount, false) || !description || !date) return;
 
     const rawOrderFeeVal = document.getElementById('input-order-fee')?.value;
+    if (rawOrderFeeVal !== undefined && rawOrderFeeVal !== '' && !window.isFiniteMoney(rawOrderFeeVal, true)) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a valid non-negative delivery/tax fee.', 'error');
+      return;
+    }
     const orderFee = (rawOrderFeeVal !== undefined && rawOrderFeeVal !== '' && window.isFiniteMoney(rawOrderFeeVal, true))
       ? Math.round(Number(rawOrderFeeVal) * 100) / 100
       : 0;
