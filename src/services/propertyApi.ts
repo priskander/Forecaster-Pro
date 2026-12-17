@@ -26,6 +26,7 @@ import type {
 } from '../types/propertyReceipt';
 import { DEMO_MEMORY_TOKEN, handleDemoPropertyApiRequest } from '../utils/storageSecurity';
 import { createDefaultReceiptTemplate, normalizePropertyWorkspace } from '../utils/receiptNormalizer';
+import { hydrateLandlordWithPersonalId, savePersonalRentalIdentity } from '../utils/personalIdStore';
 
 const ALL_OWNER_PRIVILEGES: PrivilegeKey[] = [
   'receipt:create',
@@ -297,9 +298,11 @@ export const propertyApi = {
         workspace: PropertyWorkspace;
         rbac: { roles: string[]; responsibilities: string[]; privileges: PrivilegeKey[] };
       }>('/api/property-suite/workspace', { method: 'GET' }, token);
+      const normWs = normalizePropertyWorkspace(res.workspace);
+      normWs.landlord = hydrateLandlordWithPersonalId(normWs.landlord);
       return {
         ...res,
-        workspace: normalizePropertyWorkspace(res.workspace)
+        workspace: normWs
       };
     } catch (err) {
       const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
@@ -308,17 +311,23 @@ export const propertyApi = {
         const verified = await verifySupabaseAccessFromServer(data.session.user);
         const u = mapSupabaseUser(data.session.user, verified);
         const now = new Date().toISOString();
+        const hydratedLandlord = hydrateLandlordWithPersonalId(
+          {
+            nameEN: u.name,
+            nameAR: '',
+            taxRegNo: '',
+            contactPhone: '',
+            contactEmail: u.email
+          },
+          u.id,
+          u.email,
+          u.isDemo
+        );
         return {
           ok: true,
           workspace: normalizePropertyWorkspace({
             vaultId: u.vaultId || 'org_default',
-            landlord: {
-              nameEN: u.name,
-              nameAR: '',
-              taxRegNo: '',
-              contactPhone: '',
-              contactEmail: u.email
-            },
+            landlord: hydratedLandlord,
             tenants: [],
             properties: [],
             receipts: [],
@@ -352,12 +361,16 @@ export const propertyApi = {
     }
   },
 
-  updateLandlord(token: string, payload: Partial<LandlordProfile>) {
-    return requestJson<{ ok: boolean; landlord: LandlordProfile }>(
+  async updateLandlord(token: string, payload: Partial<LandlordProfile>) {
+    const res = await requestJson<{ ok: boolean; landlord: LandlordProfile }>(
       '/api/property-suite/landlord',
       { method: 'PUT', body: JSON.stringify(payload) },
       token
     );
+    if (res?.landlord && token !== DEMO_MEMORY_TOKEN) {
+      savePersonalRentalIdentity(res.landlord);
+    }
+    return res;
   },
 
   createTenant(token: string, payload: Partial<TenantProfile>) {

@@ -490,3 +490,24 @@ html[dir="rtl"] .settings-chevron-collapsed {
   }
 }
 
+/* ==========================================================================
+   RENTAL MODULE MOBILE SUB-TAB DROPDOWN (max-width: 768px only)
+   ========================================================================== */
+@media (max-width: 768px) {
+  #rental-subtab-bar {
+    display: none !important;
+  }
+  #rental-subtab-mobile-wrap {
+    display: block;
+  }
+}
+
+@media (min-width: 769px) {
+  #rental-subtab-mobile-wrap {
+    display: none !important;
+  }
+}
+
+html[dir="rtl"] #rental-subtab-mobile-menu button {
+  text-align: right;
+}

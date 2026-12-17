@@ -168,7 +168,18 @@
           if (window.ForecasterStorageUI && typeof window.ForecasterStorageUI.render === 'function') {
             try { window.ForecasterStorageUI.render(); } catch (_) {}
           }
+          if (typeof window.renderRentalTabButtons === 'function') {
+            try { window.renderRentalTabButtons(); } catch (_) {}
+          }
+          if (typeof window.refreshRentCategoryForPropertyRole === 'function') {
+            try { window.refreshRentCategoryForPropertyRole(); } catch (_) {}
+          }
         }
+      }
+      if (typeof window !== 'undefined') {
+        try {
+          window.dispatchEvent(new CustomEvent('forecaster:lang-changed', { detail: { lang: normalized } }));
+        } catch (_) {}
       }
       if ((!opts || !opts.silent) && typeof window !== 'undefined' && typeof window.triggerToast === 'function') {
         window.triggerToast(normalized === 'ar' ? 'تم التبديل إلى اللغة العربية (RTL).' : 'Switched language to English (LTR).', 'info');

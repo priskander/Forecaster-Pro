@@ -215,6 +215,19 @@ interface UserRecord {
   resetTempPasswordSalt?: string;
   resetCredentialUsed?: boolean;
   propertyRole?: 'landlord' | 'tenant' | 'both';
+  personalRentalId?: {
+    nameAR?: string;
+    nameEN?: string;
+    nationalId?: string;
+    idIssuePlace?: string;
+    nationalityAR?: string;
+    religionAR?: string;
+    addressAR?: string;
+    instapayPhone?: string;
+    contactPhone?: string;
+    contactEmail?: string;
+    updatedAt?: string;
+  };
   roles?: string[];
   responsibilities?: string[];
   privileges?: PropertyPrivilege[];
@@ -3802,6 +3815,7 @@ async function startServer() {
           role: user.isDemo && (user.role === 'owner' || user.role === 'main_admin') ? 'manager' : user.role,
           propertyRole: user.propertyRole || 'tenant',
           avatarUrl: user.avatarUrl || '',
+          ...(user.personalRentalId ? { personalRentalId: user.personalRentalId } : {}),
           isPrimary: user.isDemo ? false : !!user.isPrimary,
           isMainAdmin: !user.isDemo && (!!user.isMainAdmin || user.role === 'main_admin'),
           isDemo: !!user.isDemo,
@@ -3823,12 +3837,28 @@ async function startServer() {
       const user = getAuthenticatedUser(req, res);
       if (!user) return;
 
-      const { name, tier, propertyRole, avatarUrl } = req.body || {};
+      const { name, tier, propertyRole, avatarUrl, personalRentalId } = req.body || {};
 
       if (name && typeof name === 'string') user.name = name.trim();
       if (tier && typeof tier === 'string') user.tier = tier.trim();
       if (['landlord', 'tenant', 'both'].includes(propertyRole)) {
         user.propertyRole = propertyRole;
+      }
+      if (personalRentalId && typeof personalRentalId === 'object' && !Array.isArray(personalRentalId)) {
+        const s = (v: unknown, max = 140) => (typeof v === 'string' ? v.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, max) : '');
+        user.personalRentalId = {
+          nameAR: s(personalRentalId.nameAR, 140),
+          nameEN: s(personalRentalId.nameEN, 120),
+          nationalId: s(personalRentalId.nationalId, 30),
+          idIssuePlace: s(personalRentalId.idIssuePlace, 100),
+          nationalityAR: s(personalRentalId.nationalityAR, 60),
+          religionAR: s(personalRentalId.religionAR, 60),
+          addressAR: s(personalRentalId.addressAR, 240),
+          instapayPhone: s(personalRentalId.instapayPhone, 40),
+          contactPhone: s(personalRentalId.contactPhone, 40),
+          contactEmail: s(personalRentalId.contactEmail, 120),
+          updatedAt: new Date().toISOString()
+        };
       }
       if (typeof avatarUrl === 'string') {
         const trimmedAvatar = avatarUrl.trim();
@@ -3857,6 +3887,7 @@ async function startServer() {
           role: user.role,
           propertyRole: user.propertyRole || 'tenant',
           avatarUrl: user.avatarUrl || '',
+          ...(user.personalRentalId ? { personalRentalId: user.personalRentalId } : {}),
           isPrimary: user.isPrimary,
           parentId: user.parentId,
           vaultId: user.vaultId,

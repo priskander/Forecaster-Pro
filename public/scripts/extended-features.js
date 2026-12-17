@@ -236,6 +236,174 @@
 
   let _rentalPaySubmitting = false;
   let _activeRentalSubTab = 'register';
+  const RENTAL_CONTRACT_DRAFT_KEY = 'pro_rental_contract_form_draft_v1';
+  const RENTAL_CONTRACT_DRAFT_FIELD_IDS = [
+    'rental-tenant-name',
+    'rental-tenant-phone',
+    'rental-tenant-email',
+    'rental-property',
+    'rental-start-date',
+    'rental-end-date',
+    'rental-rent',
+    'rental-deposit',
+    'rental-tax-rate',
+    'rental-tax-paid-by',
+    'rental-frequency',
+    'rental-next-payment',
+    'rental-status',
+    'rental-alert-days',
+    'rental-contract-role',
+    'rental-document-link',
+    'rental-notes'
+  ];
+  let _rentalDraftTimer = null;
+
+  function getRentalLang() {
+    if (typeof window !== 'undefined' && window.ForecasterI18n && typeof window.ForecasterI18n.getLang === 'function') {
+      return window.ForecasterI18n.getLang() === 'ar' ? 'ar' : 'en';
+    }
+    return (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang === 'ar') ? 'ar' : 'en';
+  }
+
+  function getRentalDraftStorage() {
+    try {
+      return rentalIsDemo() ? window.sessionStorage : window.localStorage;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function updateRentalDraftBanner(visible) {
+    const banner = document.getElementById('rental-contract-draft-banner');
+    if (!banner) return;
+    banner.classList.toggle('hidden', !visible);
+    const labelEl = document.getElementById('rental-contract-draft-label');
+    const clearBtn = document.getElementById('rental-contract-draft-clear-btn');
+    const isAr = getRentalLang() === 'ar';
+    if (labelEl) {
+      labelEl.textContent = isAr
+        ? 'تم حفظ مسودة العقد تلقائياً — يمكنك المتابعة في أي وقت.'
+        : 'Draft auto-saved — you can pause and return anytime.';
+    }
+    if (clearBtn) {
+      clearBtn.textContent = isAr ? 'مسح المسودة' : 'Discard Draft';
+    }
+  }
+
+  function clearRentalContractDraft() {
+    if (_rentalDraftTimer) {
+      clearTimeout(_rentalDraftTimer);
+      _rentalDraftTimer = null;
+    }
+    try {
+      getRentalDraftStorage()?.removeItem(RENTAL_CONTRACT_DRAFT_KEY);
+    } catch (_) {}
+    updateRentalDraftBanner(false);
+  }
+
+  function saveRentalContractDraftNow() {
+    const form = document.getElementById('rental-contract-form');
+    if (!form) return;
+    const editId = document.getElementById('rental-edit-id')?.value || '';
+    if (editId) return; // Never overwrite new-contract draft while editing an existing saved contract
+
+    const payload = {};
+    let hasMeaningfulValue = false;
+    const modTaxCfg = getRentalModuleTaxSettings();
+
+    RENTAL_CONTRACT_DRAFT_FIELD_IDS.forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const val = String(el.value ?? '');
+      payload[id] = val;
+      if (
+        val.trim() !== '' &&
+        !(id === 'rental-frequency' && val === 'Monthly') &&
+        !(id === 'rental-status' && val === 'Active') &&
+        !(id === 'rental-alert-days' && val === '60') &&
+        !(id === 'rental-tax-rate' && val === String(modTaxCfg.taxRate ?? 0)) &&
+        !(id === 'rental-tax-paid-by' && val === String(modTaxCfg.taxPaidBy || 'landlord'))
+      ) {
+        hasMeaningfulValue = true;
+      }
+    });
+
+    if (!hasMeaningfulValue) {
+      clearRentalContractDraft();
+      return;
+    }
+
+    try {
+      getRentalDraftStorage()?.setItem(RENTAL_CONTRACT_DRAFT_KEY, JSON.stringify({
+        savedAt: new Date().toISOString(),
+        fields: payload
+      }));
+      updateRentalDraftBanner(true);
+    } catch (_) {}
+  }
+
+  function scheduleSaveRentalContractDraft() {
+    if (_rentalDraftTimer) clearTimeout(_rentalDraftTimer);
+    _rentalDraftTimer = setTimeout(saveRentalContractDraftNow, 220);
+  }
+
+  function restoreRentalContractDraft() {
+    const form = document.getElementById('rental-contract-form');
+    if (!form) return false;
+    const editId = document.getElementById('rental-edit-id')?.value || '';
+    if (editId) return false;
+    let parsed = null;
+    try {
+      const raw = getRentalDraftStorage()?.getItem(RENTAL_CONTRACT_DRAFT_KEY);
+      parsed = raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      parsed = null;
+    }
+    const fields = parsed && parsed.fields && typeof parsed.fields === 'object' ? parsed.fields : null;
+    if (!fields) {
+      updateRentalDraftBanner(false);
+      return false;
+    }
+    let applied = false;
+    RENTAL_CONTRACT_DRAFT_FIELD_IDS.forEach((id) => {
+      if (!Object.prototype.hasOwnProperty.call(fields, id)) return;
+      const el = document.getElementById(id);
+      if (!el) return;
+      const nextVal = String(fields[id] ?? '');
+      if (el.tagName === 'SELECT' && nextVal && !Array.from(el.options).some(o => o.value === nextVal)) {
+        return;
+      }
+      el.value = nextVal;
+      if (nextVal.trim() !== '') applied = true;
+    });
+    if (applied) {
+      if (typeof window.updateRentalDurationPreview === 'function') {
+        window.updateRentalDurationPreview();
+      }
+      updateRentalDraftBanner(true);
+    }
+    return applied;
+  }
+
+  function bindRentalContractDraftListeners() {
+    const form = document.getElementById('rental-contract-form');
+    if (!form || form.dataset?.draftBound === '1') return;
+    if (form.dataset) form.dataset.draftBound = '1';
+    if (typeof form.addEventListener === 'function') {
+      form.addEventListener('input', scheduleSaveRentalContractDraft);
+      form.addEventListener('change', saveRentalContractDraftNow);
+      form.addEventListener('focusout', saveRentalContractDraftNow);
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', saveRentalContractDraftNow);
+    }
+  }
+
+  window.discardRentalContractDraft = function () {
+    clearRentalContractDraft();
+    resetRentalForm();
+  };
+
 
   function rentalIsViewerReadOnly() {
     if (rentalIsDemo()) return false;
@@ -734,6 +902,7 @@
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertRentalContract === 'function') {
       window.ForecasterSupabase.upsertRentalContract(savedRecord);
     }
+    clearRentalContractDraft();
     resetRentalForm();
     renderRentalManagement();
     runRentalAutomation(true);
@@ -743,6 +912,7 @@
   function resetRentalForm() {
     const form = document.getElementById('rental-contract-form');
     if (!form) return;
+    const wasEditing = Boolean(document.getElementById('rental-edit-id')?.value);
     form.reset();
     document.getElementById('rental-edit-id').value = '';
     document.getElementById('rental-form-title').innerHTML = '<span>🏠</span> Log New Rental Contract';
@@ -755,6 +925,11 @@
     if (taxRateEl) taxRateEl.value = String(modTaxCfg.taxRate ?? 0);
     const taxPaidByEl = document.getElementById('rental-tax-paid-by');
     if (taxPaidByEl) taxPaidByEl.value = modTaxCfg.taxPaidBy || 'landlord';
+    if (!wasEditing) {
+      clearRentalContractDraft();
+    } else {
+      restoreRentalContractDraft();
+    }
     window.updateRentalDurationPreview();
   }
 
@@ -1000,51 +1175,75 @@
 
   function syncRentalSubcategoryOptions(type, preferredValue) {
     const sel = document.getElementById('rental-pay-subcategory');
-    if (!sel) return preferredValue || (type === 'expense' ? 'Monthly Lease' : 'Monthly Rent');
+    const role = rentalNormalizeProfileRole((typeof window.getPropertyRole === 'function') ? window.getPropertyRole() : 'tenant');
+    const isAr = getRentalLang() === 'ar';
+    const defaultExpSubcat = role === 'landlord' ? 'Building Maintenance' : 'Monthly Lease';
+    if (!sel) return preferredValue || (type === 'expense' ? defaultExpSubcat : 'Monthly Rent');
 
-    const currentVal = String(preferredValue !== undefined ? preferredValue : (sel.value || '')).trim();
+    const rawPref = preferredValue !== undefined ? preferredValue : (sel.value || '');
+    const currentVal = String(rawPref || '').trim();
+    const hasExplicitLegacyLease = preferredValue === 'Monthly Lease' || preferredValue === 'Lease Amount';
+
     let targetVal = currentVal;
     if (type === 'income') {
-      if (!targetVal || targetVal === 'Monthly Lease') targetVal = 'Monthly Rent';
+      if (!targetVal || targetVal === 'Monthly Lease' || targetVal === 'Lease Amount') targetVal = 'Monthly Rent';
     } else {
-      if (!targetVal || targetVal === 'Monthly Rent') targetVal = 'Monthly Lease';
+      if (targetVal === 'Lease Amount') targetVal = 'Monthly Lease';
+      if (!targetVal || targetVal === 'Monthly Rent') targetVal = defaultExpSubcat;
     }
 
-    const options = type === 'income'
-      ? [
-          ['Monthly Rent', '🏠 Monthly Rent'],
-          ['Security Deposit', '🔒 Security Deposit'],
-          ['Utilities Settlement', '💡 Utilities Settlement'],
-          ['Maintenance Fee', '🛠️ Maintenance Fee'],
-          ['Contract Renewal', '📄 Contract Renewal']
-        ]
-      : [
-          ['Monthly Lease', '🏠 Monthly Lease'],
-          ['Security Deposit', '🔒 Security Deposit'],
-          ['Building Maintenance', '🛠️ Building Maintenance'],
-          ['Parking Space', '🚗 Parking Space']
-        ];
+    const baseIncomeOptions = [
+      ['Monthly Rent', isAr ? '🏠 الإيجار الشهري' : '🏠 Monthly Rent'],
+      ['Security Deposit', isAr ? '🔒 مبلغ التأمين' : '🔒 Security Deposit'],
+      ['Utilities Settlement', isAr ? '💡 تسوية المرافق' : '💡 Utilities Settlement'],
+      ['Maintenance Fee', isAr ? '🛠️ رسوم الصيانة' : '🛠️ Maintenance Fee'],
+      ['Contract Renewal', isAr ? '📄 تجديد العقد' : '📄 Contract Renewal']
+    ];
 
-    sel.innerHTML = options.map(opt => `<option value="${rentalEscape(opt[0])}">${opt[1]}</option>`).join('');
+    const baseExpenseOptions = [
+      ['Monthly Lease', isAr ? '🏠 قيمة الإيجار' : '🏠 Lease Amount'],
+      ['Security Deposit', isAr ? '🔒 مبلغ التأمين' : '🔒 Security Deposit'],
+      ['Building Maintenance', isAr ? '🛠️ صيانة المبنى' : '🛠️ Building Maintenance'],
+      ['Parking Space', isAr ? '🚗 موقف السيارات' : '🚗 Parking Space']
+    ];
+
+    const options = type === 'income'
+      ? baseIncomeOptions
+      : baseExpenseOptions.filter(([val]) => {
+          if (role === 'landlord' && val === 'Monthly Lease' && !hasExplicitLegacyLease) {
+            return false;
+          }
+          return true;
+        });
+
+    sel.innerHTML = options.map(opt => `<option value="${rentalEscape(opt[0])}">${rentalEscape(opt[1])}</option>`).join('');
     if (!options.some(opt => opt[0] === targetVal)) {
       targetVal = options[0][0];
     }
     sel.value = targetVal;
-    syncRentalPresetButtons(targetVal);
+    syncRentalPresetButtons(targetVal, type);
     return targetVal;
   }
 
-  function syncRentalPresetButtons(subcat) {
+  function syncRentalPresetButtons(subcat, type) {
     const rentBtn = document.getElementById('rental-pay-preset-rent-btn');
     const depBtn = document.getElementById('rental-pay-preset-deposit-btn');
+    const role = rentalNormalizeProfileRole((typeof window.getPropertyRole === 'function') ? window.getPropertyRole() : 'tenant');
+    const isAr = getRentalLang() === 'ar';
     const isDeposit = subcat === 'Security Deposit';
-    const isRent = subcat === 'Monthly Rent' || subcat === 'Monthly Lease';
+    const isRent = subcat === 'Monthly Rent' || subcat === 'Monthly Lease' || subcat === 'Lease Amount';
     if (rentBtn) {
-      rentBtn.className = isRent
+      const hideRentPresetForLandlordExp = role === 'landlord' && type === 'expense';
+      rentBtn.classList.toggle('hidden', hideRentPresetForLandlordExp);
+      rentBtn.textContent = type === 'expense'
+        ? (isAr ? '🏠 قيمة الإيجار' : '🏠 Lease Amount')
+        : (isAr ? '🏠 الإيجار الشهري' : '🏠 Monthly Rent');
+      rentBtn.className = (hideRentPresetForLandlordExp ? 'hidden ' : '') + (isRent
         ? 'border-2 border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition'
-        : 'border-2 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition';
+        : 'border-2 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition');
     }
     if (depBtn) {
+      depBtn.textContent = isAr ? '🔒 مبلغ التأمين' : '🔒 Security Deposit';
       depBtn.className = isDeposit
         ? 'border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition'
         : 'border-2 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition';
@@ -1054,8 +1253,9 @@
   window.setRentalPaySubcategory = function (choice) {
     const typeRadio = document.querySelector('input[name="rental-pay-type"]:checked');
     const currentType = typeRadio ? typeRadio.value : 'income';
+    const role = rentalNormalizeProfileRole((typeof window.getPropertyRole === 'function') ? window.getPropertyRole() : 'tenant');
     const targetVal = choice === 'rent'
-      ? (currentType === 'expense' ? 'Monthly Lease' : 'Monthly Rent')
+      ? (currentType === 'expense' ? (role === 'landlord' ? 'Building Maintenance' : 'Monthly Lease') : 'Monthly Rent')
       : String(choice || 'Monthly Rent');
     const sel = document.getElementById('rental-pay-subcategory');
     if (sel) sel.value = targetVal;
@@ -1185,13 +1385,19 @@
         })
       : { type, category: type === 'income' ? 'Rental Income' : 'Rent', subcategory: activeSubcat, icon: '🏠' };
 
-    const displaySubcat = activeSubcat === 'Security Deposit' ? 'Security Deposit' : (classification.subcategory || activeSubcat);
+    const displaySubcatRaw = activeSubcat === 'Security Deposit' ? 'Security Deposit' : (classification.subcategory || activeSubcat);
+    const displayCategory = (typeof window.getCategoryDisplayLabel === 'function')
+      ? window.getCategoryDisplayLabel(classification.category, role)
+      : classification.category;
+    const displaySubcat = (typeof window.getSubcategoryDisplayLabel === 'function')
+      ? window.getSubcategoryDisplayLabel(displaySubcatRaw, classification.category)
+      : displaySubcatRaw;
     if (classBadge) {
       classBadge.innerHTML = `
         <span class="inline-flex items-center gap-1.5 font-extrabold text-xs">
-          <span>${activeSubcat === 'Security Deposit' ? '🔒' : classification.icon}</span>
-          <span class="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white uppercase text-[10px] tracking-wide font-black">${classification.type}</span>
-          <span>${classification.category} &bull; <span class="text-emerald-600 dark:text-emerald-400" id="rental-pay-active-subcat-txt">${rentalEscape(displaySubcat)}</span></span>
+          <span>${activeSubcat === 'Security Deposit' ? '🔒' : rentalEscape(classification.icon)}</span>
+          <span class="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white uppercase text-[10px] tracking-wide font-black">${rentalEscape(classification.type)}</span>
+          <span>${rentalEscape(displayCategory)} &bull; <span class="text-emerald-600 dark:text-emerald-400" id="rental-pay-active-subcat-txt">${rentalEscape(displaySubcat)}</span></span>
         </span>
       `;
     }
@@ -1284,7 +1490,7 @@
 
     if (role === 'landlord') {
       if (incLbl) incLbl.classList.remove('hidden');
-      if (expLbl) expLbl.classList.add('hidden');
+      if (expLbl) expLbl.classList.remove('hidden');
     } else if (role === 'tenant') {
       if (incLbl) incLbl.classList.add('hidden');
       if (expLbl) expLbl.classList.remove('hidden');
@@ -1297,7 +1503,7 @@
     const defaultType = (role === 'tenant' || (role === 'both' && contractRole === 'tenant')) ? 'expense' : 'income';
     const radio = document.querySelector(`input[name="rental-pay-type"][value="${defaultType}"]`);
     if (radio) radio.checked = true;
-    syncRentalSubcategoryOptions(defaultType, defaultType === 'expense' ? 'Monthly Lease' : 'Monthly Rent');
+    syncRentalSubcategoryOptions(defaultType, defaultType === 'expense' ? (role === 'landlord' ? 'Building Maintenance' : 'Monthly Lease') : 'Monthly Rent');
     window.toggleRentalPayType(defaultType);
 
     const payTaxRateEl = document.getElementById('rental-pay-tax-rate');
@@ -1444,7 +1650,9 @@
         // Account profile mode === "both": per-contract role when specified, otherwise requested radio type
         effectiveRole = contractRole || (requestedTypeRaw === 'expense' ? 'tenant' : 'landlord');
       }
-      const requestedType = effectiveRole === 'tenant' ? 'expense' : 'income';
+      const requestedType = requestedTypeRaw === 'expense'
+        ? 'expense'
+        : (requestedTypeRaw === 'income' ? 'income' : (effectiveRole === 'tenant' ? 'expense' : 'income'));
 
       const rawAmountVal = document.getElementById('rental-pay-amount')?.value;
       const parsedAmount = rentalFiniteNumber(rawAmountVal, 0.01, 1e12);
@@ -1456,10 +1664,12 @@
       const date = document.getElementById('rental-pay-date')?.value || new Date().toISOString().split('T')[0];
       const accountId = document.getElementById('rental-pay-account')?.value || '';
       const rawSubcat = String(document.getElementById('rental-pay-subcategory')?.value || '').trim();
+      const defaultExpSubcat = profileRole === 'landlord' ? 'Building Maintenance' : 'Monthly Lease';
       const resolvedSubcat = requestedType === 'income'
-        ? (rawSubcat && rawSubcat !== 'Monthly Lease' ? rawSubcat : 'Monthly Rent')
-        : (rawSubcat && rawSubcat !== 'Monthly Rent' ? rawSubcat : 'Monthly Lease');
+        ? (rawSubcat && rawSubcat !== 'Monthly Lease' && rawSubcat !== 'Lease Amount' ? rawSubcat : 'Monthly Rent')
+        : (rawSubcat && rawSubcat !== 'Monthly Rent' ? (rawSubcat === 'Lease Amount' ? 'Monthly Lease' : rawSubcat) : defaultExpSubcat);
       const isSecurityDeposit = resolvedSubcat === 'Security Deposit';
+      const isPropertyUpkeepExpense = requestedType === 'expense' && (resolvedSubcat === 'Building Maintenance' || resolvedSubcat === 'Parking Space');
 
       const defaultDescPrefix = isSecurityDeposit ? 'Security Deposit' : 'Rent Payment';
       const desc = rentalSanitizeText(
@@ -1495,7 +1705,7 @@
           : ((ctx && ctx.taxPaidBy) ? rentalNormalizeTaxPaidBy(ctx.taxPaidBy, modTaxCfg.taxPaidBy) : modTaxCfg.taxPaidBy));
 
       const calculatedTax = calculateRentalTax(amount, resolvedTaxRate);
-      const shouldCreateTaxTxn = calculatedTax > 0 && (
+      const shouldCreateTaxTxn = !isPropertyUpkeepExpense && calculatedTax > 0 && (
         (effectiveRole === 'tenant' && resolvedTaxPaidBy === 'tenant') ||
         (effectiveRole === 'landlord' && resolvedTaxPaidBy === 'landlord')
       );
@@ -1635,7 +1845,7 @@
       }
 
       if (c) {
-        const resolvedNextDue = isSecurityDeposit
+        const resolvedNextDue = (isSecurityDeposit || isPropertyUpkeepExpense)
           ? (nextDueRaw || c.nextPaymentDate || '')
           : (nextDueRaw || advanceDateByFrequency(c.nextPaymentDate || date, c.frequency));
         const historyItem = {
@@ -2367,9 +2577,50 @@
     updateRentalAutomationStatus();
   }
 
+  const RENTAL_SUBTAB_LABELS = {
+    register: { en: 'Portfolio & Contracts', ar: 'المحفظة والعقود' },
+    receipts: { en: 'Bilingual Receipts', ar: 'إيصالات ثنائية اللغة' },
+    contracts: { en: 'Bilingual Contracts', ar: 'عقود ثنائية اللغة' },
+    parties: { en: 'Tenant & ID', ar: 'المستأجر والهوية' },
+    terms: { en: 'Terms', ar: 'الشروط' },
+    template: { en: 'Template', ar: 'القالب' }
+  };
+
+  function getRentalSubTabLabel(tabKey, lang) {
+    const entry = RENTAL_SUBTAB_LABELS[tabKey];
+    if (!entry) return tabKey;
+    return lang === 'ar' ? entry.ar : entry.en;
+  }
+
+  function closeRentalMobileSubTabMenu() {
+    const menu = document.getElementById('rental-subtab-mobile-menu');
+    const trigger = document.getElementById('rental-subtab-mobile-trigger');
+    if (menu) menu.classList.add('hidden');
+    if (trigger) {
+      trigger.setAttribute('aria-expanded', 'false');
+      const chev = document.getElementById('rental-subtab-mobile-chevron');
+      if (chev) chev.style.transform = '';
+    }
+  }
+
+  window.toggleRentalMobileSubTabMenu = function (forceOpen) {
+    const menu = document.getElementById('rental-subtab-mobile-menu');
+    const trigger = document.getElementById('rental-subtab-mobile-trigger');
+    if (!menu) return;
+    const isHidden = menu.classList.contains('hidden');
+    const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : isHidden;
+    menu.classList.toggle('hidden', !shouldOpen);
+    if (trigger) {
+      trigger.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+      const chev = document.getElementById('rental-subtab-mobile-chevron');
+      if (chev) chev.style.transform = shouldOpen ? 'rotate(180deg)' : '';
+    }
+  };
+
   function renderRentalTabButtons(tab) {
     const raw = String(tab || _activeRentalSubTab || 'register').trim().toLowerCase();
     const active = raw === 'overview' ? 'register' : raw;
+    const lang = getRentalLang();
     const regPanel = document.getElementById('rental-register-panel');
     const embedPanel = document.getElementById('rental-suite-embed-panel');
     const showRegister = active === 'register';
@@ -2380,15 +2631,40 @@
     buttons.forEach(function (btn) {
       const btnTab = btn.getAttribute('data-rental-subtab');
       const isMatch = btnTab === active;
+      btn.textContent = getRentalSubTabLabel(btnTab, lang);
+      btn.setAttribute('aria-selected', isMatch ? 'true' : 'false');
       btn.className = isMatch
         ? 'px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold whitespace-nowrap cursor-pointer'
         : 'px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer';
     });
+
+    const mobileLabel = document.getElementById('rental-subtab-mobile-label');
+    if (mobileLabel) {
+      mobileLabel.textContent = getRentalSubTabLabel(active, lang);
+    }
+
+    const mobileItems = document.querySelectorAll('#rental-subtab-mobile-menu [data-rental-subtab]');
+    mobileItems.forEach(function (item) {
+      const itemTab = item.getAttribute('data-rental-subtab');
+      const isMatch = itemTab === active;
+      const textSpan = item.querySelector('[data-rental-subtab-label]');
+      const checkSpan = item.querySelector('[data-rental-subtab-check]');
+      if (textSpan) textSpan.textContent = getRentalSubTabLabel(itemTab, lang);
+      if (checkSpan) checkSpan.textContent = isMatch ? '✓' : '';
+      item.setAttribute('aria-selected', isMatch ? 'true' : 'false');
+      item.className = isMatch
+        ? 'w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-bold cursor-pointer text-start'
+        : 'w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/80 text-xs font-semibold cursor-pointer text-start';
+    });
+
+    updateRentalDraftBanner(!document.getElementById('rental-contract-draft-banner')?.classList.contains('hidden'));
   }
 
   window.renderRentalTabButtons = renderRentalTabButtons;
 
   window.openRentalSubTab = function (tab, detail) {
+    saveRentalContractDraftNow();
+    closeRentalMobileSubTabMenu();
     const raw = String(tab || 'register').trim().toLowerCase() || 'register';
     const normalized = raw === 'overview' ? 'register' : raw;
     _activeRentalSubTab = normalized;
@@ -2401,6 +2677,7 @@
     renderRentalTabButtons(normalized);
     if (normalized === 'register') {
       renderRentalManagement();
+      restoreRentalContractDraft();
       if (raw === 'overview') {
         document.getElementById('rental-portfolio-directory-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
@@ -2476,8 +2753,34 @@
   function initRentals() {
     loadRentalDatabase();
     renderRentalManagement();
+    bindRentalContractDraftListeners();
+    restoreRentalContractDraft();
+    renderRentalTabButtons(_activeRentalSubTab);
     updateRentalAutomationStatus();
     runRentalAutomation(false);
+
+    if (!window.__rentalMobileMenuListenersBound) {
+      window.__rentalMobileMenuListenersBound = true;
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('click', function (evt) {
+          const wrap = document.getElementById('rental-subtab-mobile-wrap');
+          if (wrap && !wrap.contains(evt.target)) {
+            closeRentalMobileSubTabMenu();
+          }
+        });
+        document.addEventListener('keydown', function (evt) {
+          if (evt.key === 'Escape') {
+            closeRentalMobileSubTabMenu();
+          }
+        });
+      }
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('forecaster:lang-changed', function () {
+          renderRentalTabButtons(_activeRentalSubTab);
+        });
+      }
+    }
+
     try {
       const params = new URLSearchParams(window.location.search || '');
       const viewParam = String(params.get('view') || '').trim().toLowerCase();

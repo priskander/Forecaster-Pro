@@ -1766,6 +1766,9 @@
       try {
         const prof = JSON.parse(localStorage.getItem('forecaster_profile_user') || '{}');
         prof.propertyRole = normalized;
+        if (!prof.personalRentalId && currentUser.personalRentalId) {
+          prof.personalRentalId = currentUser.personalRentalId;
+        }
         localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
       } catch (_) {}
 
@@ -1778,6 +1781,9 @@
       if (window.ForecasterSettings && typeof window.ForecasterSettings.syncPropertyRolePills === 'function') {
         window.ForecasterSettings.syncPropertyRolePills();
       }
+      try {
+        window.dispatchEvent(new CustomEvent('forecaster:property-role-changed', { detail: { role: normalized } }));
+      } catch (_) {}
 
       if (this.isLoggedIn() && !currentUser.isDemo) {
         try {
@@ -1793,12 +1799,16 @@
               name: currentUser.name || 'User',
               propertyRole: normalized,
               email: currentUser.email || '',
-              avatarUrl: currentUser.avatarUrl || ''
+              avatarUrl: currentUser.avatarUrl || '',
+              ...(currentUser.personalRentalId ? { personalRentalId: currentUser.personalRentalId } : {})
             })
           });
           if (res.ok) {
             const data = await res.json();
             if (data && data.ok && data.user) {
+              if (!data.user.personalRentalId && currentUser.personalRentalId) {
+                data.user.personalRentalId = currentUser.personalRentalId;
+              }
               if (data.token) localStorage.setItem(AUTH_TOKEN_KEY, data.token);
               localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
             }
@@ -1966,7 +1976,8 @@
           name,
           propertyRole,
           email,
-          avatarUrl: this._pendingAvatarUrl !== null ? this._pendingAvatarUrl : (currentUser.avatarUrl || '')
+          avatarUrl: this._pendingAvatarUrl !== null ? this._pendingAvatarUrl : (currentUser.avatarUrl || ''),
+          ...(currentUser.personalRentalId ? { personalRentalId: currentUser.personalRentalId } : {})
         };
 
         const res = await fetch('/api/auth/profile', {
@@ -1988,6 +1999,9 @@
         if (data.token) {
           localStorage.setItem(AUTH_TOKEN_KEY, data.token);
         }
+        if (!data.user.personalRentalId && currentUser.personalRentalId) {
+          data.user.personalRentalId = currentUser.personalRentalId;
+        }
 
         // Update local session storage
         localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
@@ -1996,6 +2010,7 @@
           prof.name = data.user.name;
           prof.propertyRole = data.user.propertyRole;
           prof.avatarUrl = data.user.avatarUrl || '';
+          if (data.user.personalRentalId) prof.personalRentalId = data.user.personalRentalId;
           localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
         } catch (err) {}
 
@@ -2006,6 +2021,9 @@
         if (typeof window.refreshRentCategoryForPropertyRole === 'function') {
           window.refreshRentCategoryForPropertyRole();
         }
+        try {
+          window.dispatchEvent(new CustomEvent('forecaster:property-role-changed', { detail: { role: propertyRole } }));
+        } catch (_) {}
 
         this.closeEditProfileModal();
         this.updateUI();

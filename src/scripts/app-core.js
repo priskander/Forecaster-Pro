@@ -1233,7 +1233,8 @@
         const opt = document.createElement('option');
         opt.value = cat;
         const icon = window.getCategoryIcon ? window.getCategoryIcon(cat) : '🏷️';
-        opt.textContent = `${icon} ${cat}`;
+        const disp = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(cat) : cat;
+        opt.textContent = `${icon} ${disp}`;
         stdGroup.appendChild(opt);
       });
       filterCat.appendChild(stdGroup);
@@ -1466,14 +1467,10 @@
   window.applyPropertyRoleToBudgetBlueprints = function() {
     const role = window.getPropertyRole();
     delete window.incomeAllocationBlueprint['Rent'];
-    if (role === 'landlord') {
-      delete window.expenseAllocationBlueprint['Rent'];
-      window.incomeAllocationBlueprint['Rental Income'] = RENT_INCOME_ALLOCATION;
-    } else if (role === 'both') {
-      window.expenseAllocationBlueprint['Rent'] = RENT_EXPENSE_ALLOCATION;
+    window.expenseAllocationBlueprint['Rent'] = RENT_EXPENSE_ALLOCATION;
+    if (role === 'landlord' || role === 'both') {
       window.incomeAllocationBlueprint['Rental Income'] = RENT_INCOME_ALLOCATION;
     } else {
-      window.expenseAllocationBlueprint['Rent'] = RENT_EXPENSE_ALLOCATION;
       delete window.incomeAllocationBlueprint['Rental Income'];
     }
   };
@@ -1521,6 +1518,14 @@
     // Rental Contract Registration Method
     if (method === 'rental_contract' || method === 'rental contract') {
       if (activeRole === 'landlord') {
+        if (reqType === 'expense') {
+          return {
+            type: 'expense',
+            category: 'Rent',
+            subcategory: manualSubcategory || 'Building Maintenance',
+            icon: '🏠'
+          };
+        }
         return {
           type: 'income',
           category: 'Rental Income',
@@ -1581,11 +1586,11 @@
       };
     }
 
-    if (reqType === 'expense' && (existingCategory === 'Rent' || (!existingCategory && activeRole !== 'landlord'))) {
+    if (reqType === 'expense' && (existingCategory === 'Rent' || !existingCategory)) {
       return {
         type: 'expense',
         category: 'Rent',
-        subcategory: manualSubcategory || 'Monthly Lease',
+        subcategory: manualSubcategory || (activeRole === 'landlord' ? 'Building Maintenance' : 'Monthly Lease'),
         icon: '🏠'
       };
     }
@@ -1603,7 +1608,7 @@
     return {
       type: reqType,
       category: fallbackCategory,
-      subcategory: manualSubcategory || (reqType === 'income' ? incomeSub : 'Monthly Lease'),
+      subcategory: manualSubcategory || (reqType === 'income' ? incomeSub : (activeRole === 'landlord' ? 'Building Maintenance' : 'Monthly Lease')),
       icon: (fallbackCategory === 'Rental Income' || fallbackCategory === 'Rent') ? '🏠' : (reqType === 'income' ? '📈' : '🏷️')
     };
   };
@@ -1812,7 +1817,68 @@
     }
   };
 
-  window.getSubcategoriesForCategory = function(rawCategory) {
+  window.getAppLanguageSafe = function() {
+    try {
+      if (window.ForecasterI18n && typeof window.ForecasterI18n.getLang === 'function') {
+        return window.ForecasterI18n.getLang() === 'ar' ? 'ar' : 'en';
+      }
+      if (localStorage.getItem('forecaster_lang') === 'ar') return 'ar';
+      if (document.documentElement && document.documentElement.lang === 'ar') return 'ar';
+    } catch (_) {}
+    return 'en';
+  };
+
+  window.getCategoryDisplayLabel = function(rawCategory, roleOverride, langOverride) {
+    const clean = window.cleanCategoryLabel ? window.cleanCategoryLabel(rawCategory) : String(rawCategory || '').trim();
+    const roleRaw = String(roleOverride || (typeof window.getPropertyRole === 'function' ? window.getPropertyRole() : 'tenant')).toLowerCase();
+    const role = (roleRaw === 'landlord' || roleRaw === 'both') ? roleRaw : 'tenant';
+    const lang = (langOverride === 'ar' || langOverride === 'en') ? langOverride : window.getAppLanguageSafe();
+    if (clean === 'Rent') {
+      if (role === 'landlord') return lang === 'ar' ? 'العقار' : 'Property';
+      if (role === 'both') return lang === 'ar' ? 'العقار / الإيجار' : 'Property / Rent';
+      return lang === 'ar' ? 'الإيجار' : 'Rent';
+    }
+    if (clean === 'Rental Income' && lang === 'ar') {
+      return 'دخل الإيجار';
+    }
+    return clean;
+  };
+
+  window.getSubcategoryDisplayLabel = function(rawSubcategory, rawCategory, langOverride) {
+    const cleanSub = String(rawSubcategory || '').trim();
+    if (!cleanSub) return '';
+    const lang = (langOverride === 'ar' || langOverride === 'en') ? langOverride : window.getAppLanguageSafe();
+    const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(rawCategory) : String(rawCategory || '').trim();
+    if (!cleanCat || cleanCat === 'Rent' || cleanCat === 'Rental Income') {
+      if (cleanSub === 'Monthly Lease' || cleanSub === 'Lease Amount') {
+        return lang === 'ar' ? 'قيمة الإيجار' : 'Lease Amount';
+      }
+      if (cleanSub === 'Building Maintenance') {
+        return lang === 'ar' ? 'صيانة المبنى' : 'Building Maintenance';
+      }
+      if (cleanSub === 'Security Deposit') {
+        return lang === 'ar' ? 'مبلغ التأمين' : 'Security Deposit';
+      }
+      if (cleanSub === 'Parking Space') {
+        return lang === 'ar' ? 'موقف السيارات' : 'Parking Space';
+      }
+      if (cleanSub === 'Monthly Rent') {
+        return lang === 'ar' ? 'الإيجار الشهري' : 'Monthly Rent';
+      }
+      if (cleanSub === 'Utilities Settlement') {
+        return lang === 'ar' ? 'تسوية المرافق' : 'Utilities Settlement';
+      }
+      if (cleanSub === 'Maintenance Fee') {
+        return lang === 'ar' ? 'رسوم الصيانة' : 'Maintenance Fee';
+      }
+      if (cleanSub === 'Contract Renewal') {
+        return lang === 'ar' ? 'تجديد العقد' : 'Contract Renewal';
+      }
+    }
+    return cleanSub;
+  };
+
+  window.getSubcategoriesForCategory = function(rawCategory, opts) {
     const clean = window.cleanCategoryLabel(rawCategory) || 'General';
     const defaults = DEFAULT_CATEGORY_SUBCATEGORIES[clean] || [
       `${clean} - General`,
@@ -1821,7 +1887,16 @@
       `${clean} - Other`
     ];
     const customList = (window.customSubcategories && window.customSubcategories[clean]) ? window.customSubcategories[clean] : [];
-    return [...new Set([...defaults, ...customList])];
+    const combined = [...new Set([...defaults, ...customList])];
+    if (clean === 'Rent') {
+      const role = typeof window.getPropertyRole === 'function' ? window.getPropertyRole() : 'tenant';
+      const currentSub = String(opts?.currentSubcategory || '').trim();
+      const allowLegacyLease = Boolean(opts?.includeAll) || currentSub === 'Monthly Lease' || currentSub === 'Lease Amount';
+      if (role === 'landlord' && !allowLegacyLease) {
+        return combined.filter(sub => sub !== 'Monthly Lease' && sub !== 'Lease Amount');
+      }
+    }
+    return combined;
   };
 
   window.addCustomSubcategory = function(category, subcatName) {
@@ -1839,14 +1914,20 @@
   window.updateSubcategoryOptions = function(category, selectedSubcat = '', targetSelectId = 'form-txn-subcategory') {
     const selectEl = document.getElementById(targetSelectId);
     if (!selectEl) return;
-    const subcats = window.getSubcategoriesForCategory(category);
+    const subcats = window.getSubcategoriesForCategory(category, { currentSubcategory: selectedSubcat });
+    const normalizedSelected = (selectedSubcat === 'Lease Amount' && !subcats.includes('Lease Amount') && subcats.includes('Monthly Lease'))
+      ? 'Monthly Lease'
+      : selectedSubcat;
+    const renderList = (normalizedSelected && !subcats.includes(normalizedSelected))
+      ? [normalizedSelected, ...subcats]
+      : subcats;
     selectEl.innerHTML = '';
 
-    subcats.forEach(sub => {
+    renderList.forEach(sub => {
       const opt = document.createElement('option');
       opt.value = sub;
-      opt.textContent = sub;
-      if (selectedSubcat && selectedSubcat === sub) opt.selected = true;
+      opt.textContent = window.getSubcategoryDisplayLabel ? window.getSubcategoryDisplayLabel(sub, category) : sub;
+      if (normalizedSelected && normalizedSelected === sub) opt.selected = true;
       selectEl.appendChild(opt);
     });
 
@@ -2148,7 +2229,7 @@
   };
 
   window.expenseCategoriesForPropertyRole = function() {
-    const base = [
+    return [
       "Groceries", "Utilities", "Rent", "Entertainment", "God Savings",
       "Tobacco", "Pet Supplies", "Medical", "Transportation", "Subscriptions",
       "Education", "Savings / Investments", "Fast Food / Work Meals",
@@ -2156,9 +2237,6 @@
       "Bank / Credit Card Installment", "Other Installments", "Bank & Transfer Fees",
       "Others"
     ];
-    const role = window.getPropertyRole();
-    if (role === 'landlord') return base.filter(cat => cat !== 'Rent');
-    return base;
   };
 
   window.incomeCategoriesForPropertyRole = function() {
@@ -2170,6 +2248,7 @@
 
   window.refreshRentCategoryForPropertyRole = function() {
     window.applyPropertyRoleToBudgetBlueprints();
+    if (typeof window.populateCategoryFilters === 'function') window.populateCategoryFilters();
     const expenseSelect = document.getElementById('input-category');
     const expenseLabel = document.getElementById('label-type-expense');
     if (expenseSelect && expenseLabel && expenseLabel.className.indexOf('border-blue-500') !== -1) {
@@ -2236,7 +2315,8 @@
             const opt = document.createElement('option');
             opt.value = cat;
             const icon = window.getCategoryIcon(cat);
-            opt.textContent = `${icon} ${cat}`;
+            const disp = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(cat) : cat;
+            opt.textContent = `${icon} ${disp}`;
             stdGroup.appendChild(opt);
           });
           selectEl.appendChild(stdGroup);
@@ -2270,7 +2350,8 @@
             const opt = document.createElement('option');
             opt.value = cat;
             const icon = window.getCategoryIcon(cat);
-            opt.textContent = `${icon} ${cat}`;
+            const disp = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(cat) : cat;
+            opt.textContent = `${icon} ${disp}`;
             stdGroup.appendChild(opt);
           });
           selectEl.appendChild(stdGroup);
@@ -3978,7 +4059,8 @@
       const opt = document.createElement('option');
       opt.value = catValue;
       const icon = window.getCategoryIcon ? window.getCategoryIcon(catValue) : '🏠';
-      opt.textContent = `${icon} ${catValue}`;
+      const disp = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(catValue) : catValue;
+      opt.textContent = `${icon} ${disp}`;
       selectEl.insertBefore(opt, selectEl.firstChild);
     } else if (!shouldHaveRent && existing) {
       existing.remove();
@@ -4006,7 +4088,8 @@
       const opt = document.createElement('option');
       opt.value = cat;
       const icon = window.getCategoryIcon ? window.getCategoryIcon(cat) : '🏷️';
-      opt.textContent = `${icon} ${cat}`;
+      const disp = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(cat) : cat;
+      opt.textContent = `${icon} ${disp}`;
       selectEl.appendChild(opt);
     });
   };
@@ -4029,7 +4112,7 @@
 
       const expCategorySelect = document.getElementById('edit-expense-category');
       window.populateEditCategorySelect(expCategorySelect, 'expense', txn.category);
-      window.syncRentOptionForEdit(expCategorySelect, role !== 'landlord' || txn.category === 'Rent', 'Rent');
+      window.syncRentOptionForEdit(expCategorySelect, true, 'Rent');
       document.getElementById('edit-expense-id').value = txn.id;
       document.getElementById('edit-expense-date').value = txn.date;
       document.getElementById('edit-expense-category').value = txn.category;
@@ -5702,13 +5785,14 @@
         }
       }
 
+      const displayIncName = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(name) : name;
       incContainer.innerHTML += `
         <div class="p-2.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-700 space-y-2 transition">
           <div class="flex items-center justify-between text-xs">
             <div class="flex items-center gap-1.5 min-w-0">
               <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${data.color}"></span>
               <span class="text-xs leading-none select-none shrink-0">${window.getCategoryIcon ? window.getCategoryIcon(name) : '🏷️'}</span>
-              <span class="font-bold text-slate-800 dark:text-slate-200 truncate">${window.escapeHtml(name)}</span>
+              <span class="font-bold text-slate-800 dark:text-slate-200 truncate">${window.escapeHtml(displayIncName)}</span>
               <span class="text-[10px] text-slate-400 shrink-0 font-medium" title="${forecastSource}">(${forecastSource})</span>
             </div>
             <span class="text-[11px] font-bold ${pct >= 100 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'} font-mono shrink-0">
@@ -5801,13 +5885,14 @@
         }
       }
 
+      const displayExpName = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(name) : name;
       expContainer.innerHTML += `
         <div class="p-2.5 bg-slate-50 dark:bg-slate-800 rounded-xl border ${isOver ? 'border-rose-300 dark:border-rose-800/80 bg-rose-50/20' : 'border-slate-100 dark:border-slate-700'} space-y-2 transition">
           <div class="flex items-center justify-between text-xs">
             <div class="flex items-center gap-1.5 min-w-0">
               <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${data.color}"></span>
               <span class="text-xs leading-none select-none shrink-0">${window.getCategoryIcon ? window.getCategoryIcon(name) : '🏷️'}</span>
-              <span class="font-bold text-slate-800 dark:text-slate-200 truncate">${window.escapeHtml(name)}</span>
+              <span class="font-bold text-slate-800 dark:text-slate-200 truncate">${window.escapeHtml(displayExpName)}</span>
               <span class="text-[10px] text-slate-400 shrink-0 font-medium" title="${forecastSource}">(${forecastSource})</span>
             </div>
             <span class="text-[11px] font-bold ${isOver ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'} font-mono shrink-0">
@@ -6008,7 +6093,7 @@
                 <span class="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                   <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${color}"></span>
                   <span class="text-xs leading-none select-none shrink-0">${window.getCategoryIcon ? window.getCategoryIcon(category) : '🏷️'}</span>
-                  <span>${window.escapeHtml(category)}</span>
+                  <span>${window.escapeHtml(window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(category) : category)}</span>
                 </span>
                 <div class="flex items-center gap-2">
                   <span class="text-slate-500 dark:text-slate-400 font-mono text-[11px] font-bold">${pct.toFixed(1)}%</span>
@@ -6044,7 +6129,7 @@
                 <span class="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                   <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${color}"></span>
                   <span class="text-xs leading-none select-none shrink-0">${window.getCategoryIcon ? window.getCategoryIcon(category) : '🏷️'}</span>
-                  <span>${window.escapeHtml(category)}</span>
+                  <span>${window.escapeHtml(window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(category) : category)}</span>
                 </span>
                 <div class="flex items-center gap-2">
                   <span class="text-slate-500 dark:text-slate-400 font-mono text-[11px] font-bold">${pct.toFixed(1)}%</span>
@@ -6118,17 +6203,22 @@
       });
     }
     if (searchVal) {
-      records = records.filter(r => 
-        (r.description || '').toLowerCase().includes(searchVal) || 
-        (r.category || '').toLowerCase().includes(searchVal) ||
-        (r.notes || '').toLowerCase().includes(searchVal) ||
-        (!r.isTransfer && window.extractOrderingChannel(r).toLowerCase().includes(searchVal)) ||
-        (r.isTransfer && (
-          (r.fromLabel || '').toLowerCase().includes(searchVal) || 
-          (r.toLabel || '').toLowerCase().includes(searchVal) ||
-          (r.subcategory || '').toLowerCase().includes(searchVal)
-        ))
-      );
+      records = records.filter(r => {
+        const dispCat = (!r.isTransfer && window.getCategoryDisplayLabel) ? window.getCategoryDisplayLabel(r.category).toLowerCase() : '';
+        const dispSub = (!r.isTransfer && window.getSubcategoryDisplayLabel) ? window.getSubcategoryDisplayLabel(r.subcategory, r.category).toLowerCase() : '';
+        return (r.description || '').toLowerCase().includes(searchVal) ||
+          (r.category || '').toLowerCase().includes(searchVal) ||
+          (r.subcategory || '').toLowerCase().includes(searchVal) ||
+          dispCat.includes(searchVal) ||
+          dispSub.includes(searchVal) ||
+          (r.notes || '').toLowerCase().includes(searchVal) ||
+          (!r.isTransfer && window.extractOrderingChannel(r).toLowerCase().includes(searchVal)) ||
+          (r.isTransfer && (
+            (r.fromLabel || '').toLowerCase().includes(searchVal) ||
+            (r.toLabel || '').toLowerCase().includes(searchVal) ||
+            (r.subcategory || '').toLowerCase().includes(searchVal)
+          ));
+      });
     }
     if (dateStart) records = records.filter(r => (r.date || '') >= dateStart);
     if (dateEnd) records = records.filter(r => (r.date || '') <= dateEnd);
@@ -6181,6 +6271,8 @@
         const colorTag = r.type === 'income' ? 'text-emerald-600 bg-emerald-50' : 'text-rose-600 bg-rose-50';
         const icon = window.getCategoryIcon ? window.getCategoryIcon(r.category, r.icon) : '🏷️';
         const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(r.category) : r.category;
+        const displayCat = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(cleanCat) : cleanCat;
+        const displaySub = r.subcategory ? (window.getSubcategoryDisplayLabel ? window.getSubcategoryDisplayLabel(r.subcategory, cleanCat) : r.subcategory) : '';
         const rAccId = r.paymentMethodId || r.accountId || '';
         const acc = (window.accounts || []).find(a => a.id === rAccId);
         const accLabel = acc
@@ -6199,8 +6291,8 @@
             <td class="py-3 px-2 whitespace-nowrap">
               <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/60 font-bold text-slate-700 dark:text-slate-200 text-xs shadow-xs">
                 <span class="text-sm select-none leading-none">${window.escapeHtml(icon)}</span>
-                <span>${window.escapeHtml(cleanCat)}</span>
-                ${r.subcategory ? `<span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-200/60 dark:bg-slate-700/60 px-1.5 py-0.5 rounded-md">• ${window.escapeHtml(r.subcategory)}</span>` : ''}
+                <span>${window.escapeHtml(displayCat)}</span>
+                ${displaySub ? `<span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-200/60 dark:bg-slate-700/60 px-1.5 py-0.5 rounded-md">• ${window.escapeHtml(displaySub)}</span>` : ''}
               </span>
             </td>
             <td class="py-3 px-2 text-slate-900 dark:text-slate-100">${window.escapeHtml(r.description)}</td>
@@ -6263,7 +6355,7 @@
                   ${isNew ? '<span class="text-[9px] font-extrabold uppercase px-1 py-0.2 rounded bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-300">New</span>' : ''}
                 </div>
                 <span class="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded" style="color: ${catColor}; background-color: ${catColor}15">
-                  ${window.escapeHtml(cleanCat)}
+                  ${window.escapeHtml(isTransfer ? cleanCat : (window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(cleanCat) : cleanCat))}
                 </span>
               </div>
             </div>
@@ -12530,13 +12622,14 @@
         status: calculatedBudget > 0 ? `Achieved: ${percentAchieved}%` : 'Recorded'
       });
 
+      const displaySource = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(source) : source;
       incomeCardsHtml += `
         <div class="space-y-2 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-100 dark:border-slate-700 font-medium">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2.5">
               <span class="w-3.5 h-3.5 rounded-md flex-shrink-0" style="background-color: ${config.color}"></span>
               <div>
-                <h5 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5"><span>${window.getCategoryIcon ? window.getCategoryIcon(source) : '🏷️'}</span><span>${window.escapeHtml(source)}</span></h5>
+                <h5 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5"><span>${window.getCategoryIcon ? window.getCategoryIcon(source) : '🏷️'}</span><span>${window.escapeHtml(displaySource)}</span></h5>
                 <span class="text-[10px] uppercase font-semibold text-slate-400">${config.isDynamic ? 'Recorded Extra Category' : `Projection Split: ${config.pct}%`}</span>
               </div>
             </div>
@@ -12567,7 +12660,7 @@
       if (actual < (calculatedBudget * 0.8) && calculatedBudget > 0) {
         alerts.push({
           type: 'warning',
-          title: `Income Deficiency: ${window.escapeHtml(source)}`,
+          title: `Income Deficiency: ${window.escapeHtml(displaySource)}`,
           desc: `Actual inflows of EGP ${actual.toFixed(2)} lag below 80% of your calculated benchmark threshold of EGP ${calculatedBudget.toFixed(2)}.`
         });
       }
@@ -12618,13 +12711,14 @@
         status: statusLabel
       });
 
+      const displayExpCat = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(category) : category;
       expenseCardsHtml += `
         <div class="space-y-2 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-100 dark:border-slate-700 font-medium">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2.5">
               <span class="w-3.5 h-3.5 rounded-md flex-shrink-0" style="background-color: ${config.color}"></span>
               <div>
-                <h5 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5"><span>${window.getCategoryIcon ? window.getCategoryIcon(category) : '🏷️'}</span><span>${window.escapeHtml(category)}</span></h5>
+                <h5 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5"><span>${window.getCategoryIcon ? window.getCategoryIcon(category) : '🏷️'}</span><span>${window.escapeHtml(displayExpCat)}</span></h5>
                 <span class="text-[10px] uppercase font-semibold text-slate-400">${config.isDynamic ? 'Recorded Extra Category' : `Dynamic Priority Weight: ${config.pct}%`}</span>
               </div>
             </div>
@@ -12657,7 +12751,7 @@
       if (actualSpent > calculatedBudgetLimit && calculatedBudgetLimit > 0) {
         alerts.push({
           type: 'danger',
-          title: `Budget Ceiling Exceeded: ${window.escapeHtml(category)}`,
+          title: `Budget Ceiling Exceeded: ${window.escapeHtml(displayExpCat)}`,
           desc: `Over-allocation flagged! Spent EGP ${actualSpent.toFixed(2)} exceeds the dynamic calculation model limit of EGP ${calculatedBudgetLimit.toFixed(2)}.`
         });
       }
@@ -12780,10 +12874,12 @@
 
     const isDark = document.documentElement.classList.contains('dark');
 
+    const displayChartLabels = labels.map(lbl => window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(lbl) : lbl);
+
     window.performanceChartInstance = new Chart(ctx, {
       type: 'bar',
       data: {
-        labels: labels,
+        labels: displayChartLabels,
         datasets: [
           {
             label: 'Actual Spent (EGP)',
@@ -12831,15 +12927,17 @@
             callbacks: {
               afterBody: function(tooltipItems) {
                 if (!tooltipItems || !tooltipItems.length) return [];
-                const catName = tooltipItems[0].label;
+                const idx = tooltipItems[0].dataIndex;
+                const catName = labels[idx] || tooltipItems[0].label;
                 const breakdown = window.getSubcategoryBreakdownForCategory(catName);
                 if (!breakdown || !breakdown.subcategories.length || breakdown.totalSpent <= 0) {
                   const defaults = window.getSubcategoriesForCategory(catName).slice(0, 4);
-                  return ['', '📌 Linked Subcategories:', ...defaults.map(s => `  • ${s}`)];
+                  return ['', '📌 Linked Subcategories:', ...defaults.map(s => `  • ${window.getSubcategoryDisplayLabel ? window.getSubcategoryDisplayLabel(s, catName) : s}`)];
                 }
                 const lines = ['', '📌 Subcategories Breakdown:'];
                 breakdown.subcategories.slice(0, 5).forEach(s => {
-                  lines.push(`  • ${s.name}: EGP ${s.amount.toFixed(2)} (${s.pct.toFixed(0)}%)`);
+                  const subDisp = window.getSubcategoryDisplayLabel ? window.getSubcategoryDisplayLabel(s.name, catName) : s.name;
+                  lines.push(`  • ${subDisp}: EGP ${s.amount.toFixed(2)} (${s.pct.toFixed(0)}%)`);
                 });
                 return lines;
               }
@@ -12869,15 +12967,17 @@
 
     container.innerHTML = labels.map(cat => {
       const icon = window.getCategoryIcon ? window.getCategoryIcon(cat) : '🏷️';
+      const displayCat = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(cat) : cat;
+      const safeRawCat = window.escapeHtml(cat);
       const spent = expenseCategoriesMap[cat] || 0;
       return `
         <button type="button"
           class="subcat-chip px-2.5 py-1 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-blue-50 dark:bg-slate-700/60 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-all flex items-center gap-1.5 cursor-pointer border border-transparent hover:border-blue-300 dark:hover:border-blue-800"
-          onmouseenter="window.showFinancialPerformanceSubcategory('${cat}', false)"
-          onclick="window.showFinancialPerformanceSubcategory('${cat}', true)"
-          data-category="${cat}">
-          <span>${icon}</span>
-          <span class="font-bold">${cat}</span>
+          onmouseenter="window.showFinancialPerformanceSubcategory('${safeRawCat}', false)"
+          onclick="window.showFinancialPerformanceSubcategory('${safeRawCat}', true)"
+          data-category="${safeRawCat}">
+          <span>${window.escapeHtml(icon)}</span>
+          <span class="font-bold">${window.escapeHtml(displayCat)}</span>
           <span class="text-[10px] opacity-75 font-mono">EGP ${spent.toFixed(0)}</span>
         </button>
       `;
@@ -12888,6 +12988,7 @@
     const popover = document.getElementById('financial-performance-subcat-popover');
     if (!popover) return;
     const cat = window.cleanCategoryLabel ? window.cleanCategoryLabel(rawCategory) : rawCategory;
+    const displayCat = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(cat) : cat;
     const icon = window.getCategoryIcon ? window.getCategoryIcon(rawCategory) : '🏷️';
     const breakdown = window.getSubcategoryBreakdownForCategory(cat);
     const availableSubcats = window.getSubcategoriesForCategory ? window.getSubcategoriesForCategory(cat) : [];
@@ -12906,8 +13007,8 @@
     let contentHtml = `
       <div class="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-700">
         <div class="flex items-center gap-2">
-          <span class="text-base">${icon}</span>
-          <span class="font-black text-slate-900 dark:text-white text-xs">${cat} Subcategories</span>
+          <span class="text-base">${window.escapeHtml(icon)}</span>
+          <span class="font-black text-slate-900 dark:text-white text-xs">${window.escapeHtml(displayCat)} Subcategories</span>
           <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300">
             Total: EGP ${breakdown.totalSpent.toFixed(2)}
           </span>
@@ -12919,10 +13020,12 @@
     if (breakdown.subcategories.length > 0 && breakdown.totalSpent > 0) {
       contentHtml += `
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-2.5">
-          ${breakdown.subcategories.map(s => `
+          ${breakdown.subcategories.map(s => {
+            const subDisp = window.getSubcategoryDisplayLabel ? window.getSubcategoryDisplayLabel(s.name, cat) : s.name;
+            return `
             <div class="p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 space-y-1">
               <div class="flex items-center justify-between text-[11px]">
-                <span class="font-bold text-slate-800 dark:text-slate-200 truncate">${s.name}</span>
+                <span class="font-bold text-slate-800 dark:text-slate-200 truncate">${window.escapeHtml(subDisp)}</span>
                 <span class="font-black text-slate-900 dark:text-white shrink-0 ml-1">EGP ${s.amount.toFixed(2)}</span>
               </div>
               <div class="flex items-center gap-1.5">
@@ -12932,7 +13035,8 @@
                 <span class="text-[9px] font-bold text-slate-400 font-mono">${s.pct.toFixed(0)}%</span>
               </div>
             </div>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
       `;
     } else {
@@ -12940,11 +13044,14 @@
         <div class="mt-2.5 space-y-1.5">
           <p class="text-[11px] text-slate-500 dark:text-slate-400 font-medium">No expenses logged for this category yet. Linked subcategories configured:</p>
           <div class="flex flex-wrap gap-1">
-            ${availableSubcats.map(sub => `
+            ${availableSubcats.map(sub => {
+              const subDisp = window.getSubcategoryDisplayLabel ? window.getSubcategoryDisplayLabel(sub, cat) : sub;
+              return `
               <span class="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-                ${sub}
+                ${window.escapeHtml(subDisp)}
               </span>
-            `).join('')}
+            `;
+            }).join('')}
           </div>
         </div>
       `;
@@ -13120,8 +13227,8 @@
           <div class="p-4 bg-slate-50 dark:bg-slate-800/80 border border-slate-100 dark:border-slate-700 rounded-2xl flex items-center justify-between">
             <div>
               <span class="text-[10px] text-slate-400 block uppercase font-bold">Largest Single Outflow</span>
-              <span class="text-sm font-extrabold text-slate-800 dark:text-slate-200">${maxTx.description}</span>
-              <span class="text-[10px] text-slate-400 block">${maxTx.date} (${maxTx.category || 'General'})</span>
+              <span class="text-sm font-extrabold text-slate-800 dark:text-slate-200">${window.escapeHtml(maxTx.description)}</span>
+              <span class="text-[10px] text-slate-400 block">${window.escapeHtml(maxTx.date)} (${window.escapeHtml(window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(maxTx.category || 'General') : (maxTx.category || 'General'))})</span>
             </div>
             <span class="text-lg font-black text-rose-600">EGP ${maxTx.amount.toFixed(2)}</span>
           </div>
@@ -13133,8 +13240,8 @@
                 ${recentOutflows.map(t => `
                   <div class="p-2.5 flex items-center justify-between">
                     <div>
-                      <span class="font-bold text-slate-800 dark:text-slate-200">${t.description || 'Expense Entry'}</span>
-                      <span class="text-[10px] text-slate-400 block">${t.date} • ${t.category || 'Unassigned'}</span>
+                      <span class="font-bold text-slate-800 dark:text-slate-200">${window.escapeHtml(t.description || 'Expense Entry')}</span>
+                      <span class="text-[10px] text-slate-400 block">${window.escapeHtml(t.date)} • ${window.escapeHtml(t.category ? (window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(t.category) : t.category) : 'Unassigned')}</span>
                     </div>
                     <span class="font-black text-rose-600">EGP ${(parseFloat(t.amount) || 0).toFixed(2)}</span>
                   </div>
@@ -13155,6 +13262,7 @@
 
       const sortedCats = Object.entries(catTotals).sort((a, b) => b[1] - a[1]);
       const topCat = sortedCats[0] || ['None', 0];
+      const topCatDisp = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(topCat[0]) : topCat[0];
 
       container.innerHTML = `
         <div class="space-y-4 font-medium animate-in fade-in duration-200">
@@ -13169,7 +13277,7 @@
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div class="p-3.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-100 dark:border-slate-700 rounded-2xl">
               <span class="text-[10px] text-slate-400 block uppercase font-bold mb-0.5">Top Spending Category</span>
-              <span class="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5"><span>${window.getCategoryIcon ? window.getCategoryIcon(topCat[0]) : '🏷️'}</span><span>${window.escapeHtml(topCat[0])}</span></span>
+              <span class="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5"><span>${window.getCategoryIcon ? window.getCategoryIcon(topCat[0]) : '🏷️'}</span><span>${window.escapeHtml(topCatDisp)}</span></span>
               <span class="text-xs font-black text-purple-600 block mt-0.5">EGP ${topCat[1].toFixed(2)}</span>
             </div>
             <div class="p-3.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-100 dark:border-slate-700 rounded-2xl">
@@ -13185,13 +13293,14 @@
               ${sortedCats.map(([cat, amt]) => {
                 const cfg = blueprint[cat] || { color: '#6366f1', pct: 0 };
                 const sharePct = totalSpent > 0 ? ((amt / totalSpent) * 100).toFixed(1) : '0';
+                const catDisp = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(cat) : cat;
                 return `
                   <div class="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-700/80 rounded-2xl space-y-1.5">
                     <div class="flex items-center justify-between text-xs">
                       <div class="flex items-center gap-2">
                         <span class="w-3 h-3 rounded-full shrink-0" style="background-color: ${cfg.color}"></span>
                         <span class="text-xs leading-none select-none shrink-0">${window.getCategoryIcon ? window.getCategoryIcon(cat) : '🏷️'}</span>
-                        <span class="font-extrabold text-slate-800 dark:text-slate-200">${window.escapeHtml(cat)}</span>
+                        <span class="font-extrabold text-slate-800 dark:text-slate-200">${window.escapeHtml(catDisp)}</span>
                       </div>
                       <div class="text-right">
                         <span class="font-black text-slate-900 dark:text-white">EGP ${amt.toFixed(2)}</span>
@@ -14405,7 +14514,8 @@
           const opt = document.createElement('option');
           opt.value = cat;
           const icon = window.getCategoryIcon ? window.getCategoryIcon(cat) : '🏷️';
-          opt.textContent = `${icon} ${cat}`;
+          const disp = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(cat) : cat;
+          opt.textContent = `${icon} ${disp}`;
           selectEl.appendChild(opt);
         });
       } else {
@@ -14415,7 +14525,8 @@
           const opt = document.createElement('option');
           opt.value = cat;
           const icon = window.getCategoryIcon ? window.getCategoryIcon(cat) : '🏷️';
-          opt.textContent = `${icon} ${cat}`;
+          const disp = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(cat) : cat;
+          opt.textContent = `${icon} ${disp}`;
           selectEl.appendChild(opt);
         });
       }
@@ -14566,6 +14677,16 @@
     window.selectInsight('spending');
     window.switchView('dashboard');
     window.renderAllViews();
+
+    if (!window.__forecasterRoleLangListenersBound) {
+      window.__forecasterRoleLangListenersBound = true;
+      window.addEventListener('forecaster:property-role-changed', function () {
+        window.refreshRentCategoryForPropertyRole();
+      });
+      window.addEventListener('forecaster:lang-changed', function () {
+        window.refreshRentCategoryForPropertyRole();
+      });
+    }
 
     if (typeof lucide !== 'undefined' && lucide.createIcons) {
       lucide.createIcons();

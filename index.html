@@ -1900,6 +1900,36 @@
 
     <!-- =================== RENTAL MANAGEMENT TAB =================== -->
     <div class="view-section hidden space-y-6" id="view-rentals" style="display: none;">
+      <div id="rental-subtab-mobile-wrap" class="relative w-full">
+        <button
+          type="button"
+          id="rental-subtab-mobile-trigger"
+          onclick="window.toggleRentalMobileSubTabMenu()"
+          aria-haspopup="listbox"
+          aria-expanded="false"
+          aria-controls="rental-subtab-mobile-menu"
+          class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold shadow-xs cursor-pointer"
+        >
+          <span class="inline-flex items-center gap-2 min-w-0">
+            <span aria-hidden="true" class="text-blue-600 dark:text-blue-400 text-sm leading-none">≡</span>
+            <span id="rental-subtab-mobile-label" class="truncate">Portfolio &amp; Contracts</span>
+          </span>
+          <span id="rental-subtab-mobile-chevron" aria-hidden="true" class="text-slate-500 dark:text-slate-400 text-xs transition-transform duration-150 shrink-0">▾</span>
+        </button>
+        <div
+          id="rental-subtab-mobile-menu"
+          role="listbox"
+          aria-label="Rental Workspace Sections"
+          class="hidden absolute left-0 right-0 top-full mt-1.5 z-40 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-lg p-1.5 space-y-1"
+        >
+          <button type="button" role="option" data-rental-subtab="register" onclick="window.openRentalSubTab('register')" class="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-bold cursor-pointer text-start"><span data-rental-subtab-label="">Portfolio &amp; Contracts</span><span data-rental-subtab-check="" class="text-xs font-black">✓</span></button>
+          <button type="button" role="option" data-rental-subtab="receipts" onclick="window.openRentalSubTab('receipts')" class="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/80 text-xs font-semibold cursor-pointer text-start"><span data-rental-subtab-label="">Bilingual Receipts</span><span data-rental-subtab-check="" class="text-xs font-black"></span></button>
+          <button type="button" role="option" data-rental-subtab="contracts" onclick="window.openRentalSubTab('contracts')" class="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/80 text-xs font-semibold cursor-pointer text-start"><span data-rental-subtab-label="">Bilingual Contracts</span><span data-rental-subtab-check="" class="text-xs font-black"></span></button>
+          <button type="button" role="option" data-rental-subtab="parties" onclick="window.openRentalSubTab('parties')" class="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/80 text-xs font-semibold cursor-pointer text-start"><span data-rental-subtab-label="">Tenant &amp; ID</span><span data-rental-subtab-check="" class="text-xs font-black"></span></button>
+          <button type="button" role="option" data-rental-subtab="terms" onclick="window.openRentalSubTab('terms')" class="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/80 text-xs font-semibold cursor-pointer text-start"><span data-rental-subtab-label="">Terms</span><span data-rental-subtab-check="" class="text-xs font-black"></span></button>
+          <button type="button" role="option" data-rental-subtab="template" onclick="window.openRentalSubTab('template')" class="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/80 text-xs font-semibold cursor-pointer text-start"><span data-rental-subtab-label="">Template</span><span data-rental-subtab-check="" class="text-xs font-black"></span></button>
+        </div>
+      </div>
       <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1" id="rental-subtab-bar" role="tablist" aria-label="Rental Workspace Sections">
         <button type="button" data-rental-subtab="register" onclick="window.openRentalSubTab('register')" class="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold whitespace-nowrap cursor-pointer">Portfolio &amp; Contracts</button>
         <button type="button" data-rental-subtab="receipts" onclick="window.openRentalSubTab('receipts')" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold whitespace-nowrap cursor-pointer">Bilingual Receipts</button>
@@ -1948,6 +1978,10 @@
             </div>
             <form class="space-y-4" id="rental-contract-form" onsubmit="handleRentalSubmit(event)">
               <input id="rental-edit-id" type="hidden" value=""/>
+              <div id="rental-contract-draft-banner" class="hidden flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                <span id="rental-contract-draft-label" class="truncate">Draft auto-saved — you can pause and return anytime.</span>
+                <button type="button" id="rental-contract-draft-clear-btn" onclick="window.discardRentalContractDraft()" class="shrink-0 text-[10px] font-bold px-2 py-1 rounded-lg bg-amber-100 dark:bg-amber-900/60 hover:bg-amber-200 dark:hover:bg-amber-900 text-amber-900 dark:text-amber-100 cursor-pointer">Discard Draft</button>
+              </div>
               <div class="border-b border-slate-100 dark:border-slate-700 pb-3">
                 <div class="text-[10px] uppercase tracking-wider text-slate-400 font-black mb-2">Tenant Details</div>
                 <div class="space-y-3">

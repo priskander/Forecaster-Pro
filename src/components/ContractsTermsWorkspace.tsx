@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
   Edit3,
   FileSignature,
   IdCard,
+  Menu,
   Plus,
   Printer,
   RotateCcw,
@@ -31,6 +33,15 @@ import {
   getArabicWeekday,
   numberToArabicWords
 } from '../utils/contractTemplate';
+import {
+  getActivePropertyRole,
+  getAppLang,
+  getCurrentUserScopeKey,
+  hydrateLandlordWithPersonalId,
+  loadPersonalRentalIdentity,
+  savePersonalRentalIdentity,
+  type ActivePropertyRole
+} from '../utils/personalIdStore';
 import { canWriteWorkspaceRecords, hasPrivilege } from '../utils/privileges';
 import { maskSensitiveId } from '../utils/storageSecurity';
 import { ContractDocumentSheet } from './ContractDocumentSheet';
@@ -120,82 +131,356 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   const canEdit = canWrite && hasPrivilege(user, 'receipt:edit_data');
   const canCustomize = canWrite && hasPrivilege(user, 'template:customize');
 
-  const [subTab, setSubTab] = useState<SubTab>('contracts');
+  const [propertyRole, setPropertyRole] = useState<ActivePropertyRole>(() => getActivePropertyRole());
+  const [appLang, setAppLang] = useState<'en' | 'ar'>(() => getAppLang());
+  const [mobileSubTabOpen, setMobileSubTabOpen] = useState(false);
+
+  const userScopeKey = getCurrentUserScopeKey(user?.id, user?.email, user?.isDemo);
+  const draftStorageKey = `pro_contracts_workspace_draft_v1:${userScopeKey}`;
+
+  const readWorkspaceDraft = () => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const storage = user?.isDemo ? window.sessionStorage : window.localStorage;
+      const raw = storage.getItem(draftStorageKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const initialDraft = useMemo(() => readWorkspaceDraft(), [draftStorageKey]);
+
+  const [subTab, setSubTab] = useState<SubTab>(() => requestedSubTab?.subTab || 'contracts');
   const [selectedContractId, setSelectedContractId] = useState<string>(contracts[0]?.id || '');
 
   // Contract Builder / Editor Modal
-  const [showBuilder, setShowBuilder] = useState(false);
-  const [editingContract, setEditingContract] = useState<LeaseContractRecord | null>(null);
+  const [showBuilder, setShowBuilder] = useState<boolean>(() => Boolean(initialDraft?.contract?.wasOpen));
+  const [editingContract, setEditingContract] = useState<LeaseContractRecord | null>(() => {
+    const cid = initialDraft?.contract?.editingContractId;
+    return cid ? (contracts.find(c => c.id === cid) || null) : null;
+  });
   const [savingContract, setSavingContract] = useState(false);
   const [confirmDeleteContractId, setConfirmDeleteContractId] = useState<string | null>(null);
 
   // Builder state
-  const [selectedPropertyId, setSelectedPropertyId] = useState('');
-  const [selectedTenantId, setSelectedTenantId] = useState('');
-  const [contractStatus, setContractStatus] = useState<LeaseContractRecord['status']>('Active');
-  const [contractDate, setContractDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [contractDay, setContractDay] = useState(() => getArabicWeekday(new Date().toISOString().slice(0, 10)));
-  const [contractTime, setContractTime] = useState('');
-  const [notaryOffice, setNotaryOffice] = useState('');
-  const [notaryOfficial, setNotaryOfficial] = useState('');
-  const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [endDate, setEndDate] = useState(() => addOneYearMinusOneDay(new Date().toISOString().slice(0, 10)));
-  const [leaseDuration, setLeaseDuration] = useState('سنة واحدة');
-  const [terminationNoticePeriod, setTerminationNoticePeriod] = useState(contractTemplate.terminationNoticePeriod || 'شهر');
-  const [lateGracePeriod, setLateGracePeriod] = useState(contractTemplate.lateGracePeriod || 'أسبوع');
+  const cd = initialDraft?.contract || {};
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string>(cd.selectedPropertyId || '');
+  const [selectedTenantId, setSelectedTenantId] = useState<string>(cd.selectedTenantId || '');
+  const [contractStatus, setContractStatus] = useState<LeaseContractRecord['status']>(cd.contractStatus || 'Active');
+  const [contractDate, setContractDate] = useState<string>(() => cd.contractDate || new Date().toISOString().slice(0, 10));
+  const [contractDay, setContractDay] = useState<string>(() => cd.contractDay || getArabicWeekday(cd.contractDate || new Date().toISOString().slice(0, 10)));
+  const [contractTime, setContractTime] = useState<string>(cd.contractTime || '');
+  const [notaryOffice, setNotaryOffice] = useState<string>(cd.notaryOffice || '');
+  const [notaryOfficial, setNotaryOfficial] = useState<string>(cd.notaryOfficial || '');
+  const [startDate, setStartDate] = useState<string>(() => cd.startDate || new Date().toISOString().slice(0, 10));
+  const [endDate, setEndDate] = useState<string>(() => cd.endDate || addOneYearMinusOneDay(cd.startDate || new Date().toISOString().slice(0, 10)));
+  const [leaseDuration, setLeaseDuration] = useState<string>(cd.leaseDuration || 'سنة واحدة');
+  const [terminationNoticePeriod, setTerminationNoticePeriod] = useState<string>(cd.terminationNoticePeriod || contractTemplate.terminationNoticePeriod || 'شهر');
+  const [lateGracePeriod, setLateGracePeriod] = useState<string>(cd.lateGracePeriod || contractTemplate.lateGracePeriod || 'أسبوع');
+
+  const hydratedLandlord = useMemo(
+    () => hydrateLandlordWithPersonalId(landlord, user?.id, user?.email, user?.isDemo),
+    [landlord, user?.id, user?.email, user?.isDemo]
+  );
 
   // Auto-filled snapshot fields (editable)
-  const [landlordNameAR, setLandlordNameAR] = useState(landlord.nameAR || landlord.nameEN);
-  const [landlordNationalId, setLandlordNationalId] = useState(landlord.nationalId || '');
-  const [landlordNationalityAR, setLandlordNationalityAR] = useState(landlord.nationalityAR || 'مصري الجنسية');
-  const [landlordReligionAR, setLandlordReligionAR] = useState(landlord.religionAR || '');
-  const [landlordAddressAR, setLandlordAddressAR] = useState(landlord.addressAR || '');
-  const [landlordInstapayPhone, setLandlordInstapayPhone] = useState(landlord.instapayPhone || landlord.contactPhone || '');
+  const [landlordNameAR, setLandlordNameAR] = useState<string>(cd.landlordNameAR ?? (hydratedLandlord.nameAR || hydratedLandlord.nameEN));
+  const [landlordNationalId, setLandlordNationalId] = useState<string>(cd.landlordNationalId ?? (hydratedLandlord.nationalId || ''));
+  const [landlordNationalityAR, setLandlordNationalityAR] = useState<string>(cd.landlordNationalityAR ?? (hydratedLandlord.nationalityAR || 'مصري الجنسية'));
+  const [landlordReligionAR, setLandlordReligionAR] = useState<string>(cd.landlordReligionAR ?? (hydratedLandlord.religionAR || ''));
+  const [landlordAddressAR, setLandlordAddressAR] = useState<string>(cd.landlordAddressAR ?? (hydratedLandlord.addressAR || ''));
+  const [landlordInstapayPhone, setLandlordInstapayPhone] = useState<string>(cd.landlordInstapayPhone ?? (hydratedLandlord.instapayPhone || hydratedLandlord.contactPhone || ''));
 
-  const [tenantNameAR, setTenantNameAR] = useState('');
-  const [tenantNationalId, setTenantNationalId] = useState('');
-  const [tenantIdIssuePlace, setTenantIdIssuePlace] = useState('');
-  const [tenantNationalityAR, setTenantNationalityAR] = useState('مصري الجنسية');
-  const [tenantReligionAR, setTenantReligionAR] = useState('');
-  const [tenantAddressAR, setTenantAddressAR] = useState('');
-  const [tenantPhone, setTenantPhone] = useState('');
-  const [tenantEmail, setTenantEmail] = useState('');
+  const [tenantNameAR, setTenantNameAR] = useState<string>(cd.tenantNameAR || '');
+  const [tenantNationalId, setTenantNationalId] = useState<string>(cd.tenantNationalId || '');
+  const [tenantIdIssuePlace, setTenantIdIssuePlace] = useState<string>(cd.tenantIdIssuePlace || '');
+  const [tenantNationalityAR, setTenantNationalityAR] = useState<string>(cd.tenantNationalityAR || 'مصري الجنسية');
+  const [tenantReligionAR, setTenantReligionAR] = useState<string>(cd.tenantReligionAR || '');
+  const [tenantAddressAR, setTenantAddressAR] = useState<string>(cd.tenantAddressAR || '');
+  const [tenantPhone, setTenantPhone] = useState<string>(cd.tenantPhone || '');
+  const [tenantEmail, setTenantEmail] = useState<string>(cd.tenantEmail || '');
 
-  const [unitCode, setUnitCode] = useState('');
-  const [unitNumber, setUnitNumber] = useState('');
-  const [floorNumber, setFloorNumber] = useState('الأول');
-  const [unitAddressAR, setUnitAddressAR] = useState('');
-  const [usagePurposeAR, setUsagePurposeAR] = useState('كسكن عائلي');
-  const [monthlyRent, setMonthlyRent] = useState('0');
-  const [monthlyRentWords, setMonthlyRentWords] = useState('');
-  const [securityDeposit, setSecurityDeposit] = useState('0');
-  const [securityDepositWords, setSecurityDepositWords] = useState('');
-  const [currency, setCurrency] = useState<'EGP' | 'USD' | 'SAR' | 'EUR'>('EGP');
-  const [inventoryText, setInventoryText] = useState('');
+  const [unitCode, setUnitCode] = useState<string>(cd.unitCode || '');
+  const [unitNumber, setUnitNumber] = useState<string>(cd.unitNumber || '');
+  const [floorNumber, setFloorNumber] = useState<string>(cd.floorNumber || 'الأول');
+  const [unitAddressAR, setUnitAddressAR] = useState<string>(cd.unitAddressAR || '');
+  const [usagePurposeAR, setUsagePurposeAR] = useState<string>(cd.usagePurposeAR || 'كسكن عائلي');
+  const [monthlyRent, setMonthlyRent] = useState<string>(cd.monthlyRent ?? '0');
+  const [monthlyRentWords, setMonthlyRentWords] = useState<string>(cd.monthlyRentWords || '');
+  const [securityDeposit, setSecurityDeposit] = useState<string>(cd.securityDeposit ?? '0');
+  const [securityDepositWords, setSecurityDepositWords] = useState<string>(cd.securityDepositWords || '');
+  const [currency, setCurrency] = useState<'EGP' | 'USD' | 'SAR' | 'EUR'>(cd.currency || 'EGP');
+  const [inventoryText, setInventoryText] = useState<string>(cd.inventoryText || '');
   const [draftClauses, setDraftClauses] = useState<ContractClauseItem[]>(contractTemplate.clauses);
   const [showBuilderClauses, setShowBuilderClauses] = useState(false);
 
-  // Landlord Profile Editor State
-  const [lpForm, setLpForm] = useState<LandlordProfile>(landlord);
+  // Landlord / Personal Profile Editor State (persists unsaved draft across sub-tabs & reloads)
+  const [lpDirty, setLpDirty] = useState<boolean>(() => Boolean(initialDraft?.landlord?.dirty));
+  const [lpForm, setLpForm] = useState<LandlordProfile>(() =>
+    initialDraft?.landlord?.dirty && initialDraft?.landlord?.form
+      ? { ...hydratedLandlord, ...initialDraft.landlord.form }
+      : hydratedLandlord
+  );
   const [savingLandlord, setSavingLandlord] = useState(false);
 
   useEffect(() => {
-    setLpForm(landlord);
-  }, [landlord]);
+    if (!lpDirty) {
+      setLpForm(hydratedLandlord);
+    }
+  }, [hydratedLandlord, lpDirty]);
 
-  // Tenant Profile Editor State
-  const [editingTenant, setEditingTenant] = useState<TenantProfile | null>(null);
-  const [showTenantForm, setShowTenantForm] = useState(false);
+  // Tenant Profile Editor State (auto-restores paused in-progress registration)
+  const td = initialDraft?.tenant || {};
+  const hasSavedTenantDraft = Boolean(
+    td.fullName || td.nationalId || td.idIssuePlace || td.religionAR || td.addressAR || td.phone || td.email
+  );
+  const hasSavedContractDraft = Boolean(
+    cd.hasEdits && (cd.wasOpen || cd.tenantNameAR || cd.tenantNationalId || cd.unitAddressAR || cd.monthlyRent !== '0')
+  );
+
+  const [editingTenant, setEditingTenant] = useState<TenantProfile | null>(() => {
+    const tid = td.editingTenantId;
+    return tid ? (tenants.find(t => t.id === tid) || null) : null;
+  });
+  const [showTenantForm, setShowTenantForm] = useState<boolean>(() => Boolean(td.wasOpen && hasSavedTenantDraft));
   const [savingTenant, setSavingTenant] = useState(false);
   const [confirmDeleteTenantId, setConfirmDeleteTenantId] = useState<string | null>(null);
-  const [tFullName, setTFullName] = useState('');
-  const [tNationalId, setTNationalId] = useState('');
-  const [tIdIssuePlace, setTIdIssuePlace] = useState('');
-  const [tNationalityAR, setTNationalityAR] = useState('مصري الجنسية');
-  const [tReligionAR, setTReligionAR] = useState('');
-  const [tAddressAR, setTAddressAR] = useState('');
-  const [tPhone, setTPhone] = useState('');
-  const [tEmail, setTEmail] = useState('');
+  const [tFullName, setTFullName] = useState<string>(td.fullName || '');
+  const [tNationalId, setTNationalId] = useState<string>(td.nationalId || '');
+  const [tIdIssuePlace, setTIdIssuePlace] = useState<string>(td.idIssuePlace || '');
+  const [tNationalityAR, setTNationalityAR] = useState<string>(td.nationalityAR || 'مصري الجنسية');
+  const [tReligionAR, setTReligionAR] = useState<string>(td.religionAR || '');
+  const [tAddressAR, setTAddressAR] = useState<string>(td.addressAR || '');
+  const [tPhone, setTPhone] = useState<string>(td.phone || '');
+  const [tEmail, setTEmail] = useState<string>(td.email || '');
+  const [contractDraftEdits, setContractDraftEdits] = useState<boolean>(() => Boolean(hasSavedContractDraft));
+
+  // Sync propertyRole & language dynamically
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncRoleAndLang = () => {
+      setPropertyRole(getActivePropertyRole());
+      setAppLang(getAppLang());
+    };
+    window.addEventListener('forecaster:property-role-changed', syncRoleAndLang);
+    window.addEventListener('forecaster:auth-changed', syncRoleAndLang);
+    window.addEventListener('forecaster:lang-changed', syncRoleAndLang);
+    window.addEventListener('storage', syncRoleAndLang);
+    return () => {
+      window.removeEventListener('forecaster:property-role-changed', syncRoleAndLang);
+      window.removeEventListener('forecaster:auth-changed', syncRoleAndLang);
+      window.removeEventListener('forecaster:lang-changed', syncRoleAndLang);
+      window.removeEventListener('storage', syncRoleAndLang);
+    };
+  }, []);
+
+  // Build snapshot & persist drafts (debounced + immediate flush on blur/unmount)
+  const buildDraftPayload = () => {
+    const hasTenantValues = Boolean(
+      tFullName.trim() ||
+        tNationalId.trim() ||
+        tIdIssuePlace.trim() ||
+        tReligionAR.trim() ||
+        tAddressAR.trim() ||
+        tPhone.trim() ||
+        tEmail.trim()
+    );
+    return {
+      tenant: hasTenantValues
+        ? {
+            wasOpen: showTenantForm,
+            editingTenantId: editingTenant?.id || null,
+            fullName: tFullName,
+            nationalId: tNationalId,
+            idIssuePlace: tIdIssuePlace,
+            nationalityAR: tNationalityAR,
+            religionAR: tReligionAR,
+            addressAR: tAddressAR,
+            phone: tPhone,
+            email: tEmail,
+            updatedAt: new Date().toISOString()
+          }
+        : null,
+      landlord: lpDirty ? { dirty: true, form: lpForm, updatedAt: new Date().toISOString() } : null,
+      contract:
+        showBuilder || contractDraftEdits
+          ? {
+              hasEdits: true,
+              wasOpen: showBuilder,
+              editingContractId: editingContract?.id || null,
+              selectedPropertyId,
+              selectedTenantId,
+              contractStatus,
+              contractDate,
+              contractDay,
+              contractTime,
+              notaryOffice,
+              notaryOfficial,
+              startDate,
+              endDate,
+              leaseDuration,
+              terminationNoticePeriod,
+              lateGracePeriod,
+              landlordNameAR,
+              landlordNationalId,
+              landlordNationalityAR,
+              landlordReligionAR,
+              landlordAddressAR,
+              landlordInstapayPhone,
+              tenantNameAR,
+              tenantNationalId,
+              tenantIdIssuePlace,
+              tenantNationalityAR,
+              tenantReligionAR,
+              tenantAddressAR,
+              tenantPhone,
+              tenantEmail,
+              unitCode,
+              unitNumber,
+              floorNumber,
+              unitAddressAR,
+              usagePurposeAR,
+              monthlyRent,
+              monthlyRentWords,
+              securityDeposit,
+              securityDepositWords,
+              currency,
+              inventoryText,
+              updatedAt: new Date().toISOString()
+            }
+          : null
+    };
+  };
+
+  const draftBuilderRef = useRef<() => ReturnType<typeof buildDraftPayload>>(buildDraftPayload);
+  draftBuilderRef.current = buildDraftPayload;
+
+  const persistWorkspaceDraftNow = () => {
+    if (typeof window === 'undefined') return;
+    try {
+      const storage = user?.isDemo ? window.sessionStorage : window.localStorage;
+      const next = draftBuilderRef.current();
+      if (!next.tenant && !next.landlord && !next.contract) {
+        storage.removeItem(draftStorageKey);
+      } else {
+        storage.setItem(draftStorageKey, JSON.stringify(next));
+      }
+    } catch {
+      // ignore quota/storage errors
+    }
+  };
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      persistWorkspaceDraftNow();
+    }, 220);
+    return () => {
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    showTenantForm,
+    editingTenant,
+    tFullName,
+    tNationalId,
+    tIdIssuePlace,
+    tNationalityAR,
+    tReligionAR,
+    tAddressAR,
+    tPhone,
+    tEmail,
+    lpDirty,
+    lpForm,
+    showBuilder,
+    contractDraftEdits,
+    editingContract,
+    selectedPropertyId,
+    selectedTenantId,
+    contractStatus,
+    contractDate,
+    contractDay,
+    contractTime,
+    notaryOffice,
+    notaryOfficial,
+    startDate,
+    endDate,
+    leaseDuration,
+    terminationNoticePeriod,
+    lateGracePeriod,
+    landlordNameAR,
+    landlordNationalId,
+    landlordNationalityAR,
+    landlordReligionAR,
+    landlordAddressAR,
+    landlordInstapayPhone,
+    tenantNameAR,
+    tenantNationalId,
+    tenantIdIssuePlace,
+    tenantNationalityAR,
+    tenantReligionAR,
+    tenantAddressAR,
+    tenantPhone,
+    tenantEmail,
+    unitCode,
+    unitNumber,
+    floorNumber,
+    unitAddressAR,
+    usagePurposeAR,
+    monthlyRent,
+    monthlyRentWords,
+    securityDeposit,
+    securityDepositWords,
+    currency,
+    inventoryText
+  ]);
+
+  // Flush synchronously before unmount (tab switch) or mobile pagehide
+  useEffect(() => {
+    const onPageHide = () => persistWorkspaceDraftNow();
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      persistWorkspaceDraftNow();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftStorageKey]);
+
+  const clearTenantDraft = () => {
+    setEditingTenant(null);
+    setTFullName('');
+    setTNationalId('');
+    setTIdIssuePlace('');
+    setTNationalityAR('مصري الجنسية');
+    setTReligionAR('');
+    setTAddressAR('');
+    setTPhone('');
+    setTEmail('');
+    setShowTenantForm(false);
+    if (typeof window !== 'undefined') {
+      try {
+        const storage = user?.isDemo ? window.sessionStorage : window.localStorage;
+        const cur = readWorkspaceDraft() || {};
+        delete cur.tenant;
+        if (!cur.landlord && !cur.contract) storage.removeItem(draftStorageKey);
+        else storage.setItem(draftStorageKey, JSON.stringify(cur));
+      } catch {}
+    }
+  };
+
+  const clearContractDraft = () => {
+    setContractDraftEdits(false);
+    setShowBuilder(false);
+    if (typeof window !== 'undefined') {
+      try {
+        const storage = user?.isDemo ? window.sessionStorage : window.localStorage;
+        const cur = readWorkspaceDraft() || {};
+        delete cur.contract;
+        if (!cur.tenant && !cur.landlord) storage.removeItem(draftStorageKey);
+        else storage.setItem(draftStorageKey, JSON.stringify(cur));
+      } catch {}
+    }
+  };
 
   // Master Terms & Conditions Editor State
   const [tplDraft, setTplDraft] = useState<LeaseContractTemplate>(contractTemplate);
@@ -220,12 +505,26 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   }, [contracts, selectedContractId]);
 
   const applyLandlordDefaults = () => {
-    setLandlordNameAR(landlord.nameAR || landlord.nameEN || '');
-    setLandlordNationalId(landlord.nationalId || '');
-    setLandlordNationalityAR(landlord.nationalityAR || 'مصري الجنسية');
-    setLandlordReligionAR(landlord.religionAR || '');
-    setLandlordAddressAR(landlord.addressAR || '');
-    setLandlordInstapayPhone(landlord.instapayPhone || landlord.contactPhone || '');
+    const src = hydratedLandlord;
+    setLandlordNameAR(src.nameAR || src.nameEN || '');
+    setLandlordNationalId(src.nationalId || '');
+    setLandlordNationalityAR(src.nationalityAR || 'مصري الجنسية');
+    setLandlordReligionAR(src.religionAR || '');
+    setLandlordAddressAR(src.addressAR || '');
+    setLandlordInstapayPhone(src.instapayPhone || src.contactPhone || '');
+  };
+
+  const applyPersonalIdToTenantFields = () => {
+    const personal = loadPersonalRentalIdentity(user?.id, user?.email, user?.isDemo) || lpForm;
+    setSelectedTenantId('');
+    setTenantNameAR(personal.nameAR || personal.nameEN || '');
+    setTenantNationalId(personal.nationalId || '');
+    setTenantIdIssuePlace((personal as any).idIssuePlace || '');
+    setTenantNationalityAR(personal.nationalityAR || 'مصري الجنسية');
+    setTenantReligionAR(personal.religionAR || '');
+    setTenantAddressAR(personal.addressAR || '');
+    setTenantPhone(personal.contactPhone || personal.instapayPhone || '');
+    setTenantEmail(personal.contactEmail || user?.email || '');
   };
 
   const applyTenantSelection = (t: TenantProfile | undefined) => {
@@ -283,6 +582,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     const today = new Date().toISOString().slice(0, 10);
     const oneYearEnd = addOneYearMinusOneDay(today);
     setEditingContract(null);
+    setContractDraftEdits(true);
     setContractStatus('Active');
     setContractDate(today);
     setContractDay(getArabicWeekday(today));
@@ -296,7 +596,17 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     setLateGracePeriod(contractTemplate.lateGracePeriod || 'أسبوع');
     setDraftClauses(JSON.parse(JSON.stringify(contractTemplate.clauses)));
     setShowBuilderClauses(false);
-    applyLandlordDefaults();
+    if (propertyRole === 'tenant') {
+      // Under Tenant mode, user's own personal ID fills Second Party (Tenant) while Landlord stays scoped to the lease record
+      setLandlordNameAR('');
+      setLandlordNationalId('');
+      setLandlordNationalityAR('مصري الجنسية');
+      setLandlordReligionAR('');
+      setLandlordAddressAR('');
+      setLandlordInstapayPhone('');
+    } else {
+      applyLandlordDefaults();
+    }
 
     const targetProp = seedProperty || properties[0];
     if (targetProp) {
@@ -304,7 +614,11 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     } else {
       setSelectedPropertyId('');
       setSelectedTenantId(tenants[0]?.id || '');
-      if (tenants[0]) applyTenantSelection(tenants[0]);
+      if (propertyRole === 'tenant') {
+        applyPersonalIdToTenantFields();
+      } else if (tenants[0]) {
+        applyTenantSelection(tenants[0]);
+      }
     }
     setSubTab('contracts');
     setShowBuilder(true);
@@ -509,7 +823,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
         setSelectedContractId(res.contract.id);
         onNotify('success', `Generated auto-filled contract ${res.contract.contractNumber}.`);
       }
-      setShowBuilder(false);
+      clearContractDraft();
     } catch (err: any) {
       onNotify('error', err?.message || 'Failed to save lease contract.');
     } finally {
@@ -552,9 +866,38 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     }
     setSavingLandlord(true);
     try {
+      const savedPersonal = savePersonalRentalIdentity(lpForm, user?.id, user?.email, user?.isDemo);
       const res = await propertyApi.updateLandlord(token, lpForm);
       onLandlordUpdated(res.landlord);
-      onNotify('success', 'Saved Landlord National ID & personal profile.');
+      setLpDirty(false);
+      // Clear landlord draft
+      if (typeof window !== 'undefined') {
+        try {
+          const storage = user?.isDemo ? window.sessionStorage : window.localStorage;
+          const cur = readWorkspaceDraft() || {};
+          delete cur.landlord;
+          if (!cur.tenant && !cur.contract) storage.removeItem(draftStorageKey);
+          else storage.setItem(draftStorageKey, JSON.stringify(cur));
+        } catch {}
+      }
+      // Mirror onto auth user profile if non-demo so role switches retain personal ID
+      if (!user?.isDemo && token && token !== 'demo') {
+        fetch('/api/auth/profile', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+            'X-User-Email': user?.email || ''
+          },
+          body: JSON.stringify({ personalRentalId: savedPersonal })
+        }).catch(() => {});
+      }
+      onNotify(
+        'success',
+        appLang === 'ar'
+          ? 'تم حفظ الهوية الشخصية وملف المؤجر بنجاح.'
+          : 'Saved Landlord National ID & personal profile.'
+      );
     } catch (err: any) {
       onNotify('error', err?.message || 'Failed to save Landlord profile.');
     } finally {
@@ -563,15 +906,30 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   };
 
   const openAddTenant = () => {
+    const existing = readWorkspaceDraft()?.tenant;
+    const isPausedNew = existing && !existing.editingTenantId && Boolean(
+      existing.fullName || existing.nationalId || existing.idIssuePlace || existing.religionAR || existing.addressAR || existing.phone || existing.email
+    );
     setEditingTenant(null);
-    setTFullName('');
-    setTNationalId('');
-    setTIdIssuePlace('');
-    setTNationalityAR('مصري الجنسية');
-    setTReligionAR('');
-    setTAddressAR('');
-    setTPhone('');
-    setTEmail('');
+    if (isPausedNew) {
+      setTFullName(existing.fullName || '');
+      setTNationalId(existing.nationalId || '');
+      setTIdIssuePlace(existing.idIssuePlace || '');
+      setTNationalityAR(existing.nationalityAR || 'مصري الجنسية');
+      setTReligionAR(existing.religionAR || '');
+      setTAddressAR(existing.addressAR || '');
+      setTPhone(existing.phone || '');
+      setTEmail(existing.email || '');
+    } else {
+      setTFullName('');
+      setTNationalId('');
+      setTIdIssuePlace('');
+      setTNationalityAR('مصري الجنسية');
+      setTReligionAR('');
+      setTAddressAR('');
+      setTPhone('');
+      setTEmail('');
+    }
     setShowTenantForm(true);
   };
 
@@ -615,7 +973,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
         onTenantAdded(res.tenant);
         onNotify('success', `Registered tenant ${res.tenant.fullName}.`);
       }
-      setShowTenantForm(false);
+      clearTenantDraft();
     } catch (err: any) {
       onNotify('error', err?.message || 'Unable to save tenant National ID record.');
     } finally {
@@ -814,7 +1172,59 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
         </div>
       ) : (
         <div className="no-print bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Mobile Sub-Tab Dropdown (< 768px only) */}
+          <div className="relative md:hidden flex-1 min-w-[200px]">
+            <button
+              type="button"
+              onClick={() => setMobileSubTabOpen(prev => !prev)}
+              aria-expanded={mobileSubTabOpen}
+              aria-haspopup="listbox"
+              className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white flex items-center justify-between gap-2 cursor-pointer"
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Menu className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span className="truncate">
+                  {subTab === 'contracts'
+                    ? (appLang === 'ar' ? `عقود الإيجار (${contracts.length})` : `Lease Contracts (${contracts.length})`)
+                    : subTab === 'parties'
+                    ? (appLang === 'ar' ? `سجل الهويات (${tenants.length + 1})` : `National ID Registry (${tenants.length + 1})`)
+                    : (appLang === 'ar' ? `البنود والشروط (${tplDraft.clauses.length})` : `Terms & Conditions (${tplDraft.clauses.length} Clauses)`)}
+                </span>
+              </span>
+              <ChevronDown className={`w-4 h-4 text-slate-500 transition-transform ${mobileSubTabOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {mobileSubTabOpen && (
+              <div className="absolute start-0 end-0 top-full mt-1.5 z-40 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-lg p-1.5 space-y-1">
+                {(
+                  [
+                    ['contracts', appLang === 'ar' ? `عقود الإيجار (${contracts.length})` : `Lease Contracts (${contracts.length})`],
+                    ['parties', appLang === 'ar' ? `سجل الهويات (${tenants.length + 1})` : `National ID Registry (${tenants.length + 1})`],
+                    ['terms', appLang === 'ar' ? `البنود والشروط (${tplDraft.clauses.length})` : `Terms & Conditions (${tplDraft.clauses.length} Clauses)`]
+                  ] as const
+                ).map(([tabKey, tabLabel]) => (
+                  <button
+                    key={tabKey}
+                    type="button"
+                    onClick={() => {
+                      setSubTab(tabKey);
+                      setMobileSubTabOpen(false);
+                    }}
+                    className={`w-full text-start px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between cursor-pointer ${
+                      subTab === tabKey
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <span>{tabLabel}</span>
+                    {subTab === tabKey && <span>✓</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Desktop Horizontal Sub-Tabs (unchanged) */}
+          <div className="hidden md:flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setSubTab('contracts')}
@@ -1057,22 +1467,117 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
 
       {/* SUB-TAB 2: LANDLORD & TENANT NATIONAL ID REGISTRY */}
       {subTab === 'parties' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* First Party: Landlord National ID Card */}
+        <div className="space-y-4">
+          {Boolean(tFullName.trim() || tNationalId.trim() || tIdIssuePlace.trim() || tAddressAR.trim() || tPhone.trim() || tEmail.trim()) && !showTenantForm && (
+            <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="text-amber-800 dark:text-amber-200 font-semibold">
+                {appLang === 'ar'
+                  ? `مسودة تسجيل هوية محفوظة تلقائياً${tFullName ? `: ${tFullName}` : ''}`
+                  : `Paused ID registration draft auto-saved${tFullName ? `: ${tFullName}` : ''}`}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowTenantForm(true)}
+                  className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
+                >
+                  {appLang === 'ar' ? 'استكمال المسودة' : 'Resume Draft'}
+                </button>
+                <button
+                  type="button"
+                  onClick={clearTenantDraft}
+                  className="px-3 py-1.5 rounded-xl border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 font-semibold cursor-pointer"
+                >
+                  {appLang === 'ar' ? 'تجاهل' : 'Discard'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* First Party: User Personal / Landlord National ID Card */}
           <form
             onSubmit={handleSaveLandlordProfile}
             className="lg:col-span-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 space-y-4 text-xs"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+            <div className="flex items-start justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
               <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  First Party — Landlord National ID (الطرف الأول المؤجر)
-                </h3>
-                <p className="text-[11px] text-slate-500">
-                  Auto-fills landlord name, 14-digit National ID, address, and Instapay number in every contract.
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    {propertyRole === 'tenant'
+                      ? (appLang === 'ar' ? 'بيانات هويتي الشخصية (المحفوظة عبر الأدوار)' : 'My Personal National ID (Role-Safe)')
+                      : (appLang === 'ar' ? 'الطرف الأول — هوية المالك / المؤجر' : 'First Party — Landlord National ID (الطرف الأول المؤجر)')}
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 uppercase">
+                    {propertyRole}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {propertyRole === 'tenant'
+                    ? (appLang === 'ar'
+                        ? 'تُحفظ هويتك الشخصية هنا دون استبدال هوية المؤجر المسجلة في العقود.'
+                        : 'Your own ID stays saved across Landlord / Tenant / Both switches without overwriting counterparty Landlord IDs on lease records.')
+                    : 'Auto-fills landlord name, 14-digit National ID, address, and Instapay number in every contract.'}
                 </p>
               </div>
+              {lpDirty && (
+                <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-[10px] font-bold shrink-0">
+                  {appLang === 'ar' ? 'مسودة غير محفوظة' : 'Draft Saved'}
+                </span>
+              )}
             </div>
+
+            {/* Hydrated Saved Landlord / Personal ID Summary Card */}
+            {(propertyRole === 'landlord' || propertyRole === 'both' || Boolean(hydratedLandlord.nationalId || hydratedLandlord.addressAR || hydratedLandlord.instapayPhone)) && (
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700/80 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                    {propertyRole === 'tenant'
+                      ? (appLang === 'ar' ? 'الهوية الشخصية المحفوظة' : 'Saved Personal ID')
+                      : (appLang === 'ar' ? 'بيانات هوية المؤجر المحفوظة' : 'Saved Landlord ID Details')}
+                  </span>
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                    hydratedLandlord.nationalId
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}>
+                    {hydratedLandlord.nationalId
+                      ? (appLang === 'ar' ? 'مكتملة' : 'Active')
+                      : (appLang === 'ar' ? 'غير مسجلة بعد' : 'Not Set')}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+                  <div>
+                    <span className="text-slate-400">Name: </span>
+                    <span className="font-bold text-slate-900 dark:text-white">
+                      {hydratedLandlord.nameAR || hydratedLandlord.nameEN || '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">National ID: </span>
+                    <span className="font-mono font-bold text-slate-900 dark:text-white">
+                      <MaskedValue value={hydratedLandlord.nationalId || '—'} maskText="••••••••••••••" />
+                    </span>
+                  </div>
+                  {hydratedLandlord.addressAR && (
+                    <div className="sm:col-span-2">
+                      <span className="text-slate-400">ID Address: </span>
+                      <span dir="rtl" className="font-arabic text-slate-700 dark:text-slate-300">
+                        {hydratedLandlord.addressAR}
+                      </span>
+                    </div>
+                  )}
+                  {(hydratedLandlord.instapayPhone || hydratedLandlord.contactPhone) && (
+                    <div>
+                      <span className="text-slate-400">Instapay/Phone: </span>
+                      <span className="font-mono text-slate-700 dark:text-slate-300">
+                        <MaskedValue value={hydratedLandlord.instapayPhone || hydratedLandlord.contactPhone} maskText="••••••••••" />
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -1084,7 +1589,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   type="text"
                   required
                   value={lpForm.nameAR || ''}
-                  onChange={e => setLpForm({ ...lpForm, nameAR: e.target.value })}
+                  onChange={e => { setLpDirty(true); setLpForm({ ...lpForm, nameAR: e.target.value }); }}
+                  onBlur={persistWorkspaceDraftNow}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                 />
               </div>
@@ -1096,7 +1602,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   type="text"
                   required
                   value={lpForm.nameEN || ''}
-                  onChange={e => setLpForm({ ...lpForm, nameEN: e.target.value })}
+                  onChange={e => { setLpDirty(true); setLpForm({ ...lpForm, nameEN: e.target.value }); }}
+                  onBlur={persistWorkspaceDraftNow}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                 />
               </div>
@@ -1110,7 +1617,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                 <input
                   type="text"
                   value={lpForm.nationalId || ''}
-                  onChange={e => setLpForm({ ...lpForm, nationalId: e.target.value })}
+                  onChange={e => { setLpDirty(true); setLpForm({ ...lpForm, nationalId: e.target.value }); }}
+                  onBlur={persistWorkspaceDraftNow}
                   placeholder="e.g., 14-digit National ID"
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
                 />
@@ -1123,7 +1631,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   dir="rtl"
                   type="text"
                   value={lpForm.nationalityAR || ''}
-                  onChange={e => setLpForm({ ...lpForm, nationalityAR: e.target.value })}
+                  onChange={e => { setLpDirty(true); setLpForm({ ...lpForm, nationalityAR: e.target.value }); }}
+                  onBlur={persistWorkspaceDraftNow}
                   placeholder="مصري الجنسية"
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                 />
@@ -1136,7 +1645,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   dir="rtl"
                   type="text"
                   value={lpForm.religionAR || ''}
-                  onChange={e => setLpForm({ ...lpForm, religionAR: e.target.value })}
+                  onChange={e => { setLpDirty(true); setLpForm({ ...lpForm, religionAR: e.target.value }); }}
+                  onBlur={persistWorkspaceDraftNow}
                   placeholder="e.g., الديانة"
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                 />
@@ -1151,7 +1661,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                 dir="rtl"
                 type="text"
                 value={lpForm.addressAR || ''}
-                onChange={e => setLpForm({ ...lpForm, addressAR: e.target.value })}
+                onChange={e => { setLpDirty(true); setLpForm({ ...lpForm, addressAR: e.target.value }); }}
+                onBlur={persistWorkspaceDraftNow}
                 placeholder="e.g., Street, District, Governorate"
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
               />
@@ -1165,7 +1676,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                 <input
                   type="tel"
                   value={lpForm.instapayPhone || ''}
-                  onChange={e => setLpForm({ ...lpForm, instapayPhone: e.target.value })}
+                  onChange={e => { setLpDirty(true); setLpForm({ ...lpForm, instapayPhone: e.target.value }); }}
+                  onBlur={persistWorkspaceDraftNow}
                   placeholder="e.g., 01000000000"
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
                 />
@@ -1177,7 +1689,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                 <input
                   type="tel"
                   value={lpForm.contactPhone || ''}
-                  onChange={e => setLpForm({ ...lpForm, contactPhone: e.target.value })}
+                  onChange={e => { setLpDirty(true); setLpForm({ ...lpForm, contactPhone: e.target.value }); }}
+                  onBlur={persistWorkspaceDraftNow}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
                 />
               </div>
@@ -1188,14 +1701,27 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                 <input
                   type="email"
                   value={lpForm.contactEmail || ''}
-                  onChange={e => setLpForm({ ...lpForm, contactEmail: e.target.value })}
+                  onChange={e => { setLpDirty(true); setLpForm({ ...lpForm, contactEmail: e.target.value }); }}
+                  onBlur={persistWorkspaceDraftNow}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                 />
               </div>
             </div>
 
             {(canEdit || canCustomize) && (
-              <div className="pt-2 flex justify-end">
+              <div className="pt-2 flex justify-end gap-2">
+                {lpDirty && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLpDirty(false);
+                      setLpForm(hydratedLandlord);
+                    }}
+                    className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-semibold cursor-pointer"
+                  >
+                    {appLang === 'ar' ? 'تراجع' : 'Reset'}
+                  </button>
+                )}
                 <button
                   type="submit"
                   disabled={savingLandlord}
@@ -1208,7 +1734,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
             )}
           </form>
 
-          {/* Second Party: Registered Tenants Directory */}
+          {/* Second Party: Registered Counterparty IDs Directory */}
           <div className="lg:col-span-7 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1226,7 +1752,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-blue-600 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Register Tenant ID</span>
+                  <span>{hasSavedTenantDraft && !editingTenant ? 'Resume Tenant ID Draft' : 'Register Tenant ID'}</span>
                 </button>
               )}
             </div>
@@ -1325,6 +1851,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                 </table>
               </div>
             )}
+          </div>
           </div>
         </div>
       )}
@@ -1708,7 +2235,16 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
               {/* Landlord & Tenant Auto-filled Details */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
-                  <p className="font-bold text-slate-800 dark:text-slate-200">First Party — Landlord (المؤجر)</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-bold text-slate-800 dark:text-slate-200">First Party — Landlord (المؤجر)</p>
+                    <button
+                      type="button"
+                      onClick={applyLandlordDefaults}
+                      className="text-[10px] font-semibold px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 cursor-pointer"
+                    >
+                      Use Saved Landlord ID
+                    </button>
+                  </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="block text-slate-500 mb-0.5">Name (AR)</label>
@@ -1716,7 +2252,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                         dir="rtl"
                         type="text"
                         value={landlordNameAR}
-                        onChange={e => setLandlordNameAR(e.target.value)}
+                        onChange={e => { setContractDraftEdits(true); setLandlordNameAR(e.target.value); }}
+                        onBlur={persistWorkspaceDraftNow}
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                       />
                     </div>
@@ -1725,7 +2262,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                       <input
                         type="text"
                         value={landlordNationalId}
-                        onChange={e => setLandlordNationalId(e.target.value)}
+                        onChange={e => { setContractDraftEdits(true); setLandlordNationalId(e.target.value); }}
+                        onBlur={persistWorkspaceDraftNow}
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
                       />
                     </div>
@@ -1737,7 +2275,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                         dir="rtl"
                         type="text"
                         value={landlordNationalityAR}
-                        onChange={e => setLandlordNationalityAR(e.target.value)}
+                        onChange={e => { setContractDraftEdits(true); setLandlordNationalityAR(e.target.value); }}
+                        onBlur={persistWorkspaceDraftNow}
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                       />
                     </div>
@@ -1746,7 +2285,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                       <input
                         type="text"
                         value={landlordInstapayPhone}
-                        onChange={e => setLandlordInstapayPhone(e.target.value)}
+                        onChange={e => { setContractDraftEdits(true); setLandlordInstapayPhone(e.target.value); }}
+                        onBlur={persistWorkspaceDraftNow}
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
                       />
                     </div>
@@ -1757,14 +2297,26 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                       dir="rtl"
                       type="text"
                       value={landlordAddressAR}
-                      onChange={e => setLandlordAddressAR(e.target.value)}
+                      onChange={e => { setContractDraftEdits(true); setLandlordAddressAR(e.target.value); }}
+                      onBlur={persistWorkspaceDraftNow}
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                     />
                   </div>
                 </div>
 
                 <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
-                  <p className="font-bold text-slate-800 dark:text-slate-200">Second Party — Tenant (المستأجر)</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-bold text-slate-800 dark:text-slate-200">Second Party — Tenant (المستأجر)</p>
+                    {(propertyRole === 'tenant' || propertyRole === 'both') && (
+                      <button
+                        type="button"
+                        onClick={applyPersonalIdToTenantFields}
+                        className="text-[10px] font-semibold px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 cursor-pointer"
+                      >
+                        Use My Personal ID
+                      </button>
+                    )}
+                  </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="block text-slate-500 mb-0.5">Full Name (AR) *</label>
@@ -2054,21 +2606,30 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                 )}
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setShowBuilder(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-semibold cursor-pointer"
+                  onClick={clearContractDraft}
+                  className="px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 font-semibold cursor-pointer"
                 >
-                  Cancel
+                  Discard Draft
                 </button>
-                <button
-                  type="submit"
-                  disabled={savingContract}
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
-                >
-                  {savingContract ? 'Saving...' : editingContract ? 'Update Contract' : 'Create Auto-Filled Contract'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => { persistWorkspaceDraftNow(); setShowBuilder(false); }}
+                    className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-semibold cursor-pointer"
+                  >
+                    Pause &amp; Close
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingContract}
+                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
+                  >
+                    {savingContract ? 'Saving...' : editingContract ? 'Update Contract' : 'Create Auto-Filled Contract'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
@@ -2079,19 +2640,24 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
       {showTenantForm && (
         <div
           className="no-print fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4"
-          onClick={() => setShowTenantForm(false)}
+          onClick={() => { persistWorkspaceDraftNow(); setShowTenantForm(false); }}
         >
           <div
             className="w-full max-w-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-6 space-y-4 text-xs"
             onClick={e => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
-              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                {editingTenant ? `Edit Tenant: ${editingTenant.fullName}` : 'Register Tenant National ID Profile'}
-              </h4>
+              <div>
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {editingTenant ? `Edit Tenant: ${editingTenant.fullName}` : 'Register Tenant National ID Profile'}
+                </h4>
+                <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
+                  {appLang === 'ar' ? 'يُحفظ كمسودة تلقائياً أثناء الكتابة' : 'Auto-saving draft as you type'}
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setShowTenantForm(false)}
+                onClick={() => { persistWorkspaceDraftNow(); setShowTenantForm(false); }}
                 className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -2109,6 +2675,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   required
                   value={tFullName}
                   onChange={e => setTFullName(e.target.value)}
+                  onBlur={persistWorkspaceDraftNow}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                 />
               </div>
@@ -2122,6 +2689,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                     type="text"
                     value={tNationalId}
                     onChange={e => setTNationalId(e.target.value)}
+                    onBlur={persistWorkspaceDraftNow}
                     placeholder="e.g., 14-digit National ID"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
                   />
@@ -2135,6 +2703,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                     type="text"
                     value={tIdIssuePlace}
                     onChange={e => setTIdIssuePlace(e.target.value)}
+                    onBlur={persistWorkspaceDraftNow}
                     placeholder="e.g., المركز / القسم"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                   />
@@ -2149,6 +2718,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                     type="text"
                     value={tNationalityAR}
                     onChange={e => setTNationalityAR(e.target.value)}
+                    onBlur={persistWorkspaceDraftNow}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                   />
                 </div>
@@ -2159,6 +2729,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                     type="text"
                     value={tReligionAR}
                     onChange={e => setTReligionAR(e.target.value)}
+                    onBlur={persistWorkspaceDraftNow}
                     placeholder="e.g., الديانة"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                   />
@@ -2174,6 +2745,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   type="text"
                   value={tAddressAR}
                   onChange={e => setTAddressAR(e.target.value)}
+                  onBlur={persistWorkspaceDraftNow}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                 />
               </div>
@@ -2185,6 +2757,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                     type="tel"
                     value={tPhone}
                     onChange={e => setTPhone(e.target.value)}
+                    onBlur={persistWorkspaceDraftNow}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
                   />
                 </div>
@@ -2194,26 +2767,36 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                     type="email"
                     value={tEmail}
                     onChange={e => setTEmail(e.target.value)}
+                    onBlur={persistWorkspaceDraftNow}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setShowTenantForm(false)}
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-semibold cursor-pointer"
+                  onClick={clearTenantDraft}
+                  className="px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 font-semibold cursor-pointer"
                 >
-                  Cancel
+                  Discard
                 </button>
-                <button
-                  type="submit"
-                  disabled={savingTenant}
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
-                >
-                  {savingTenant ? 'Saving...' : 'Save Tenant ID'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => { persistWorkspaceDraftNow(); setShowTenantForm(false); }}
+                    className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-semibold cursor-pointer"
+                  >
+                    Pause
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingTenant}
+                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
+                  >
+                    {savingTenant ? 'Saving...' : 'Save Tenant ID'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

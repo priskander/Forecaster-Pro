@@ -54,6 +54,7 @@ import {
   getDemoMemoryWorkspace,
   resetDemoMemoryWorkspace
 } from '../utils/storageSecurity';
+import { hydrateLandlordWithPersonalId, savePersonalRentalIdentity } from '../utils/personalIdStore';
 
 export type EmbeddedRentalTab =
   | 'overview'
@@ -211,7 +212,9 @@ function RentalSuiteEmbedInner() {
       setWorkspaceLoadError('');
       try {
         const res = await propertyApi.fetchWorkspace(activeToken);
-        setWorkspace(normalizePropertyWorkspace(res.workspace));
+        const norm = normalizePropertyWorkspace(res.workspace);
+        norm.landlord = hydrateLandlordWithPersonalId(norm.landlord);
+        setWorkspace(norm);
         auditLogger.flushOfflineQueue().catch(() => {});
       } catch (err: any) {
         const msg = err?.message || 'Unable to load landlord workspace.';
@@ -241,6 +244,7 @@ function RentalSuiteEmbedInner() {
           setToken(DEMO_MEMORY_TOKEN);
           setUser(demoUser);
           const demoWs = normalizePropertyWorkspace(getDemoMemoryWorkspace());
+          demoWs.landlord = hydrateLandlordWithPersonalId(demoWs.landlord, demoUser.id, demoUser.email, true);
           setWorkspace(demoWs);
           return;
         }
@@ -552,6 +556,7 @@ function RentalSuiteEmbedInner() {
   };
 
   const handleLandlordUpdated = (nextLandlord: LandlordProfile) => {
+    savePersonalRentalIdentity(nextLandlord, user?.id, user?.email, Boolean(user?.isDemo));
     setWorkspace(prev => (prev ? { ...prev, landlord: nextLandlord } : prev));
   };
 
