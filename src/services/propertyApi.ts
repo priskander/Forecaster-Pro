@@ -26,7 +26,57 @@ import type {
 } from '../types/propertyReceipt';
 import { DEMO_MEMORY_TOKEN, handleDemoPropertyApiRequest } from '../utils/storageSecurity';
 import { createDefaultReceiptTemplate, normalizePropertyWorkspace } from '../utils/receiptNormalizer';
-import { hydrateLandlordWithPersonalId, savePersonalRentalIdentity } from '../utils/personalIdStore';
+import {
+  hydrateLandlordWithPersonalId,
+  mergeWorkspaceTenants,
+  normalizeTenantProfile,
+  removeLocalTenant,
+  resolveLandlordRegistrationStatus,
+  resolveTenantRegistrationStatus,
+  savePersonalRentalIdentity,
+  upsertLocalTenant
+} from '../utils/personalIdStore';
+
+interface UserScopeContext {
+  id?: string;
+  email?: string;
+  isDemo?: boolean;
+}
+
+function resolveUserScopeContext(scope?: UserScopeContext): UserScopeContext {
+  if (scope && (scope.id || scope.email || scope.isDemo !== undefined)) {
+    return scope;
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      if ((window as any).__forecasterClientDemoMode === true) {
+        return { id: 'demo_local_session', email: 'demo@example.invalid', isDemo: true };
+      }
+      const raw = window.localStorage.getItem('forecaster_auth_user');
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && typeof parsed === 'object') {
+        return { id: parsed.id, email: parsed.email, isDemo: Boolean(parsed.isDemo) };
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return {};
+}
+
+function shouldFallbackOffline(err: unknown): boolean {
+  const status = Number((err as any)?.status || 0);
+  // 401 occurs for Supabase JWT or offline cookie misses against local session routes;
+  // 0 / network errors happen when disconnected or server unreachable.
+  // Explicit 400 validation or 403 viewer forbidden errors must still propagate.
+  if (status === 400 || status === 403 || status === 404) {
+    return false;
+  }
+  if (status === 401 || status === 0 || status >= 500) {
+    return true;
+  }
+  return true;
+}
 
 const ALL_OWNER_PRIVILEGES: PrivilegeKey[] = [
   'receipt:create',
@@ -280,16 +330,20 @@ export const propertyApi = {
     ).catch(() => ({ ok: true }));
   },
 
-  async fetchWorkspace(token: string) {
+  async fetchWorkspace(token: string, userScope?: UserScopeContext) {
+    const scope = resolveUserScopeContext(userScope);
     if (token === DEMO_MEMORY_TOKEN) {
       const demoRes = handleDemoPropertyApiRequest<{
         ok: boolean;
         workspace: PropertyWorkspace;
         rbac: { roles: string[]; responsibilities: string[]; privileges: PrivilegeKey[] };
       }>('/api/property-suite/workspace', { method: 'GET' });
+      const normDemo = normalizePropertyWorkspace(demoRes.workspace);
+      normDemo.landlord = hydrateLandlordWithPersonalId(normDemo.landlord, scope.id || 'demo_local_session', scope.email, true);
+      normDemo.tenants = mergeWorkspaceTenants(normDemo.tenants, scope.id || 'demo_local_session', scope.email, true);
       return {
         ...demoRes,
-        workspace: normalizePropertyWorkspace(demoRes.workspace)
+        workspace: normDemo
       };
     }
     try {
@@ -299,7 +353,8 @@ export const propertyApi = {
         rbac: { roles: string[]; responsibilities: string[]; privileges: PrivilegeKey[] };
       }>('/api/property-suite/workspace', { method: 'GET' }, token);
       const normWs = normalizePropertyWorkspace(res.workspace);
-      normWs.landlord = hydrateLandlordWithPersonalId(normWs.landlord);
+      normWs.landlord = hydrateLandlordWithPersonalId(normWs.landlord, scope.id, scope.email, scope.isDemo);
+      normWs.tenants = mergeWorkspaceTenants(normWs.tenants, scope.id, scope.email, scope.isDemo);
       return {
         ...res,
         workspace: normWs
@@ -308,7 +363,7 @@ export const propertyApi = {
       const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
       if (data?.session?.user) {
         disableOfflineMode();
-        const verified = await verifySupabaseAccessFromServer(data.session.user);
+        const verified = await verifySupabaseAccessFromServer(data.session.user).catch(() => null);
         const u = mapSupabaseUser(data.session.user, verified);
         const now = new Date().toISOString();
         const hydratedLandlord = hydrateLandlordWithPersonalId(
@@ -328,7 +383,7 @@ export const propertyApi = {
           workspace: normalizePropertyWorkspace({
             vaultId: u.vaultId || 'org_default',
             landlord: hydratedLandlord,
-            tenants: [],
+            tenants: mergeWorkspaceTenants([], u.id, u.email, u.isDemo),
             properties: [],
             receipts: [],
             contracts: [],
@@ -357,44 +412,322 @@ export const propertyApi = {
           }
         };
       }
+      // Pure offline fallback for cached authenticated local sessions
+      if (shouldFallbackOffline(err) && typeof window !== 'undefined') {
+        try {
+          const cachedRaw = window.localStorage.getItem('forecaster_auth_user');
+          const cachedUser = cachedRaw ? (JSON.parse(cachedRaw) as UserSession) : null;
+          if (cachedUser?.id) {
+            const now = new Date().toISOString();
+            const hydratedLandlord = hydrateLandlordWithPersonalId(
+              {
+                nameEN: cachedUser.name,
+                nameAR: '',
+                taxRegNo: '',
+                contactPhone: '',
+                contactEmail: cachedUser.email
+              },
+              cachedUser.id,
+              cachedUser.email,
+              Boolean(cachedUser.isDemo)
+            );
+            return {
+              ok: true,
+              workspace: normalizePropertyWorkspace({
+                vaultId: cachedUser.vaultId || 'org_default',
+                landlord: hydratedLandlord,
+                tenants: mergeWorkspaceTenants([], cachedUser.id, cachedUser.email, Boolean(cachedUser.isDemo)),
+                properties: [],
+                receipts: [],
+                contracts: [],
+                template: createDefaultReceiptTemplate({
+                  landlordNameEN: cachedUser.name,
+                  landlordNameAR: '',
+                  portfolioTitleEN: 'Property Portfolio',
+                  portfolioTitleAR: 'محفظة العقارات',
+                  headerTitleEN: 'Rent & Payment Receipt',
+                  headerTitleAR: 'إيصال سداد إيجار',
+                  taxIdLabel: 'Tax ID',
+                  showVatModule: false,
+                  defaultVatPercent: 0,
+                  showSecurityDepositModule: true,
+                  showUtilitiesModule: true,
+                  footerNoteEN: '',
+                  footerNoteAR: '',
+                  updatedAt: now
+                }),
+                updatedAt: now
+              }),
+              rbac: {
+                roles: Array.isArray(cachedUser.roles) ? cachedUser.roles : [],
+                responsibilities: Array.isArray(cachedUser.responsibilities) ? cachedUser.responsibilities : [],
+                privileges: Array.isArray(cachedUser.privileges) ? cachedUser.privileges : []
+              }
+            };
+          }
+        } catch {}
+      }
       throw err;
     }
   },
 
-  async updateLandlord(token: string, payload: Partial<LandlordProfile>) {
-    const res = await requestJson<{ ok: boolean; landlord: LandlordProfile }>(
-      '/api/property-suite/landlord',
-      { method: 'PUT', body: JSON.stringify(payload) },
-      token
-    );
-    if (res?.landlord && token !== DEMO_MEMORY_TOKEN) {
-      savePersonalRentalIdentity(res.landlord);
+  async updateLandlord(token: string, payload: Partial<LandlordProfile>, userScope?: UserScopeContext) {
+    const scope = resolveUserScopeContext(userScope);
+    if (token === DEMO_MEMORY_TOKEN) {
+      const demoRes = handleDemoPropertyApiRequest<{ ok: boolean; landlord: LandlordProfile }>(
+        '/api/property-suite/landlord',
+        { method: 'PUT', body: JSON.stringify(payload) }
+      );
+      savePersonalRentalIdentity(demoRes.landlord, scope.id || 'demo_local_session', scope.email, true);
+      const nextLandlord = hydrateLandlordWithPersonalId(demoRes.landlord, scope.id || 'demo_local_session', scope.email, true);
+      return { ok: true, landlord: nextLandlord, synced: true };
     }
-    return res;
+
+    // 1. Atomic offline-first local persistence FIRST (marks status 'active' when National ID is present)
+    const savedPersonal = savePersonalRentalIdentity(
+      {
+        ...payload,
+        status: resolveLandlordRegistrationStatus(payload),
+        syncPending: true
+      },
+      scope.id,
+      scope.email,
+      scope.isDemo
+    );
+    const localLandlord: LandlordProfile = {
+      ...hydrateLandlordWithPersonalId(payload, scope.id, scope.email, scope.isDemo),
+      nameEN: savedPersonal.nameEN || payload.nameEN || 'Property Owner',
+      nameAR: savedPersonal.nameAR || payload.nameAR || 'المالك / المؤجر',
+      nationalId: savedPersonal.nationalId,
+      nationalityAR: savedPersonal.nationalityAR,
+      religionAR: savedPersonal.religionAR,
+      addressAR: savedPersonal.addressAR,
+      instapayPhone: savedPersonal.instapayPhone,
+      taxRegNo: payload.taxRegNo || '',
+      contactPhone: savedPersonal.contactPhone,
+      contactEmail: savedPersonal.contactEmail,
+      status: resolveLandlordRegistrationStatus(savedPersonal),
+      syncPending: true
+    };
+
+    // 2. Best-effort cloud/server sync without blocking local activation
+    try {
+      const res = await requestJson<{ ok: boolean; landlord: LandlordProfile }>(
+        '/api/property-suite/landlord',
+        { method: 'PUT', body: JSON.stringify(payload) },
+        token
+      );
+      if (res?.landlord) {
+        const reconciledPersonal = savePersonalRentalIdentity(
+          {
+            ...res.landlord,
+            status: resolveLandlordRegistrationStatus(res.landlord),
+            syncPending: false
+          },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        );
+        const syncedLandlord = hydrateLandlordWithPersonalId(
+          { ...res.landlord, status: reconciledPersonal.status, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        );
+        return { ok: true, landlord: syncedLandlord, synced: true };
+      }
+    } catch (err) {
+      if (!shouldFallbackOffline(err)) {
+        throw err;
+      }
+    }
+
+    return { ok: true, landlord: localLandlord, synced: false, offlineSaved: true };
   },
 
-  createTenant(token: string, payload: Partial<TenantProfile>) {
-    return requestJson<{ ok: boolean; tenant: TenantProfile }>(
-      '/api/property-suite/tenants',
-      { method: 'POST', body: JSON.stringify(payload) },
-      token
+  async createTenant(token: string, payload: Partial<TenantProfile>, userScope?: UserScopeContext) {
+    const scope = resolveUserScopeContext(userScope);
+    const cleanName = String(payload.fullName || '').trim();
+    if (!cleanName) {
+      throw new Error('Tenant full name is required.');
+    }
+
+    if (token === DEMO_MEMORY_TOKEN) {
+      const demoRes = handleDemoPropertyApiRequest<{ ok: boolean; tenant: TenantProfile }>(
+        '/api/property-suite/tenants',
+        { method: 'POST', body: JSON.stringify(payload) }
+      );
+      const savedDemo = upsertLocalTenant(
+        { ...demoRes.tenant, status: resolveTenantRegistrationStatus(demoRes.tenant), syncPending: false },
+        scope.id || 'demo_local_session',
+        scope.email,
+        true
+      );
+      return { ok: true, tenant: savedDemo, synced: true };
+    }
+
+    // 1. Atomic offline-first local registration FIRST so status becomes 'active' immediately
+    const now = new Date().toISOString();
+    const tempId = payload.id || `ten_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const localTenant = upsertLocalTenant(
+      {
+        ...payload,
+        id: tempId,
+        fullName: cleanName,
+        status: resolveTenantRegistrationStatus({ ...payload, fullName: cleanName }),
+        syncPending: true,
+        updatedAt: now
+      },
+      scope.id,
+      scope.email,
+      scope.isDemo
     );
+
+    // 2. Best-effort server sync; offline/401 keeps local active registration intact
+    try {
+      const res = await requestJson<{ ok: boolean; tenant: TenantProfile }>(
+        '/api/property-suite/tenants',
+        { method: 'POST', body: JSON.stringify({ ...payload, id: localTenant.id }) },
+        token
+      );
+      if (res?.tenant) {
+        const reconciled = upsertLocalTenant(
+          {
+            ...localTenant,
+            ...res.tenant,
+            status: resolveTenantRegistrationStatus(res.tenant),
+            syncPending: false
+          },
+          scope.id,
+          scope.email,
+          scope.isDemo,
+          localTenant.id
+        );
+        return { ok: true, tenant: reconciled, synced: true };
+      }
+    } catch (err) {
+      if (!shouldFallbackOffline(err)) {
+        removeLocalTenant(localTenant.id, scope.id, scope.email, scope.isDemo);
+        throw err;
+      }
+    }
+
+    return { ok: true, tenant: localTenant, synced: false, offlineSaved: true };
   },
 
-  updateTenant(token: string, id: string, payload: Partial<TenantProfile>) {
-    return requestJson<{ ok: boolean; tenant: TenantProfile }>(
-      `/api/property-suite/tenants/${encodeURIComponent(id)}`,
-      { method: 'PUT', body: JSON.stringify(payload) },
-      token
+  async updateTenant(token: string, id: string, payload: Partial<TenantProfile>, userScope?: UserScopeContext) {
+    const scope = resolveUserScopeContext(userScope);
+    const now = new Date().toISOString();
+
+    if (token === DEMO_MEMORY_TOKEN) {
+      const demoRes = handleDemoPropertyApiRequest<{ ok: boolean; tenant: TenantProfile }>(
+        `/api/property-suite/tenants/${encodeURIComponent(id)}`,
+        { method: 'PUT', body: JSON.stringify(payload) }
+      );
+      const savedDemo = upsertLocalTenant(
+        { ...demoRes.tenant, status: resolveTenantRegistrationStatus(demoRes.tenant), syncPending: false },
+        scope.id || 'demo_local_session',
+        scope.email,
+        true
+      );
+      return { ok: true, tenant: savedDemo, synced: true };
+    }
+
+    // 1. Atomic offline-first update FIRST
+    const localTenant = upsertLocalTenant(
+      {
+        ...payload,
+        id,
+        status: resolveTenantRegistrationStatus({ ...payload, id }),
+        syncPending: true,
+        updatedAt: now
+      },
+      scope.id,
+      scope.email,
+      scope.isDemo
     );
+
+    // 2. Best-effort server sync (if 404 because record was created offline/pending locally, promote via POST)
+    try {
+      const res = await requestJson<{ ok: boolean; tenant: TenantProfile }>(
+        `/api/property-suite/tenants/${encodeURIComponent(id)}`,
+        { method: 'PUT', body: JSON.stringify(payload) },
+        token
+      );
+      if (res?.tenant) {
+        const reconciled = upsertLocalTenant(
+          {
+            ...localTenant,
+            ...res.tenant,
+            status: resolveTenantRegistrationStatus(res.tenant),
+            syncPending: false
+          },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        );
+        return { ok: true, tenant: reconciled, synced: true };
+      }
+    } catch (err) {
+      if (Number((err as any)?.status || 0) === 404) {
+        try {
+          const promoted = await requestJson<{ ok: boolean; tenant: TenantProfile }>(
+            '/api/property-suite/tenants',
+            { method: 'POST', body: JSON.stringify({ ...localTenant, ...payload, id }) },
+            token
+          );
+          if (promoted?.tenant) {
+            const reconciled = upsertLocalTenant(
+              {
+                ...localTenant,
+                ...promoted.tenant,
+                status: resolveTenantRegistrationStatus(promoted.tenant),
+                syncPending: false
+              },
+              scope.id,
+              scope.email,
+              scope.isDemo,
+              id
+            );
+            return { ok: true, tenant: reconciled, synced: true };
+          }
+        } catch (postErr) {
+          if (!shouldFallbackOffline(postErr)) {
+            throw postErr;
+          }
+        }
+      } else if (!shouldFallbackOffline(err)) {
+        throw err;
+      }
+    }
+
+    return { ok: true, tenant: normalizeTenantProfile(localTenant), synced: false, offlineSaved: true };
   },
 
-  deleteTenant(token: string, id: string) {
-    return requestJson<{ ok: boolean; deletedId: string }>(
-      `/api/property-suite/tenants/${encodeURIComponent(id)}`,
-      { method: 'DELETE' },
-      token
-    );
+  async deleteTenant(token: string, id: string, userScope?: UserScopeContext) {
+    const scope = resolveUserScopeContext(userScope);
+    if (token === DEMO_MEMORY_TOKEN) {
+      const demoRes = handleDemoPropertyApiRequest<{ ok: boolean; deletedId: string }>(
+        `/api/property-suite/tenants/${encodeURIComponent(id)}`,
+        { method: 'DELETE' }
+      );
+      removeLocalTenant(id, scope.id || 'demo_local_session', scope.email, true);
+      return demoRes;
+    }
+
+    removeLocalTenant(id, scope.id, scope.email, scope.isDemo);
+    try {
+      return await requestJson<{ ok: boolean; deletedId: string }>(
+        `/api/property-suite/tenants/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        token
+      );
+    } catch (err) {
+      if (!shouldFallbackOffline(err) && Number((err as any)?.status || 0) !== 404) {
+        throw err;
+      }
+      return { ok: true, deletedId: id, synced: false, offlineSaved: true };
+    }
   },
 
   updateContractTemplate(token: string, payload: Partial<LeaseContractTemplate>) {

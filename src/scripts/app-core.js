@@ -13825,7 +13825,7 @@
           const blocked = new Set([
             'password', 'passwordHash', 'passwordSalt', 'salt', 'hash',
             'token', 'authToken', 'sessionToken', 'refreshToken', 'resetToken',
-            'secret', 'twoFactorSecret', 'apiKey'
+            'secret', 'twoFactorSecret', 'apiKey', 'personalRentalId'
           ]);
           Object.keys(merged).forEach((k) => {
             if (!blocked.has(k) && merged[k] !== undefined) {
@@ -13837,6 +13837,55 @@
 
         const authUserObj = O('forecaster_auth_user', null);
         const storedProfileObj = O('forecaster_profile_user', null);
+        const isBackupDemo = Boolean(
+          window.__forecasterClientDemoMode === true ||
+          (window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.isDemoMode === 'function' && window.ForecasterStorageSecurity.isDemoMode()) ||
+          (typeof window.isDemoUser === 'function' && window.isDemoUser()) ||
+          authUserObj?.isDemo
+        );
+        const collectRegisteredTenantsClient = (baseTenants) => {
+          const map = new Map();
+          const putTenant = (item, fromRegistered) => {
+            if (!item || typeof item !== 'object') return;
+            const rawId = item.id ? String(item.id).trim() : '';
+            const rawName = String(item.fullName || item.name || '').trim();
+            const key = rawId || (rawName ? `name:${rawName.toLowerCase()}` : '');
+            if (!key) return;
+            const prev = map.get(key) || {};
+            const next = { ...prev, ...item };
+            if (fromRegistered) {
+              if (!prev.name && (item.fullName || item.name)) next.name = String(item.fullName || item.name);
+              if (!next.fullName && (prev.name || item.name)) next.fullName = String(prev.name || item.name);
+            }
+            map.set(key, next);
+          };
+          (Array.isArray(baseTenants) ? baseTenants : []).forEach((t) => putTenant(t, false));
+          if (!isBackupDemo) {
+            try {
+              const parsedMap = O('pro_registered_tenants_v1', null);
+              if (parsedMap && typeof parsedMap === 'object' && !Array.isArray(parsedMap)) {
+                const scopeKey = String(authUserObj?.id || (authUserObj?.email ? String(authUserObj.email).toLowerCase() : '') || 'default').trim() || 'default';
+                const keysToRead = scopeKey === 'default' ? ['default'] : [scopeKey, 'default'];
+                const seenRegIds = new Set();
+                keysToRead.forEach((k) => {
+                  if (!k || k === 'demo') return;
+                  const bucket = parsedMap[k];
+                  if (!bucket || typeof bucket !== 'object' || !Array.isArray(bucket.items)) return;
+                  const deletedSet = new Set(Array.isArray(bucket.deletedIds) ? bucket.deletedIds.map((d) => String(d || '').trim()).filter(Boolean) : []);
+                  bucket.items.forEach((t) => {
+                    if (!t || typeof t !== 'object') return;
+                    const id = String(t.id || '').trim();
+                    const nm = String(t.fullName || t.name || '').trim();
+                    if (!id || !nm || deletedSet.has(id) || seenRegIds.has(id)) return;
+                    seenRegIds.add(id);
+                    putTenant({ ...t, id, fullName: String(t.fullName || nm), name: String(t.name || nm) }, true);
+                  });
+                });
+              }
+            } catch (_) {}
+          }
+          return Array.from(map.values());
+        };
 
         const exportMedicalCases = (isInv && window.ForecasterAttachmentStaging && typeof window.ForecasterAttachmentStaging.hydrateCasesForExport === 'function')
           ? await window.ForecasterAttachmentStaging.hydrateCasesForExport(local.medicalCases || A('pro_medical_cases_v1'))
@@ -13888,7 +13937,7 @@
           rentals: {
             properties: isRnt ? (local.rentalProperties || A('pro_rental_properties_v1')) : [],
             contracts: isRnt ? (local.rentalContracts || A('pro_rental_contracts_v1')) : [],
-            tenants: isRnt ? (local.rentalTenants || A('pro_rental_tenants_v1')) : [],
+            tenants: isRnt ? collectRegisteredTenantsClient(local.rentalTenants || A('pro_rental_tenants_v1')) : [],
             receipts: isRnt ? (local.rentalReceipts || A('pro_rental_receipts_v1')) : [],
             depositDeductions: isRnt ? (local.rentalDepositDeductions || A('pro_rental_deposit_deductions_v1')) : [],
             notifications: isRnt ? (local.rentalNotifications || A('pro_rental_notifications_v1')) : [],

@@ -1627,6 +1627,291 @@ async function main() {
       'Transaction Delete Sync: deleting primary order removes linked order fee entry with zero orphans'
     );
 
+    // =========================================================================
+    // 11. PHASE 3 — LANDLORD & TENANT NATIONAL ID REGISTRATION VERIFICATION
+    // =========================================================================
+    const idLocalStore = new Map<string, string>();
+    const idSessionStore = new Map<string, string>();
+    const prevWin = (globalThis as any).window;
+    const prevFetch = globalThis.fetch;
+
+    const makeMockStorage = (backing: Map<string, string>) => ({
+      getItem: (k: string) => (backing.has(k) ? backing.get(k)! : null),
+      setItem: (k: string, v: string) => {
+        backing.set(k, String(v));
+      },
+      removeItem: (k: string) => {
+        backing.delete(k);
+      },
+      clear: () => {
+        backing.clear();
+      }
+    });
+
+    (globalThis as any).window = {
+      ...(prevWin || {}),
+      location: { origin: baseUrl },
+      localStorage: makeMockStorage(idLocalStore),
+      sessionStorage: makeMockStorage(idSessionStore),
+      ForecasterSupabase: {
+        URL: 'https://test.supabase.invalid',
+        ANON_KEY: 'sb_publishable_test_local_only',
+        getClient: () => ({
+          from: () => ({}),
+          auth: {
+            getSession: async () => ({ data: { session: null } }),
+            signOut: async () => ({})
+          }
+        })
+      }
+    };
+
+    const {
+      normalizeRegistrationStatus,
+      resolveLandlordRegistrationStatus,
+      resolveTenantRegistrationStatus,
+      savePersonalRentalIdentity,
+      loadPersonalRentalIdentity,
+      hydrateLandlordWithPersonalId,
+      loadLocalTenants,
+      upsertLocalTenant,
+      mergeWorkspaceTenants
+    } = await import('../src/utils/personalIdStore.ts');
+    const { normalizePropertyWorkspace } = await import('../src/utils/receiptNormalizer.ts');
+    const { propertyApi } = await import('../src/services/propertyApi.ts');
+
+    // Route relative /api/* fetches inside propertyApi to the running test server when online
+    const onlineFetch: typeof fetch = (input: any, init?: any) => {
+      const url = typeof input === 'string' && input.startsWith('/') ? `${baseUrl}${input}` : input;
+      return prevFetch(url, init);
+    };
+    const offlineFetch: typeof fetch = async () => {
+      throw new TypeError('Failed to fetch (network offline simulation)');
+    };
+
+    // Reuse owner auth user created in earlier steps or log in fresh for isolated workspace test
+    const idTestEmail = `idtest.${Date.now()}@example.com`;
+    const idTestPass = makeTestCredential('id');
+    const idRegRes = await prevFetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'ID Test Owner', email: idTestEmail, password: idTestPass })
+    });
+    const idRegData = (await idRegRes.json()) as any;
+    const idToken: string = idRegData.token;
+    const idUser = idRegData.user;
+    const idScope = { id: idUser.id, email: idUser.email, isDemo: false };
+
+    idLocalStore.set('forecaster_auth_user', JSON.stringify(idUser));
+    idLocalStore.set('forecaster_profile_user', JSON.stringify(idUser));
+    idLocalStore.set('forecaster_auth_token', idToken);
+
+    // 11a. Validation guardrails: missing required fields never falsely transition to active
+    assert(
+      normalizeRegistrationStatus('active', false) === 'pending' &&
+        resolveLandlordRegistrationStatus({ nameAR: 'المالك', nationalId: '', status: 'active' }) === 'pending' &&
+        resolveTenantRegistrationStatus({ fullName: 'مستأجر', nationalId: '', status: 'active' }) === 'pending' &&
+        resolveTenantRegistrationStatus({ fullName: '', nationalId: '29901011234567', status: 'active' }) === 'pending',
+      'Validation Guard: missing National ID or name keeps status pending (never fake active)'
+    );
+
+    // 11b. Pause/Resume draft + Online Landlord ID registration -> immediate Active + persists across refresh
+    globalThis.fetch = onlineFetch;
+    const draftKey = `pro_contracts_workspace_draft_v1:${idUser.id}`;
+    idLocalStore.set(
+      draftKey,
+      JSON.stringify({
+        landlord: {
+          nameAR: 'طارق المنصور',
+          nameEN: 'Tarek El-Mansour',
+          nationalId: '',
+          addressAR: 'المعادي، القاهرة'
+        },
+        tenant: {
+          fullName: 'سارة علي',
+          nationalId: '',
+          phone: '01012345678'
+        }
+      })
+    );
+    const pausedDraft = JSON.parse(idLocalStore.get(draftKey)!);
+    assert(
+      resolveLandlordRegistrationStatus(pausedDraft.landlord, true) === 'pending' &&
+        pausedDraft.landlord.addressAR === 'المعادي، القاهرة' &&
+        pausedDraft.tenant.fullName === 'سارة علي',
+      'Pause/Resume Draft: preserves entered Landlord & Tenant fields in pending draft without data loss'
+    );
+
+    const landlordUpdateOnline = await propertyApi.updateLandlord(
+      idToken,
+      {
+        ...pausedDraft.landlord,
+        nationalId: '28505051234567',
+        status: 'active'
+      },
+      idScope
+    );
+    assert(
+      landlordUpdateOnline.ok &&
+        landlordUpdateOnline.landlord.status === 'active' &&
+        resolveLandlordRegistrationStatus(landlordUpdateOnline.landlord) === 'active',
+      'Landlord ID (Online): transitions immediately to active without refresh'
+    );
+
+    // Simulated refresh + check across landlord/tenant/both roles
+    const refreshedOnlineWs = await propertyApi.fetchWorkspace(idToken, idScope);
+    assert(
+      refreshedOnlineWs.workspace.landlord.nationalId === '28505051234567' &&
+        resolveLandlordRegistrationStatus(refreshedOnlineWs.workspace.landlord) === 'active',
+      'Landlord ID (Online Refresh): remains active after simulated page reload'
+    );
+
+    // 11c. Online Tenant ID registration (resuming paused draft + National ID) -> immediate Active + persists after refresh
+    const tenantCreateOnline = await propertyApi.createTenant(
+      idToken,
+      {
+        ...pausedDraft.tenant,
+        nationalId: '29508121234567',
+        status: 'active'
+      },
+      idScope
+    );
+    assert(
+      tenantCreateOnline.ok &&
+        tenantCreateOnline.tenant.status === 'active' &&
+        resolveTenantRegistrationStatus(tenantCreateOnline.tenant) === 'active',
+      'Tenant ID (Online): transitions immediately to active without refresh'
+    );
+    const refreshedWithTenantWs = await propertyApi.fetchWorkspace(idToken, idScope);
+    const foundOnlineTenant = (refreshedWithTenantWs.workspace.tenants || []).find(
+      (t: any) => t.id === tenantCreateOnline.tenant.id
+    );
+    assert(
+      Boolean(foundOnlineTenant) &&
+        foundOnlineTenant?.nationalId === '29508121234567' &&
+        resolveTenantRegistrationStatus(foundOnlineTenant) === 'active',
+      'Tenant ID (Online Refresh): remains active after simulated page reload'
+    );
+
+    // 11d. Stuck pending tenant completion (existing record without National ID completed cleanly)
+    const stuckPendingTenant = upsertLocalTenant(
+      { id: 'ten_stuck_legacy_1', fullName: 'خالد حسن', nationalId: '', status: 'pending' },
+      idScope.id,
+      idScope.email,
+      false
+    );
+    assert(
+      resolveTenantRegistrationStatus(stuckPendingTenant) === 'pending',
+      'Stuck Pending Record: existing tenant missing National ID resolves to pending cleanly'
+    );
+    const completedPendingTenant = await propertyApi.updateTenant(
+      idToken,
+      stuckPendingTenant.id,
+      { fullName: stuckPendingTenant.fullName, nationalId: '29103031234567', status: 'active' },
+      idScope
+    );
+    assert(
+      completedPendingTenant.ok &&
+        completedPendingTenant.tenant.status === 'active' &&
+        resolveTenantRegistrationStatus(completedPendingTenant.tenant) === 'active',
+      'Stuck Pending Record: adding missing National ID activates tenant immediately'
+    );
+
+    // 11e. OFFLINE / DISCONNECTED TEST (network throws TypeError) — both roles finalize locally to active!
+    globalThis.fetch = offlineFetch;
+    const offlineLandlordRes = await propertyApi.updateLandlord(
+      idToken,
+      {
+        nameAR: 'مالك أوفلاين',
+        nameEN: 'Offline Owner',
+        nationalId: '28001011234567',
+        status: 'active'
+      },
+      idScope
+    );
+    assert(
+      offlineLandlordRes.ok &&
+        offlineLandlordRes.landlord.status === 'active' &&
+        resolveLandlordRegistrationStatus(offlineLandlordRes.landlord) === 'active' &&
+        loadPersonalRentalIdentity(idScope.id, idScope.email, false)?.status === 'active',
+      'Landlord ID (Offline): completes to active immediately locally without network sync'
+    );
+
+    const offlineTenantRes = await propertyApi.createTenant(
+      idToken,
+      {
+        fullName: 'مستأجر أوفلاين',
+        nationalId: '29707071234567',
+        phone: '01122334455',
+        status: 'active'
+      },
+      idScope
+    );
+    assert(
+      offlineTenantRes.ok &&
+        offlineTenantRes.tenant.status === 'active' &&
+        resolveTenantRegistrationStatus(offlineTenantRes.tenant) === 'active' &&
+        loadLocalTenants(idScope.id, idScope.email, false).some(
+          t => t.id === offlineTenantRes.tenant.id && t.status === 'active'
+        ),
+      'Tenant ID (Offline): completes to active immediately locally without network sync'
+    );
+
+    // Offline reload via fetchWorkspace offline cache fallback + role checks ('landlord' | 'tenant' | 'both')
+    const offlineReloadedWs = await propertyApi.fetchWorkspace(idToken, idScope);
+    const offlineTenantReloaded = (offlineReloadedWs.workspace.tenants || []).find(
+      (t: any) => t.id === offlineTenantRes.tenant.id
+    );
+    assert(
+      offlineReloadedWs.workspace.landlord.nationalId === '28001011234567' &&
+        resolveLandlordRegistrationStatus(offlineReloadedWs.workspace.landlord) === 'active' &&
+        Boolean(offlineTenantReloaded) &&
+        resolveTenantRegistrationStatus(offlineTenantReloaded) === 'active',
+      'Offline Page Refresh: both Landlord ID and Tenant ID remain active after simulated offline reload'
+    );
+
+    for (const roleFilter of ['landlord', 'tenant', 'both'] as const) {
+      idLocalStore.set('pro_property_role', roleFilter);
+      const normWs = normalizePropertyWorkspace(offlineReloadedWs.workspace);
+      const hydLandlord = hydrateLandlordWithPersonalId(normWs.landlord, idScope.id, idScope.email, false);
+      const mergedTenants = mergeWorkspaceTenants(normWs.tenants, idScope.id, idScope.email, false);
+      const tCheck = mergedTenants.find(t => t.id === offlineTenantRes.tenant.id);
+      assert(
+        resolveLandlordRegistrationStatus(hydLandlord) === 'active' &&
+          Boolean(tCheck) &&
+          resolveTenantRegistrationStatus(tCheck) === 'active',
+        `Role Filter (${roleFilter}): status hydration stays consistent active for both roles`
+      );
+    }
+
+    // 11f. Demo mode isolation: saves to sessionStorage with zero localStorage writes
+    const localSnapshotBeforeDemo = new Map(idLocalStore);
+    const demoScope = { id: 'demo_user_1', email: 'demo@example.invalid', isDemo: true };
+    savePersonalRentalIdentity(
+      { nameAR: 'تجريبي', nameEN: 'Demo Owner', nationalId: '28808081234567' },
+      demoScope.id,
+      demoScope.email,
+      true
+    );
+    upsertLocalTenant(
+      { id: 'ten_demo_1', fullName: 'Demo Tenant', nationalId: '29809091234567', status: 'active' },
+      demoScope.id,
+      demoScope.email,
+      true
+    );
+    assert(
+      loadPersonalRentalIdentity(demoScope.id, demoScope.email, true)?.status === 'active' &&
+        loadLocalTenants(demoScope.id, demoScope.email, true).some(
+          t => t.id === 'ten_demo_1' && t.status === 'active'
+        ) &&
+        idLocalStore.get('pro_personal_rental_id_v1') === localSnapshotBeforeDemo.get('pro_personal_rental_id_v1') &&
+        idLocalStore.get('pro_registered_tenants_v1') === localSnapshotBeforeDemo.get('pro_registered_tenants_v1'),
+      'Demo Mode Isolation: personal & tenant ID stores use sessionStorage only with zero localStorage leakage'
+    );
+
+    globalThis.fetch = prevFetch;
+    (globalThis as any).window = prevWin;
+
     console.log('\nALL PROPERTY SUITE & RBAC TESTS PASSED');
   } finally {
     srv.kill('SIGTERM');

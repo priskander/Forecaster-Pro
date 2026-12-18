@@ -76,6 +76,12 @@ import {
   resetDemoMemoryWorkspace
 } from './utils/storageSecurity';
 import {
+  hydrateLandlordWithPersonalId,
+  mergeWorkspaceTenants,
+  resolveLandlordRegistrationStatus,
+  savePersonalRentalIdentity
+} from './utils/personalIdStore';
+import {
   hasCompletedOnboarding,
   ONBOARDING_DONE_KEY,
   readWorkspacePreset,
@@ -303,11 +309,24 @@ function AppShell() {
   }, []);
 
   const loadWorkspace = useCallback(
-    async (activeToken: string) => {
+    async (activeToken: string, userScope?: { id?: string; email?: string; isDemo?: boolean }) => {
       setLoadingWorkspace(true);
       try {
-        const res = await propertyApi.fetchWorkspace(activeToken);
-        setWorkspace(normalizePropertyWorkspace(res.workspace));
+        const res = await propertyApi.fetchWorkspace(activeToken, userScope);
+        const norm = normalizePropertyWorkspace(res.workspace);
+        norm.landlord = hydrateLandlordWithPersonalId(
+          norm.landlord,
+          userScope?.id ?? user?.id,
+          userScope?.email ?? user?.email,
+          userScope?.isDemo ?? Boolean(user?.isDemo)
+        );
+        norm.tenants = mergeWorkspaceTenants(
+          norm.tenants,
+          userScope?.id ?? user?.id,
+          userScope?.email ?? user?.email,
+          userScope?.isDemo ?? Boolean(user?.isDemo)
+        );
+        setWorkspace(norm);
         setUser(prev => {
           if (!prev) return prev;
           if (prev.authProvider === 'supabase') {
@@ -328,7 +347,7 @@ function AppShell() {
         setLoadingWorkspace(false);
       }
     },
-    [auditLogger, notify]
+    [auditLogger, notify, user?.email, user?.id, user?.isDemo]
   );
 
   useEffect(() => {
@@ -391,7 +410,11 @@ function AppShell() {
               window.localStorage.removeItem('forecaster_cloud_vault_id');
             }
           } catch {}
-          loadWorkspace(activeTok);
+          loadWorkspace(activeTok, {
+            id: enrichedUser.id,
+            email: enrichedUser.email,
+            isDemo: Boolean(enrichedUser.isDemo)
+          });
           if (!enrichedUser.isDemo && !hasCompletedOnboarding()) {
             setOnboardingOpen(true);
           }
@@ -439,7 +462,11 @@ function AppShell() {
         }
       } catch {}
     }
-    loadWorkspace(resolvedTok);
+    loadWorkspace(resolvedTok, {
+      id: enrichedUser.id,
+      email: enrichedUser.email,
+      isDemo: Boolean(enrichedUser.isDemo)
+    });
     if (!enrichedUser.isDemo && !hasCompletedOnboarding()) {
       setOnboardingOpen(true);
     }
@@ -452,7 +479,7 @@ function AppShell() {
     setToken(DEMO_MEMORY_TOKEN);
     setUser(demoUser);
     setActiveTab('overview');
-    loadWorkspace(DEMO_MEMORY_TOKEN);
+    loadWorkspace(DEMO_MEMORY_TOKEN, { id: demoUser.id, email: demoUser.email, isDemo: true });
   };
 
   const handleLogout = async () => {
@@ -483,7 +510,11 @@ function AppShell() {
         }
       } catch {}
       if (nextUser.organizationId && nextUser.organizationId !== prevOrgId) {
-        loadWorkspace(tokenRef.current || '__cookie__');
+        loadWorkspace(tokenRef.current || '__cookie__', {
+          id: nextUser.id,
+          email: nextUser.email,
+          isDemo: Boolean(nextUser.isDemo)
+        });
       }
     },
     [loadWorkspace, user?.organizationId]
@@ -654,11 +685,18 @@ function AppShell() {
   };
 
   const handleLandlordUpdated = (nextLandlord: LandlordProfile) => {
-    setWorkspace(prev => (prev ? { ...prev, landlord: nextLandlord } : prev));
+    savePersonalRentalIdentity(nextLandlord, user?.id, user?.email, Boolean(user?.isDemo));
+    const normalized: LandlordProfile = {
+      ...nextLandlord,
+      status: resolveLandlordRegistrationStatus(nextLandlord)
+    };
+    setWorkspace(prev => (prev ? { ...prev, landlord: normalized } : prev));
   };
 
   const handleTenantAdded = (tenant: TenantProfile) => {
-    setWorkspace(prev => (prev ? { ...prev, tenants: [tenant, ...(prev.tenants || [])] } : prev));
+    setWorkspace(prev =>
+      prev ? { ...prev, tenants: [tenant, ...(prev.tenants || []).filter(t => t.id !== tenant.id)] } : prev
+    );
   };
 
   const handleTenantUpdated = (tenant: TenantProfile) => {

@@ -54,7 +54,12 @@ import {
   getDemoMemoryWorkspace,
   resetDemoMemoryWorkspace
 } from '../utils/storageSecurity';
-import { hydrateLandlordWithPersonalId, savePersonalRentalIdentity } from '../utils/personalIdStore';
+import {
+  hydrateLandlordWithPersonalId,
+  mergeWorkspaceTenants,
+  resolveLandlordRegistrationStatus,
+  savePersonalRentalIdentity
+} from '../utils/personalIdStore';
 
 export type EmbeddedRentalTab =
   | 'overview'
@@ -206,14 +211,25 @@ function RentalSuiteEmbedInner() {
   );
 
   const loadWorkspace = useCallback(
-    async (activeToken: string) => {
+    async (activeToken: string, userScope?: { id?: string; email?: string; isDemo?: boolean }) => {
       if (!activeToken) return;
       setLoadingWorkspace(true);
       setWorkspaceLoadError('');
       try {
-        const res = await propertyApi.fetchWorkspace(activeToken);
+        const res = await propertyApi.fetchWorkspace(activeToken, userScope);
         const norm = normalizePropertyWorkspace(res.workspace);
-        norm.landlord = hydrateLandlordWithPersonalId(norm.landlord);
+        norm.landlord = hydrateLandlordWithPersonalId(
+          norm.landlord,
+          userScope?.id ?? user?.id,
+          userScope?.email ?? user?.email,
+          userScope?.isDemo ?? Boolean(user?.isDemo)
+        );
+        norm.tenants = mergeWorkspaceTenants(
+          norm.tenants,
+          userScope?.id ?? user?.id,
+          userScope?.email ?? user?.email,
+          userScope?.isDemo ?? Boolean(user?.isDemo)
+        );
         setWorkspace(norm);
         auditLogger.flushOfflineQueue().catch(() => {});
       } catch (err: any) {
@@ -224,7 +240,7 @@ function RentalSuiteEmbedInner() {
         setLoadingWorkspace(false);
       }
     },
-    [auditLogger, notify]
+    [auditLogger, notify, user?.email, user?.id, user?.isDemo]
   );
 
   const resolveSessionAndWorkspace = useCallback(async () => {
@@ -283,7 +299,11 @@ function RentalSuiteEmbedInner() {
           tokenRef.current = activeTok;
           setToken(activeTok);
           setUser(resolvedUser);
-          await loadWorkspace(activeTok);
+          await loadWorkspace(activeTok, {
+            id: resolvedUser.id,
+            email: resolvedUser.email,
+            isDemo: Boolean(resolvedUser.isDemo)
+          });
           return;
         }
 
@@ -295,7 +315,11 @@ function RentalSuiteEmbedInner() {
             tokenRef.current = fallbackTok;
             setToken(fallbackTok);
             setUser(res.user);
-            await loadWorkspace(fallbackTok);
+            await loadWorkspace(fallbackTok, {
+              id: res.user.id,
+              email: res.user.email,
+              isDemo: Boolean(res.user.isDemo)
+            });
             return;
           }
         } catch {}
@@ -557,11 +581,17 @@ function RentalSuiteEmbedInner() {
 
   const handleLandlordUpdated = (nextLandlord: LandlordProfile) => {
     savePersonalRentalIdentity(nextLandlord, user?.id, user?.email, Boolean(user?.isDemo));
-    setWorkspace(prev => (prev ? { ...prev, landlord: nextLandlord } : prev));
+    const normalized: LandlordProfile = {
+      ...nextLandlord,
+      status: resolveLandlordRegistrationStatus(nextLandlord)
+    };
+    setWorkspace(prev => (prev ? { ...prev, landlord: normalized } : prev));
   };
 
   const handleTenantAdded = (tenant: TenantProfile) => {
-    setWorkspace(prev => (prev ? { ...prev, tenants: [tenant, ...(prev.tenants || [])] } : prev));
+    setWorkspace(prev =>
+      prev ? { ...prev, tenants: [tenant, ...(prev.tenants || []).filter(t => t.id !== tenant.id)] } : prev
+    );
   };
 
   const handleTenantUpdated = (tenant: TenantProfile) => {

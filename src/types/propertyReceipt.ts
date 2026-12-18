@@ -73,6 +73,8 @@ export interface TenantProfile {
   addressAR: string;
   phone: string;
   email: string;
+  status?: 'active' | 'pending';
+  syncPending?: boolean;
   updatedAt: string;
 }
 
@@ -270,6 +272,8 @@ export interface LandlordProfile {
   taxRegNo: string;
   contactPhone: string;
   contactEmail: string;
+  status?: 'active' | 'pending';
+  syncPending?: boolean;
 }
 
 export interface PropertyWorkspace {

@@ -177,6 +177,7 @@ export interface PropertyWorkspaceData {
     taxRegNo: string;
     contactPhone: string;
     contactEmail: string;
+    status?: 'active' | 'pending';
   };
   tenants?: TenantProfile[];
   properties: PropertyUnitRecord[];
@@ -1949,18 +1950,20 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
 
       const workspace = getOrCreateWorkspace(db, user.vaultId || 'shared-main-vault', saveDatabase, Boolean(user.isDemo));
       const body = req.body || {};
+      const nextNationalId = sanitizeSafeText(body.nationalId ?? workspace.landlord.nationalId, 30);
       workspace.landlord = {
         ...workspace.landlord,
         nameEN: sanitizeSafeText(body.nameEN ?? workspace.landlord.nameEN, 120) || workspace.landlord.nameEN,
         nameAR: sanitizeSafeText(body.nameAR ?? workspace.landlord.nameAR, 140) || workspace.landlord.nameAR,
-        nationalId: sanitizeSafeText(body.nationalId ?? workspace.landlord.nationalId, 30),
+        nationalId: nextNationalId,
         nationalityAR: sanitizeSafeText(body.nationalityAR ?? workspace.landlord.nationalityAR ?? 'مصري الجنسية', 60),
         religionAR: sanitizeSafeText(body.religionAR ?? workspace.landlord.religionAR, 60),
         addressAR: sanitizeSafeText(body.addressAR ?? workspace.landlord.addressAR, 240),
         instapayPhone: sanitizeSafeText(body.instapayPhone ?? workspace.landlord.instapayPhone, 40),
         taxRegNo: sanitizeSafeText(body.taxRegNo ?? workspace.landlord.taxRegNo, 80),
         contactPhone: sanitizeSafeText(body.contactPhone ?? workspace.landlord.contactPhone, 40),
-        contactEmail: sanitizeSafeText(body.contactEmail ?? workspace.landlord.contactEmail, 120)
+        contactEmail: sanitizeSafeText(body.contactEmail ?? workspace.landlord.contactEmail, 120),
+        status: nextNationalId ? 'active' : 'pending'
       };
       workspace.updatedAt = new Date().toISOString();
       saveDatabase(db);
@@ -1990,16 +1993,23 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       if (!fullName) {
         return res.status(400).json({ ok: false, error: 'Tenant full name is required.' });
       }
+      const requestedId = sanitizeSafeText(body.id, 60);
+      const validRequestedId =
+        /^ten_[a-zA-Z0-9_-]{4,56}$/.test(requestedId) && !workspace.tenants.some(t => t.id === requestedId)
+          ? requestedId
+          : 'ten_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex');
+      const cleanNationalId = sanitizeSafeText(body.nationalId, 30);
       const tenant: TenantProfile = {
-        id: 'ten_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex'),
+        id: validRequestedId,
         fullName,
-        nationalId: sanitizeSafeText(body.nationalId, 30),
+        nationalId: cleanNationalId,
         idIssuePlace: sanitizeSafeText(body.idIssuePlace, 100),
         nationalityAR: sanitizeSafeText(body.nationalityAR || 'مصري الجنسية', 60),
         religionAR: sanitizeSafeText(body.religionAR, 60),
         addressAR: sanitizeSafeText(body.addressAR, 240),
         phone: sanitizeSafeText(body.phone, 40),
         email: sanitizeSafeText(body.email, 120),
+        status: fullName && cleanNationalId ? 'active' : 'pending',
         updatedAt: new Date().toISOString()
       };
       workspace.tenants.unshift(tenant);
@@ -2037,6 +2047,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       if (body.addressAR !== undefined) target.addressAR = sanitizeSafeText(body.addressAR, 240);
       if (body.phone !== undefined) target.phone = sanitizeSafeText(body.phone, 40);
       if (body.email !== undefined) target.email = sanitizeSafeText(body.email, 120);
+      target.status = target.fullName && target.nationalId ? 'active' : 'pending';
       target.updatedAt = new Date().toISOString();
       workspace.updatedAt = target.updatedAt;
       saveDatabase(db);

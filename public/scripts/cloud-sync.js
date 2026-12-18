@@ -46,6 +46,197 @@
     return out;
   }
 
+  const REGISTERED_TENANTS_STORAGE_KEY = 'pro_registered_tenants_v1';
+
+  function getRegisteredTenantsUserScope() {
+    if (isCloudSyncDemoMode()) {
+      return { isDemo: true, scopeKey: 'demo', userId: '', email: '' };
+    }
+    try {
+      const rawUser = typeof localStorage !== 'undefined' ? localStorage.getItem('forecaster_auth_user') : null;
+      const u = rawUser ? JSON.parse(rawUser) : null;
+      if (u && typeof u === 'object') {
+        if (u.isDemo) return { isDemo: true, scopeKey: 'demo', userId: String(u.id || ''), email: String(u.email || '') };
+        const scopeKey = String(u.id || (u.email ? String(u.email).toLowerCase() : '') || 'default').trim() || 'default';
+        return { isDemo: false, scopeKey, userId: u.id ? String(u.id) : undefined, email: u.email ? String(u.email) : undefined };
+      }
+    } catch (_) {}
+    return { isDemo: false, scopeKey: 'default', userId: undefined, email: undefined };
+  }
+
+  function collectRegisteredTenantsForBackup() {
+    if (isCloudSyncDemoMode()) return [];
+    const scope = getRegisteredTenantsUserScope();
+    if (scope.isDemo || scope.scopeKey === 'demo') return [];
+    try {
+      const rawMap = typeof localStorage !== 'undefined' ? localStorage.getItem(REGISTERED_TENANTS_STORAGE_KEY) : null;
+      if (!rawMap) return [];
+      const parsedMap = JSON.parse(rawMap);
+      if (!parsedMap || typeof parsedMap !== 'object' || Array.isArray(parsedMap)) return [];
+      const keysToRead = scope.scopeKey === 'default' ? ['default'] : [scope.scopeKey, 'default'];
+      const out = [];
+      const seenIds = new Set();
+      keysToRead.forEach((k) => {
+        if (!k || k === 'demo') return;
+        const bucket = parsedMap[k];
+        if (!bucket || typeof bucket !== 'object' || !Array.isArray(bucket.items)) return;
+        const deletedSet = new Set(Array.isArray(bucket.deletedIds) ? bucket.deletedIds.map((d) => String(d || '').trim()).filter(Boolean) : []);
+        bucket.items.forEach((t) => {
+          if (!t || typeof t !== 'object') return;
+          const id = String(t.id || '').trim();
+          const name = String(t.fullName || t.name || '').trim();
+          if (!id || !name || deletedSet.has(id) || seenIds.has(id)) return;
+          seenIds.add(id);
+          out.push({ ...t, id, fullName: String(t.fullName || name), name: String(t.name || name) });
+        });
+      });
+      return out;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function mergeTenantsForBackup(baseTenants, regTenants) {
+    const map = new Map();
+    const put = (item, isRegisteredSource) => {
+      if (!item || typeof item !== 'object') return;
+      const rawId = item.id ? String(item.id).trim() : '';
+      const rawName = String(item.fullName || item.name || '').trim();
+      const key = rawId || (rawName ? `name:${rawName.toLowerCase()}` : '');
+      if (!key) return;
+      const prev = map.get(key) || {};
+      const next = { ...prev, ...item };
+      if (isRegisteredSource) {
+        if (!prev.name && (item.fullName || item.name)) next.name = String(item.fullName || item.name);
+        if (!next.fullName && (prev.name || item.name)) next.fullName = String(prev.name || item.name);
+      }
+      map.set(key, next);
+    };
+    (Array.isArray(baseTenants) ? baseTenants : []).forEach((t) => put(t, false));
+    (Array.isArray(regTenants) ? regTenants : []).forEach((t) => put(t, true));
+    return Array.from(map.values());
+  }
+
+  function normalizeTenantForRegisteredStore(raw, idx) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const id = String(src.id || '').trim() || `ten_local_${Date.now()}_${idx || 0}`;
+    const fullName = String(src.fullName || src.name || '').trim();
+    const nationalId = String(src.nationalId || src.tenantNationalId || '').trim();
+    const rawStatus = String(src.status || '').trim().toLowerCase();
+    const hasReq = Boolean(id && fullName && nationalId);
+    const status = (!hasReq || rawStatus === 'pending' || rawStatus === 'draft' || rawStatus === 'incomplete') ? 'pending' : 'active';
+    return {
+      id,
+      fullName,
+      nationalId,
+      idIssuePlace: String(src.idIssuePlace || '').trim(),
+      nationalityAR: String(src.nationalityAR || 'مصري الجنسية').trim() || 'مصري الجنسية',
+      religionAR: String(src.religionAR || '').trim(),
+      addressAR: String(src.addressAR || '').trim(),
+      phone: String(src.phone || src.mobile || '').trim(),
+      email: String(src.email || '').trim(),
+      status,
+      syncPending: false,
+      updatedAt: String(src.updatedAt || '').trim() || new Date().toISOString()
+    };
+  }
+
+  function hydrateRegisteredTenantsAfterRestore(tenantsList, mode) {
+    if (isCloudSyncDemoMode() || typeof localStorage === 'undefined') return;
+    const scope = getRegisteredTenantsUserScope();
+    if (scope.isDemo || scope.scopeKey === 'demo') return;
+
+    if (typeof window !== 'undefined' && window.ForecasterPersonalIdStore && typeof window.ForecasterPersonalIdStore.hydrateRegisteredTenantsFromBackup === 'function') {
+      try {
+        window.ForecasterPersonalIdStore.hydrateRegisteredTenantsFromBackup(
+          tenantsList,
+          mode === 'replace' ? 'replace' : 'merge',
+          scope.userId,
+          scope.email,
+          false
+        );
+        return;
+      } catch (_) {}
+    }
+
+    try {
+      const incomingRaw = Array.isArray(tenantsList) ? tenantsList : [];
+      const normalizedIncoming = [];
+      for (let i = 0; i < incomingRaw.length; i++) {
+        const raw = incomingRaw[i];
+        if (!raw || typeof raw !== 'object') continue;
+        const id = String(raw.id || '').trim();
+        const name = String(raw.fullName || raw.name || '').trim();
+        if (!id || !name) continue;
+        normalizedIncoming.push(normalizeTenantForRegisteredStore(raw, i));
+      }
+
+      let map = {};
+      try {
+        const existingRaw = localStorage.getItem(REGISTERED_TENANTS_STORAGE_KEY);
+        const parsed = existingRaw ? JSON.parse(existingRaw) : {};
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) map = parsed;
+      } catch (_) {
+        map = {};
+      }
+
+      if (mode === 'replace') {
+        map[scope.scopeKey] = {
+          items: normalizedIncoming,
+          deletedIds: [],
+          updatedAt: new Date().toISOString()
+        };
+        localStorage.setItem(REGISTERED_TENANTS_STORAGE_KEY, JSON.stringify(map));
+        return;
+      }
+
+      const curBucket = (map[scope.scopeKey] && typeof map[scope.scopeKey] === 'object') ? map[scope.scopeKey] : { items: [], deletedIds: [] };
+      const restoredIdSet = new Set(normalizedIncoming.map((t) => t.id));
+      const nextDeletedIds = (Array.isArray(curBucket.deletedIds) ? curBucket.deletedIds : [])
+        .map((d) => String(d || '').trim())
+        .filter((d) => d && !restoredIdSet.has(d));
+      const deletedSet = new Set(nextDeletedIds);
+      const byId = new Map();
+
+      normalizedIncoming.forEach((t) => {
+        if (!deletedSet.has(t.id)) byId.set(t.id, t);
+      });
+
+      const localItems = Array.isArray(curBucket.items) ? curBucket.items : [];
+      localItems.forEach((rawLocal, idx) => {
+        const localItem = normalizeTenantForRegisteredStore(rawLocal, idx);
+        const existing = byId.get(localItem.id);
+        if (!existing) {
+          byId.set(localItem.id, localItem);
+          return;
+        }
+        const localTime = Date.parse(localItem.updatedAt || '') || 0;
+        const remoteTime = Date.parse(existing.updatedAt || '') || 0;
+        const preferLocal = Boolean(rawLocal?.syncPending) || localTime >= remoteTime;
+        const base = preferLocal ? { ...existing, ...localItem } : { ...localItem, ...existing };
+        const mergedNationalId = preferLocal
+          ? (localItem.nationalId || existing.nationalId)
+          : (existing.nationalId || localItem.nationalId);
+        const eitherActive = localItem.status === 'active' || existing.status === 'active';
+        const resolvedStatus = (base.fullName && mergedNationalId && (eitherActive || base.status !== 'pending')) ? 'active' : 'pending';
+        byId.set(localItem.id, {
+          ...base,
+          fullName: base.fullName || localItem.fullName || existing.fullName,
+          nationalId: mergedNationalId,
+          status: resolvedStatus
+        });
+      });
+
+      const mergedList = Array.from(byId.values()).sort((a, b) => (Date.parse(b.updatedAt || '') || 0) - (Date.parse(a.updatedAt || '') || 0));
+      map[scope.scopeKey] = {
+        items: mergedList,
+        deletedIds: nextDeletedIds,
+        updatedAt: new Date().toISOString()
+      };
+      localStorage.setItem(REGISTERED_TENANTS_STORAGE_KEY, JSON.stringify(map));
+    } catch (_) {}
+  }
+
   const LOCAL_SNAPSHOT_STORAGE_KEYS = [
     'pro_transactions',
     'pro_accounts',
@@ -988,7 +1179,7 @@
         // 8. Rental properties, contracts, tenants, receipts, deductions & suite config
         rentalProperties: (Array.isArray(rpmPropsMem) && (rpmPropsMem.length > 0 || localStorage.getItem('pro_rental_properties_v1') === null)) ? rpmPropsMem : A('pro_rental_properties_v1'),
         rentalContracts: (rentalMem && Array.isArray(rentalMem.rentalContracts) && (rentalMem.rentalContracts.length > 0 || localStorage.getItem('pro_rental_contracts_v1') === null)) ? rentalMem.rentalContracts : A('pro_rental_contracts_v1'),
-        rentalTenants: A('pro_rental_tenants_v1'),
+        rentalTenants: mergeTenantsForBackup(A('pro_rental_tenants_v1'), collectRegisteredTenantsForBackup()),
         rentalReceipts: A('pro_rental_receipts_v1'),
         rentalDepositDeductions: A('pro_rental_deposit_deductions_v1'),
         rentalSuiteConfig: O('pro_rental_suite_config_v1', null),
@@ -1259,6 +1450,9 @@
       mergePendingStorageList('pro_rental_properties_v1', remoteVault.rentalProperties);
       mergePendingStorageList('pro_rental_contracts_v1', remoteVault.rentalContracts);
       mergePendingStorageList('pro_rental_tenants_v1', remoteVault.rentalTenants);
+      if (!this._skipTenantHydrationInApplyRemote && Array.isArray(remoteVault.rentalTenants)) {
+        hydrateRegisteredTenantsAfterRestore(remoteVault.rentalTenants, 'merge');
+      }
       mergePendingStorageList('pro_rental_receipts_v1', remoteVault.rentalReceipts);
       mergePendingStorageList('pro_rental_deposit_deductions_v1', remoteVault.rentalDepositDeductions);
       mergePendingStorageList('pro_rental_notifications_v1', remoteVault.rentalNotifications);
@@ -1397,11 +1591,24 @@
       }
 
       // Re-hydrate local state from updated vault
+      const mods = Array.isArray(selectedModules) ? selectedModules : ['all'];
+      const restoresRentals = mods.includes('all') || mods.includes('rentals');
       if (data.vault) {
         if (typeof data.vault.revision === 'number') {
           revisionsByVault[vaultId] = data.vault.revision;
         }
-        this.applyRemoteData(data.vault);
+        this._skipTenantHydrationInApplyRemote = true;
+        try {
+          this.applyRemoteData(data.vault);
+        } finally {
+          this._skipTenantHydrationInApplyRemote = false;
+        }
+      }
+      if (!isCloudSyncDemoMode() && restoresRentals) {
+        const restoredTenants = (data.vault && Array.isArray(data.vault.rentalTenants))
+          ? data.vault.rentalTenants
+          : (Array.isArray(backupData?.modules?.rentals?.tenants) ? backupData.modules.rentals.tenants : (Array.isArray(backupData?.rentalTenants) ? backupData.rentalTenants : []));
+        hydrateRegisteredTenantsAfterRestore(restoredTenants, mode === 'replace' ? 'replace' : 'merge');
       }
       if (window.ForecasterSupabase && typeof window.ForecasterSupabase.restoreBackupToSupabase === 'function') {
         await window.ForecasterSupabase.restoreBackupToSupabase(backupData, mode, selectedModules);

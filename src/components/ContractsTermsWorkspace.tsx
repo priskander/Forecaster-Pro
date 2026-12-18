@@ -39,6 +39,8 @@ import {
   getCurrentUserScopeKey,
   hydrateLandlordWithPersonalId,
   loadPersonalRentalIdentity,
+  resolveLandlordRegistrationStatus,
+  resolveTenantRegistrationStatus,
   savePersonalRentalIdentity,
   type ActivePropertyRole
 } from '../utils/personalIdStore';
@@ -130,6 +132,16 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   const canCreate = canWrite && hasPrivilege(user, 'receipt:create');
   const canEdit = canWrite && hasPrivilege(user, 'receipt:edit_data');
   const canCustomize = canWrite && hasPrivilege(user, 'template:customize');
+  const isExplicitViewer = Boolean(
+    !user?.id ||
+      (user.authProvider === 'supabase' && !user.isDemo
+        ? user.workspaceRole === 'viewer'
+        : String(user.role || '').trim().toLowerCase() === 'viewer')
+  );
+  const canSaveIdentityLocally = Boolean(user?.id && !isExplicitViewer);
+  const canDeleteTenantLocally = Boolean(
+    canEdit || (user?.id && user.authProvider === 'supabase' && !user.hasWorkspaceMembership && !isExplicitViewer)
+  );
 
   const [propertyRole, setPropertyRole] = useState<ActivePropertyRole>(() => getActivePropertyRole());
   const [appLang, setAppLang] = useState<'en' | 'ar'>(() => getAppLang());
@@ -216,13 +228,43 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   const [showBuilderClauses, setShowBuilderClauses] = useState(false);
 
   // Landlord / Personal Profile Editor State (persists unsaved draft across sub-tabs & reloads)
-  const [lpDirty, setLpDirty] = useState<boolean>(() => Boolean(initialDraft?.landlord?.dirty));
+  const hasStuckMatchingLandlordDraft = useMemo(() => {
+    const d = initialDraft?.landlord;
+    if (!d?.dirty || !d?.form) return false;
+    const activeNid = String(hydratedLandlord.nationalId || '').trim();
+    if (!activeNid) return false;
+    return (
+      String(d.form.nationalId || '').trim() === activeNid &&
+      String(d.form.nameAR || '').trim() === String(hydratedLandlord.nameAR || '').trim() &&
+      String(d.form.nameEN || '').trim() === String(hydratedLandlord.nameEN || '').trim()
+    );
+  }, [initialDraft, hydratedLandlord]);
+
+  const [lpDirty, setLpDirty] = useState<boolean>(
+    () => Boolean(initialDraft?.landlord?.dirty) && !hasStuckMatchingLandlordDraft
+  );
   const [lpForm, setLpForm] = useState<LandlordProfile>(() =>
-    initialDraft?.landlord?.dirty && initialDraft?.landlord?.form
+    initialDraft?.landlord?.dirty && !hasStuckMatchingLandlordDraft && initialDraft?.landlord?.form
       ? { ...hydratedLandlord, ...initialDraft.landlord.form }
       : hydratedLandlord
   );
   const [savingLandlord, setSavingLandlord] = useState(false);
+  const [landlordError, setLandlordError] = useState<string>('');
+
+  useEffect(() => {
+    if (hasStuckMatchingLandlordDraft && typeof window !== 'undefined') {
+      try {
+        const storage = user?.isDemo ? window.sessionStorage : window.localStorage;
+        const cur = readWorkspaceDraft() || {};
+        if (cur.landlord) {
+          delete cur.landlord;
+          if (!cur.tenant && !cur.contract) storage.removeItem(draftStorageKey);
+          else storage.setItem(draftStorageKey, JSON.stringify(cur));
+        }
+      } catch {}
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasStuckMatchingLandlordDraft]);
 
   useEffect(() => {
     if (!lpDirty) {
@@ -245,6 +287,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   });
   const [showTenantForm, setShowTenantForm] = useState<boolean>(() => Boolean(td.wasOpen && hasSavedTenantDraft));
   const [savingTenant, setSavingTenant] = useState(false);
+  const [tenantError, setTenantError] = useState<string>('');
   const [confirmDeleteTenantId, setConfirmDeleteTenantId] = useState<string | null>(null);
   const [tFullName, setTFullName] = useState<string>(td.fullName || '');
   const [tNationalId, setTNationalId] = useState<string>(td.nationalId || '');
@@ -448,6 +491,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
 
   const clearTenantDraft = () => {
     setEditingTenant(null);
+    setTenantError('');
     setTFullName('');
     setTNationalId('');
     setTIdIssuePlace('');
@@ -860,17 +904,70 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
 
   const handleSaveLandlordProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canEdit && !canCustomize) {
-      onNotify('error', 'Read-only viewer role cannot modify landlord profile directly.');
+    setLandlordError('');
+    if (!canSaveIdentityLocally) {
+      const msg =
+        appLang === 'ar'
+          ? 'صلاحية المشاهدة فقط لا تسمح بتعديل بيانات الهوية.'
+          : 'Read-only viewer role cannot modify landlord profile directly.';
+      setLandlordError(msg);
+      onNotify('error', msg);
       return;
     }
+
+    const cleanNameAR = String(lpForm.nameAR || '').trim();
+    const cleanNameEN = String(lpForm.nameEN || '').trim();
+    const cleanNationalId = String(lpForm.nationalId || '').trim();
+    if (!cleanNameAR && !cleanNameEN) {
+      const msg =
+        appLang === 'ar'
+          ? 'يرجى إدخال الاسم القانوني للمالك/المؤجر قبل الحفظ.'
+          : 'Landlord Legal Name (AR or EN) is required before activating your ID.';
+      setLandlordError(msg);
+      onNotify('error', msg);
+      return;
+    }
+    if (!cleanNationalId) {
+      const msg =
+        appLang === 'ar'
+          ? 'الرقم القومي مطلوب لإتمام التسجيل وتفعيل الهوية.'
+          : 'National ID is required to complete registration and mark the profile Active.';
+      setLandlordError(msg);
+      onNotify('error', msg);
+      return;
+    }
+
+    const cleanPayload: LandlordProfile = {
+      ...lpForm,
+      nameAR: cleanNameAR || cleanNameEN,
+      nameEN: cleanNameEN || cleanNameAR,
+      nationalId: cleanNationalId,
+      status: 'active'
+    };
+
     setSavingLandlord(true);
     try {
-      const savedPersonal = savePersonalRentalIdentity(lpForm, user?.id, user?.email, user?.isDemo);
-      const res = await propertyApi.updateLandlord(token, lpForm);
-      onLandlordUpdated(res.landlord);
+      const scope = { id: user?.id, email: user?.email, isDemo: Boolean(user?.isDemo) };
+      const res = await propertyApi.updateLandlord(token, cleanPayload, scope);
+      const nextLandlord = hydrateLandlordWithPersonalId(
+        {
+          ...cleanPayload,
+          ...res.landlord,
+          nationalId: res.landlord?.nationalId || cleanNationalId,
+          status: resolveLandlordRegistrationStatus({ ...cleanPayload, ...res.landlord })
+        },
+        user?.id,
+        user?.email,
+        user?.isDemo
+      );
+      const savedPersonal = savePersonalRentalIdentity(nextLandlord, user?.id, user?.email, user?.isDemo);
+
+      // Update React in-memory state & clear draft immediately without waiting on network
+      onLandlordUpdated({ ...nextLandlord, status: 'active' });
+      setLpForm({ ...nextLandlord, status: 'active' });
       setLpDirty(false);
-      // Clear landlord draft
+      setLandlordError('');
+
       if (typeof window !== 'undefined') {
         try {
           const storage = user?.isDemo ? window.sessionStorage : window.localStorage;
@@ -880,8 +977,9 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
           else storage.setItem(draftStorageKey, JSON.stringify(cur));
         } catch {}
       }
-      // Mirror onto auth user profile if non-demo so role switches retain personal ID
-      if (!user?.isDemo && token && token !== 'demo') {
+
+      // Background mirror onto auth user profile (non-blocking)
+      if (!user?.isDemo && token && token !== 'demo' && token !== '__demo_memory__') {
         fetch('/api/auth/profile', {
           method: 'PUT',
           headers: {
@@ -892,20 +990,24 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
           body: JSON.stringify({ personalRentalId: savedPersonal })
         }).catch(() => {});
       }
+
       onNotify(
         'success',
         appLang === 'ar'
-          ? 'تم حفظ الهوية الشخصية وملف المؤجر بنجاح.'
-          : 'Saved Landlord National ID & personal profile.'
+          ? 'تم حفظ الهوية الشخصية وتفعيل ملف المؤجر بنجاح.'
+          : 'Saved Landlord National ID & personal profile (Active).'
       );
     } catch (err: any) {
-      onNotify('error', err?.message || 'Failed to save Landlord profile.');
+      const msg = err?.message || 'Failed to save Landlord profile.';
+      setLandlordError(msg);
+      onNotify('error', msg);
     } finally {
       setSavingLandlord(false);
     }
   };
 
   const openAddTenant = () => {
+    setTenantError('');
     const existing = readWorkspaceDraft()?.tenant;
     const isPausedNew = existing && !existing.editingTenantId && Boolean(
       existing.fullName || existing.nationalId || existing.idIssuePlace || existing.religionAR || existing.addressAR || existing.phone || existing.email
@@ -934,6 +1036,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   };
 
   const openEditTenant = (t: TenantProfile) => {
+    setTenantError('');
     setEditingTenant(t);
     setTFullName(t.fullName);
     setTNationalId(t.nationalId);
@@ -948,46 +1051,97 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
 
   const handleSaveTenant = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (editingTenant ? !canEdit : !canCreate && !canEdit) {
-      onNotify('error', 'Read-only viewer role cannot modify tenant records directly.');
+    setTenantError('');
+    if (!canSaveIdentityLocally) {
+      const msg =
+        appLang === 'ar'
+          ? 'صلاحية المشاهدة فقط لا تسمح بتسجيل بيانات المستأجرين.'
+          : 'Read-only viewer role cannot modify tenant records directly.';
+      setTenantError(msg);
+      onNotify('error', msg);
       return;
     }
+
+    const cleanFullName = tFullName.trim();
+    const cleanNationalId = tNationalId.trim();
+    if (!cleanFullName) {
+      const msg =
+        appLang === 'ar'
+          ? 'يرجى إدخال الاسم الكامل للمستأجر كما بالبطاقة.'
+          : 'Tenant Full Name is required.';
+      setTenantError(msg);
+      onNotify('error', msg);
+      return;
+    }
+    if (!cleanNationalId) {
+      const msg =
+        appLang === 'ar'
+          ? 'الرقم القومي للمستأجر مطلوب لإتمام التسجيل وتفعيل السجل.'
+          : '14-Digit National ID is required to complete tenant registration.';
+      setTenantError(msg);
+      onNotify('error', msg);
+      return;
+    }
+
     setSavingTenant(true);
     try {
+      const scope = { id: user?.id, email: user?.email, isDemo: Boolean(user?.isDemo) };
       const payload: Partial<TenantProfile> = {
-        fullName: tFullName,
-        nationalId: tNationalId,
-        idIssuePlace: tIdIssuePlace,
-        nationalityAR: tNationalityAR,
-        religionAR: tReligionAR,
-        addressAR: tAddressAR,
-        phone: tPhone,
-        email: tEmail
+        fullName: cleanFullName,
+        nationalId: cleanNationalId,
+        idIssuePlace: tIdIssuePlace.trim(),
+        nationalityAR: tNationalityAR.trim() || 'مصري الجنسية',
+        religionAR: tReligionAR.trim(),
+        addressAR: tAddressAR.trim(),
+        phone: tPhone.trim(),
+        email: tEmail.trim(),
+        status: 'active'
       };
       if (editingTenant) {
-        const res = await propertyApi.updateTenant(token, editingTenant.id, payload);
-        onTenantUpdated(res.tenant);
-        onNotify('success', `Updated tenant National ID record for ${res.tenant.fullName}.`);
+        const res = await propertyApi.updateTenant(token, editingTenant.id, payload, scope);
+        const activatedTenant: TenantProfile = {
+          ...res.tenant,
+          status: resolveTenantRegistrationStatus(res.tenant)
+        };
+        onTenantUpdated(activatedTenant);
+        onNotify(
+          'success',
+          appLang === 'ar'
+            ? `تم تحديث وتفعيل بطاقة المستأجر ${activatedTenant.fullName}.`
+            : `Updated tenant National ID record for ${activatedTenant.fullName}.`
+        );
       } else {
-        const res = await propertyApi.createTenant(token, payload);
-        onTenantAdded(res.tenant);
-        onNotify('success', `Registered tenant ${res.tenant.fullName}.`);
+        const res = await propertyApi.createTenant(token, payload, scope);
+        const activatedTenant: TenantProfile = {
+          ...res.tenant,
+          status: resolveTenantRegistrationStatus(res.tenant)
+        };
+        onTenantAdded(activatedTenant);
+        onNotify(
+          'success',
+          appLang === 'ar'
+            ? `تم تسجيل وتفعيل هوية المستأجر ${activatedTenant.fullName}.`
+            : `Registered tenant ${activatedTenant.fullName} (Active).`
+        );
       }
       clearTenantDraft();
     } catch (err: any) {
-      onNotify('error', err?.message || 'Unable to save tenant National ID record.');
+      const msg = err?.message || 'Unable to save tenant National ID record.';
+      setTenantError(msg);
+      onNotify('error', msg);
     } finally {
       setSavingTenant(false);
     }
   };
 
   const handleDeleteTenant = async (id: string) => {
-    if (!canEdit) {
+    if (!canDeleteTenantLocally) {
       onNotify('error', 'Read-only viewer role cannot delete tenant records directly.');
       return;
     }
     try {
-      await propertyApi.deleteTenant(token, id);
+      const scope = { id: user?.id, email: user?.email, isDemo: Boolean(user?.isDemo) };
+      await propertyApi.deleteTenant(token, id, scope);
       onTenantDeleted(id);
       setConfirmDeleteTenantId(null);
       onNotify('success', 'Tenant National ID record deleted.');
@@ -1498,6 +1652,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
           {/* First Party: User Personal / Landlord National ID Card */}
           <form
             onSubmit={handleSaveLandlordProfile}
+            noValidate
             className="lg:col-span-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 space-y-4 text-xs"
           >
             <div className="flex items-start justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -1536,15 +1691,23 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                       ? (appLang === 'ar' ? 'الهوية الشخصية المحفوظة' : 'Saved Personal ID')
                       : (appLang === 'ar' ? 'بيانات هوية المؤجر المحفوظة' : 'Saved Landlord ID Details')}
                   </span>
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                    hydratedLandlord.nationalId
-                      ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                  }`}>
-                    {hydratedLandlord.nationalId
-                      ? (appLang === 'ar' ? 'مكتملة' : 'Active')
-                      : (appLang === 'ar' ? 'غير مسجلة بعد' : 'Not Set')}
-                  </span>
+                  {(() => {
+                    const llStatus = resolveLandlordRegistrationStatus(hydratedLandlord);
+                    return (
+                      <span
+                        data-testid="landlord-id-status"
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          llStatus === 'active'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {llStatus === 'active'
+                          ? (appLang === 'ar' ? 'مكتملة' : 'Active')
+                          : (appLang === 'ar' ? 'غير مسجلة بعد' : 'Not Set')}
+                      </span>
+                    );
+                  })()}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
                   <div>
@@ -1589,7 +1752,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   type="text"
                   required
                   value={lpForm.nameAR || ''}
-                  onChange={e => { setLpDirty(true); setLpForm({ ...lpForm, nameAR: e.target.value }); }}
+                  onChange={e => { setLandlordError(''); setLpDirty(true); setLpForm({ ...lpForm, nameAR: e.target.value }); }}
                   onBlur={persistWorkspaceDraftNow}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                 />
@@ -1602,7 +1765,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   type="text"
                   required
                   value={lpForm.nameEN || ''}
-                  onChange={e => { setLpDirty(true); setLpForm({ ...lpForm, nameEN: e.target.value }); }}
+                  onChange={e => { setLandlordError(''); setLpDirty(true); setLpForm({ ...lpForm, nameEN: e.target.value }); }}
                   onBlur={persistWorkspaceDraftNow}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                 />
@@ -1612,12 +1775,13 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                  National ID (الرقم القومي)
+                  National ID (الرقم القومي) *
                 </label>
                 <input
                   type="text"
+                  required
                   value={lpForm.nationalId || ''}
-                  onChange={e => { setLpDirty(true); setLpForm({ ...lpForm, nationalId: e.target.value }); }}
+                  onChange={e => { setLandlordError(''); setLpDirty(true); setLpForm({ ...lpForm, nationalId: e.target.value }); }}
                   onBlur={persistWorkspaceDraftNow}
                   placeholder="e.g., 14-digit National ID"
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
@@ -1708,12 +1872,22 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
               </div>
             </div>
 
-            {(canEdit || canCustomize) && (
+            {landlordError && (
+              <div
+                role="alert"
+                className="p-2.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-[11px] font-semibold"
+              >
+                {landlordError}
+              </div>
+            )}
+
+            {canSaveIdentityLocally && (
               <div className="pt-2 flex justify-end gap-2">
                 {lpDirty && (
                   <button
                     type="button"
                     onClick={() => {
+                      setLandlordError('');
                       setLpDirty(false);
                       setLpForm(hydratedLandlord);
                     }}
@@ -1745,7 +1919,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   Register tenant National ID card details once to auto-fill Units and Contracts.
                 </p>
               </div>
-              {(canCreate || canEdit) && (
+              {canSaveIdentityLocally && (
                 <button
                   type="button"
                   onClick={openAddTenant}
@@ -1777,12 +1951,28 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {tenants.map(t => (
+                    {tenants.map(t => {
+                      const tenantStatus = resolveTenantRegistrationStatus(t);
+                      return (
                       <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                         <td className="py-3 px-4">
-                          <p dir="rtl" className="font-arabic font-bold text-slate-900 dark:text-white text-left">
-                            {t.fullName}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p dir="rtl" className="font-arabic font-bold text-slate-900 dark:text-white text-left">
+                              {t.fullName}
+                            </p>
+                            <span
+                              data-testid={`tenant-id-status-${t.id}`}
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                tenantStatus === 'active'
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+                              }`}
+                            >
+                              {tenantStatus === 'active'
+                                ? (appLang === 'ar' ? 'مكتملة' : 'Active')
+                                : (appLang === 'ar' ? 'قيد الإكمال' : 'Pending')}
+                            </span>
+                          </div>
                           <p className="text-[11px] text-slate-500">
                             {t.nationalityAR} {t.religionAR ? `· ${t.religionAR}` : ''}
                           </p>
@@ -1808,16 +1998,16 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                           </p>
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
-                          {(canCreate || canEdit) && (
+                          {canSaveIdentityLocally && (
                             <button
                               type="button"
                               onClick={() => openEditTenant(t)}
                               className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold text-[11px] cursor-pointer"
                             >
-                              Edit
+                              {tenantStatus === 'pending' ? (appLang === 'ar' ? 'إكمال' : 'Complete') : 'Edit'}
                             </button>
                           )}
-                          {canEdit &&
+                          {canDeleteTenantLocally &&
                             (confirmDeleteTenantId === t.id ? (
                               <>
                                 <button
@@ -1846,7 +2036,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                             ))}
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -2664,7 +2855,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
               </button>
             </div>
 
-            <form onSubmit={handleSaveTenant} className="space-y-3">
+            <form onSubmit={handleSaveTenant} noValidate className="space-y-3">
               <div>
                 <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
                   Tenant Full Name as on National ID *
@@ -2674,7 +2865,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   type="text"
                   required
                   value={tFullName}
-                  onChange={e => setTFullName(e.target.value)}
+                  onChange={e => { setTenantError(''); setTFullName(e.target.value); }}
                   onBlur={persistWorkspaceDraftNow}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                 />
@@ -2683,12 +2874,13 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                    14-Digit National ID
+                    14-Digit National ID *
                   </label>
                   <input
                     type="text"
+                    required
                     value={tNationalId}
-                    onChange={e => setTNationalId(e.target.value)}
+                    onChange={e => { setTenantError(''); setTNationalId(e.target.value); }}
                     onBlur={persistWorkspaceDraftNow}
                     placeholder="e.g., 14-digit National ID"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
@@ -2702,7 +2894,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                     dir="rtl"
                     type="text"
                     value={tIdIssuePlace}
-                    onChange={e => setTIdIssuePlace(e.target.value)}
+                    onChange={e => { setTenantError(''); setTIdIssuePlace(e.target.value); }}
                     onBlur={persistWorkspaceDraftNow}
                     placeholder="e.g., المركز / القسم"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
@@ -2717,7 +2909,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                     dir="rtl"
                     type="text"
                     value={tNationalityAR}
-                    onChange={e => setTNationalityAR(e.target.value)}
+                    onChange={e => { setTenantError(''); setTNationalityAR(e.target.value); }}
                     onBlur={persistWorkspaceDraftNow}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                   />
@@ -2728,7 +2920,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                     dir="rtl"
                     type="text"
                     value={tReligionAR}
-                    onChange={e => setTReligionAR(e.target.value)}
+                    onChange={e => { setTenantError(''); setTReligionAR(e.target.value); }}
                     onBlur={persistWorkspaceDraftNow}
                     placeholder="e.g., الديانة"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
@@ -2744,7 +2936,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   dir="rtl"
                   type="text"
                   value={tAddressAR}
-                  onChange={e => setTAddressAR(e.target.value)}
+                  onChange={e => { setTenantError(''); setTAddressAR(e.target.value); }}
                   onBlur={persistWorkspaceDraftNow}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                 />
@@ -2756,7 +2948,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   <input
                     type="tel"
                     value={tPhone}
-                    onChange={e => setTPhone(e.target.value)}
+                    onChange={e => { setTenantError(''); setTPhone(e.target.value); }}
                     onBlur={persistWorkspaceDraftNow}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
                   />
@@ -2766,12 +2958,21 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   <input
                     type="email"
                     value={tEmail}
-                    onChange={e => setTEmail(e.target.value)}
+                    onChange={e => { setTenantError(''); setTEmail(e.target.value); }}
                     onBlur={persistWorkspaceDraftNow}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                   />
                 </div>
               </div>
+
+              {tenantError && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-[11px] font-semibold"
+                >
+                  {tenantError}
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button

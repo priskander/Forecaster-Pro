@@ -385,7 +385,8 @@ export function normalizePropertyWorkspace(raw: Partial<PropertyWorkspace> | nul
     instapayPhone: safeText(src.landlord?.instapayPhone, ''),
     taxRegNo: safeText(src.landlord?.taxRegNo, ''),
     contactPhone: safeText(src.landlord?.contactPhone, ''),
-    contactEmail: safeText(src.landlord?.contactEmail, '')
+    contactEmail: safeText(src.landlord?.contactEmail, ''),
+    status: safeTrim(src.landlord?.nationalId) ? 'active' : 'pending'
   };
 
   const properties = Array.isArray(src.properties)
@@ -398,10 +399,34 @@ export function normalizePropertyWorkspace(raw: Partial<PropertyWorkspace> | nul
 
   const template = normalizeReceiptTemplate(src.template, landlord);
 
+  const tenants = Array.isArray(src.tenants)
+    ? src.tenants.filter(Boolean).map((t, idx) => {
+        const cleanName = safeTrim((t as any).fullName);
+        const cleanNid = safeTrim((t as any).nationalId);
+        const rawStatus = safeTrim((t as any).status).toLowerCase();
+        const status: 'active' | 'pending' =
+          cleanName && cleanNid && rawStatus !== 'pending' && rawStatus !== 'draft' ? 'active' : 'pending';
+        return {
+          ...t,
+          id: safeTrim((t as any).id, `ten_safe_${idx}`) || `ten_safe_${idx}`,
+          fullName: safeText((t as any).fullName, ''),
+          nationalId: safeText((t as any).nationalId, ''),
+          idIssuePlace: safeText((t as any).idIssuePlace, ''),
+          nationalityAR: safeText((t as any).nationalityAR, 'مصري الجنسية'),
+          religionAR: safeText((t as any).religionAR, ''),
+          addressAR: safeText((t as any).addressAR, ''),
+          phone: safeText((t as any).phone, ''),
+          email: safeText((t as any).email, ''),
+          status,
+          updatedAt: safeText((t as any).updatedAt, now)
+        };
+      })
+    : [];
+
   return {
     vaultId: safeText(src.vaultId, 'org_default'),
     landlord,
-    tenants: Array.isArray(src.tenants) ? src.tenants.filter(Boolean) : [],
+    tenants,
     properties,
     receipts,
     template,
