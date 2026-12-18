@@ -5667,6 +5667,9 @@
     if (select && savedProp) select.value = savedProp.name;
     if (typeof window.renderRentalManagement === 'function') window.renderRentalManagement();
     else if (typeof window.renderRentalPortfolioDirectory === 'function') window.renderRentalPortfolioDirectory();
+    if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      try { window.dispatchEvent(new CustomEvent('forecaster:rental-workspace-refresh')); } catch (_) {}
+    }
     if (typeof window.triggerToast === 'function') window.triggerToast(editId ? 'Property / Unit updated.' : 'Property / Unit saved.', 'success');
   };
 
@@ -5698,6 +5701,9 @@
     window.rpmRenderDropdown();
     if (typeof window.renderRentalManagement === 'function') window.renderRentalManagement();
     else if (typeof window.renderRentalPortfolioDirectory === 'function') window.renderRentalPortfolioDirectory();
+    if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      try { window.dispatchEvent(new CustomEvent('forecaster:rental-workspace-refresh')); } catch (_) {}
+    }
     if (typeof window.triggerToast === 'function') window.triggerToast('Property / Unit removed.', 'info');
   };
 

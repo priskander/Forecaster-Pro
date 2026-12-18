@@ -65,7 +65,9 @@ import type {
 import { createDefaultContractTemplate } from './utils/contractTemplate';
 import { hasPrivilege, isStrictSuperAdminSession } from './utils/privileges';
 import {
+  normalizeLeaseContractRecord,
   normalizePropertyReceipt,
+  normalizePropertyUnit,
   normalizePropertyWorkspace,
   normalizeReceiptTemplate
 } from './utils/receiptNormalizer';
@@ -81,6 +83,7 @@ import {
   resolveLandlordRegistrationStatus,
   savePersonalRentalIdentity
 } from './utils/personalIdStore';
+import { mergeWorkspaceProperties } from './utils/propertyStore';
 import {
   hasCompletedOnboarding,
   ONBOARDING_DONE_KEY,
@@ -326,6 +329,12 @@ function AppShell() {
           userScope?.email ?? user?.email,
           userScope?.isDemo ?? Boolean(user?.isDemo)
         );
+        norm.properties = mergeWorkspaceProperties(
+          norm.properties,
+          userScope?.id ?? user?.id,
+          userScope?.email ?? user?.email,
+          userScope?.isDemo ?? Boolean(user?.isDemo)
+        );
         setWorkspace(norm);
         setUser(prev => {
           if (!prev) return prev;
@@ -349,6 +358,23 @@ function AppShell() {
     },
     [auditLogger, notify, user?.email, user?.id, user?.isDemo]
   );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onWorkspaceRefresh = () => {
+      setWorkspace(prev => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          landlord: hydrateLandlordWithPersonalId(prev.landlord, user?.id, user?.email, Boolean(user?.isDemo)),
+          tenants: mergeWorkspaceTenants(prev.tenants || [], user?.id, user?.email, Boolean(user?.isDemo)),
+          properties: mergeWorkspaceProperties(prev.properties || [], user?.id, user?.email, Boolean(user?.isDemo))
+        };
+      });
+    };
+    window.addEventListener('forecaster:rental-workspace-refresh', onWorkspaceRefresh);
+    return () => window.removeEventListener('forecaster:rental-workspace-refresh', onWorkspaceRefresh);
+  }, [user?.email, user?.id, user?.isDemo]);
 
   useEffect(() => {
     const { data } =
@@ -601,13 +627,19 @@ function AppShell() {
   const activeNavLabel = navItems.find(n => n.id === activeTab)?.label || 'Overview';
 
   const handlePropertyAdded = (unit: PropertyUnit) => {
-    setWorkspace(prev => (prev ? { ...prev, properties: [unit, ...(prev.properties || [])] } : prev));
+    const safeUnit = normalizePropertyUnit(unit);
+    setWorkspace(prev =>
+      prev
+        ? { ...prev, properties: [safeUnit, ...(prev.properties || []).filter(p => p.id !== safeUnit.id)] }
+        : prev
+    );
   };
 
   const handlePropertyUpdated = (unit: PropertyUnit) => {
+    const safeUnit = normalizePropertyUnit(unit);
     setWorkspace(prev =>
       prev
-        ? { ...prev, properties: (prev.properties || []).map(p => (p.id === unit.id ? unit : p)) }
+        ? { ...prev, properties: (prev.properties || []).map(p => (p.id === safeUnit.id ? safeUnit : p)) }
         : prev
     );
   };
@@ -718,15 +750,17 @@ function AppShell() {
   };
 
   const handleContractCreated = (contract: LeaseContractRecord) => {
+    const safeContract = normalizeLeaseContractRecord(contract);
     setWorkspace(prev =>
-      prev ? { ...prev, contracts: [contract, ...(prev.contracts || [])] } : prev
+      prev ? { ...prev, contracts: [safeContract, ...(prev.contracts || []).filter(c => c.id !== safeContract.id)] } : prev
     );
   };
 
   const handleContractUpdated = (contract: LeaseContractRecord) => {
+    const safeContract = normalizeLeaseContractRecord(contract);
     setWorkspace(prev =>
       prev
-        ? { ...prev, contracts: (prev.contracts || []).map(c => (c.id === contract.id ? contract : c)) }
+        ? { ...prev, contracts: (prev.contracts || []).map(c => (c.id === safeContract.id ? safeContract : c)) }
         : prev
     );
   };
@@ -1109,6 +1143,8 @@ function AppShell() {
                   token={token}
                   user={user}
                   properties={workspace.properties || []}
+                  contracts={workspace.contracts || []}
+                  tenants={workspace.tenants || []}
                   receipts={workspace.receipts || []}
                   template={workspace.template}
                   preselectedProperty={preselectedProperty}

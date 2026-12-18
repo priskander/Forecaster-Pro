@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Building2, Plus, Sparkles, X } from 'lucide-react';
 import { propertyApi } from '../services/propertyApi';
 import type { PropertyReceipt, PropertyUnit, TenantProfile, UserSession } from '../types/propertyReceipt';
 import { STANDARD_FURNISHED_INVENTORY_ITEMS } from '../utils/contractTemplate';
 import { canWriteWorkspaceRecords, hasPrivilege } from '../utils/privileges';
+import { mergeWorkspaceProperties } from '../utils/propertyStore';
 import { maskSensitiveId } from '../utils/storageSecurity';
 import { MaskedValue, usePrivacy } from './MaskedValue';
 
@@ -23,7 +24,7 @@ interface PortfolioOverviewProps {
 export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   token,
   user,
-  properties,
+  properties: rawProperties,
   tenants = [],
   receipts,
   onPropertyAdded,
@@ -35,6 +36,19 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   const { isPrivacyMasked } = usePrivacy();
   const canCreate = hasPrivilege(user, 'receipt:create');
   const canEdit = hasPrivilege(user, 'receipt:edit_data');
+
+  const [refreshTick, setRefreshTick] = useState(0);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onRefresh = () => setRefreshTick(t => t + 1);
+    window.addEventListener('forecaster:rental-workspace-refresh', onRefresh);
+    return () => window.removeEventListener('forecaster:rental-workspace-refresh', onRefresh);
+  }, []);
+
+  const properties = useMemo(
+    () => mergeWorkspaceProperties(rawProperties, user?.id, user?.email, user?.isDemo),
+    [rawProperties, user?.id, user?.email, user?.isDemo, refreshTick]
+  );
 
   const [showModal, setShowModal] = useState(false);
   const [editingUnit, setEditingUnit] = useState<PropertyUnit | null>(null);
@@ -171,6 +185,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         currency,
         status,
         tenantId,
+        tenantIds: tenantId ? [tenantId] : [],
         tenantName,
         tenantPhone,
         tenantEmail,
@@ -184,12 +199,13 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           .map(line => line.trim())
           .filter(Boolean)
       };
+      const scope = { id: user?.id, email: user?.email, isDemo: Boolean(user?.isDemo) };
       if (editingUnit) {
-        const res = await propertyApi.updateProperty(token, editingUnit.id, payload);
+        const res = await propertyApi.updateProperty(token, editingUnit.id, payload, scope);
         onPropertyUpdated(res.property);
         onNotify('success', `Updated property unit ${res.property.code}.`);
       } else {
-        const res = await propertyApi.createProperty(token, payload);
+        const res = await propertyApi.createProperty(token, payload, scope);
         onPropertyAdded(res.property);
         onNotify('success', `Added property unit ${res.property.code}.`);
       }

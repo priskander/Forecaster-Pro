@@ -981,6 +981,123 @@ async function main() {
         'ContractsTermsWorkspace: renders cleanly with requestedSubTab and draftFromMainContract props'
       );
 
+      // Verify ContractDocumentSheet & ReceiptWorkspace/ReceiptPreviewSheet render co-tenants in EN/AR + merged properties
+      const { ContractDocumentSheet } = await viteServer.ssrLoadModule('/src/components/ContractDocumentSheet.tsx');
+      const { ReceiptWorkspace } = await viteServer.ssrLoadModule('/src/components/ReceiptWorkspace.tsx');
+      const { ReceiptPreviewSheet } = await viteServer.ssrLoadModule('/src/components/ReceiptPreviewSheet.tsx');
+      const coTenantContract = {
+        ...demoWs.contracts[0],
+        tenantId: 'ten_co_1',
+        tenantIds: ['ten_co_1', 'ten_co_2'],
+        tenantSnapshot: {
+          tenantId: 'ten_co_1',
+          nameAR: 'أحمد سامي علي',
+          nationalId: '29501011234561',
+          idIssuePlace: 'قسم المعادي',
+          nationalityAR: 'مصري الجنسية',
+          religionAR: '',
+          addressAR: 'المعادي، القاهرة',
+          phone: '01011112222',
+          email: 'ahmed@example.com'
+        },
+        tenantSnapshots: [
+          {
+            tenantId: 'ten_co_1',
+            nameAR: 'أحمد سامي علي',
+            nationalId: '29501011234561',
+            idIssuePlace: 'قسم المعادي',
+            nationalityAR: 'مصري الجنسية',
+            religionAR: '',
+            addressAR: 'المعادي، القاهرة',
+            phone: '01011112222',
+            email: 'ahmed@example.com'
+          },
+          {
+            tenantId: 'ten_co_2',
+            nameAR: 'منى طارق حسن',
+            nationalId: '29602021234562',
+            idIssuePlace: 'قسم التجمع',
+            nationalityAR: 'مصري الجنسية',
+            religionAR: '',
+            addressAR: 'التجمع الخامس، القاهرة',
+            phone: '01033334444',
+            email: 'mona@example.com'
+          }
+        ]
+      };
+      const contractBilingualHtml = renderToStaticMarkup(
+        React.createElement(
+          PrivacyProvider,
+          null,
+          React.createElement(ContractDocumentSheet, { contract: coTenantContract, viewMode: 'bilingual' })
+        )
+      );
+      const contractEnHtml = renderToStaticMarkup(
+        React.createElement(
+          PrivacyProvider,
+          null,
+          React.createElement(ContractDocumentSheet, { contract: coTenantContract, viewMode: 'en' })
+        )
+      );
+      assert(
+        contractBilingualHtml.includes('أحمد سامي علي') &&
+          contractBilingualHtml.includes('29501011234561') &&
+          contractBilingualHtml.includes('01011112222') &&
+          contractBilingualHtml.includes('منى طارق حسن') &&
+          contractBilingualHtml.includes('29602021234562') &&
+          contractBilingualHtml.includes('01033334444') &&
+          contractEnHtml.includes('منى طارق حسن') &&
+          contractEnHtml.includes('29602021234562') &&
+          contractEnHtml.includes('01033334444'),
+        'ContractDocumentSheet: renders all co-tenants (name, National ID, phone) in both AR and EN views'
+      );
+
+      const coTenantReceipt = {
+        ...demoWs.receipts[0],
+        tenantName: 'أحمد سامي علي & منى طارق حسن',
+        tenantIds: ['ten_co_1', 'ten_co_2'],
+        coTenants: [
+          { tenantId: 'ten_co_1', fullName: 'أحمد سامي علي', nationalId: '29501011234561', phone: '01011112222' },
+          { tenantId: 'ten_co_2', fullName: 'منى طارق حسن', nationalId: '29602021234562', phone: '01033334444' }
+        ]
+      };
+      const coTenantPreviewHtml = renderToStaticMarkup(
+        React.createElement(
+          PrivacyProvider,
+          null,
+          React.createElement(ReceiptPreviewSheet, { receipt: coTenantReceipt, template: demoWs.template })
+        )
+      );
+      const receiptWsWithContractsHtml = renderToStaticMarkup(
+        React.createElement(
+          PrivacyProvider,
+          null,
+          React.createElement(ReceiptWorkspace, {
+            token: '__demo_memory__',
+            user: demoUser,
+            properties: demoWs.properties,
+            contracts: [coTenantContract],
+            tenants: demoWs.tenants,
+            receipts: [coTenantReceipt],
+            template: demoWs.template,
+            onReceiptCreated: () => {},
+            onReceiptUpdated: () => {},
+            onReceiptDeleted: () => {},
+            onNotify: () => {}
+          })
+        )
+      );
+      assert(
+        coTenantPreviewHtml.includes('أحمد سامي علي') &&
+          coTenantPreviewHtml.includes('29501011234561') &&
+          coTenantPreviewHtml.includes('01011112222') &&
+          coTenantPreviewHtml.includes('منى طارق حسن') &&
+          coTenantPreviewHtml.includes('29602021234562') &&
+          coTenantPreviewHtml.includes('01033334444') &&
+          receiptWsWithContractsHtml.includes('Receipts &amp; Rental Transaction Log'),
+        'ReceiptWorkspace & ReceiptPreviewSheet: render linked co-tenants with National ID and phone cleanly'
+      );
+
       // Verify rental-embed module safely detects missing env vars without throwing synchronously
       const rentalEmbedMod = await viteServer.ssrLoadModule('/src/rental-embed.tsx');
       assert(
@@ -1907,6 +2024,176 @@ async function main() {
         idLocalStore.get('pro_personal_rental_id_v1') === localSnapshotBeforeDemo.get('pro_personal_rental_id_v1') &&
         idLocalStore.get('pro_registered_tenants_v1') === localSnapshotBeforeDemo.get('pro_registered_tenants_v1'),
       'Demo Mode Isolation: personal & tenant ID stores use sessionStorage only with zero localStorage leakage'
+    );
+
+    // 12. Unified Property/Unit hydration (offline/401/Demo Mode) + Multi-Tenant Lease Contracts
+    const {
+      loadLocalProperties,
+      mergeWorkspaceProperties,
+      upsertLocalProperty
+    } = await import('../src/utils/propertyStore.ts');
+
+    // Track CustomEvent dispatch on property register
+    let propRefreshDispatched = 0;
+    (globalThis as any).window.dispatchEvent = (ev: any) => {
+      if (ev?.type === 'forecaster:rental-workspace-refresh') propRefreshDispatched++;
+      return true;
+    };
+    if (typeof (globalThis as any).CustomEvent === 'undefined') {
+      (globalThis as any).CustomEvent = class MockCustomEvent {
+        type: string;
+        constructor(type: string) {
+          this.type = type;
+        }
+      };
+    }
+
+    // 12a. Offline property registration succeeds locally, merges into fetchWorkspace immediately, and emits refresh event
+    globalThis.fetch = offlineFetch;
+    const offlinePropRes = await propertyApi.createProperty(
+      idToken,
+      {
+        code: 'UNIT-OFF-401',
+        nameEN: 'Offline Nile Suite',
+        nameAR: 'جناح النيل أوفلاين',
+        monthlyRent: 14500,
+        currency: 'EGP',
+        status: 'Occupied'
+      },
+      idScope
+    );
+    const offlineWsWithProp = await propertyApi.fetchWorkspace(idToken, idScope);
+    assert(
+      offlinePropRes.ok &&
+        Boolean(offlinePropRes.property?.id) &&
+        propRefreshDispatched > 0 &&
+        loadLocalProperties(idScope.id, idScope.email, false).some(p => p.id === offlinePropRes.property.id) &&
+        offlineWsWithProp.workspace.properties.some((p: any) => p.id === offlinePropRes.property.id && p.code === 'UNIT-OFF-401'),
+      'Unified Property Store (Offline): createProperty saves locally without failing and hydrates into fetchWorkspace immediately'
+    );
+
+    // 12b. 401 unauthorized response falls back gracefully to offline property persistence without throwing
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ ok: false, error: 'Unauthorized' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    const fallback401PropRes = await propertyApi.createProperty(
+      idToken,
+      {
+        code: 'UNIT-401-FB',
+        nameEN: 'Zamalek Fallback Unit',
+        nameAR: 'وحدة الزمالك',
+        monthlyRent: 19000,
+        currency: 'EGP'
+      },
+      idScope
+    );
+    const mergedAfter401 = mergeWorkspaceProperties([], idScope.id, idScope.email, false);
+    assert(
+      fallback401PropRes.ok &&
+        mergedAfter401.some(p => p.id === fallback401PropRes.property.id && p.code === 'UNIT-401-FB'),
+      'Unified Property Store (401 Fallback): createProperty degrades cleanly to local scoped store on HTTP 401'
+    );
+
+    // 12c. Demo Mode property isolation: writes to sessionStorage only with zero localStorage mutations
+    const localSnapshotForProps = new Map(idLocalStore);
+    const demoPropSaved = upsertLocalProperty(
+      {
+        id: 'prop_demo_isolated_1',
+        code: 'DEMO-99',
+        nameEN: 'Demo Isolated Loft',
+        nameAR: 'لوفت تجريبي',
+        monthlyRent: 11000,
+        currency: 'EGP'
+      },
+      demoScope.id,
+      demoScope.email,
+      true
+    );
+    assert(
+      loadLocalProperties(demoScope.id, demoScope.email, true).some(p => p.id === demoPropSaved.id) &&
+        idSessionStore.has('pro_demo_registered_properties_v1') &&
+        idLocalStore.get('pro_registered_properties_v1') === localSnapshotForProps.get('pro_registered_properties_v1') &&
+        idLocalStore.get('pro_rental_properties_v1') === localSnapshotForProps.get('pro_rental_properties_v1'),
+      'Unified Property Store (Demo Isolation): writes to sessionStorage only with zero localStorage writes'
+    );
+
+    // 12d. Multi-tenant Lease Contract API + template interpolation
+    globalThis.fetch = onlineFetch;
+    const secondOnlineTenant = await propertyApi.createTenant(
+      idToken,
+      {
+        fullName: 'يوسف كريم نبيل',
+        nationalId: '29404041234568',
+        phone: '01299887766',
+        addressAR: 'مصر الجديدة، القاهرة',
+        status: 'active'
+      },
+      idScope
+    );
+    const multiTenantIds = [tenantCreateOnline.tenant.id, secondOnlineTenant.tenant.id];
+    const multiContractRes = await prevFetch(`${baseUrl}/api/property-suite/contracts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+      body: JSON.stringify({
+        propertyId: offlinePropRes.property.id,
+        tenantIds: multiTenantIds,
+        tenantSnapshot: {
+          tenantId: tenantCreateOnline.tenant.id,
+          nameAR: tenantCreateOnline.tenant.fullName,
+          nationalId: tenantCreateOnline.tenant.nationalId,
+          phone: '01012345678',
+          addressAR: 'المعادي'
+        },
+        tenantSnapshots: [
+          {
+            tenantId: tenantCreateOnline.tenant.id,
+            nameAR: tenantCreateOnline.tenant.fullName,
+            nationalId: tenantCreateOnline.tenant.nationalId,
+            phone: '01012345678',
+            addressAR: 'المعادي'
+          },
+          {
+            tenantId: secondOnlineTenant.tenant.id,
+            nameAR: secondOnlineTenant.tenant.fullName,
+            nationalId: secondOnlineTenant.tenant.nationalId,
+            phone: '01299887766',
+            addressAR: 'مصر الجديدة، القاهرة'
+          }
+        ],
+        unitSnapshot: {
+          unitCode: 'UNIT-OFF-401',
+          unitNumber: '401',
+          floorNumber: '4',
+          addressAR: 'النيل، القاهرة',
+          usagePurposeAR: 'كسكن عائلي',
+          monthlyRent: 14500,
+          securityDeposit: 14500,
+          currency: 'EGP'
+        }
+      })
+    });
+    const multiContractData = (await multiContractRes.json()) as any;
+    const normMultiContract = normalizePropertyWorkspace({
+      ...(await propertyApi.fetchWorkspace(idToken, idScope)).workspace,
+      contracts: [multiContractData.contract]
+    }).contracts![0];
+    const interpolatedMultiBody = interpolateContractBody(
+      'المستأجر: {{tenantName}} — قومي: {{tenantNationalId}} — هاتف: {{tenantPhone}}',
+      normMultiContract
+    );
+    assert(
+      multiContractRes.ok &&
+        Array.isArray(normMultiContract.tenantIds) &&
+        normMultiContract.tenantIds.length === 2 &&
+        normMultiContract.tenantId === tenantCreateOnline.tenant.id &&
+        (normMultiContract.tenantSnapshots?.length || 0) === 2 &&
+        interpolatedMultiBody.includes(tenantCreateOnline.tenant.fullName) &&
+        interpolatedMultiBody.includes(secondOnlineTenant.tenant.fullName) &&
+        interpolatedMultiBody.includes('29404041234568') &&
+        interpolatedMultiBody.includes('01299887766'),
+      'Multi-Tenant Contracts: saves tenantIds[], preserves backward-compatible tenantId=tenantIds[0], and interpolates all co-tenants'
     );
 
     globalThis.fetch = prevFetch;

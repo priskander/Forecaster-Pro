@@ -1,9 +1,12 @@
 import type {
   BilingualLabel,
+  ContractTenantSnapshot,
   LandlordProfile,
+  LeaseContractRecord,
   PropertyReceipt,
   PropertyUnit,
   PropertyWorkspace,
+  ReceiptCoTenantRef,
   ReceiptCustomField,
   ReceiptDispatchRecord,
   ReceiptTemplateConfig
@@ -289,6 +292,23 @@ export function normalizePropertyReceipt(
         }))
     : [];
 
+  const tenantIds = Array.isArray(src.tenantIds)
+    ? Array.from(new Set(src.tenantIds.map(id => safeTrim(id)).filter(Boolean)))
+    : undefined;
+
+  const coTenants: ReceiptCoTenantRef[] | undefined = Array.isArray(src.coTenants)
+    ? src.coTenants
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map(item => ({
+          ...(safeTrim(item.id) ? { id: safeTrim(item.id) } : {}),
+          fullName: safeText(item.fullName ?? item.nameAR, '').trim(),
+          ...(safeTrim(item.nationalId) ? { nationalId: safeTrim(item.nationalId) } : {}),
+          ...(safeTrim(item.phone) ? { phone: safeTrim(item.phone) } : {}),
+          ...(safeTrim(item.email) ? { email: safeTrim(item.email) } : {})
+        }))
+        .filter(item => Boolean(item.fullName || item.nationalId || item.phone))
+    : undefined;
+
   return {
     id: safeTrim(src.id, `rcp_safe_${fallbackIndex}`) || `rcp_safe_${fallbackIndex}`,
     receiptNumber: safeTrim(src.receiptNumber, `RCP-${fallbackIndex + 1}`) || `RCP-${fallbackIndex + 1}`,
@@ -299,6 +319,8 @@ export function normalizePropertyReceipt(
     tenantName: safeText(src.tenantName, '—') || '—',
     tenantPhone: safeText(src.tenantPhone, ''),
     tenantEmail: safeText(src.tenantEmail, ''),
+    ...(tenantIds && tenantIds.length > 0 ? { tenantIds } : {}),
+    ...(coTenants && coTenants.length > 0 ? { coTenants } : {}),
     paymentDate: safeText(src.paymentDate, now.slice(0, 10)),
     billingPeriod: safeText(src.billingPeriod, '—') || '—',
     category,
@@ -341,22 +363,29 @@ export function normalizePropertyUnit(
     ? rawStatus
     : 'Occupied') as PropertyUnit['status'];
 
+  const tenantIds = Array.isArray(src.tenantIds)
+    ? Array.from(new Set(src.tenantIds.map(id => safeTrim(id)).filter(Boolean)))
+    : safeTrim(src.tenantId)
+    ? [safeTrim(src.tenantId)]
+    : [];
+
   return {
     id: safeTrim(src.id, `prop_safe_${fallbackIndex}`) || `prop_safe_${fallbackIndex}`,
     code: safeText(src.code, `U-${fallbackIndex + 1}`),
-    nameEN: safeText(src.nameEN, 'Property Unit'),
+    nameEN: safeText(src.nameEN ?? src.name, 'Property Unit'),
     nameAR: safeText(src.nameAR, ''),
-    addressEN: safeText(src.addressEN, ''),
+    addressEN: safeText(src.addressEN ?? src.address, ''),
     addressAR: safeText(src.addressAR, ''),
     unitNumber: safeText(src.unitNumber, ''),
     floorNumber: safeText(src.floorNumber, ''),
     usagePurposeAR: safeText(src.usagePurposeAR, ''),
     unitType,
     monthlyRent: safeNumber(src.monthlyRent, 0),
-    defaultSecurityDeposit: safeNumber(src.defaultSecurityDeposit ?? src.monthlyRent, 0),
+    defaultSecurityDeposit: safeNumber(src.defaultSecurityDeposit ?? src.defaultDeposit ?? src.monthlyRent, 0),
     currency,
     status,
-    tenantId: safeText(src.tenantId, ''),
+    tenantId: safeText(src.tenantId, '') || tenantIds[0] || '',
+    ...(tenantIds.length > 0 ? { tenantIds } : {}),
     tenantName: safeText(src.tenantName, ''),
     tenantPhone: safeText(src.tenantPhone, ''),
     tenantEmail: safeText(src.tenantEmail, ''),
@@ -368,6 +397,56 @@ export function normalizePropertyUnit(
     inventoryItems: Array.isArray(src.inventoryItems)
       ? src.inventoryItems.map(item => safeText(item)).filter(Boolean)
       : []
+  };
+}
+
+function normalizeContractTenantSnap(raw: Partial<ContractTenantSnapshot> | Record<string, unknown> | null | undefined): ContractTenantSnapshot {
+  const s = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    ...(safeTrim(s.id) ? { id: safeTrim(s.id) } : {}),
+    nameAR: safeText(s.nameAR ?? s.fullName, ''),
+    nationalityAR: safeText(s.nationalityAR, 'مصري الجنسية'),
+    religionAR: safeText(s.religionAR, ''),
+    addressAR: safeText(s.addressAR, ''),
+    nationalId: safeText(s.nationalId, ''),
+    idIssuePlace: safeText(s.idIssuePlace, ''),
+    phone: safeText(s.phone, ''),
+    email: safeText(s.email, '')
+  };
+}
+
+export function normalizeLeaseContractRecord(raw: Partial<LeaseContractRecord> | Record<string, unknown>): LeaseContractRecord {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
+  const rawIds = Array.isArray(src.tenantIds)
+    ? src.tenantIds.map((id: unknown) => safeTrim(id)).filter(Boolean)
+    : [];
+  const legacyId = safeTrim(src.tenantId);
+  const tenantIds = Array.from(new Set(rawIds.length > 0 ? rawIds : legacyId ? [legacyId] : []));
+  const primaryTenantId = tenantIds[0] || legacyId || '';
+
+  const primarySnap = normalizeContractTenantSnap(src.tenantSnapshot);
+  const rawSnapshots = Array.isArray(src.tenantSnapshots)
+    ? src.tenantSnapshots
+        .filter(Boolean)
+        .map((snap: any, idx: number) => {
+          const norm = normalizeContractTenantSnap(snap);
+          if (!norm.id && tenantIds[idx]) norm.id = tenantIds[idx];
+          return norm;
+        })
+        .filter((snap: ContractTenantSnapshot) => Boolean(snap.nameAR || snap.nationalId || snap.phone || snap.id))
+    : [];
+  const tenantSnapshots = rawSnapshots.length > 0
+    ? rawSnapshots
+    : primarySnap.nameAR || primarySnap.nationalId || primarySnap.phone
+    ? [{ ...primarySnap, ...(primaryTenantId ? { id: primarySnap.id || primaryTenantId } : {}) }]
+    : [];
+
+  return {
+    ...(src as LeaseContractRecord),
+    tenantId: primaryTenantId,
+    tenantIds,
+    tenantSnapshot: tenantSnapshots[0] || primarySnap,
+    tenantSnapshots
   };
 }
 
@@ -431,7 +510,7 @@ export function normalizePropertyWorkspace(raw: Partial<PropertyWorkspace> | nul
     receipts,
     template,
     contractTemplate: src.contractTemplate || createDefaultContractTemplate(),
-    contracts: Array.isArray(src.contracts) ? src.contracts.filter(Boolean) : [],
+    contracts: Array.isArray(src.contracts) ? src.contracts.filter(Boolean).map(normalizeLeaseContractRecord) : [],
     updatedAt: safeText(src.updatedAt, now)
   };
 }

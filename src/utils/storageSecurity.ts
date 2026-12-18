@@ -565,6 +565,8 @@ export function handleDemoPropertyApiRequest<T>(url: string, options: RequestIni
       tenantName: String(body.tenantName || ''),
       tenantPhone: String(body.tenantPhone || ''),
       tenantEmail: String(body.tenantEmail || ''),
+      ...(Array.isArray(body.tenantIds) ? { tenantIds: body.tenantIds } : {}),
+      ...(Array.isArray(body.coTenants) ? { coTenants: body.coTenants } : {}),
       paymentDate: String(body.paymentDate || now.slice(0, 10)),
       billingPeriod: String(body.billingPeriod || 'Sample Period'),
       category: body.category || 'Monthly Rent',
@@ -629,9 +631,16 @@ export function handleDemoPropertyApiRequest<T>(url: string, options: RequestIni
     return { ok: true, contractTemplate: ws.contractTemplate } as unknown as T;
   }
   if (url === '/api/property-suite/contracts' && method === 'POST') {
+    const tenantIds = Array.isArray(body.tenantIds)
+      ? body.tenantIds.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+      : body.tenantId
+      ? [String(body.tenantId).trim()]
+      : [];
     const contract = {
       id: `ct_demo_${Date.now()}`,
       ...body,
+      tenantIds,
+      tenantId: tenantIds[0] || String(body.tenantId || ''),
       createdAt: now,
       createdBy: 'Demo Sandbox',
       updatedAt: now
@@ -643,7 +652,17 @@ export function handleDemoPropertyApiRequest<T>(url: string, options: RequestIni
     const id = decodeURIComponent(url.split('/').pop() || '');
     const idx = (ws.contracts || []).findIndex(c => c.id === id);
     if (idx >= 0 && ws.contracts) {
-      ws.contracts[idx] = { ...ws.contracts[idx], ...body, updatedAt: now };
+      const tenantIds = Array.isArray(body.tenantIds)
+        ? body.tenantIds.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+        : body.tenantId !== undefined
+        ? (body.tenantId ? [String(body.tenantId).trim()] : [])
+        : ws.contracts[idx].tenantIds;
+      ws.contracts[idx] = {
+        ...ws.contracts[idx],
+        ...body,
+        ...(tenantIds ? { tenantIds, tenantId: tenantIds[0] || '' } : {}),
+        updatedAt: now
+      };
       return { ok: true, contract: ws.contracts[idx] } as unknown as T;
     }
   }

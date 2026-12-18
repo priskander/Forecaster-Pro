@@ -977,8 +977,16 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         return res.status(400).json({ ok: false, error: 'Property English name is required.' });
       }
 
-      const unit: PropertyUnitRecord = {
-        id: 'prop_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex'),
+      const rawClientPropId = typeof body.id === 'string' ? body.id.trim() : '';
+      const isValidClientPropId = /^prop_[a-zA-Z0-9_-]{4,64}$/.test(rawClientPropId);
+      const propIdAlreadyExists = isValidClientPropId && workspace.properties.some(p => p.id === rawClientPropId);
+      const resolvedPropId =
+        isValidClientPropId && !propIdAlreadyExists
+          ? rawClientPropId
+          : 'prop_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex');
+
+      const unit: PropertyUnitRecord & { tenantIds?: string[] } = {
+        id: resolvedPropId,
         code: sanitizeSafeText(body.code || `PI-${workspace.properties.length + 101}`, 24),
         nameEN,
         nameAR: sanitizeSafeText(body.nameAR || nameEN, 140),
@@ -995,6 +1003,9 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         currency: ['EGP', 'USD', 'SAR', 'EUR'].includes(body.currency) ? body.currency : 'EGP',
         status: ['Occupied', 'Vacant', 'Maintenance'].includes(body.status) ? body.status : 'Occupied',
         tenantId: sanitizeSafeText(body.tenantId, 60),
+        ...(Array.isArray(body.tenantIds)
+          ? { tenantIds: Array.from(new Set(body.tenantIds.slice(0, 20).map((tid: unknown) => sanitizeSafeText(tid, 60)).filter(Boolean))) }
+          : {}),
         tenantName: sanitizeSafeText(body.tenantName, 120),
         tenantPhone: sanitizeSafeText(body.tenantPhone, 40),
         tenantEmail: sanitizeSafeText(body.tenantEmail, 120),
@@ -1126,7 +1137,24 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         : 'rcp_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex');
       const linkedTransactionId = `tx_${resolvedId}`;
 
-      const receipt: PropertyReceiptRecord = {
+      const receiptTenantIds = Array.isArray(body.tenantIds)
+        ? Array.from(new Set(body.tenantIds.slice(0, 20).map((tid: unknown) => sanitizeSafeText(tid, 60)).filter(Boolean)))
+        : undefined;
+      const receiptCoTenants = Array.isArray(body.coTenants)
+        ? body.coTenants
+            .slice(0, 20)
+            .filter((item: unknown) => Boolean(item && typeof item === 'object'))
+            .map((item: any) => ({
+              ...(sanitizeSafeText(item.id, 60) ? { id: sanitizeSafeText(item.id, 60) } : {}),
+              fullName: sanitizeSafeText(item.fullName ?? item.nameAR, 140),
+              ...(sanitizeSafeText(item.nationalId, 30) ? { nationalId: sanitizeSafeText(item.nationalId, 30) } : {}),
+              ...(sanitizeSafeText(item.phone, 40) ? { phone: sanitizeSafeText(item.phone, 40) } : {}),
+              ...(sanitizeSafeText(item.email, 120) ? { email: sanitizeSafeText(item.email, 120) } : {})
+            }))
+            .filter((item: any) => Boolean(item.fullName || item.nationalId || item.phone))
+        : undefined;
+
+      const receipt: PropertyReceiptRecord & { tenantIds?: string[]; coTenants?: any[] } = {
         id: resolvedId,
         receiptNumber: sanitizeSafeText(body.receiptNumber || `PI-${new Date().getFullYear()}-${seqNum}`, 40),
         propertyId: matchedProperty ? matchedProperty.id : sanitizeSafeText(body.propertyId || 'custom', 60),
@@ -1136,6 +1164,8 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         tenantName,
         tenantPhone: sanitizeSafeText(body.tenantPhone, 40),
         tenantEmail: sanitizeSafeText(body.tenantEmail, 120),
+        ...(receiptTenantIds && receiptTenantIds.length > 0 ? { tenantIds: receiptTenantIds } : {}),
+        ...(receiptCoTenants && receiptCoTenants.length > 0 ? { coTenants: receiptCoTenants } : {}),
         paymentDate: sanitizeSafeText(body.paymentDate || now.slice(0, 10), 20),
         billingPeriod: sanitizeSafeText(body.billingPeriod || now.slice(0, 7), 60),
         category: ['Monthly Rent', 'Security Deposit', 'Utilities Settlement', 'Maintenance Fee', 'Contract Renewal'].includes(body.category)
@@ -1249,6 +1279,24 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       if (['Paid', 'Pending', 'Overdue', 'Refunded'].includes(body.status)) existing.status = body.status;
       if (body.notesEN !== undefined) existing.notesEN = sanitizeSafeText(body.notesEN, 500);
       if (body.notesAR !== undefined) existing.notesAR = sanitizeSafeText(body.notesAR, 500);
+      if (Array.isArray(body.tenantIds)) {
+        (existing as any).tenantIds = Array.from(
+          new Set(body.tenantIds.slice(0, 20).map((tid: unknown) => sanitizeSafeText(tid, 60)).filter(Boolean))
+        );
+      }
+      if (Array.isArray(body.coTenants)) {
+        (existing as any).coTenants = body.coTenants
+          .slice(0, 20)
+          .filter((item: unknown) => Boolean(item && typeof item === 'object'))
+          .map((item: any) => ({
+            ...(sanitizeSafeText(item.id, 60) ? { id: sanitizeSafeText(item.id, 60) } : {}),
+            fullName: sanitizeSafeText(item.fullName ?? item.nameAR, 140),
+            ...(sanitizeSafeText(item.nationalId, 30) ? { nationalId: sanitizeSafeText(item.nationalId, 30) } : {}),
+            ...(sanitizeSafeText(item.phone, 40) ? { phone: sanitizeSafeText(item.phone, 40) } : {}),
+            ...(sanitizeSafeText(item.email, 120) ? { email: sanitizeSafeText(item.email, 120) } : {})
+          }))
+          .filter((item: any) => Boolean(item.fullName || item.nationalId || item.phone));
+      }
 
       if (body.baseRent !== undefined) existing.baseRent = sanitizeNumber(body.baseRent, 0);
       if (body.utilitiesAmount !== undefined) existing.utilitiesAmount = sanitizeNumber(body.utilitiesAmount, 0);
@@ -2148,7 +2196,14 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       const body = req.body || {};
 
       const property = workspace.properties.find(p => p.id === body.propertyId);
-      const tenant = (workspace.tenants || []).find(t => t.id === (body.tenantId || property?.tenantId));
+      const rawBodyTenantIds: string[] = Array.isArray(body.tenantIds)
+        ? Array.from(new Set(body.tenantIds.slice(0, 20).map((tid: unknown) => sanitizeSafeText(tid, 60)).filter(Boolean)))
+        : [];
+      const fallbackSingleId = sanitizeSafeText(body.tenantId || property?.tenantId || '', 60);
+      const resolvedTenantIds =
+        rawBodyTenantIds.length > 0 ? rawBodyTenantIds : fallbackSingleId ? [fallbackSingleId] : [];
+      const primaryTenantId = resolvedTenantIds[0] || '';
+      const tenant = (workspace.tenants || []).find(t => t.id === primaryTenantId);
 
       const today = new Date().toISOString().slice(0, 10);
       const contractDate = sanitizeSafeText(body.contractDate || today, 20);
@@ -2184,40 +2239,79 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         )
       };
 
+      const sanitizeTenantSnapshotItem = (rawItem: any, matchedProfile?: TenantProfile, fallbackIdxId?: string) => ({
+        ...(sanitizeSafeText(rawItem?.id || matchedProfile?.id || fallbackIdxId, 60)
+          ? { id: sanitizeSafeText(rawItem?.id || matchedProfile?.id || fallbackIdxId, 60) }
+          : {}),
+        nameAR: sanitizeSafeText(rawItem?.nameAR || rawItem?.fullName || matchedProfile?.fullName || '', 140),
+        nationalityAR: sanitizeSafeText(
+          rawItem?.nationalityAR || matchedProfile?.nationalityAR || 'مصري الجنسية',
+          60
+        ),
+        religionAR: sanitizeSafeText(rawItem?.religionAR ?? matchedProfile?.religionAR ?? '', 60),
+        addressAR: sanitizeSafeText(rawItem?.addressAR || matchedProfile?.addressAR || '', 240),
+        nationalId: sanitizeSafeText(rawItem?.nationalId || matchedProfile?.nationalId || '', 30),
+        idIssuePlace: sanitizeSafeText(rawItem?.idIssuePlace ?? matchedProfile?.idIssuePlace ?? '', 100),
+        phone: sanitizeSafeText(rawItem?.phone || matchedProfile?.phone || '', 40),
+        email: sanitizeSafeText(rawItem?.email || matchedProfile?.email || '', 120)
+      });
+
+      const incomingSnapshots = Array.isArray(body.tenantSnapshots)
+        ? body.tenantSnapshots
+            .slice(0, 20)
+            .filter((s: unknown) => Boolean(s && typeof s === 'object'))
+            .map((s: any, idx: number) => {
+              const matched = (workspace.tenants || []).find(t => t.id === (s.id || resolvedTenantIds[idx]));
+              return sanitizeTenantSnapshotItem(s, matched, resolvedTenantIds[idx]);
+            })
+            .filter((s: any) => Boolean(s.nameAR || s.nationalId || s.phone))
+        : resolvedTenantIds
+            .map(tid => {
+              const matched = (workspace.tenants || []).find(t => t.id === tid);
+              return matched ? sanitizeTenantSnapshotItem({}, matched, tid) : null;
+            })
+            .filter((s): s is NonNullable<typeof s> => Boolean(s && s.nameAR));
+
       const tenantSnap = {
+        ...(primaryTenantId ? { id: primaryTenantId } : {}),
         nameAR: sanitizeSafeText(
-          body.tenantSnapshot?.nameAR || tenant?.fullName || property?.tenantName || '',
+          body.tenantSnapshot?.nameAR || incomingSnapshots[0]?.nameAR || tenant?.fullName || property?.tenantName || '',
           140
         ),
         nationalityAR: sanitizeSafeText(
-          body.tenantSnapshot?.nationalityAR || tenant?.nationalityAR || property?.tenantNationalityAR || 'مصري الجنسية',
+          body.tenantSnapshot?.nationalityAR || incomingSnapshots[0]?.nationalityAR || tenant?.nationalityAR || property?.tenantNationalityAR || 'مصري الجنسية',
           60
         ),
         religionAR: sanitizeSafeText(
-          body.tenantSnapshot?.religionAR ?? tenant?.religionAR ?? property?.tenantReligionAR ?? '',
+          body.tenantSnapshot?.religionAR ?? incomingSnapshots[0]?.religionAR ?? tenant?.religionAR ?? property?.tenantReligionAR ?? '',
           60
         ),
         addressAR: sanitizeSafeText(
-          body.tenantSnapshot?.addressAR || tenant?.addressAR || property?.tenantAddressAR || '',
+          body.tenantSnapshot?.addressAR || incomingSnapshots[0]?.addressAR || tenant?.addressAR || property?.tenantAddressAR || '',
           240
         ),
         nationalId: sanitizeSafeText(
-          body.tenantSnapshot?.nationalId || tenant?.nationalId || property?.tenantNationalId || '',
+          body.tenantSnapshot?.nationalId || incomingSnapshots[0]?.nationalId || tenant?.nationalId || property?.tenantNationalId || '',
           30
         ),
         idIssuePlace: sanitizeSafeText(
-          body.tenantSnapshot?.idIssuePlace ?? tenant?.idIssuePlace ?? property?.tenantIdIssuePlace ?? '',
+          body.tenantSnapshot?.idIssuePlace ?? incomingSnapshots[0]?.idIssuePlace ?? tenant?.idIssuePlace ?? property?.tenantIdIssuePlace ?? '',
           100
         ),
         phone: sanitizeSafeText(
-          body.tenantSnapshot?.phone || tenant?.phone || property?.tenantPhone || '',
+          body.tenantSnapshot?.phone || incomingSnapshots[0]?.phone || tenant?.phone || property?.tenantPhone || '',
           40
         ),
         email: sanitizeSafeText(
-          body.tenantSnapshot?.email || tenant?.email || property?.tenantEmail || '',
+          body.tenantSnapshot?.email || incomingSnapshots[0]?.email || tenant?.email || property?.tenantEmail || '',
           120
         )
       };
+
+      const tenantSnapshots = incomingSnapshots.length > 0 ? incomingSnapshots : [tenantSnap];
+      if (tenantSnapshots.length > 0 && tenantSnap.nameAR) {
+        tenantSnapshots[0] = { ...tenantSnapshots[0], ...tenantSnap };
+      }
 
       if (!tenantSnap.nameAR) {
         return res.status(400).json({ ok: false, error: 'Tenant full name is required to create a lease contract.' });
@@ -2265,7 +2359,8 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         id: 'ctr_' + Date.now() + '_' + crypto.randomBytes(2).toString('hex'),
         contractNumber: sanitizeSafeText(body.contractNumber || `LC-${new Date().getFullYear()}-${seq}`, 40),
         propertyId: property?.id || sanitizeSafeText(body.propertyId || '', 60),
-        tenantId: tenant?.id || sanitizeSafeText(body.tenantId || '', 60),
+        tenantId: primaryTenantId,
+        tenantIds: resolvedTenantIds,
         status: ['Draft', 'Active', 'Expired', 'Terminated'].includes(body.status) ? body.status : 'Active',
         contractDay: sanitizeSafeText(body.contractDay || getArabicWeekday(contractDate), 30),
         contractDate,
@@ -2279,6 +2374,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         preambleAR: sanitizeSafeText(body.preambleAR || tpl.preambleAR, 400),
         landlordSnapshot: landlordSnap,
         tenantSnapshot: tenantSnap,
+        tenantSnapshots,
         unitSnapshot: unitSnap,
         startDate,
         endDate,
@@ -2368,8 +2464,21 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         };
       }
 
+      if (Array.isArray(body.tenantIds)) {
+        const cleanIds = Array.from(
+          new Set(body.tenantIds.slice(0, 20).map((tid: unknown) => sanitizeSafeText(tid, 60)).filter(Boolean))
+        );
+        existing.tenantIds = cleanIds;
+        existing.tenantId = cleanIds[0] || '';
+      } else if (body.tenantId !== undefined) {
+        const cleanId = sanitizeSafeText(body.tenantId, 60);
+        existing.tenantId = cleanId;
+        existing.tenantIds = cleanId ? [cleanId] : [];
+      }
+
       if (body.tenantSnapshot && typeof body.tenantSnapshot === 'object') {
         existing.tenantSnapshot = {
+          ...(existing.tenantId ? { id: existing.tenantId } : {}),
           nameAR: sanitizeSafeText(body.tenantSnapshot.nameAR ?? existing.tenantSnapshot.nameAR, 140),
           nationalityAR: sanitizeSafeText(body.tenantSnapshot.nationalityAR ?? existing.tenantSnapshot.nationalityAR, 60),
           religionAR: sanitizeSafeText(body.tenantSnapshot.religionAR ?? existing.tenantSnapshot.religionAR, 60),
@@ -2379,6 +2488,32 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
           phone: sanitizeSafeText(body.tenantSnapshot.phone ?? existing.tenantSnapshot.phone, 40),
           email: sanitizeSafeText(body.tenantSnapshot.email ?? existing.tenantSnapshot.email, 120)
         };
+      }
+
+      if (Array.isArray(body.tenantSnapshots)) {
+        const cleanedSnaps = body.tenantSnapshots
+          .slice(0, 20)
+          .filter((s: unknown) => Boolean(s && typeof s === 'object'))
+          .map((s: any, idx: number) => ({
+            ...(sanitizeSafeText(s.id || existing.tenantIds?.[idx], 60)
+              ? { id: sanitizeSafeText(s.id || existing.tenantIds?.[idx], 60) }
+              : {}),
+            nameAR: sanitizeSafeText(s.nameAR ?? s.fullName ?? '', 140),
+            nationalityAR: sanitizeSafeText(s.nationalityAR || 'مصري الجنسية', 60),
+            religionAR: sanitizeSafeText(s.religionAR ?? '', 60),
+            addressAR: sanitizeSafeText(s.addressAR ?? '', 240),
+            nationalId: sanitizeSafeText(s.nationalId ?? '', 30),
+            idIssuePlace: sanitizeSafeText(s.idIssuePlace ?? '', 100),
+            phone: sanitizeSafeText(s.phone ?? '', 40),
+            email: sanitizeSafeText(s.email ?? '', 120)
+          }))
+          .filter((s: any) => Boolean(s.nameAR || s.nationalId || s.phone));
+        if (cleanedSnaps.length > 0) {
+          existing.tenantSnapshots = cleanedSnaps;
+          if (!body.tenantSnapshot) {
+            existing.tenantSnapshot = cleanedSnaps[0];
+          }
+        }
       }
 
       if (body.unitSnapshot && typeof body.unitSnapshot === 'object') {

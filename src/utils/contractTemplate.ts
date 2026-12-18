@@ -330,6 +330,7 @@ export function interpolateContractBody(
     LeaseContractRecord,
     | 'landlordSnapshot'
     | 'tenantSnapshot'
+    | 'tenantSnapshots'
     | 'unitSnapshot'
     | 'startDate'
     | 'endDate'
@@ -344,16 +345,28 @@ export function interpolateContractBody(
       ? contract.inventoryItems.map(item => `• ${item}`).join('\n')
       : '• لا يوجد منقولات مرفقة (وحدة بدون فرش أو قائمة منقولات منفصلة).';
 
+  const allTenants =
+    Array.isArray(contract.tenantSnapshots) && contract.tenantSnapshots.length > 0
+      ? contract.tenantSnapshots.filter(t => t && (t.nameAR || t.nationalId || t.phone))
+      : [contract.tenantSnapshot];
+  const effectiveTenants = allTenants.length > 0 ? allTenants : [contract.tenantSnapshot];
+
+  const joinedNames = effectiveTenants.map(t => t.nameAR).filter(Boolean).join(' و ') || '—';
+  const joinedIds = effectiveTenants.map(t => t.nationalId).filter(Boolean).join(' / ') || '—';
+  const joinedAddresses = effectiveTenants.map(t => t.addressAR).filter(Boolean).join(' / ') || '—';
+  const joinedPhones = effectiveTenants.map(t => t.phone).filter(Boolean).join(' / ') || '—';
+
   const replacements: Record<string, string> = {
     '{{landlordName}}': contract.landlordSnapshot.nameAR || '—',
     '{{landlordNationalId}}': contract.landlordSnapshot.nationalId || '—',
     '{{landlordAddress}}': contract.landlordSnapshot.addressAR || '—',
     '{{landlordNationality}}': contract.landlordSnapshot.nationalityAR || 'مصري الجنسية',
     '{{landlordReligion}}': contract.landlordSnapshot.religionAR || '',
-    '{{tenantName}}': contract.tenantSnapshot.nameAR || '—',
-    '{{tenantNationalId}}': contract.tenantSnapshot.nationalId || '—',
+    '{{tenantName}}': joinedNames,
+    '{{tenantNationalId}}': joinedIds,
     '{{tenantIdIssuePlace}}': contract.tenantSnapshot.idIssuePlace || '',
-    '{{tenantAddress}}': contract.tenantSnapshot.addressAR || '—',
+    '{{tenantAddress}}': joinedAddresses,
+    '{{tenantPhone}}': joinedPhones,
     '{{tenantNationality}}': contract.tenantSnapshot.nationalityAR || 'مصري الجنسية',
     '{{tenantReligion}}': contract.tenantSnapshot.religionAR || '',
     '{{unitNumber}}': contract.unitSnapshot.unitNumber || contract.unitSnapshot.unitCode || '—',

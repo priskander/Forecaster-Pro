@@ -78,6 +78,26 @@ export interface TenantProfile {
   updatedAt: string;
 }
 
+export interface ContractTenantSnapshot {
+  id?: string;
+  nameAR: string;
+  nationalityAR: string;
+  religionAR: string;
+  addressAR: string;
+  nationalId: string;
+  idIssuePlace: string;
+  phone: string;
+  email: string;
+}
+
+export interface ReceiptCoTenantRef {
+  id?: string;
+  fullName: string;
+  nationalId?: string;
+  phone?: string;
+  email?: string;
+}
+
 export interface PropertyUnit {
   id: string;
   code: string;
@@ -94,6 +114,7 @@ export interface PropertyUnit {
   currency: 'EGP' | 'USD' | 'SAR' | 'EUR';
   status: 'Occupied' | 'Vacant' | 'Maintenance';
   tenantId?: string;
+  tenantIds?: string[];
   tenantName: string;
   tenantPhone: string;
   tenantEmail: string;
@@ -103,6 +124,8 @@ export interface PropertyUnit {
   tenantReligionAR?: string;
   tenantAddressAR?: string;
   inventoryItems?: string[];
+  syncPending?: boolean;
+  updatedAt?: string;
 }
 
 export interface ReceiptCustomField {
@@ -167,6 +190,7 @@ export interface LeaseContractRecord {
   contractNumber: string;
   propertyId: string;
   tenantId?: string;
+  tenantIds?: string[];
   status: 'Draft' | 'Active' | 'Expired' | 'Terminated';
   contractDay: string;
   contractDate: string;
@@ -187,16 +211,8 @@ export interface LeaseContractRecord {
     phone: string;
     instapayPhone: string;
   };
-  tenantSnapshot: {
-    nameAR: string;
-    nationalityAR: string;
-    religionAR: string;
-    addressAR: string;
-    nationalId: string;
-    idIssuePlace: string;
-    phone: string;
-    email: string;
-  };
+  tenantSnapshot: ContractTenantSnapshot;
+  tenantSnapshots?: ContractTenantSnapshot[];
   unitSnapshot: {
     unitCode: string;
     unitNumber: string;
@@ -240,6 +256,8 @@ export interface PropertyReceipt {
   tenantName: string;
   tenantPhone: string;
   tenantEmail: string;
+  tenantIds?: string[];
+  coTenants?: ReceiptCoTenantRef[];
   paymentDate: string;
   billingPeriod: string;
   category: 'Monthly Rent' | 'Security Deposit' | 'Utilities Settlement' | 'Maintenance Fee' | 'Contract Renewal';

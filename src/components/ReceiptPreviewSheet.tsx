@@ -137,6 +137,27 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
               <MaskedValue value={contactSummary} maskText="•••••••• • ••••••••" />
             </p>
           )}
+          {Array.isArray(safeReceipt.coTenants) && safeReceipt.coTenants.length > 0 && (
+            <div className="pt-1.5 border-t border-slate-200/80 space-y-1">
+              {safeReceipt.coTenants.map((ct, idx) => (
+                <p key={`${ct.tenantId || ct.fullName}_${idx}`} className="text-[11px] text-slate-700 font-mono">
+                  <span className="font-semibold text-slate-900">{ct.fullName}</span>
+                  {ct.nationalId ? (
+                    <>
+                      {' · ID '}
+                      <MaskedValue value={ct.nationalId} maskText="••••••••••••••" />
+                    </>
+                  ) : null}
+                  {ct.phone ? (
+                    <>
+                      {' · '}
+                      <MaskedValue value={ct.phone} maskText="••••••••••" />
+                    </>
+                  ) : null}
+                </p>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">

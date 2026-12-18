@@ -36,6 +36,13 @@ import {
   savePersonalRentalIdentity,
   upsertLocalTenant
 } from '../utils/personalIdStore';
+import {
+  dispatchPropertyWorkspaceRefresh,
+  mergeWorkspaceProperties,
+  normalizeStoredPropertyUnit,
+  removeLocalProperty,
+  upsertLocalProperty
+} from '../utils/propertyStore';
 
 interface UserScopeContext {
   id?: string;
@@ -341,6 +348,7 @@ export const propertyApi = {
       const normDemo = normalizePropertyWorkspace(demoRes.workspace);
       normDemo.landlord = hydrateLandlordWithPersonalId(normDemo.landlord, scope.id || 'demo_local_session', scope.email, true);
       normDemo.tenants = mergeWorkspaceTenants(normDemo.tenants, scope.id || 'demo_local_session', scope.email, true);
+      normDemo.properties = mergeWorkspaceProperties(normDemo.properties, scope.id || 'demo_local_session', scope.email, true);
       return {
         ...demoRes,
         workspace: normDemo
@@ -355,6 +363,7 @@ export const propertyApi = {
       const normWs = normalizePropertyWorkspace(res.workspace);
       normWs.landlord = hydrateLandlordWithPersonalId(normWs.landlord, scope.id, scope.email, scope.isDemo);
       normWs.tenants = mergeWorkspaceTenants(normWs.tenants, scope.id, scope.email, scope.isDemo);
+      normWs.properties = mergeWorkspaceProperties(normWs.properties, scope.id, scope.email, scope.isDemo);
       return {
         ...res,
         workspace: normWs
@@ -384,7 +393,7 @@ export const propertyApi = {
             vaultId: u.vaultId || 'org_default',
             landlord: hydratedLandlord,
             tenants: mergeWorkspaceTenants([], u.id, u.email, u.isDemo),
-            properties: [],
+            properties: mergeWorkspaceProperties([], u.id, u.email, u.isDemo),
             receipts: [],
             contracts: [],
             template: createDefaultReceiptTemplate({
@@ -437,7 +446,7 @@ export const propertyApi = {
                 vaultId: cachedUser.vaultId || 'org_default',
                 landlord: hydratedLandlord,
                 tenants: mergeWorkspaceTenants([], cachedUser.id, cachedUser.email, Boolean(cachedUser.isDemo)),
-                properties: [],
+                properties: mergeWorkspaceProperties([], cachedUser.id, cachedUser.email, Boolean(cachedUser.isDemo)),
                 receipts: [],
                 contracts: [],
                 template: createDefaultReceiptTemplate({
@@ -762,20 +771,146 @@ export const propertyApi = {
     );
   },
 
-  createProperty(token: string, payload: Partial<PropertyUnit>) {
-    return requestJson<{ ok: boolean; property: PropertyUnit }>(
-      '/api/property-suite/properties',
-      { method: 'POST', body: JSON.stringify(payload) },
-      token
+  async createProperty(token: string, payload: Partial<PropertyUnit>, userScope?: UserScopeContext) {
+    const scope = resolveUserScopeContext(userScope);
+    const cleanNameEN = String(payload.nameEN || (payload as any).name || '').trim();
+    if (!cleanNameEN) {
+      throw new Error('Property English name is required.');
+    }
+
+    if (token === DEMO_MEMORY_TOKEN) {
+      const demoRes = handleDemoPropertyApiRequest<{ ok: boolean; property: PropertyUnit }>(
+        '/api/property-suite/properties',
+        { method: 'POST', body: JSON.stringify({ ...payload, nameEN: cleanNameEN }) }
+      );
+      const savedDemo = upsertLocalProperty(
+        { ...demoRes.property, syncPending: false },
+        scope.id || 'demo_local_session',
+        scope.email,
+        true
+      );
+      dispatchPropertyWorkspaceRefresh();
+      return { ok: true, property: savedDemo, synced: true };
+    }
+
+    const now = new Date().toISOString();
+    const tempId = payload.id || `prop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const localProperty = upsertLocalProperty(
+      {
+        ...payload,
+        id: tempId,
+        nameEN: cleanNameEN,
+        nameAR: payload.nameAR || cleanNameEN,
+        syncPending: true,
+        updatedAt: now
+      },
+      scope.id,
+      scope.email,
+      scope.isDemo
     );
+    dispatchPropertyWorkspaceRefresh();
+
+    try {
+      const res = await requestJson<{ ok: boolean; property: PropertyUnit }>(
+        '/api/property-suite/properties',
+        { method: 'POST', body: JSON.stringify({ ...payload, id: localProperty.id, nameEN: cleanNameEN }) },
+        token
+      );
+      if (res?.property) {
+        const reconciled = upsertLocalProperty(
+          { ...localProperty, ...res.property, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo,
+          localProperty.id
+        );
+        dispatchPropertyWorkspaceRefresh();
+        return { ok: true, property: reconciled, synced: true };
+      }
+    } catch (err) {
+      if (!shouldFallbackOffline(err)) {
+        removeLocalProperty(localProperty.id, scope.id, scope.email, scope.isDemo);
+        dispatchPropertyWorkspaceRefresh();
+        throw err;
+      }
+    }
+
+    return { ok: true, property: localProperty, synced: false, offlineSaved: true };
   },
 
-  updateProperty(token: string, id: string, payload: Partial<PropertyUnit>) {
-    return requestJson<{ ok: boolean; property: PropertyUnit }>(
-      `/api/property-suite/properties/${encodeURIComponent(id)}`,
-      { method: 'PUT', body: JSON.stringify(payload) },
-      token
+  async updateProperty(token: string, id: string, payload: Partial<PropertyUnit>, userScope?: UserScopeContext) {
+    const scope = resolveUserScopeContext(userScope);
+    const now = new Date().toISOString();
+
+    if (token === DEMO_MEMORY_TOKEN) {
+      const demoRes = handleDemoPropertyApiRequest<{ ok: boolean; property: PropertyUnit }>(
+        `/api/property-suite/properties/${encodeURIComponent(id)}`,
+        { method: 'PUT', body: JSON.stringify(payload) }
+      );
+      const savedDemo = upsertLocalProperty(
+        { ...demoRes.property, syncPending: false },
+        scope.id || 'demo_local_session',
+        scope.email,
+        true
+      );
+      dispatchPropertyWorkspaceRefresh();
+      return { ok: true, property: savedDemo, synced: true };
+    }
+
+    const localProperty = upsertLocalProperty(
+      { ...payload, id, syncPending: true, updatedAt: now },
+      scope.id,
+      scope.email,
+      scope.isDemo
     );
+    dispatchPropertyWorkspaceRefresh();
+
+    try {
+      const res = await requestJson<{ ok: boolean; property: PropertyUnit }>(
+        `/api/property-suite/properties/${encodeURIComponent(id)}`,
+        { method: 'PUT', body: JSON.stringify(payload) },
+        token
+      );
+      if (res?.property) {
+        const reconciled = upsertLocalProperty(
+          { ...localProperty, ...res.property, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        );
+        dispatchPropertyWorkspaceRefresh();
+        return { ok: true, property: reconciled, synced: true };
+      }
+    } catch (err) {
+      if (Number((err as any)?.status || 0) === 404) {
+        try {
+          const promoted = await requestJson<{ ok: boolean; property: PropertyUnit }>(
+            '/api/property-suite/properties',
+            { method: 'POST', body: JSON.stringify({ ...localProperty, ...payload, id }) },
+            token
+          );
+          if (promoted?.property) {
+            const reconciled = upsertLocalProperty(
+              { ...localProperty, ...promoted.property, syncPending: false },
+              scope.id,
+              scope.email,
+              scope.isDemo,
+              id
+            );
+            dispatchPropertyWorkspaceRefresh();
+            return { ok: true, property: reconciled, synced: true };
+          }
+        } catch (postErr) {
+          if (!shouldFallbackOffline(postErr)) {
+            throw postErr;
+          }
+        }
+      } else if (!shouldFallbackOffline(err)) {
+        throw err;
+      }
+    }
+
+    return { ok: true, property: normalizeStoredPropertyUnit(localProperty), synced: false, offlineSaved: true };
   },
 
   createReceipt(token: string, payload: Partial<PropertyReceipt>) {

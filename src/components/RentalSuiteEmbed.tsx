@@ -44,7 +44,9 @@ import type {
 import { createDefaultContractTemplate } from '../utils/contractTemplate';
 import { hasPrivilege, isStrictSuperAdminSession } from '../utils/privileges';
 import {
+  normalizeLeaseContractRecord,
   normalizePropertyReceipt,
+  normalizePropertyUnit,
   normalizePropertyWorkspace,
   normalizeReceiptTemplate
 } from '../utils/receiptNormalizer';
@@ -60,6 +62,7 @@ import {
   resolveLandlordRegistrationStatus,
   savePersonalRentalIdentity
 } from '../utils/personalIdStore';
+import { mergeWorkspaceProperties } from '../utils/propertyStore';
 
 export type EmbeddedRentalTab =
   | 'overview'
@@ -189,6 +192,8 @@ function RentalSuiteEmbedInner() {
   const [draftContractContext, setDraftContractContext] = useState<RentalContractDraftContext | null>(null);
 
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const userRef = useRef<UserSession | null>(user);
+  userRef.current = user;
 
   useEffect(() => {
     tokenRef.current = token;
@@ -230,6 +235,12 @@ function RentalSuiteEmbedInner() {
           userScope?.email ?? user?.email,
           userScope?.isDemo ?? Boolean(user?.isDemo)
         );
+        norm.properties = mergeWorkspaceProperties(
+          norm.properties,
+          userScope?.id ?? user?.id,
+          userScope?.email ?? user?.email,
+          userScope?.isDemo ?? Boolean(user?.isDemo)
+        );
         setWorkspace(norm);
         auditLogger.flushOfflineQueue().catch(() => {});
       } catch (err: any) {
@@ -261,6 +272,8 @@ function RentalSuiteEmbedInner() {
           setUser(demoUser);
           const demoWs = normalizePropertyWorkspace(getDemoMemoryWorkspace());
           demoWs.landlord = hydrateLandlordWithPersonalId(demoWs.landlord, demoUser.id, demoUser.email, true);
+          demoWs.tenants = mergeWorkspaceTenants(demoWs.tenants, demoUser.id, demoUser.email, true);
+          demoWs.properties = mergeWorkspaceProperties(demoWs.properties, demoUser.id, demoUser.email, true);
           setWorkspace(demoWs);
           return;
         }
@@ -412,11 +425,31 @@ function RentalSuiteEmbedInner() {
     };
     const onWorkspaceRefresh = () => {
       if (typeof window !== 'undefined' && window.__forecasterClientDemoMode === true) {
-        setWorkspace(normalizePropertyWorkspace(getDemoMemoryWorkspace()));
-      } else if (tokenRef.current) {
-        void loadWorkspaceRef.current(tokenRef.current);
+        const demoUser = createSyntheticDemoSession();
+        const demoWs = normalizePropertyWorkspace(getDemoMemoryWorkspace());
+        demoWs.landlord = hydrateLandlordWithPersonalId(demoWs.landlord, demoUser.id, demoUser.email, true);
+        demoWs.tenants = mergeWorkspaceTenants(demoWs.tenants, demoUser.id, demoUser.email, true);
+        demoWs.properties = mergeWorkspaceProperties(demoWs.properties, demoUser.id, demoUser.email, true);
+        setWorkspace(demoWs);
       } else {
-        void resolveRef.current();
+        const curUser = userRef.current;
+        setWorkspace(prev => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            properties: mergeWorkspaceProperties(prev.properties || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo)),
+            tenants: mergeWorkspaceTenants(prev.tenants || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo))
+          };
+        });
+        if (tokenRef.current) {
+          void loadWorkspaceRef.current(tokenRef.current, curUser ? {
+            id: curUser.id,
+            email: curUser.email,
+            isDemo: Boolean(curUser.isDemo)
+          } : undefined);
+        } else {
+          void resolveRef.current();
+        }
       }
     };
     const onEmbedNavigate = (ev: Event) => {
@@ -519,13 +552,19 @@ function RentalSuiteEmbedInner() {
   }, [activeTab]);
 
   const handlePropertyAdded = (unit: PropertyUnit) => {
-    setWorkspace(prev => (prev ? { ...prev, properties: [unit, ...(prev.properties || [])] } : prev));
+    const safeUnit = normalizePropertyUnit(unit);
+    setWorkspace(prev =>
+      prev
+        ? { ...prev, properties: [safeUnit, ...(prev.properties || []).filter(p => p.id !== safeUnit.id)] }
+        : prev
+    );
   };
 
   const handlePropertyUpdated = (unit: PropertyUnit) => {
+    const safeUnit = normalizePropertyUnit(unit);
     setWorkspace(prev =>
       prev
-        ? { ...prev, properties: (prev.properties || []).map(p => (p.id === unit.id ? unit : p)) }
+        ? { ...prev, properties: (prev.properties || []).map(p => (p.id === safeUnit.id ? safeUnit : p)) }
         : prev
     );
   };
@@ -613,15 +652,19 @@ function RentalSuiteEmbedInner() {
   };
 
   const handleContractCreated = (contract: LeaseContractRecord) => {
+    const safeContract = normalizeLeaseContractRecord(contract);
     setWorkspace(prev =>
-      prev ? { ...prev, contracts: [contract, ...(prev.contracts || [])] } : prev
+      prev
+        ? { ...prev, contracts: [safeContract, ...(prev.contracts || []).filter(c => c.id !== safeContract.id)] }
+        : prev
     );
   };
 
   const handleContractUpdated = (contract: LeaseContractRecord) => {
+    const safeContract = normalizeLeaseContractRecord(contract);
     setWorkspace(prev =>
       prev
-        ? { ...prev, contracts: (prev.contracts || []).map(c => (c.id === contract.id ? contract : c)) }
+        ? { ...prev, contracts: (prev.contracts || []).map(c => (c.id === safeContract.id ? safeContract : c)) }
         : prev
     );
   };
@@ -937,6 +980,8 @@ function RentalSuiteEmbedInner() {
               token={token}
               user={user}
               properties={workspace.properties || []}
+              contracts={workspace.contracts || []}
+              tenants={workspace.tenants || []}
               receipts={workspace.receipts || []}
               template={workspace.template}
               preselectedProperty={preselectedProperty}

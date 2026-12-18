@@ -16,12 +16,17 @@ import {
 import { propertyApi } from '../services/propertyApi';
 import type {
   DispatchChannel,
+  LeaseContractRecord,
   PropertyReceipt,
   PropertyUnit,
+  ReceiptCoTenantRef,
   ReceiptTemplateConfig,
+  TenantProfile,
   UserSession
 } from '../types/propertyReceipt';
+import { mergeWorkspaceTenants } from '../utils/personalIdStore';
 import { canWriteWorkspaceRecords, hasPrivilege, isReadOnlyViewerSession } from '../utils/privileges';
+import { mergeWorkspaceProperties } from '../utils/propertyStore';
 import {
   normalizePropertyReceipt,
   normalizePropertyUnit,
@@ -31,7 +36,8 @@ import {
   safeText,
   safeTrim
 } from '../utils/receiptNormalizer';
-import { MaskedValue } from './MaskedValue';
+import { maskSensitiveId } from '../utils/storageSecurity';
+import { MaskedValue, usePrivacy } from './MaskedValue';
 import { ReceiptErrorBoundary } from './ReceiptErrorBoundary';
 import { ReceiptPreviewSheet } from './ReceiptPreviewSheet';
 
@@ -39,6 +45,8 @@ interface ReceiptWorkspaceProps {
   token: string;
   user: UserSession;
   properties: PropertyUnit[];
+  contracts?: LeaseContractRecord[];
+  tenants?: TenantProfile[];
   receipts: PropertyReceipt[];
   template: ReceiptTemplateConfig;
   preselectedProperty?: PropertyUnit | null;
@@ -75,6 +83,8 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   token,
   user,
   properties,
+  contracts = [],
+  tenants = [],
   receipts,
   template,
   preselectedProperty,
@@ -85,15 +95,31 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   onReceiptDeleted,
   onNotify
 }) => {
+  const { isPrivacyMasked } = usePrivacy();
   const isViewerReadOnly = isReadOnlyViewerSession(user);
   const canWrite = canWriteWorkspaceRecords(user);
   const canCreate = canWrite && hasPrivilege(user, 'receipt:create');
   const canEdit = canWrite && hasPrivilege(user, 'receipt:edit_data');
   const canDispatch = canWrite && hasPrivilege(user, 'receipt:dispatch');
 
+  const [refreshTick, setRefreshTick] = useState(0);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onRefresh = () => setRefreshTick(t => t + 1);
+    window.addEventListener('forecaster:rental-workspace-refresh', onRefresh);
+    return () => window.removeEventListener('forecaster:rental-workspace-refresh', onRefresh);
+  }, []);
+
   const safeProperties = useMemo(
-    () => (Array.isArray(properties) ? properties.filter(Boolean).map((p, idx) => normalizePropertyUnit(p, idx)) : []),
-    [properties]
+    () =>
+      mergeWorkspaceProperties(properties, user?.id, user?.email, user?.isDemo)
+        .filter(Boolean)
+        .map((p, idx) => normalizePropertyUnit(p, idx)),
+    [properties, user?.id, user?.email, user?.isDemo, refreshTick]
+  );
+  const mergedTenants = useMemo(
+    () => mergeWorkspaceTenants(tenants, user?.id, user?.email, user?.isDemo),
+    [tenants, user?.id, user?.email, user?.isDemo, refreshTick]
   );
   const safeReceipts = useMemo(
     () => (Array.isArray(receipts) ? receipts.filter(Boolean).map((r, idx) => normalizePropertyReceipt(r, idx)) : []),
@@ -126,6 +152,8 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   const [tenantName, setTenantName] = useState('');
   const [tenantPhone, setTenantPhone] = useState('');
   const [tenantEmail, setTenantEmail] = useState('');
+  const [linkedTenantIds, setLinkedTenantIds] = useState<string[]>([]);
+  const [coTenants, setCoTenants] = useState<ReceiptCoTenantRef[]>([]);
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
   const [billingPeriod, setBillingPeriod] = useState('November 2026');
   const [category, setCategory] = useState<PropertyReceipt['category']>('Monthly Rent');
@@ -194,14 +222,126 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     });
   }, [safeReceipts, search, statusFilter]);
 
+  const resolveLinkedCoTenants = (unitId: string) => {
+    const unit = safeProperties.find(p => p.id === unitId);
+    const matchingContracts = (Array.isArray(contracts) ? contracts : []).filter(c => c.propertyId === unitId);
+    const activeContract = matchingContracts.find(c => c.status === 'Active') || matchingContracts[0];
+
+    const list: ReceiptCoTenantRef[] = [];
+    const seenKeys = new Set<string>();
+    const tenantIdsOut: string[] = [];
+
+    const pushRef = (ref: ReceiptCoTenantRef) => {
+      const cleanName = safeTrim(ref.fullName);
+      const cleanNid = safeTrim(ref.nationalId);
+      if (!cleanName && !cleanNid) return;
+      const tid = safeTrim(ref.tenantId);
+      const dedupeKey = tid || `${cleanName.toLowerCase()}::${cleanNid}`;
+      if (seenKeys.has(dedupeKey)) return;
+      seenKeys.add(dedupeKey);
+      if (tid && !tenantIdsOut.includes(tid)) tenantIdsOut.push(tid);
+      list.push({
+        ...(tid ? { tenantId: tid } : {}),
+        fullName: cleanName || cleanNid,
+        nationalId: cleanNid,
+        phone: safeTrim(ref.phone),
+        email: safeTrim(ref.email)
+      });
+    };
+
+    if (activeContract) {
+      const contractTenantIds =
+        Array.isArray(activeContract.tenantIds) && activeContract.tenantIds.length > 0
+          ? activeContract.tenantIds
+          : activeContract.tenantId
+          ? [activeContract.tenantId]
+          : [];
+      const snapshots =
+        Array.isArray(activeContract.tenantSnapshots) && activeContract.tenantSnapshots.length > 0
+          ? activeContract.tenantSnapshots
+          : activeContract.tenantSnapshot?.nameAR || activeContract.tenantSnapshot?.nationalId
+          ? [activeContract.tenantSnapshot]
+          : [];
+
+      snapshots.forEach((snap, idx) => {
+        const refId = safeTrim(snap.tenantId || contractTenantIds[idx]);
+        const fromReg = refId ? mergedTenants.find(t => t.id === refId) : undefined;
+        pushRef({
+          tenantId: refId || fromReg?.id,
+          fullName: snap.nameAR || fromReg?.fullName || '',
+          nationalId: snap.nationalId || fromReg?.nationalId || '',
+          phone: snap.phone || fromReg?.phone || '',
+          email: snap.email || fromReg?.email || ''
+        });
+      });
+
+      contractTenantIds.forEach(cid => {
+        const fromReg = mergedTenants.find(t => t.id === cid);
+        if (fromReg) {
+          pushRef({
+            tenantId: fromReg.id,
+            fullName: fromReg.fullName,
+            nationalId: fromReg.nationalId,
+            phone: fromReg.phone,
+            email: fromReg.email
+          });
+        }
+      });
+    }
+
+    if (unit) {
+      const unitTenantIds =
+        Array.isArray(unit.tenantIds) && unit.tenantIds.length > 0
+          ? unit.tenantIds
+          : unit.tenantId
+          ? [unit.tenantId]
+          : [];
+      unitTenantIds.forEach(uid => {
+        const fromReg = mergedTenants.find(t => t.id === uid);
+        if (fromReg) {
+          pushRef({
+            tenantId: fromReg.id,
+            fullName: fromReg.fullName,
+            nationalId: fromReg.nationalId,
+            phone: fromReg.phone,
+            email: fromReg.email
+          });
+        }
+      });
+      if (list.length === 0 && (unit.tenantName || unit.tenantNationalId)) {
+        pushRef({
+          tenantId: unit.tenantId,
+          fullName: unit.tenantName,
+          nationalId: unit.tenantNationalId,
+          phone: unit.tenantPhone,
+          email: unit.tenantEmail
+        });
+      }
+    }
+
+    return {
+      coTenants: list,
+      tenantIds: tenantIdsOut,
+      displayName:
+        list.length > 1
+          ? list.map(c => c.fullName).filter(Boolean).join(' & ')
+          : list[0]?.fullName || unit?.tenantName || '',
+      primaryPhone: list[0]?.phone || unit?.tenantPhone || '',
+      primaryEmail: list[0]?.email || unit?.tenantEmail || ''
+    };
+  };
+
   const applyPropertySelection = (unitId: string) => {
     setPropertyId(unitId);
     const match = safeProperties.find(p => p.id === unitId);
+    const linked = resolveLinkedCoTenants(unitId);
+    setCoTenants(linked.coTenants);
+    setLinkedTenantIds(linked.tenantIds);
     if (match) {
       if (!editingReceipt) {
-        setTenantName(match.tenantName || '');
-        setTenantPhone(match.tenantPhone || '');
-        setTenantEmail(match.tenantEmail || '');
+        setTenantName(linked.displayName || match.tenantName || '');
+        setTenantPhone(linked.primaryPhone || match.tenantPhone || '');
+        setTenantEmail(linked.primaryEmail || match.tenantEmail || '');
         setBaseRent(String(safeNumber(match.monthlyRent, 0)));
         setCurrency(match.currency || 'EGP');
       }
@@ -210,12 +350,15 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
 
   const openCreateModal = (initialProperty?: PropertyUnit) => {
     const defaultUnit = initialProperty ? normalizePropertyUnit(initialProperty) : safeProperties[0];
+    const linked = defaultUnit ? resolveLinkedCoTenants(defaultUnit.id) : { coTenants: [], tenantIds: [], displayName: '', primaryPhone: '', primaryEmail: '' };
     setEditingReceipt(null);
     setSmartPrompt('');
     setPropertyId(defaultUnit?.id || '');
-    setTenantName(defaultUnit?.tenantName || '');
-    setTenantPhone(defaultUnit?.tenantPhone || '');
-    setTenantEmail(defaultUnit?.tenantEmail || '');
+    setCoTenants(linked.coTenants);
+    setLinkedTenantIds(linked.tenantIds);
+    setTenantName(linked.displayName || defaultUnit?.tenantName || '');
+    setTenantPhone(linked.primaryPhone || defaultUnit?.tenantPhone || '');
+    setTenantEmail(linked.primaryEmail || defaultUnit?.tenantEmail || '');
     setPaymentDate(new Date().toISOString().slice(0, 10));
     setBillingPeriod(new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }));
     setCategory('Monthly Rent');
@@ -234,9 +377,12 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
 
   const openEditModal = (receipt: PropertyReceipt) => {
     const safeItem = normalizePropertyReceipt(receipt);
+    const linked = resolveLinkedCoTenants(safeItem.propertyId);
     setEditingReceipt(safeItem);
     setSmartPrompt('');
     setPropertyId(safeItem.propertyId);
+    setCoTenants(safeItem.coTenants && safeItem.coTenants.length > 0 ? safeItem.coTenants : linked.coTenants);
+    setLinkedTenantIds(safeItem.tenantIds && safeItem.tenantIds.length > 0 ? safeItem.tenantIds : linked.tenantIds);
     setTenantName(safeItem.tenantName);
     setTenantPhone(safeItem.tenantPhone);
     setTenantEmail(safeItem.tenantEmail);
@@ -352,6 +498,8 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     try {
       const payload: Partial<PropertyReceipt> = {
         propertyId,
+        tenantIds: linkedTenantIds,
+        coTenants,
         tenantName,
         tenantPhone,
         tenantEmail,
@@ -784,6 +932,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                     onChange={e => applyPropertySelection(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                   >
+                    <option value="">-- Select Property / Unit --</option>
                     {safeProperties.map(p => (
                       <option key={p.id} value={p.id}>
                         {p.code} — {p.nameEN}
@@ -802,6 +951,53 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                   />
                 </div>
               </div>
+
+              {coTenants.length > 0 && (
+                <div
+                  data-testid="receipt-linked-co-tenants"
+                  className="p-3 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/40 dark:bg-blue-950/20 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                      Linked {coTenants.length > 1 ? `Co-Tenants (${coTenants.length})` : 'Registered Tenant'}
+                    </span>
+                    {coTenants.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTenantName(coTenants.map(c => c.fullName).filter(Boolean).join(' & '));
+                          if (coTenants[0]?.phone) setTenantPhone(coTenants[0].phone);
+                          if (coTenants[0]?.email) setTenantEmail(coTenants[0].email);
+                        }}
+                        className="text-[10px] font-semibold px-2 py-0.5 rounded bg-blue-600 text-white cursor-pointer"
+                      >
+                        Apply All Co-Tenants
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {coTenants.map((ct, idx) => (
+                      <button
+                        key={`${ct.tenantId || ct.fullName}_${idx}`}
+                        type="button"
+                        onClick={() => {
+                          if (ct.phone) setTenantPhone(ct.phone);
+                          if (ct.email) setTenantEmail(ct.email);
+                        }}
+                        className="text-left px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-blue-400 transition-colors cursor-pointer"
+                      >
+                        <p className="font-semibold text-[11px] text-slate-900 dark:text-white truncate">
+                          {idx + 1}. {ct.fullName}
+                        </p>
+                        <p className="text-[10px] font-mono text-slate-500 truncate">
+                          ID: {ct.nationalId ? (isPrivacyMasked ? '••••••••' : maskSensitiveId(ct.nationalId)) : '—'}
+                          {ct.phone ? ` · ${ct.phone}` : ''}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>

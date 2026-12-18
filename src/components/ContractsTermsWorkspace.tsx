@@ -18,6 +18,7 @@ import {
 import { propertyApi } from '../services/propertyApi';
 import type {
   ContractClauseItem,
+  ContractTenantSnapshot,
   LandlordProfile,
   LeaseContractRecord,
   LeaseContractTemplate,
@@ -39,12 +40,14 @@ import {
   getCurrentUserScopeKey,
   hydrateLandlordWithPersonalId,
   loadPersonalRentalIdentity,
+  mergeWorkspaceTenants,
   resolveLandlordRegistrationStatus,
   resolveTenantRegistrationStatus,
   savePersonalRentalIdentity,
   type ActivePropertyRole
 } from '../utils/personalIdStore';
 import { canWriteWorkspaceRecords, hasPrivilege } from '../utils/privileges';
+import { mergeWorkspaceProperties } from '../utils/propertyStore';
 import { maskSensitiveId } from '../utils/storageSecurity';
 import { ContractDocumentSheet } from './ContractDocumentSheet';
 import { MaskedValue, usePrivacy } from './MaskedValue';
@@ -107,8 +110,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   token,
   user,
   landlord,
-  tenants,
-  properties,
+  tenants: rawTenants,
+  properties: rawProperties,
   contractTemplate,
   contracts,
   preselectedProperty,
@@ -146,6 +149,25 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   const [propertyRole, setPropertyRole] = useState<ActivePropertyRole>(() => getActivePropertyRole());
   const [appLang, setAppLang] = useState<'en' | 'ar'>(() => getAppLang());
   const [mobileSubTabOpen, setMobileSubTabOpen] = useState(false);
+  const [contractViewMode, setContractViewMode] = useState<'bilingual' | 'ar' | 'en'>('bilingual');
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onRefresh = () => setRefreshTick(t => t + 1);
+    window.addEventListener('forecaster:rental-workspace-refresh', onRefresh);
+    return () => window.removeEventListener('forecaster:rental-workspace-refresh', onRefresh);
+  }, []);
+
+  const tenants = useMemo(
+    () => mergeWorkspaceTenants(rawTenants, user?.id, user?.email, user?.isDemo),
+    [rawTenants, user?.id, user?.email, user?.isDemo, refreshTick]
+  );
+
+  const properties = useMemo(
+    () => mergeWorkspaceProperties(rawProperties, user?.id, user?.email, user?.isDemo),
+    [rawProperties, user?.id, user?.email, user?.isDemo, refreshTick]
+  );
 
   const userScopeKey = getCurrentUserScopeKey(user?.id, user?.email, user?.isDemo);
   const draftStorageKey = `pro_contracts_workspace_draft_v1:${userScopeKey}`;
@@ -178,7 +200,14 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   // Builder state
   const cd = initialDraft?.contract || {};
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>(cd.selectedPropertyId || '');
-  const [selectedTenantId, setSelectedTenantId] = useState<string>(cd.selectedTenantId || '');
+  const [selectedTenantIds, setSelectedTenantIds] = useState<string[]>(() => {
+    if (Array.isArray(cd.selectedTenantIds)) return cd.selectedTenantIds.filter(Boolean);
+    return cd.selectedTenantId ? [cd.selectedTenantId] : [];
+  });
+  const selectedTenantId = selectedTenantIds[0] || '';
+  const [coTenantSnapshots, setCoTenantSnapshots] = useState<ContractTenantSnapshot[]>(() =>
+    Array.isArray(cd.coTenantSnapshots) ? cd.coTenantSnapshots : []
+  );
   const [contractStatus, setContractStatus] = useState<LeaseContractRecord['status']>(cd.contractStatus || 'Active');
   const [contractDate, setContractDate] = useState<string>(() => cd.contractDate || new Date().toISOString().slice(0, 10));
   const [contractDay, setContractDay] = useState<string>(() => cd.contractDay || getArabicWeekday(cd.contractDate || new Date().toISOString().slice(0, 10)));
@@ -354,6 +383,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
               editingContractId: editingContract?.id || null,
               selectedPropertyId,
               selectedTenantId,
+              selectedTenantIds,
+              coTenantSnapshots,
               contractStatus,
               contractDate,
               contractDay,
@@ -439,7 +470,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     contractDraftEdits,
     editingContract,
     selectedPropertyId,
-    selectedTenantId,
+    selectedTenantIds,
+    coTenantSnapshots,
     contractStatus,
     contractDate,
     contractDay,
@@ -558,9 +590,22 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     setLandlordInstapayPhone(src.instapayPhone || src.contactPhone || '');
   };
 
+  const toTenantSnapshot = (t: TenantProfile): ContractTenantSnapshot => ({
+    tenantId: t.id,
+    nameAR: t.fullName || '',
+    nationalId: t.nationalId || '',
+    idIssuePlace: t.idIssuePlace || '',
+    nationalityAR: t.nationalityAR || 'مصري الجنسية',
+    religionAR: t.religionAR || '',
+    addressAR: t.addressAR || '',
+    phone: t.phone || '',
+    email: t.email || ''
+  });
+
   const applyPersonalIdToTenantFields = () => {
     const personal = loadPersonalRentalIdentity(user?.id, user?.email, user?.isDemo) || lpForm;
-    setSelectedTenantId('');
+    setSelectedTenantIds([]);
+    setCoTenantSnapshots([]);
     setTenantNameAR(personal.nameAR || personal.nameEN || '');
     setTenantNationalId(personal.nationalId || '');
     setTenantIdIssuePlace((personal as any).idIssuePlace || '');
@@ -571,21 +616,77 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     setTenantEmail(personal.contactEmail || user?.email || '');
   };
 
+  const applyTenantSelectionList = (
+    ids: string[],
+    options?: { clearManualWhenEmpty?: boolean; overrideTenants?: TenantProfile[] }
+  ) => {
+    const sourceTenants = options?.overrideTenants || tenants;
+    const seen = new Set<string>();
+    const cleanIds = ids
+      .map(id => String(id || '').trim())
+      .filter(id => {
+        if (!id || seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+    setSelectedTenantIds(cleanIds);
+
+    const nextSnapshots: ContractTenantSnapshot[] = [];
+    cleanIds.forEach(id => {
+      const found = sourceTenants.find(t => t.id === id);
+      if (found) {
+        nextSnapshots.push(toTenantSnapshot(found));
+      } else {
+        const existingSnap = coTenantSnapshots.find(s => s.tenantId === id);
+        if (existingSnap) nextSnapshots.push(existingSnap);
+      }
+    });
+    setCoTenantSnapshots(nextSnapshots);
+
+    const primary = nextSnapshots[0];
+    if (primary) {
+      setTenantNameAR(primary.nameAR || '');
+      setTenantNationalId(primary.nationalId || '');
+      setTenantIdIssuePlace(primary.idIssuePlace || '');
+      setTenantNationalityAR(primary.nationalityAR || 'مصري الجنسية');
+      setTenantReligionAR(primary.religionAR || '');
+      setTenantAddressAR(primary.addressAR || '');
+      setTenantPhone(primary.phone || '');
+      setTenantEmail(primary.email || '');
+    } else if (options?.clearManualWhenEmpty) {
+      setTenantNameAR('');
+      setTenantNationalId('');
+      setTenantIdIssuePlace('');
+      setTenantNationalityAR('مصري الجنسية');
+      setTenantReligionAR('');
+      setTenantAddressAR('');
+      setTenantPhone('');
+      setTenantEmail('');
+    }
+  };
+
   const applyTenantSelection = (t: TenantProfile | undefined) => {
-    if (!t) return;
-    setSelectedTenantId(t.id);
-    setTenantNameAR(t.fullName || '');
-    setTenantNationalId(t.nationalId || '');
-    setTenantIdIssuePlace(t.idIssuePlace || '');
-    setTenantNationalityAR(t.nationalityAR || 'مصري الجنسية');
-    setTenantReligionAR(t.religionAR || '');
-    setTenantAddressAR(t.addressAR || '');
-    setTenantPhone(t.phone || '');
-    setTenantEmail(t.email || '');
+    if (!t) {
+      applyTenantSelectionList([], { clearManualWhenEmpty: true });
+      return;
+    }
+    applyTenantSelectionList([t.id]);
+  };
+
+  const toggleTenantCheckbox = (t: TenantProfile) => {
+    setContractDraftEdits(true);
+    const exists = selectedTenantIds.includes(t.id);
+    const nextIds = exists
+      ? selectedTenantIds.filter(id => id !== t.id)
+      : [...selectedTenantIds, t.id];
+    applyTenantSelectionList(nextIds, { clearManualWhenEmpty: exists && nextIds.length === 0 });
   };
 
   const applyPropertySelection = (prop: PropertyUnit | undefined) => {
-    if (!prop) return;
+    if (!prop) {
+      setSelectedPropertyId('');
+      return;
+    }
     setSelectedPropertyId(prop.id);
     setUnitCode(prop.code || '');
     setUnitNumber(prop.unitNumber || prop.code || '');
@@ -603,14 +704,34 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     setSecurityDepositWords(numberToArabicWords(depVal, currWord));
     setInventoryText((prop.inventoryItems || []).join('\n'));
 
-    const matchedTenant =
-      tenants.find(t => t.id === prop.tenantId) ||
-      (prop.tenantNationalId ? tenants.find(t => t.nationalId === prop.tenantNationalId) : undefined);
+    const candidateIds = Array.isArray(prop.tenantIds) && prop.tenantIds.length > 0
+      ? prop.tenantIds
+      : (prop.tenantId ? [prop.tenantId] : []);
+    const matchedTenants = candidateIds
+      .map(id => tenants.find(t => t.id === id))
+      .filter((t): t is TenantProfile => Boolean(t));
 
-    if (matchedTenant) {
-      applyTenantSelection(matchedTenant);
+    if (matchedTenants.length > 0) {
+      applyTenantSelectionList(matchedTenants.map(t => t.id));
+    } else if (prop.tenantNationalId) {
+      const matchedByNid = tenants.find(t => t.nationalId === prop.tenantNationalId);
+      if (matchedByNid) {
+        applyTenantSelectionList([matchedByNid.id]);
+      } else {
+        setSelectedTenantIds([]);
+        setCoTenantSnapshots([]);
+        setTenantNameAR(prop.tenantName || '');
+        setTenantNationalId(prop.tenantNationalId || '');
+        setTenantIdIssuePlace(prop.tenantIdIssuePlace || '');
+        setTenantNationalityAR(prop.tenantNationalityAR || 'مصري الجنسية');
+        setTenantReligionAR(prop.tenantReligionAR || '');
+        setTenantAddressAR(prop.tenantAddressAR || '');
+        setTenantPhone(prop.tenantPhone || '');
+        setTenantEmail(prop.tenantEmail || '');
+      }
     } else if (prop.tenantName) {
-      setSelectedTenantId('');
+      setSelectedTenantIds([]);
+      setCoTenantSnapshots([]);
       setTenantNameAR(prop.tenantName || '');
       setTenantNationalId(prop.tenantNationalId || '');
       setTenantIdIssuePlace(prop.tenantIdIssuePlace || '');
@@ -657,11 +778,12 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
       applyPropertySelection(targetProp);
     } else {
       setSelectedPropertyId('');
-      setSelectedTenantId(tenants[0]?.id || '');
       if (propertyRole === 'tenant') {
         applyPersonalIdToTenantFields();
       } else if (tenants[0]) {
         applyTenantSelection(tenants[0]);
+      } else {
+        applyTenantSelectionList([], { clearManualWhenEmpty: true });
       }
     }
     setSubTab('contracts');
@@ -742,7 +864,35 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   const openEditContractBuilder = (ctr: LeaseContractRecord) => {
     setEditingContract(ctr);
     setSelectedPropertyId(ctr.propertyId || '');
-    setSelectedTenantId(ctr.tenantId || '');
+    const initTenantIds = Array.isArray(ctr.tenantIds) && ctr.tenantIds.length > 0
+      ? ctr.tenantIds.filter(Boolean)
+      : (ctr.tenantId ? [ctr.tenantId] : []);
+    setSelectedTenantIds(initTenantIds);
+    const initSnapshots: ContractTenantSnapshot[] =
+      Array.isArray(ctr.tenantSnapshots) && ctr.tenantSnapshots.length > 0
+        ? ctr.tenantSnapshots
+        : initTenantIds.length > 0
+        ? initTenantIds.map((id, idx) => {
+            const matched = tenants.find(t => t.id === id);
+            if (matched) return toTenantSnapshot(matched);
+            return idx === 0
+              ? { tenantId: id, ...ctr.tenantSnapshot }
+              : {
+                  tenantId: id,
+                  nameAR: '',
+                  nationalId: '',
+                  idIssuePlace: '',
+                  nationalityAR: 'مصري الجنسية',
+                  religionAR: '',
+                  addressAR: '',
+                  phone: '',
+                  email: ''
+                };
+          })
+        : (ctr.tenantSnapshot?.nameAR || ctr.tenantSnapshot?.nationalId
+            ? [{ ...ctr.tenantSnapshot }]
+            : []);
+    setCoTenantSnapshots(initSnapshots);
     setContractStatus(ctr.status);
     setContractDate(ctr.contractDate);
     setContractDay(ctr.contractDay);
@@ -762,14 +912,15 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     setLandlordAddressAR(ctr.landlordSnapshot.addressAR);
     setLandlordInstapayPhone(ctr.landlordSnapshot.instapayPhone);
 
-    setTenantNameAR(ctr.tenantSnapshot.nameAR);
-    setTenantNationalId(ctr.tenantSnapshot.nationalId);
-    setTenantIdIssuePlace(ctr.tenantSnapshot.idIssuePlace);
-    setTenantNationalityAR(ctr.tenantSnapshot.nationalityAR);
-    setTenantReligionAR(ctr.tenantSnapshot.religionAR);
-    setTenantAddressAR(ctr.tenantSnapshot.addressAR);
-    setTenantPhone(ctr.tenantSnapshot.phone);
-    setTenantEmail(ctr.tenantSnapshot.email);
+    const primarySnap = initSnapshots[0] || ctr.tenantSnapshot;
+    setTenantNameAR(primarySnap.nameAR);
+    setTenantNationalId(primarySnap.nationalId);
+    setTenantIdIssuePlace(primarySnap.idIssuePlace);
+    setTenantNationalityAR(primarySnap.nationalityAR);
+    setTenantReligionAR(primarySnap.religionAR);
+    setTenantAddressAR(primarySnap.addressAR);
+    setTenantPhone(primarySnap.phone);
+    setTenantEmail(primarySnap.email);
 
     setUnitCode(ctr.unitSnapshot.unitCode);
     setUnitNumber(ctr.unitSnapshot.unitNumber);
@@ -791,9 +942,47 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     e.preventDefault();
     setSavingContract(true);
     try {
+      const primarySnapshot: ContractTenantSnapshot = {
+        ...(selectedTenantIds[0] ? { tenantId: selectedTenantIds[0] } : {}),
+        nameAR: tenantNameAR,
+        nationalId: tenantNationalId,
+        idIssuePlace: tenantIdIssuePlace,
+        nationalityAR: tenantNationalityAR,
+        religionAR: tenantReligionAR,
+        addressAR: tenantAddressAR,
+        phone: tenantPhone,
+        email: tenantEmail
+      };
+
+      let finalTenantSnapshots: ContractTenantSnapshot[] = [];
+      if (selectedTenantIds.length > 0) {
+        finalTenantSnapshots = selectedTenantIds.map((id, idx) => {
+          if (idx === 0) return { ...primarySnapshot, tenantId: id };
+          const fromRegistry = tenants.find(t => t.id === id);
+          if (fromRegistry) return toTenantSnapshot(fromRegistry);
+          const fromState = coTenantSnapshots.find(s => s.tenantId === id);
+          return (
+            fromState || {
+              tenantId: id,
+              nameAR: '',
+              nationalId: '',
+              idIssuePlace: '',
+              nationalityAR: 'مصري الجنسية',
+              religionAR: '',
+              addressAR: '',
+              phone: '',
+              email: ''
+            }
+          );
+        });
+      } else if (tenantNameAR || tenantNationalId || tenantPhone) {
+        finalTenantSnapshots = [primarySnapshot];
+      }
+
       const payload: Partial<LeaseContractRecord> = {
         propertyId: selectedPropertyId,
-        tenantId: selectedTenantId,
+        tenantId: selectedTenantIds[0] || selectedTenantId || '',
+        tenantIds: selectedTenantIds,
         status: contractStatus,
         contractDay,
         contractDate,
@@ -814,16 +1003,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
           phone: landlord.contactPhone || landlordInstapayPhone,
           instapayPhone: landlordInstapayPhone
         },
-        tenantSnapshot: {
-          nameAR: tenantNameAR,
-          nationalId: tenantNationalId,
-          idIssuePlace: tenantIdIssuePlace,
-          nationalityAR: tenantNationalityAR,
-          religionAR: tenantReligionAR,
-          addressAR: tenantAddressAR,
-          phone: tenantPhone,
-          email: tenantEmail
-        },
+        tenantSnapshot: primarySnapshot,
+        tenantSnapshots: finalTenantSnapshots,
         unitSnapshot: {
           unitCode,
           unitNumber,
@@ -1482,7 +1663,9 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                         </span>
                       </div>
                       <p dir="rtl" className="font-arabic text-xs font-bold text-slate-800 dark:text-slate-200 text-left">
-                        المستأجر: {ctr.tenantSnapshot.nameAR}
+                        {((ctr.tenantSnapshots && ctr.tenantSnapshots.length > 1)
+                          ? `المستأجرون (${ctr.tenantSnapshots.length}): ${ctr.tenantSnapshots.map(t => t.nameAR).filter(Boolean).join('، ')}`
+                          : `المستأجر: ${ctr.tenantSnapshot.nameAR}`)}
                       </p>
                       <div className="flex items-center justify-between text-[11px] text-slate-500">
                         <span>
@@ -1548,27 +1731,65 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
             {selectedContract ? (
               <>
                 <div className="no-print bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-xs">
+                  <div className="text-xs space-y-0.5">
                     <p className="font-bold text-slate-900 dark:text-white">
                       {selectedContract.contractNumber} — {selectedContract.unitSnapshot.unitCode}
                     </p>
                     <p className="text-slate-500">
-                      Landlord ID: <span className="font-mono"><MaskedValue value={selectedContract.landlordSnapshot.nationalId || '—'} maskText="••••••••••••••" /></span> · Tenant ID:{' '}
-                      <span className="font-mono"><MaskedValue value={selectedContract.tenantSnapshot.nationalId || '—'} maskText="••••••••••••••" /></span>
+                      Landlord ID: <span className="font-mono"><MaskedValue value={selectedContract.landlordSnapshot.nationalId || '—'} maskText="••••••••••••••" /></span> ·{' '}
+                      {(selectedContract.tenantSnapshots && selectedContract.tenantSnapshots.length > 1)
+                        ? `Co-Tenants (${selectedContract.tenantSnapshots.length}): `
+                        : 'Tenant ID: '}
+                      <span className="font-mono">
+                        <MaskedValue
+                          value={
+                            (selectedContract.tenantSnapshots && selectedContract.tenantSnapshots.length > 0
+                              ? selectedContract.tenantSnapshots.map(s => s.nationalId || s.nameAR).filter(Boolean).join(' / ')
+                              : selectedContract.tenantSnapshot.nationalId) || '—'
+                          }
+                          maskText="••••••••••••••"
+                        />
+                      </span>
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden text-[11px] font-semibold">
+                      {(
+                        [
+                          ['bilingual', 'Bilingual EN/AR'],
+                          ['ar', 'AR Official'],
+                          ['en', 'EN Summary']
+                        ] as const
+                      ).map(([modeKey, modeLabel]) => (
+                        <button
+                          key={modeKey}
+                          type="button"
+                          onClick={() => setContractViewMode(modeKey)}
+                          className={`px-2.5 py-1.5 cursor-pointer ${
+                            contractViewMode === modeKey
+                              ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
+                          }`}
+                        >
+                          {modeLabel}
+                        </button>
+                      ))}
+                    </div>
                     {canWrite && typeof window !== 'undefined' && typeof (window as any).openRentalPaymentModalFromSuite === 'function' && (
                       <button
                         type="button"
                         onClick={() => {
                           const linkedUnit = properties.find(p => p.id === selectedContract.propertyId);
+                          const allSnapshots =
+                            selectedContract.tenantSnapshots && selectedContract.tenantSnapshots.length > 0
+                              ? selectedContract.tenantSnapshots
+                              : [selectedContract.tenantSnapshot];
                           (window as any).openRentalPaymentModalFromSuite?.({
                             contractId: selectedContract.id,
                             propertyId: selectedContract.propertyId,
                             unitCode: selectedContract.unitSnapshot.unitCode,
                             property: linkedUnit?.nameEN || selectedContract.unitSnapshot.addressAR || selectedContract.unitSnapshot.unitCode,
-                            tenantName: selectedContract.tenantSnapshot.nameAR,
+                            tenantName: allSnapshots.map(s => s.nameAR).filter(Boolean).join(' & ') || selectedContract.tenantSnapshot.nameAR,
                             phone: selectedContract.tenantSnapshot.phone,
                             email: selectedContract.tenantSnapshot.email,
                             monthlyRent: selectedContract.unitSnapshot.monthlyRent,
@@ -1601,7 +1822,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                   </div>
                 </div>
 
-                <ContractDocumentSheet contract={selectedContract} />
+                <ContractDocumentSheet contract={selectedContract} viewMode={contractViewMode} />
               </>
             ) : (
               <div className="no-print bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-sm p-10 text-center space-y-3">
@@ -2368,58 +2589,113 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
             </div>
 
             <form onSubmit={handleSaveContract} className="space-y-4 text-xs">
-              {/* Step 1: Select Unit & Tenant to Auto-Fill */}
-              <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/40 dark:bg-blue-950/20 grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    1. Registered Apartment / Unit
-                  </label>
-                  <select
-                    value={selectedPropertyId}
-                    onChange={e => applyPropertySelection(properties.find(p => p.id === e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  >
-                    <option value="">-- Select Registered Unit --</option>
-                    {properties.map(p => (
-                      <option key={p.id} value={p.id}>
-                        {p.code} · {p.nameEN} ({p.monthlyRent} {p.currency})
-                      </option>
-                    ))}
-                  </select>
+              {/* Step 1: Select Unit & Co-Tenants Checklist to Auto-Fill */}
+              <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/40 dark:bg-blue-950/20 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      1. Registered Apartment / Unit
+                    </label>
+                    <select
+                      value={selectedPropertyId}
+                      onChange={e => applyPropertySelection(properties.find(p => p.id === e.target.value))}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    >
+                      <option value="">-- Select Registered Unit --</option>
+                      {properties.map(p => (
+                        <option key={p.id} value={p.id}>
+                          {p.code} · {p.nameEN} ({p.monthlyRent} {p.currency})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Contract Status
+                    </label>
+                    <select
+                      value={contractStatus}
+                      onChange={e => setContractStatus(e.target.value as LeaseContractRecord['status'])}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    >
+                      <option value="Active">Active</option>
+                      <option value="Draft">Draft</option>
+                      <option value="Expired">Expired</option>
+                      <option value="Terminated">Terminated</option>
+                    </select>
+                  </div>
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    2. Registered Tenant National ID
-                  </label>
-                  <select
-                    value={selectedTenantId}
-                    onChange={e => applyTenantSelection(tenants.find(t => t.id === e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  >
-                    <option value="">-- Select Registered Tenant --</option>
-                    {tenants.map(t => (
-                      <option key={t.id} value={t.id}>
-                        {t.fullName} {t.nationalId ? `(${isPrivacyMasked ? '••••••••' : maskSensitiveId(t.nationalId)})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Contract Status
-                  </label>
-                  <select
-                    value={contractStatus}
-                    onChange={e => setContractStatus(e.target.value as LeaseContractRecord['status'])}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  >
-                    <option value="Active">Active</option>
-                    <option value="Draft">Draft</option>
-                    <option value="Expired">Expired</option>
-                    <option value="Terminated">Terminated</option>
-                  </select>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                      2. Registered Tenants National IDs (Multi-Select Co-Tenants)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300">
+                        {selectedTenantIds.length} selected
+                      </span>
+                      {selectedTenantIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => applyTenantSelectionList([], { clearManualWhenEmpty: true })}
+                          className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:underline cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {tenants.length === 0 ? (
+                    <div className="px-3 py-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 text-[11px] text-slate-500">
+                      No registered tenants yet — add tenants in National ID Registry or fill Second Party details below.
+                    </div>
+                  ) : (
+                    <div
+                      data-testid="contract-tenant-checklist"
+                      className="max-h-40 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 divide-y divide-slate-100 dark:divide-slate-700/70"
+                    >
+                      {tenants.map(t => {
+                        const checked = selectedTenantIds.includes(t.id);
+                        const orderIdx = selectedTenantIds.indexOf(t.id);
+                        return (
+                          <label
+                            key={t.id}
+                            className={`flex items-center justify-between gap-3 px-3 py-2 cursor-pointer transition-colors ${
+                              checked
+                                ? 'bg-blue-50/70 dark:bg-blue-950/30'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-700/40'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleTenantCheckbox(t)}
+                                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <p className="font-semibold text-slate-900 dark:text-white truncate">
+                                  {t.fullName}
+                                  {orderIdx === 0 && selectedTenantIds.length > 1 ? ' (Primary)' : ''}
+                                </p>
+                                <p className="text-[11px] font-mono text-slate-500 truncate">
+                                  ID: {t.nationalId ? (isPrivacyMasked ? '••••••••' : maskSensitiveId(t.nationalId)) : '—'}
+                                  {t.phone ? ` · ${t.phone}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            {checked && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-600 text-white shrink-0">
+                                #{orderIdx + 1}
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2572,6 +2848,42 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                     />
                   </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-slate-500 mb-0.5">Phone / WhatsApp</label>
+                      <input
+                        type="tel"
+                        value={tenantPhone}
+                        onChange={e => setTenantPhone(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-500 mb-0.5">Email</label>
+                      <input
+                        type="email"
+                        value={tenantEmail}
+                        onChange={e => setTenantEmail(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                      />
+                    </div>
+                  </div>
+                  {coTenantSnapshots.length > 1 && (
+                    <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-1">
+                      <p className="text-[10px] font-bold text-slate-600 dark:text-slate-300">
+                        Selected Co-Tenants Included on Contract ({coTenantSnapshots.length})
+                      </p>
+                      <div className="space-y-1">
+                        {coTenantSnapshots.map((snap, idx) => (
+                          <p key={`${snap.tenantId || snap.nameAR}_${idx}`} className="text-[10px] text-slate-600 dark:text-slate-300 font-mono truncate">
+                            {idx + 1}. {idx === 0 ? (tenantNameAR || snap.nameAR) : snap.nameAR} — ID:{' '}
+                            {isPrivacyMasked ? '••••••••' : maskSensitiveId(idx === 0 ? (tenantNationalId || snap.nationalId) : snap.nationalId) || '—'} ·{' '}
+                            {(idx === 0 ? (tenantPhone || snap.phone) : snap.phone) || '—'}
+                          </p>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
