@@ -2163,6 +2163,40 @@
             </div>
           </div>
         </div>
+
+        <!-- Monthly Rental Income & Receipts History -->
+        <div id="rental-income-history-card" class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700 pb-3">
+            <div>
+              <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2"><span>🧾</span> Monthly Rental Income &amp; Receipts</h2>
+              <p class="text-[11px] text-slate-400 font-semibold mt-0.5">Registered monthly rent receipts with persisted serials, payment status badges, and WhatsApp / PDF / Print actions</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 w-full md:w-auto">
+              <input id="rental-income-history-search" type="search" oninput="window.renderRentalIncomeHistory?.()" placeholder="Search serial, tenant, property..." class="flex-1 md:w-52 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-900 dark:text-white"/>
+              <select id="rental-income-history-status-filter" onchange="window.renderRentalIncomeHistory?.()" class="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <option value="all">All Statuses</option>
+                <option value="paid">Paid</option>
+                <option value="partial">Partial</option>
+                <option value="pending">Pending</option>
+              </select>
+            </div>
+          </div>
+          <div class="overflow-x-auto custom-scrollbar">
+            <table class="w-full text-left text-xs">
+              <thead>
+                <tr class="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
+                  <th class="py-2.5 px-2">Serial &amp; Date</th>
+                  <th class="py-2.5 px-2">Tenant / Property</th>
+                  <th class="py-2.5 px-2">Method &amp; Month</th>
+                  <th class="py-2.5 px-2">Paid / Total Due</th>
+                  <th class="py-2.5 px-2">Status</th>
+                  <th class="py-2.5 px-2 text-center">Receipt</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100 dark:divide-slate-700 text-slate-700 dark:text-slate-300" id="rental-income-history-table-body"></tbody>
+            </table>
+          </div>
+        </div>
       </div>
       <div id="rental-suite-embed-panel" class="hidden">
         <div id="rental-suite-embed-root"></div>
@@ -3176,7 +3210,7 @@
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Payment Date</label>
-            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="rental-pay-date" required type="date"/>
+            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="rental-pay-date" onchange="window.updateRentalPaymentTaxPreview?.()" required type="date"/>
           </div>
         </div>
         <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs" id="rental-pay-tax-preview-wrap">
@@ -3186,10 +3220,28 @@
           </div>
           <span class="font-extrabold text-slate-900 dark:text-white" id="rental-pay-tax-preview-amount">EGP 0.00</span>
         </div>
+        <div class="hidden px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2" id="rental-pay-receipt-status-hint"></div>
 
-        <div>
-          <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Payment Account</label>
-          <select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="rental-pay-account"></select>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" for="rental-pay-account">Payment Account</label>
+            <select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="rental-pay-account" onchange="window.onRentalPayAccountChange?.()"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" for="rental-pay-method">Payment Method</label>
+            <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="rental-pay-method" onchange="window.onRentalPayMethodChange?.()">
+              <option value="Cash">Cash</option>
+              <option value="InstaPay">InstaPay</option>
+              <option value="Bank Transfer">Bank Transfer</option>
+              <option value="Fawry">Fawry</option>
+              <option value="Card">Card</option>
+              <option value="Custom">Custom...</option>
+            </select>
+          </div>
+        </div>
+        <div class="hidden" id="rental-pay-method-custom-wrap">
+          <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" for="rental-pay-method-custom">Custom Payment Method</label>
+          <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="rental-pay-method-custom" maxlength="40" placeholder="e.g. Vodafone Cash, Cheque" type="text"/>
         </div>
 
         <div>
@@ -3708,6 +3760,155 @@
       <div class="space-y-2 max-h-60 overflow-y-auto custom-scrollbar" id="rpm-property-list"></div>
       <div class="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-700">
         <button class="px-4 py-2 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-600 transition cursor-pointer" onclick="window.closePropertyManagerModal()" type="button">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =================== RENTAL INCOME RECEIPT PREVIEW MODAL =================== -->
+  <div class="hidden fixed inset-0 z-[76] overflow-y-auto bg-slate-900/70 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-5" id="rental-receipt-modal-backdrop" style="display: none;" onclick="if (event.target === this) window.closeRentalReceiptModal?.()" role="dialog" aria-modal="true" aria-labelledby="rental-receipt-modal-title">
+    <div class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-2xl w-full p-4 sm:p-6 shadow-2xl space-y-4 text-slate-900 dark:text-white my-auto" onclick="event.stopPropagation()">
+      <!-- Top Controls (Excluded from Print / Save as PDF) -->
+      <div class="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-700">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span class="text-[10px] uppercase font-black tracking-wider text-emerald-600 dark:text-emerald-400">Rental Income Receipt</span>
+            <span id="rental-receipt-modal-serial-pill" class="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">RCT-—</span>
+          </div>
+          <h3 id="rental-receipt-modal-title" class="text-base font-black flex items-center gap-2 mt-0.5">
+            <span>🧾</span>
+            <span id="rental-receipt-modal-heading">Payment Receipt Preview</span>
+          </h3>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Independent Receipt Language Selector -->
+          <div class="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-1" role="group" aria-label="Receipt Language">
+            <label for="rental-receipt-lang-select" class="sr-only">Receipt Language</label>
+            <button type="button" id="rental-receipt-lang-btn-en" onclick="window.setRentalReceiptLanguage?.('en')" class="px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs">English</button>
+            <button type="button" id="rental-receipt-lang-btn-ar" onclick="window.setRentalReceiptLanguage?.('ar')" class="px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer text-slate-600 dark:text-slate-300 font-arabic">العربية</button>
+            <select id="rental-receipt-lang-select" onchange="window.setRentalReceiptLanguage?.(this.value)" class="sr-only" aria-label="Receipt Language">
+              <option value="en">English</option>
+              <option value="ar">العربية</option>
+            </select>
+          </div>
+          <button type="button" onclick="window.closeRentalReceiptModal?.()" aria-label="Close receipt preview" class="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm font-bold leading-none cursor-pointer">&times;</button>
+        </div>
+      </div>
+
+      <!-- Missing/Invalid WhatsApp Notice Fallback -->
+      <div id="rental-receipt-wa-notice" class="no-print hidden p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <span id="rental-receipt-wa-notice-text" class="font-semibold">No valid tenant WhatsApp phone number is linked to this lease.</span>
+        <button type="button" id="rental-receipt-copy-wa-btn" onclick="window.copyRentalReceiptWhatsAppText?.()" class="shrink-0 px-3 py-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/60 hover:bg-amber-200 dark:hover:bg-amber-900 text-amber-900 dark:text-amber-100 text-[11px] font-bold cursor-pointer">Copy Message Text</button>
+      </div>
+
+      <!-- Printable Isolated Receipt Card -->
+      <div id="printable-rental-receipt-card" dir="ltr" lang="en" class="bg-white text-slate-900 border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5 shadow-xs">
+        <!-- Card Header -->
+        <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
+          <div class="space-y-1 min-w-0">
+            <p id="rrc-portfolio-label" class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Official Rental Payment Receipt</p>
+            <h4 id="rrc-landlord-name" class="text-lg font-black text-slate-900 truncate">—</h4>
+            <p id="rrc-serial-line" class="text-xs font-mono font-bold text-slate-700 tabular-nums">RCT-—</p>
+          </div>
+          <div class="flex flex-col items-end gap-1.5 shrink-0">
+            <span id="rrc-status-badge" class="inline-flex items-center px-3 py-1 rounded-full border text-xs font-black tracking-wide">—</span>
+            <span id="rrc-issue-date-top" class="text-[11px] font-mono text-slate-500 tabular-nums">—</span>
+          </div>
+        </div>
+
+        <!-- Metadata Details Grid -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+            <p id="rrc-lbl-tenant" class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Tenant</p>
+            <p id="rrc-val-tenant" class="text-sm font-bold text-slate-900 break-words">—</p>
+            <p id="rrc-val-tenant-phone" class="text-[11px] font-mono text-slate-600 tabular-nums" dir="ltr">—</p>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+            <p id="rrc-lbl-property" class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Property / Unit</p>
+            <p id="rrc-val-property" class="text-sm font-bold text-slate-900 break-words">—</p>
+            <p id="rrc-val-rental-type" class="text-[11px] font-semibold text-slate-600">—</p>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+            <p id="rrc-lbl-billing-month" class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Billing Month &amp; Payment Date</p>
+            <p id="rrc-val-billing-month" class="text-sm font-bold text-slate-900">—</p>
+            <p id="rrc-val-payment-date" class="text-[11px] font-mono text-slate-600 tabular-nums">—</p>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+            <p id="rrc-lbl-method" class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Payment Method</p>
+            <p id="rrc-val-method" class="text-sm font-bold text-slate-900">—</p>
+            <p id="rrc-val-landlord-sub" class="text-[11px] text-slate-600 truncate">—</p>
+          </div>
+        </div>
+
+        <!-- Financial Summary Table -->
+        <div class="border border-slate-200 rounded-xl overflow-hidden">
+          <table class="w-full text-xs">
+            <thead class="bg-slate-100 text-slate-700 border-b border-slate-200">
+              <tr>
+                <th id="rrc-th-item" class="py-2.5 px-3.5 text-start font-bold">Description</th>
+                <th id="rrc-th-amount" class="py-2.5 px-3.5 text-end font-bold">Amount</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200">
+              <tr>
+                <td id="rrc-lbl-base-rent" class="py-2.5 px-3.5 font-semibold text-slate-700">Base Monthly Rent</td>
+                <td id="rrc-val-base-rent" class="py-2.5 px-3.5 text-end font-mono font-bold text-slate-900 tabular-nums">—</td>
+              </tr>
+              <tr id="rrc-row-tax">
+                <td id="rrc-lbl-tax" class="py-2.5 px-3.5 font-semibold text-slate-700">Rental Tax (0%)</td>
+                <td id="rrc-val-tax" class="py-2.5 px-3.5 text-end font-mono font-bold text-slate-900 tabular-nums">—</td>
+              </tr>
+              <tr class="bg-slate-50">
+                <td id="rrc-lbl-total-due" class="py-2.5 px-3.5 font-bold text-slate-900">Total Due</td>
+                <td id="rrc-val-total-due" class="py-2.5 px-3.5 text-end font-mono font-black text-slate-900 tabular-nums">—</td>
+              </tr>
+              <tr>
+                <td id="rrc-lbl-amount-paid" class="py-2.5 px-3.5 font-bold text-emerald-800">Amount Paid</td>
+                <td id="rrc-val-amount-paid" class="py-2.5 px-3.5 text-end font-mono font-black text-emerald-700 tabular-nums">—</td>
+              </tr>
+              <tr id="rrc-row-prior-paid" class="hidden">
+                <td id="rrc-lbl-prior-paid" class="py-2 px-3.5 text-[11px] font-semibold text-slate-600">Prior Payments (Same Billing Month)</td>
+                <td id="rrc-val-prior-paid" class="py-2 px-3.5 text-end font-mono text-[11px] font-bold text-slate-700 tabular-nums">—</td>
+              </tr>
+              <tr id="rrc-row-remaining" class="hidden bg-amber-50">
+                <td id="rrc-lbl-remaining" class="py-2.5 px-3.5 font-bold text-amber-900">Remaining Balance</td>
+                <td id="rrc-val-remaining" class="py-2.5 px-3.5 text-end font-mono font-black text-amber-800 tabular-nums">—</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Notes & Footer -->
+        <div id="rrc-notes-wrap" class="hidden p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+          <p id="rrc-lbl-notes" class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Notes</p>
+          <p id="rrc-val-notes" class="text-slate-700 break-words">—</p>
+        </div>
+
+        <div class="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
+          <span id="rrc-footer-note">Administrative rental receipt record.</span>
+          <span id="rrc-footer-serial" class="font-mono font-semibold tabular-nums">RCT-—</span>
+        </div>
+      </div>
+
+      <!-- Receipt Modal Actions (Excluded from Print / Save as PDF) -->
+      <div class="no-print flex flex-wrap items-center justify-between gap-2 pt-1">
+        <button type="button" onclick="window.closeRentalReceiptModal?.()" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold cursor-pointer">
+          <span id="rental-receipt-btn-close-label">Close</span>
+        </button>
+        <div class="flex flex-wrap items-center gap-2">
+          <a id="rental-receipt-whatsapp-btn" href="#" target="_blank" rel="noopener noreferrer" onclick="return window.handleRentalReceiptWhatsAppClick?.(event)" class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition cursor-pointer">
+            <span>💬</span>
+            <span id="rental-receipt-btn-wa-label">Send via WhatsApp</span>
+          </a>
+          <button type="button" id="rental-receipt-pdf-btn" onclick="window.triggerRentalReceiptPrint?.('pdf')" class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition cursor-pointer">
+            <span>📄</span>
+            <span id="rental-receipt-btn-pdf-label">Save as PDF</span>
+          </button>
+          <button type="button" id="rental-receipt-print-btn" onclick="window.triggerRentalReceiptPrint?.('print')" class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 text-xs font-bold shadow-xs transition cursor-pointer">
+            <span>🖨️</span>
+            <span id="rental-receipt-btn-print-label">Print</span>
+          </button>
+        </div>
       </div>
     </div>
   </div>

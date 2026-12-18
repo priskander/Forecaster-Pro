@@ -30,12 +30,12 @@
     margin: 10mm;
   }
 
-  body:not([data-print-target="contract"]) * {
+  body:not([data-print-target="contract"]):not([data-print-target="rental-receipt"]) * {
     visibility: hidden;
   }
 
-  body:not([data-print-target="contract"]) #printable-receipt-sheet,
-  body:not([data-print-target="contract"]) #printable-receipt-sheet * {
+  body:not([data-print-target="contract"]):not([data-print-target="rental-receipt"]) #printable-receipt-sheet,
+  body:not([data-print-target="contract"]):not([data-print-target="rental-receipt"]) #printable-receipt-sheet * {
     visibility: visible;
   }
 

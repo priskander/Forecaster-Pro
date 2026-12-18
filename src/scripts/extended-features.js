@@ -234,6 +234,1179 @@
     }
   }
 
+  /* --------------------------------------------------------------------------
+   * RENTAL INCOME RECEIPTS ENGINE (Bilingual EN/AR, Serials, Status, WA/PDF)
+   * -------------------------------------------------------------------------- */
+  const ALLOWED_RECEIPT_LANGS = new Set(['en', 'ar']);
+  const CANONICAL_PAYMENT_METHODS = ['Cash', 'InstaPay', 'Bank Transfer', 'Fawry', 'Card'];
+  const PAYMENT_METHOD_ALIASES = {
+    cash: 'Cash',
+    instapay: 'InstaPay',
+    'bank transfer': 'Bank Transfer',
+    bank_transfer: 'Bank Transfer',
+    bank: 'Bank Transfer',
+    transfer: 'Bank Transfer',
+    fawry: 'Fawry',
+    card: 'Card',
+    credit_card: 'Card',
+    debit_card: 'Card',
+    visa: 'Card',
+    mastercard: 'Card'
+  };
+  const PAYMENT_METHOD_LABELS_AR = {
+    Cash: 'نقدي (كاش)',
+    InstaPay: 'إنستاباي (InstaPay)',
+    'Bank Transfer': 'تحويل بنكي',
+    Fawry: 'فوري (Fawry)',
+    Card: 'بطاقة بنكية'
+  };
+  const RENTAL_TYPE_LABELS = {
+    apartment: { en: 'Apartment', ar: 'شقة' },
+    residential: { en: 'Residential Apartment', ar: 'شقة سكنية' },
+    shop: { en: 'Shop', ar: 'محل' },
+    commercial: { en: 'Commercial Shop', ar: 'محل تجاري' },
+    office: { en: 'Office', ar: 'مكتب' },
+    villa: { en: 'Villa', ar: 'فيلا' },
+    studio: { en: 'Studio', ar: 'استوديو' },
+    warehouse: { en: 'Warehouse', ar: 'مخزن' },
+    duplex: { en: 'Duplex', ar: 'دوبلكس' }
+  };
+
+  let _activeRentalReceiptModel = null;
+  let _activeRentalReceiptLang = 'en';
+  let _rentalPayMethodUserTouched = false;
+  let _rentalIncomeRowsCache = [];
+
+  function normalizeReceiptLang(lang, fallbackLang) {
+    const candidate = String(lang || '').trim().toLowerCase();
+    if (ALLOWED_RECEIPT_LANGS.has(candidate)) return candidate;
+    const fb = String(fallbackLang || '').trim().toLowerCase();
+    if (ALLOWED_RECEIPT_LANGS.has(fb)) return fb;
+    return getRentalLang() === 'ar' ? 'ar' : 'en';
+  }
+
+  function clampMoney2(val) {
+    if (val === null || val === undefined || typeof val === 'boolean' || val === '') return 0;
+    const n = typeof val === 'number' ? val : Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    const clamped = Math.min(n, 1e12);
+    return Math.round(clamped * 100) / 100;
+  }
+
+  function toMoneyCents(val) {
+    return Math.round(clampMoney2(val) * 100);
+  }
+
+  function sanitizeReceiptText(val, maxLen = 180) {
+    if (val === null || val === undefined) return '';
+    const cleaned = String(val)
+      .replace(/[\u0000-\u001F\u007F]/g, ' ')
+      .replace(/[\u202A-\u202E\u2066-\u2069\u200E\u200F]/g, '')
+      .replace(/<\/?[a-z][^>]*>/gi, '')
+      .replace(/[<>]/g, '');
+    return rentalSanitizeText(cleaned, maxLen);
+  }
+
+  function sanitizeWhatsAppLine(val, maxLen = 140) {
+    return sanitizeReceiptText(val, maxLen)
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/[`*_~]/g, '')
+      .trim();
+  }
+
+  function normalizeRentalPaymentMethod(rawMethod, customValue) {
+    const raw = sanitizeReceiptText(rawMethod, 50);
+    const lower = raw.toLowerCase();
+    if (lower === 'custom' || lower === 'other') {
+      const cleanedCustom = sanitizeReceiptText(customValue, 40).replace(/[{}$`\\]/g, '').trim();
+      return cleanedCustom || 'Cash';
+    }
+    if (PAYMENT_METHOD_ALIASES[lower]) {
+      return PAYMENT_METHOD_ALIASES[lower];
+    }
+    for (let i = 0; i < CANONICAL_PAYMENT_METHODS.length; i++) {
+      if (CANONICAL_PAYMENT_METHODS[i].toLowerCase() === lower) {
+        return CANONICAL_PAYMENT_METHODS[i];
+      }
+    }
+    const cleaned = raw.replace(/[{}$`\\]/g, '').trim();
+    return cleaned || 'Cash';
+  }
+
+  function formatRentalPaymentMethodLabel(method, lang) {
+    const canonical = normalizeRentalPaymentMethod(method);
+    const safeLang = normalizeReceiptLang(lang);
+    if (safeLang === 'ar' && PAYMENT_METHOD_LABELS_AR[canonical]) {
+      return PAYMENT_METHOD_LABELS_AR[canonical];
+    }
+    return canonical;
+  }
+
+  function inferDefaultPaymentMethodForAccount(accountId) {
+    try {
+      const accs = Array.isArray(window.accounts) ? window.accounts : [];
+      const acc = accs.find(a => a && a.id === accountId);
+      if (!acc) return 'Cash';
+      const hay = [acc.name, acc.type, acc.provider, acc.subtype, acc.category].join(' ').toLowerCase();
+      if (hay.includes('instapay')) return 'InstaPay';
+      if (hay.includes('fawry')) return 'Fawry';
+      if (hay.includes('card') || hay.includes('visa') || hay.includes('mastercard') || hay.includes('credit')) return 'Card';
+      if (hay.includes('bank') || hay.includes('checking') || hay.includes('savings') || hay.includes('cib') || hay.includes('nbe') || hay.includes('qnb') || hay.includes('hsbc')) return 'Bank Transfer';
+      return 'Cash';
+    } catch (_) {
+      return 'Cash';
+    }
+  }
+
+  function localizeRentalType(rawType, lang, propName) {
+    const safeLang = normalizeReceiptLang(lang);
+    const raw = sanitizeReceiptText(rawType, 60);
+    const key = raw.toLowerCase();
+    if (RENTAL_TYPE_LABELS[key]) {
+      return safeLang === 'ar' ? RENTAL_TYPE_LABELS[key].ar : RENTAL_TYPE_LABELS[key].en;
+    }
+    const hay = `${raw} ${sanitizeReceiptText(propName, 120)}`.toLowerCase();
+    if (hay.includes('shop') || hay.includes('store') || hay.includes('retail') || hay.includes('محل')) {
+      return safeLang === 'ar' ? 'محل' : 'Shop';
+    }
+    if (hay.includes('office') || hay.includes('suite') || hay.includes('clinic') || hay.includes('مكتب')) {
+      return safeLang === 'ar' ? 'مكتب' : 'Office';
+    }
+    if (hay.includes('villa') || hay.includes('chalet') || hay.includes('فيلا')) {
+      return safeLang === 'ar' ? 'فيلا' : 'Villa';
+    }
+    if (hay.includes('studio') || hay.includes('استوديو')) {
+      return safeLang === 'ar' ? 'استوديو' : 'Studio';
+    }
+    if (hay.includes('commercial') || hay.includes('تجاري')) {
+      return safeLang === 'ar' ? 'محل تجاري' : 'Commercial Shop';
+    }
+    if (hay.includes('apt') || hay.includes('apartment') || hay.includes('flat') || hay.includes('residential') || hay.includes('شقة')) {
+      return safeLang === 'ar' ? 'شقة' : 'Apartment';
+    }
+    return raw || (safeLang === 'ar' ? 'وحدة سكنية' : 'Rental Unit');
+  }
+
+  function normalizeWhatsAppPhone(rawPhone) {
+    const raw = sanitizeReceiptText(rawPhone, 40);
+    if (!raw || raw.toLowerCase().includes('.invalid')) {
+      return { valid: false, digits: '', display: '' };
+    }
+    let digits = raw.replace(/\D+/g, '');
+    if (digits.startsWith('00') && digits.length >= 11) {
+      digits = digits.slice(2);
+    }
+    // Normalize common local Egyptian mobile 01XXXXXXXXX -> 201XXXXXXXXX for reliable wa.me routing
+    if (/^01[0125]\d{8}$/.test(digits)) {
+      digits = '20' + digits.slice(1);
+    }
+    if (!digits || /^0+$/.test(digits) || digits.length < 7 || digits.length > 15) {
+      return { valid: false, digits: '', display: raw };
+    }
+    return { valid: true, digits, display: raw };
+  }
+
+  function buildWhatsAppReceiptUrl(digits, messageText) {
+    if (!digits || !/^\d{7,15}$/.test(digits)) return '';
+    try {
+      const url = new URL('https://wa.me/' + digits);
+      url.searchParams.set('text', String(messageText || ''));
+      return url.toString();
+    } catch (_) {
+      return `https://wa.me/${digits}?text=${encodeURIComponent(String(messageText || ''))}`;
+    }
+  }
+
+  function computeReceiptFinancialStatus(opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const paidAmount = clampMoney2(o.paidAmount);
+    const priorPaidAmount = clampMoney2(o.priorPaidAmount);
+    const rawBaseRent = clampMoney2(o.baseMonthlyRent);
+    const taxRate = rentalClampTaxRate(o.taxRate);
+    const taxPaidBy = rentalNormalizeTaxPaidBy(o.taxPaidBy, 'landlord');
+    const explicitDue = o.explicitTotalDue !== undefined && o.explicitTotalDue !== null ? clampMoney2(o.explicitTotalDue) : null;
+
+    const baseMonthlyRent = rawBaseRent > 0 ? rawBaseRent : paidAmount;
+    const taxAmount = taxRate > 0 ? calculateRentalTax(baseMonthlyRent, taxRate) : 0;
+    const computedDue = (taxPaidBy === 'tenant' && taxAmount > 0)
+      ? clampMoney2(baseMonthlyRent + taxAmount)
+      : baseMonthlyRent;
+    const totalDue = (explicitDue !== null && explicitDue > 0) ? explicitDue : (computedDue > 0 ? computedDue : paidAmount);
+
+    const paidCents = toMoneyCents(paidAmount);
+    const priorCents = toMoneyCents(priorPaidAmount);
+    const dueCents = toMoneyCents(totalDue);
+    const effectivePaidCents = paidCents === 0 ? 0 : (paidCents + priorCents);
+
+    let statusKey = 'pending';
+    let remainingCents = 0;
+
+    if (paidCents === 0) {
+      statusKey = 'pending';
+      remainingCents = Math.max(0, dueCents - priorCents);
+    } else if (dueCents > 0 && effectivePaidCents < dueCents) {
+      statusKey = 'partial';
+      remainingCents = Math.max(0, dueCents - effectivePaidCents);
+    } else {
+      statusKey = 'paid';
+      remainingCents = 0;
+    }
+
+    return {
+      statusKey,
+      baseMonthlyRent,
+      taxRate,
+      taxPaidBy,
+      taxAmount,
+      totalDue,
+      paidAmount,
+      priorPaidAmount,
+      remainingBalance: Math.round(remainingCents) / 100
+    };
+  }
+
+  function getReceiptStatusBadgeMeta(statusKey, lang) {
+    const safeLang = normalizeReceiptLang(lang);
+    const key = statusKey === 'paid' || statusKey === 'partial' ? statusKey : 'pending';
+    if (key === 'paid') {
+      return {
+        key,
+        label: safeLang === 'ar' ? 'مدفوع' : 'Paid',
+        className: 'inline-flex items-center px-3 py-1 rounded-full border text-xs font-black tracking-wide bg-emerald-50 text-emerald-800 border-emerald-300'
+      };
+    }
+    if (key === 'partial') {
+      return {
+        key,
+        label: safeLang === 'ar' ? 'مدفوع جزئياً' : 'Partial',
+        className: 'inline-flex items-center px-3 py-1 rounded-full border text-xs font-black tracking-wide bg-amber-50 text-amber-900 border-amber-300'
+      };
+    }
+    return {
+      key: 'pending',
+      label: safeLang === 'ar' ? 'قيد الانتظار' : 'Pending',
+      className: 'inline-flex items-center px-3 py-1 rounded-full border text-xs font-black tracking-wide bg-slate-100 text-slate-700 border-slate-300'
+    };
+  }
+
+  function collectUsedReceiptSerials() {
+    const used = new Set();
+    if (Array.isArray(rentalContracts)) {
+      rentalContracts.forEach(c => {
+        if (!c || !Array.isArray(c.paymentHistory)) return;
+        c.paymentHistory.forEach(h => {
+          if (h && typeof h.receiptSerial === 'string' && h.receiptSerial.trim()) used.add(h.receiptSerial.trim());
+          if (h && typeof h.receiptNumber === 'string' && h.receiptNumber.trim()) used.add(h.receiptNumber.trim());
+        });
+      });
+    }
+    if (typeof window !== 'undefined' && Array.isArray(window.transactions)) {
+      window.transactions.forEach(t => {
+        if (t && typeof t.receiptSerial === 'string' && t.receiptSerial.trim()) used.add(t.receiptSerial.trim());
+        if (t && t.receiptMeta && typeof t.receiptMeta.serial === 'string' && t.receiptMeta.serial.trim()) used.add(t.receiptMeta.serial.trim());
+      });
+    }
+    return used;
+  }
+
+  function formatYearMonthCompact(dateStr) {
+    const clean = String(dateStr || '').trim();
+    const m = clean.match(/^(\d{4})-(\d{2})/);
+    if (m) return `${m[1]}${m[2]}`;
+    const now = new Date();
+    return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
+  }
+
+  function generateUniqueReceiptSerial(dateStr, seedId) {
+    const yyyymm = formatYearMonthCompact(dateStr);
+    const prefix = `RCT-${yyyymm}-`;
+    const used = collectUsedReceiptSerials();
+    let maxSeq = 0;
+    used.forEach(serial => {
+      if (serial.startsWith(prefix)) {
+        const tail = Number.parseInt(serial.slice(prefix.length), 10);
+        if (Number.isFinite(tail) && tail > maxSeq) maxSeq = tail;
+      }
+    });
+    let nextSeq = maxSeq + 1;
+    let candidate = `${prefix}${String(nextSeq).padStart(4, '0')}`;
+    while (used.has(candidate)) {
+      nextSeq += 1;
+      candidate = `${prefix}${String(nextSeq).padStart(4, '0')}`;
+    }
+    return candidate;
+  }
+
+  function generateDeterministicReadOnlySerial(dateStr, seedId) {
+    const yyyymm = formatYearMonthCompact(dateStr);
+    const raw = String(seedId || dateStr || 'RENT');
+    let hash = 0;
+    for (let i = 0; i < raw.length; i++) {
+      hash = ((hash * 31) + raw.charCodeAt(i)) % 9999;
+    }
+    return `RCT-${yyyymm}-${String(Math.max(1, hash)).padStart(4, '0')}`;
+  }
+
+  function readStorageJsonSafe(storageObj, key) {
+    try {
+      if (!storageObj || typeof storageObj.getItem !== 'function') return null;
+      const raw = storageObj.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function resolveLandlordDisplayName(lang, contract, unit) {
+    const safeLang = normalizeReceiptLang(lang);
+    const fromContract = contract && (safeLang === 'ar' ? (contract.landlordNameAR || contract.landlordName) : (contract.landlordNameEN || contract.landlordName));
+    if (sanitizeReceiptText(fromContract, 120)) return sanitizeReceiptText(fromContract, 120);
+    const fromUnit = unit && (safeLang === 'ar' ? (unit.landlordNameAR || unit.landlordName) : (unit.landlordNameEN || unit.landlordName));
+    if (sanitizeReceiptText(fromUnit, 120)) return sanitizeReceiptText(fromUnit, 120);
+
+    try {
+      const idStoreKey = rentalIsDemo() ? 'pro_demo_personal_rental_id_v1' : 'pro_personal_rental_id_v1';
+      const storeObj = rentalIsDemo()
+        ? (typeof sessionStorage !== 'undefined' ? sessionStorage : null)
+        : (typeof localStorage !== 'undefined' ? localStorage : null);
+      const idData = readStorageJsonSafe(storeObj, idStoreKey);
+      if (idData && typeof idData === 'object') {
+        const scopedKeys = Object.keys(idData).filter(k => !BLOCKED_RENTAL_PROTO_KEYS.has(k));
+        const directName = safeLang === 'ar' ? (idData.nameAR || idData.nameEN) : (idData.nameEN || idData.nameAR);
+        if (sanitizeReceiptText(directName, 120)) return sanitizeReceiptText(directName, 120);
+        for (let i = 0; i < scopedKeys.length; i++) {
+          const entry = idData[scopedKeys[i]];
+          if (entry && typeof entry === 'object') {
+            const scopedName = safeLang === 'ar' ? (entry.nameAR || entry.nameEN) : (entry.nameEN || entry.nameAR);
+            if (sanitizeReceiptText(scopedName, 120)) return sanitizeReceiptText(scopedName, 120);
+          }
+        }
+      }
+    } catch (_) {}
+
+    try {
+      const authUser = window.ForecasterAuth && typeof window.ForecasterAuth.getUser === 'function'
+        ? window.ForecasterAuth.getUser()
+        : null;
+      const authName = authUser && (authUser.fullName || authUser.name || authUser.displayName || authUser.businessName || authUser.username);
+      if (sanitizeReceiptText(authName, 120)) return sanitizeReceiptText(authName, 120);
+    } catch (_) {}
+
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const prof = readStorageJsonSafe(localStorage, 'forecaster_profile_user') || readStorageJsonSafe(localStorage, 'forecaster_auth_user');
+        const profName = prof && (prof.fullName || prof.name || prof.displayName || prof.businessName || prof.username);
+        if (sanitizeReceiptText(profName, 120)) return sanitizeReceiptText(profName, 120);
+      }
+    } catch (_) {}
+
+    return safeLang === 'ar' ? 'المؤجر' : 'Landlord';
+  }
+
+  function formatReceiptCurrency(amount, lang) {
+    const safeLang = normalizeReceiptLang(lang);
+    const val = clampMoney2(amount);
+    const formatted = val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return safeLang === 'ar' ? `${formatted} ج.م` : `EGP ${formatted}`;
+  }
+
+  function formatReceiptDate(dateStr, lang) {
+    const safeLang = normalizeReceiptLang(lang);
+    const d = rentalDate(dateStr);
+    if (!d) return sanitizeReceiptText(dateStr, 24) || '—';
+    try {
+      return d.toLocaleDateString(safeLang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-US', {
+        year: 'numeric',
+        month: 'short',
+        day: '2-digit'
+      });
+    } catch (_) {
+      return rentalDateInput(d) || '—';
+    }
+  }
+
+  function formatReceiptBillingMonth(periodStr, dateStr, lang) {
+    const safeLang = normalizeReceiptLang(lang);
+    const raw = sanitizeReceiptText(periodStr || String(dateStr || '').slice(0, 7), 16);
+    const m = raw.match(/^(\d{4})-(\d{2})$/);
+    if (!m) return formatReceiptDate(dateStr, safeLang);
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, 1);
+    if (Number.isNaN(d.getTime())) return raw;
+    try {
+      return d.toLocaleDateString(safeLang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-US', {
+        year: 'numeric',
+        month: 'long'
+      });
+    } catch (_) {
+      return raw;
+    }
+  }
+
+  function findMatchedPropertyUnit(contract, paymentOrTxn) {
+    const props = typeof window.rpmGetProperties === 'function' ? window.rpmGetProperties() : [];
+    if (!Array.isArray(props) || !props.length) return null;
+    const pid = (paymentOrTxn && paymentOrTxn.propertyId) || (contract && contract.propertyId) || '';
+    if (pid) {
+      const byId = props.find(p => p && p.id === pid);
+      if (byId) return byId;
+    }
+    const pname = sanitizeReceiptText((paymentOrTxn && (paymentOrTxn.property || paymentOrTxn.propertyName)) || (contract && contract.property) || '', 160).toLowerCase();
+    if (pname) {
+      return props.find(p => p && String(p.name || '').trim().toLowerCase() === pname) || null;
+    }
+    return null;
+  }
+
+  function computePriorPaidInBillingMonth(contract, billingPeriod, excludeTxnId) {
+    if (!contract || !Array.isArray(contract.paymentHistory) || !billingPeriod) return 0;
+    let total = 0;
+    contract.paymentHistory.forEach(h => {
+      if (!h || typeof h !== 'object') return;
+      if (excludeTxnId && h.id === excludeTxnId) return;
+      const hType = String(h.type || 'income').toLowerCase();
+      const isDeposit = h.paymentKind === 'security_deposit' || h.subcategory === 'Security Deposit';
+      if (hType !== 'income' || isDeposit) return;
+      const hPeriod = String(h.billingPeriod || String(h.date || '').slice(0, 7));
+      if (hPeriod === billingPeriod) {
+        total += clampMoney2(h.amount);
+      }
+    });
+    return clampMoney2(total);
+  }
+
+  function buildRentalReceiptModel(opts) {
+    const src = opts && typeof opts === 'object' ? opts : {};
+    const contract = src.contract || (src.contractId && Array.isArray(rentalContracts) ? rentalContracts.find(c => c && c.id === src.contractId) : null) || null;
+    const payment = src.payment || src.transaction || {};
+    const txn = src.transaction || null;
+    const unit = src.unit || findMatchedPropertyUnit(contract, payment);
+
+    const isPendingPlaceholder = Boolean(src.isPendingPlaceholder);
+    const paymentDate = sanitizeReceiptText(payment.date || (txn && txn.date) || new Date().toISOString().slice(0, 10), 20);
+    const billingPeriod = sanitizeReceiptText(payment.billingPeriod || (txn && txn.billingPeriod) || paymentDate.slice(0, 7), 12);
+    const meta = (payment.receiptMeta && typeof payment.receiptMeta === 'object')
+      ? payment.receiptMeta
+      : ((txn && txn.receiptMeta && typeof txn.receiptMeta === 'object') ? txn.receiptMeta : {});
+
+    const existingSerial = sanitizeReceiptText(
+      payment.receiptSerial || (txn && txn.receiptSerial) || meta.serial || payment.receiptNumber || '',
+      48
+    );
+    const receiptSerial = existingSerial || generateDeterministicReadOnlySerial(paymentDate, payment.id || (contract && contract.id) || 'rent');
+
+    const paidAmount = isPendingPlaceholder ? 0 : clampMoney2(payment.amount !== undefined ? payment.amount : (txn ? txn.amount : 0));
+    const priorPaidAmount = payment.priorPaidAmount !== undefined
+      ? clampMoney2(payment.priorPaidAmount)
+      : (meta.priorPaidAmount !== undefined
+        ? clampMoney2(meta.priorPaidAmount)
+        : computePriorPaidInBillingMonth(contract, billingPeriod, payment.id || (txn && txn.id) || ''));
+
+    const rawBaseRent = clampMoney2(
+      payment.baseMonthlyRent !== undefined ? payment.baseMonthlyRent
+        : (meta.baseMonthlyRent !== undefined ? meta.baseMonthlyRent
+          : ((contract && contract.rentAmount) || (unit && unit.monthlyRent) || paidAmount))
+    );
+    const modTaxCfg = getRentalModuleTaxSettings();
+    const resolvedTaxRate = payment.taxRate !== undefined
+      ? rentalClampTaxRate(payment.taxRate)
+      : (meta.taxRate !== undefined ? rentalClampTaxRate(meta.taxRate)
+        : (contract && contract.taxRate !== undefined ? rentalClampTaxRate(contract.taxRate) : modTaxCfg.taxRate));
+    const resolvedTaxPaidBy = rentalNormalizeTaxPaidBy(
+      payment.taxPaidBy || meta.taxPaidBy || (contract && contract.taxPaidBy) || modTaxCfg.taxPaidBy,
+      'landlord'
+    );
+    const explicitTotalDue = payment.totalDue !== undefined
+      ? payment.totalDue
+      : (meta.totalDue !== undefined ? meta.totalDue : undefined);
+
+    const statusInfo = computeReceiptFinancialStatus({
+      baseMonthlyRent: rawBaseRent,
+      taxRate: resolvedTaxRate,
+      taxPaidBy: resolvedTaxPaidBy,
+      paidAmount,
+      priorPaidAmount,
+      explicitTotalDue
+    });
+
+    const rawMethod = payment.paymentMethod || meta.paymentMethod || (txn && txn.paymentMethod) || inferDefaultPaymentMethodForAccount(payment.paymentMethodId || payment.accountId || (txn && txn.accountId));
+    const paymentMethod = isPendingPlaceholder ? 'Pending' : normalizeRentalPaymentMethod(rawMethod);
+
+    const propertyName = sanitizeReceiptText(
+      (contract && contract.property) || (unit && unit.name) || payment.property || meta.propertyName || 'Rental Property',
+      140
+    );
+    const unitCode = sanitizeReceiptText(
+      (contract && contract.unitCode) || (unit && unit.code) || payment.unitCode || meta.unitCode || '',
+      32
+    );
+    const propertyDisplay = unitCode && !propertyName.toLowerCase().includes(unitCode.toLowerCase())
+      ? `${propertyName} (${unitCode})`
+      : propertyName;
+
+    const rawRentalType = sanitizeReceiptText(
+      payment.rentalType || meta.rentalType || (contract && (contract.rentalType || contract.unitType)) || (unit && unit.unitType) || '',
+      60
+    );
+    const tenantName = sanitizeReceiptText(
+      (contract && contract.tenantName) || payment.tenantName || meta.tenantName || (isPendingPlaceholder ? 'Tenant' : 'Counterparty'),
+      120
+    );
+    const rawPhone = sanitizeReceiptText(
+      (contract && contract.phone) || payment.tenantPhone || meta.tenantPhone || '',
+      40
+    );
+    const phoneInfo = normalizeWhatsAppPhone(rawPhone);
+    const notes = sanitizeReceiptText(payment.description || (txn && txn.description) || meta.notes || '', 240);
+
+    return rentalSafeAssign({}, {
+      id: sanitizeReceiptText(payment.id || (txn && txn.id) || (contract && contract.id) || receiptSerial, 80),
+      contractId: contract ? contract.id : (payment.contractId || ''),
+      propertyId: (contract && contract.propertyId) || (unit && unit.id) || payment.propertyId || '',
+      receiptSerial,
+      isPendingPlaceholder,
+      paymentDate,
+      billingPeriod,
+      paymentMethod,
+      propertyName: propertyDisplay,
+      rawPropertyName: propertyName,
+      rawRentalType,
+      tenantName,
+      tenantPhoneRaw: rawPhone,
+      tenantPhoneDigits: phoneInfo.valid ? phoneInfo.digits : '',
+      hasValidPhone: phoneInfo.valid,
+      contract,
+      unit,
+      notes,
+      baseMonthlyRent: statusInfo.baseMonthlyRent,
+      taxRate: statusInfo.taxRate,
+      taxPaidBy: statusInfo.taxPaidBy,
+      taxAmount: statusInfo.taxAmount,
+      totalDue: statusInfo.totalDue,
+      paidAmount: statusInfo.paidAmount,
+      priorPaidAmount: statusInfo.priorPaidAmount,
+      remainingBalance: statusInfo.remainingBalance,
+      statusKey: statusInfo.statusKey
+    });
+  }
+
+  function buildReceiptWhatsAppMessage(model, lang) {
+    if (!model || typeof model !== 'object') return '';
+    const safeLang = normalizeReceiptLang(lang);
+    const badge = getReceiptStatusBadgeMeta(model.statusKey, safeLang);
+    const landlordName = sanitizeWhatsAppLine(resolveLandlordDisplayName(safeLang, model.contract, model.unit), 100);
+    const tenantName = sanitizeWhatsAppLine(model.tenantName, 100);
+    const propertyName = sanitizeWhatsAppLine(model.propertyName, 120);
+    const rentalTypeLabel = sanitizeWhatsAppLine(localizeRentalType(model.rawRentalType, safeLang, model.rawPropertyName), 60);
+    const methodLabel = model.statusKey === 'pending' && model.paymentMethod === 'Pending'
+      ? (safeLang === 'ar' ? 'قيد السداد' : 'Awaiting Payment')
+      : sanitizeWhatsAppLine(formatRentalPaymentMethodLabel(model.paymentMethod, safeLang), 50);
+    const billingMonthLabel = sanitizeWhatsAppLine(formatReceiptBillingMonth(model.billingPeriod, model.paymentDate, safeLang), 40);
+    const dateLabel = sanitizeWhatsAppLine(formatReceiptDate(model.paymentDate, safeLang), 40);
+
+    const baseStr = formatReceiptCurrency(model.baseMonthlyRent, safeLang);
+    const taxStr = formatReceiptCurrency(model.taxAmount, safeLang);
+    const totalDueStr = formatReceiptCurrency(model.totalDue, safeLang);
+    const paidStr = formatReceiptCurrency(model.paidAmount, safeLang);
+    const priorStr = formatReceiptCurrency(model.priorPaidAmount, safeLang);
+    const remainingStr = formatReceiptCurrency(model.remainingBalance, safeLang);
+
+    if (safeLang === 'ar') {
+      const lines = [
+        `إيصال سداد إيجار شهري`,
+        `رقم الإيصال: ${sanitizeWhatsAppLine(model.receiptSerial, 40)}`,
+        `الحالة: ${badge.label}`,
+        `المؤجر: ${landlordName}`,
+        `المستأجر: ${tenantName}`,
+        `العقار / الوحدة: ${propertyName} (${rentalTypeLabel})`,
+        `شهر الاستحقاق: ${billingMonthLabel}`,
+        `تاريخ الإصدار / السداد: ${dateLabel}`,
+        `طريقة السداد: ${methodLabel}`,
+        `الإيجار الشهري الأساسي: ${baseStr}`
+      ];
+      if (model.taxRate > 0) {
+        const bearer = model.taxPaidBy === 'tenant' ? 'على المستأجر' : 'مشمولة على المؤجر';
+        lines.push(`ضريبة الإيجار (${model.taxRate}% - ${bearer}): ${taxStr}`);
+      }
+      lines.push(`إجمالي المستحق: ${totalDueStr}`);
+      lines.push(`المبلغ المدفوع: ${paidStr}`);
+      if (model.priorPaidAmount > 0 && model.statusKey !== 'pending') {
+        lines.push(`دفعات سابقة لنفس الشهر: ${priorStr}`);
+      }
+      if (model.statusKey === 'partial' || model.statusKey === 'pending') {
+        lines.push(`المبلغ المتبقي: ${remainingStr}`);
+      }
+      return lines.join('\n');
+    }
+
+    const lines = [
+      `Monthly Rental Payment Receipt`,
+      `Receipt Serial: ${sanitizeWhatsAppLine(model.receiptSerial, 40)}`,
+      `Status: ${badge.label}`,
+      `Landlord: ${landlordName}`,
+      `Tenant: ${tenantName}`,
+      `Property / Unit: ${propertyName} (${rentalTypeLabel})`,
+      `Billing Month: ${billingMonthLabel}`,
+      `Issue / Payment Date: ${dateLabel}`,
+      `Payment Method: ${methodLabel}`,
+      `Base Monthly Rent: ${baseStr}`
+    ];
+    if (model.taxRate > 0) {
+      const bearer = model.taxPaidBy === 'tenant' ? 'Paid by Tenant' : 'Absorbed by Landlord';
+      lines.push(`Rental Tax (${model.taxRate}% - ${bearer}): ${taxStr}`);
+    }
+    lines.push(`Total Due: ${totalDueStr}`);
+    lines.push(`Amount Paid: ${paidStr}`);
+    if (model.priorPaidAmount > 0 && model.statusKey !== 'pending') {
+      lines.push(`Prior Payments (Same Month): ${priorStr}`);
+    }
+    if (model.statusKey === 'partial' || model.statusKey === 'pending') {
+      lines.push(`Remaining Balance: ${remainingStr}`);
+    }
+    return lines.join('\n');
+  }
+
+  function setSafeTextById(id, value) {
+    const el = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+      ? document.getElementById(id)
+      : null;
+    if (el) el.textContent = String(value == null ? '' : value);
+    return el;
+  }
+
+  function renderRentalReceiptModal() {
+    if (!_activeRentalReceiptModel) return;
+    const model = _activeRentalReceiptModel;
+    const lang = normalizeReceiptLang(_activeRentalReceiptLang);
+    const isAr = lang === 'ar';
+    const badge = getReceiptStatusBadgeMeta(model.statusKey, lang);
+    const landlordName = resolveLandlordDisplayName(lang, model.contract, model.unit);
+    const rentalTypeLabel = localizeRentalType(model.rawRentalType, lang, model.rawPropertyName);
+    const methodLabel = (model.statusKey === 'pending' && model.paymentMethod === 'Pending')
+      ? (isAr ? 'قيد السداد' : 'Awaiting Payment')
+      : formatRentalPaymentMethodLabel(model.paymentMethod, lang);
+    const billingMonthLabel = formatReceiptBillingMonth(model.billingPeriod, model.paymentDate, lang);
+    const issueDateLabel = formatReceiptDate(model.paymentDate, lang);
+
+    const card = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+      ? document.getElementById('printable-rental-receipt-card')
+      : null;
+    if (card) {
+      if (typeof card.setAttribute === 'function') {
+        card.setAttribute('dir', isAr ? 'rtl' : 'ltr');
+        card.setAttribute('lang', isAr ? 'ar' : 'en');
+      }
+      if (card.classList && typeof card.classList.toggle === 'function') {
+        card.classList.toggle('font-arabic', isAr);
+      }
+    }
+
+    const langSelect = document.getElementById('rental-receipt-lang-select');
+    if (langSelect) langSelect.value = lang;
+    const enBtn = document.getElementById('rental-receipt-lang-btn-en');
+    const arBtn = document.getElementById('rental-receipt-lang-btn-ar');
+    if (enBtn && enBtn.className !== undefined) {
+      enBtn.className = !isAr
+        ? 'px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+        : 'px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white';
+    }
+    if (arBtn && arBtn.className !== undefined) {
+      arBtn.className = isAr
+        ? 'px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-arabic'
+        : 'px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-arabic';
+    }
+
+    setSafeTextById('rental-receipt-modal-serial-pill', model.receiptSerial);
+    setSafeTextById('rental-receipt-modal-heading', isAr ? 'معاينة إيصال الإيجار' : 'Payment Receipt Preview');
+    setSafeTextById('rental-receipt-btn-close-label', isAr ? 'إغلاق' : 'Close');
+    setSafeTextById('rental-receipt-btn-wa-label', isAr ? 'إرسال عبر واتساب' : 'Send via WhatsApp');
+    setSafeTextById('rental-receipt-btn-pdf-label', isAr ? 'حفظ PDF' : 'Save as PDF');
+    setSafeTextById('rental-receipt-btn-print-label', isAr ? 'طباعة' : 'Print');
+    setSafeTextById('rental-receipt-copy-wa-btn', isAr ? 'نسخ نص الرسالة' : 'Copy Message Text');
+
+    setSafeTextById('rrc-portfolio-label', isAr ? 'إيصال سداد إيجار شهري' : 'Official Rental Payment Receipt');
+    setSafeTextById('rrc-landlord-name', landlordName);
+    setSafeTextById('rrc-serial-line', `${isAr ? 'رقم الإيصال:' : 'Receipt Serial:'} ${model.receiptSerial}`);
+
+    const statusBadgeEl = document.getElementById('rrc-status-badge');
+    if (statusBadgeEl) {
+      statusBadgeEl.textContent = badge.label;
+      statusBadgeEl.className = badge.className;
+    }
+    setSafeTextById('rrc-issue-date-top', `${isAr ? 'تاريخ الإصدار:' : 'Issued:'} ${issueDateLabel}`);
+
+    setSafeTextById('rrc-lbl-tenant', isAr ? 'المستأجر' : 'Tenant');
+    setSafeTextById('rrc-val-tenant', model.tenantName);
+    setSafeTextById('rrc-val-tenant-phone', model.hasValidPhone ? model.tenantPhoneRaw : (isAr ? 'لا يوجد رقم واتساب' : 'No WhatsApp phone linked'));
+
+    setSafeTextById('rrc-lbl-property', isAr ? 'العقار / الوحدة' : 'Property / Unit');
+    setSafeTextById('rrc-val-property', model.propertyName);
+    setSafeTextById('rrc-val-rental-type', `${isAr ? 'النوع:' : 'Type:'} ${rentalTypeLabel}`);
+
+    setSafeTextById('rrc-lbl-billing-month', isAr ? 'شهر الاستحقاق وتاريخ السداد' : 'Billing Month & Payment Date');
+    setSafeTextById('rrc-val-billing-month', billingMonthLabel);
+    setSafeTextById('rrc-val-payment-date', issueDateLabel);
+
+    setSafeTextById('rrc-lbl-method', isAr ? 'طريقة السداد' : 'Payment Method');
+    setSafeTextById('rrc-val-method', methodLabel);
+    setSafeTextById('rrc-val-landlord-sub', `${isAr ? 'المؤجر:' : 'Landlord:'} ${landlordName}`);
+
+    setSafeTextById('rrc-th-item', isAr ? 'البند' : 'Description');
+    setSafeTextById('rrc-th-amount', isAr ? 'المبلغ' : 'Amount');
+    setSafeTextById('rrc-lbl-base-rent', isAr ? 'الإيجار الشهري الأساسي' : 'Base Monthly Rent');
+    setSafeTextById('rrc-val-base-rent', formatReceiptCurrency(model.baseMonthlyRent, lang));
+
+    const taxRow = document.getElementById('rrc-row-tax');
+    if (model.taxRate > 0) {
+      if (taxRow && taxRow.classList) taxRow.classList.remove('hidden');
+      const taxBearerText = model.taxPaidBy === 'tenant'
+        ? (isAr ? 'على المستأجر' : 'Tenant')
+        : (isAr ? 'على المؤجر' : 'Landlord');
+      setSafeTextById('rrc-lbl-tax', isAr
+        ? `ضريبة الإيجار (${model.taxRate}% · ${taxBearerText})`
+        : `Rental Tax (${model.taxRate}% · ${taxBearerText})`);
+      setSafeTextById('rrc-val-tax', formatReceiptCurrency(model.taxAmount, lang));
+    } else if (taxRow && taxRow.classList) {
+      taxRow.classList.add('hidden');
+    }
+
+    setSafeTextById('rrc-lbl-total-due', isAr ? 'إجمالي المستحق' : 'Total Due');
+    setSafeTextById('rrc-val-total-due', formatReceiptCurrency(model.totalDue, lang));
+
+    setSafeTextById('rrc-lbl-amount-paid', isAr ? 'المبلغ المدفوع' : 'Amount Paid');
+    setSafeTextById('rrc-val-amount-paid', formatReceiptCurrency(model.paidAmount, lang));
+
+    const priorRow = document.getElementById('rrc-row-prior-paid');
+    if (priorRow && priorRow.classList) {
+      if (model.priorPaidAmount > 0 && model.statusKey !== 'pending') {
+        priorRow.classList.remove('hidden');
+        setSafeTextById('rrc-lbl-prior-paid', isAr ? 'دفعات سابقة لنفس الشهر' : 'Prior Payments (Same Billing Month)');
+        setSafeTextById('rrc-val-prior-paid', formatReceiptCurrency(model.priorPaidAmount, lang));
+      } else {
+        priorRow.classList.add('hidden');
+      }
+    }
+
+    const remRow = document.getElementById('rrc-row-remaining');
+    if (remRow && remRow.classList) {
+      if (model.statusKey === 'partial' || model.statusKey === 'pending') {
+        remRow.classList.remove('hidden');
+        setSafeTextById('rrc-lbl-remaining', isAr ? 'المبلغ المتبقي' : 'Remaining Balance');
+        setSafeTextById('rrc-val-remaining', formatReceiptCurrency(model.remainingBalance, lang));
+      } else {
+        remRow.classList.add('hidden');
+      }
+    }
+
+    const notesWrap = document.getElementById('rrc-notes-wrap');
+    if (notesWrap && notesWrap.classList) {
+      if (model.notes) {
+        notesWrap.classList.remove('hidden');
+        setSafeTextById('rrc-lbl-notes', isAr ? 'ملاحظات' : 'Notes');
+        setSafeTextById('rrc-val-notes', model.notes);
+      } else {
+        notesWrap.classList.add('hidden');
+      }
+    }
+
+    setSafeTextById('rrc-footer-note', isAr
+      ? 'سجل إداري لإيصال الإيجار — لا يغني عن المستندات الضريبية أو العقود الرسمية.'
+      : 'Administrative rental receipt record — does not replace official tax or legal documents.');
+    setSafeTextById('rrc-footer-serial', model.receiptSerial);
+
+    const waBtn = document.getElementById('rental-receipt-whatsapp-btn');
+    const waNotice = document.getElementById('rental-receipt-wa-notice');
+    const waMessage = buildReceiptWhatsAppMessage(model, lang);
+
+    if (model.hasValidPhone) {
+      const waUrl = buildWhatsAppReceiptUrl(model.tenantPhoneDigits, waMessage);
+      if (waBtn) {
+        if (typeof waBtn.setAttribute === 'function') {
+          waBtn.setAttribute('href', waUrl);
+          waBtn.setAttribute('aria-disabled', 'false');
+        } else {
+          waBtn.href = waUrl;
+        }
+        if (waBtn.classList && typeof waBtn.classList.remove === 'function') {
+          waBtn.classList.remove('opacity-60');
+        }
+      }
+      if (waNotice && waNotice.classList) waNotice.classList.add('hidden');
+    } else {
+      if (waBtn) {
+        if (typeof waBtn.setAttribute === 'function') {
+          waBtn.setAttribute('href', '#');
+          waBtn.setAttribute('aria-disabled', 'true');
+        } else {
+          waBtn.href = '#';
+        }
+        if (waBtn.classList && typeof waBtn.classList.add === 'function') {
+          waBtn.classList.add('opacity-60');
+        }
+      }
+      if (waNotice && waNotice.classList) waNotice.classList.remove('hidden');
+      setSafeTextById('rental-receipt-wa-notice-text', isAr
+        ? 'لا يوجد رقم واتساب صالح مرتبط بهذا المستأجر. يمكنك نسخ نص الإيصال ومشاركته يدوياً.'
+        : 'No valid tenant WhatsApp phone number is linked to this lease. You can copy the receipt text instead.');
+    }
+  }
+
+  window.openRentalReceiptPreviewModal = function (source, initialLang) {
+    if (!source || typeof source !== 'object') return null;
+    const model = (source.receiptSerial && source.statusKey && source.totalDue !== undefined)
+      ? source
+      : buildRentalReceiptModel(source);
+    _activeRentalReceiptModel = model;
+    _activeRentalReceiptLang = normalizeReceiptLang(initialLang);
+
+    renderRentalReceiptModal();
+
+    const backdrop = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+      ? document.getElementById('rental-receipt-modal-backdrop')
+      : null;
+    if (backdrop) {
+      if (backdrop.classList && typeof backdrop.classList.remove === 'function') {
+        backdrop.classList.remove('hidden');
+      }
+      if (backdrop.style) {
+        backdrop.style.display = 'flex';
+      }
+    }
+    return model;
+  };
+
+  window.setRentalReceiptLanguage = function (lang) {
+    _activeRentalReceiptLang = normalizeReceiptLang(lang);
+    renderRentalReceiptModal();
+    return _activeRentalReceiptLang;
+  };
+
+  window.closeRentalReceiptModal = function () {
+    const backdrop = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+      ? document.getElementById('rental-receipt-modal-backdrop')
+      : null;
+    if (backdrop) {
+      if (backdrop.classList && typeof backdrop.classList.add === 'function') {
+        backdrop.classList.add('hidden');
+      }
+      if (backdrop.style) {
+        backdrop.style.display = 'none';
+      }
+    }
+    if (typeof document !== 'undefined' && document.body && document.body.dataset && document.body.dataset.printTarget === 'rental-receipt') {
+      delete document.body.dataset.printTarget;
+    }
+  };
+
+  window.copyRentalReceiptWhatsAppText = function () {
+    if (!_activeRentalReceiptModel) return '';
+    const msg = buildReceiptWhatsAppMessage(_activeRentalReceiptModel, _activeRentalReceiptLang);
+    const isAr = _activeRentalReceiptLang === 'ar';
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        void navigator.clipboard.writeText(msg).then(function () {
+          if (typeof window.triggerToast === 'function') {
+            window.triggerToast(isAr ? 'تم نسخ نص الإيصال إلى الحافظة.' : 'Receipt message copied to clipboard.', 'success');
+          }
+        }).catch(function () {});
+      }
+    } catch (_) {}
+    return msg;
+  };
+
+  window.handleRentalReceiptWhatsAppClick = function (event) {
+    if (!_activeRentalReceiptModel || !_activeRentalReceiptModel.hasValidPhone) {
+      if (event && typeof event.preventDefault === 'function') event.preventDefault();
+      const waNotice = document.getElementById('rental-receipt-wa-notice');
+      if (waNotice && waNotice.classList) waNotice.classList.remove('hidden');
+      const isAr = _activeRentalReceiptLang === 'ar';
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(
+          isAr ? 'رقم واتساب المستأجر غير متوفر أو غير صالح — استخدم نسخ الرسالة.' : 'Tenant WhatsApp number is missing or invalid — use Copy Message Text.',
+          'info'
+        );
+      }
+      return false;
+    }
+    return true;
+  };
+
+  window.triggerRentalReceiptPrint = function (mode) {
+    if (!_activeRentalReceiptModel) return;
+    renderRentalReceiptModal();
+    const isAr = _activeRentalReceiptLang === 'ar';
+    const body = typeof document !== 'undefined' ? document.body : null;
+    if (body && body.dataset) {
+      body.dataset.printTarget = 'rental-receipt';
+    }
+    const cleanup = function () {
+      if (body && body.dataset && body.dataset.printTarget === 'rental-receipt') {
+        delete body.dataset.printTarget;
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      const onAfterPrint = function () {
+        cleanup();
+        window.removeEventListener('afterprint', onAfterPrint);
+      };
+      window.addEventListener('afterprint', onAfterPrint);
+    }
+    if (mode === 'pdf' && typeof window.triggerToast === 'function') {
+      window.triggerToast(
+        isAr ? 'اختر "حفظ كـ PDF" من نافذة الطباعة لحفظ الإيصال.' : 'Select "Save as PDF" as the destination in the print dialog.',
+        'info'
+      );
+    }
+    try {
+      if (typeof window !== 'undefined' && typeof window.print === 'function') {
+        window.print();
+      }
+    } finally {
+      setTimeout(cleanup, 1200);
+    }
+  };
+
+  window.onRentalPayMethodChange = function () {
+    _rentalPayMethodUserTouched = true;
+    const sel = document.getElementById('rental-pay-method');
+    const customWrap = document.getElementById('rental-pay-method-custom-wrap');
+    if (!sel || !customWrap) return;
+    const isCustom = String(sel.value || '') === 'Custom';
+    if (customWrap.classList) customWrap.classList.toggle('hidden', !isCustom);
+  };
+
+  window.onRentalPayAccountChange = function () {
+    if (_rentalPayMethodUserTouched) return;
+    const accEl = document.getElementById('rental-pay-account');
+    const methodEl = document.getElementById('rental-pay-method');
+    const customWrap = document.getElementById('rental-pay-method-custom-wrap');
+    if (!accEl || !methodEl) return;
+    methodEl.value = inferDefaultPaymentMethodForAccount(accEl.value);
+    if (customWrap && customWrap.classList) customWrap.classList.add('hidden');
+  };
+
+  function collectMonthlyRentalIncomeRows() {
+    const rows = [];
+    const seenIds = new Set();
+    let migratedSerials = false;
+    const canPersistSerials = !rentalIsDemo() && !rentalIsViewerReadOnly();
+    const txList = (typeof window !== 'undefined' && Array.isArray(window.transactions)) ? window.transactions : [];
+
+    // 1. Registered payments stored in rentalContracts[].paymentHistory
+    if (Array.isArray(rentalContracts)) {
+      rentalContracts.forEach(c => {
+        if (!c || typeof c !== 'object' || !Array.isArray(c.paymentHistory)) return;
+        c.paymentHistory.forEach(h => {
+          if (!h || typeof h !== 'object') return;
+          const hType = String(h.type || 'income').toLowerCase();
+          const isDeposit = h.paymentKind === 'security_deposit' || h.subcategory === 'Security Deposit';
+          if (hType !== 'income' || isDeposit) return;
+
+          if (!h.receiptSerial) {
+            const generated = canPersistSerials
+              ? generateUniqueReceiptSerial(h.date, h.id)
+              : generateDeterministicReadOnlySerial(h.date, h.id);
+            h.receiptSerial = generated;
+            if (canPersistSerials) migratedSerials = true;
+          }
+
+          const linkedTxn = h.id ? txList.find(t => t && t.id === h.id) : null;
+          if (linkedTxn && !linkedTxn.receiptSerial) {
+            linkedTxn.receiptSerial = h.receiptSerial;
+          }
+          if (h.id) seenIds.add(h.id);
+          rows.push(buildRentalReceiptModel({ contract: c, payment: h, transaction: linkedTxn }));
+        });
+      });
+    }
+
+    if (migratedSerials) {
+      saveRentalDatabase();
+    }
+
+    // 2. Standalone registered monthly rental income transactions (not yet in contract.paymentHistory)
+    let migratedTxSerials = false;
+    txList.forEach(t => {
+      if (!t || typeof t !== 'object') return;
+      if (t.isRentalTax || seenIds.has(t.id)) return;
+      const tType = String(t.type || '').toLowerCase();
+      const isRentCat = t.category === 'Rental Income' || t.subcategory === 'Monthly Rent' || t.subcategory === 'Contract Renewal';
+      const isDeposit = t.subcategory === 'Security Deposit';
+      if (tType !== 'income' || !isRentCat || isDeposit) return;
+
+      if (!t.receiptSerial) {
+        t.receiptSerial = canPersistSerials
+          ? generateUniqueReceiptSerial(t.date, t.id)
+          : generateDeterministicReadOnlySerial(t.date, t.id);
+        if (canPersistSerials) migratedTxSerials = true;
+      }
+      const matchedContract = t.contractId && Array.isArray(rentalContracts)
+        ? rentalContracts.find(c => c && c.id === t.contractId)
+        : null;
+      seenIds.add(t.id);
+      rows.push(buildRentalReceiptModel({ contract: matchedContract, payment: t, transaction: t }));
+    });
+    if (migratedTxSerials && canPersistSerials && typeof window.saveTransactionsDatabase === 'function') {
+      window.saveTransactionsDatabase();
+    }
+
+    // 3. Active landlord leases with zero payments recorded for the current month -> Pending row
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    if (Array.isArray(rentalContracts)) {
+      rentalContracts.forEach(c => {
+        if (!c || typeof c !== 'object') return;
+        if (rentalEffectiveStatus(c) === 'Terminated') return;
+        if (rentalNormalizeContractRole(c.contractRole) === 'tenant') return;
+        if (clampMoney2(c.rentAmount) <= 0) return;
+
+        const hasPaymentThisMonth = Array.isArray(c.paymentHistory) && c.paymentHistory.some(h => {
+          if (!h || typeof h !== 'object') return false;
+          const isDeposit = h.paymentKind === 'security_deposit' || h.subcategory === 'Security Deposit';
+          if (String(h.type || 'income').toLowerCase() !== 'income' || isDeposit) return false;
+          const period = String(h.billingPeriod || String(h.date || '').slice(0, 7));
+          return period === currentMonth;
+        });
+
+        if (!hasPaymentThisMonth) {
+          const pendingDate = (c.nextPaymentDate && String(c.nextPaymentDate).startsWith(currentMonth))
+            ? c.nextPaymentDate
+            : `${currentMonth}-01`;
+          const pendingSeedId = `pending_${c.id}_${currentMonth}`;
+          rows.push(buildRentalReceiptModel({
+            contract: c,
+            isPendingPlaceholder: true,
+            payment: {
+              id: pendingSeedId,
+              receiptSerial: generateDeterministicReadOnlySerial(pendingDate, pendingSeedId),
+              date: pendingDate,
+              billingPeriod: currentMonth,
+              amount: 0,
+              baseMonthlyRent: c.rentAmount,
+              taxRate: c.taxRate,
+              taxPaidBy: c.taxPaidBy,
+              paymentMethod: 'Pending'
+            }
+          }));
+        }
+      });
+    }
+
+    rows.sort((a, b) => {
+      if (a.isPendingPlaceholder !== b.isPendingPlaceholder) {
+        return a.isPendingPlaceholder ? 1 : -1;
+      }
+      return String(b.paymentDate || '').localeCompare(String(a.paymentDate || ''));
+    });
+
+    return rows;
+  }
+
+  function renderRentalIncomeHistory() {
+    const tbody = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+      ? document.getElementById('rental-income-history-table-body')
+      : null;
+    const allRows = collectMonthlyRentalIncomeRows();
+    _rentalIncomeRowsCache = allRows;
+    if (!tbody) return;
+
+    const search = (document.getElementById('rental-income-history-search')?.value || '').trim().toLowerCase();
+    const statusFilter = (document.getElementById('rental-income-history-status-filter')?.value || 'all').toLowerCase();
+
+    const filtered = allRows.filter(r => {
+      if (statusFilter !== 'all' && r.statusKey !== statusFilter) return false;
+      if (search) {
+        const hay = [r.receiptSerial, r.tenantName, r.propertyName, r.paymentMethod, r.billingPeriod].join(' ').toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-xs font-semibold text-slate-500 dark:text-slate-400">${allRows.length ? 'No rental income receipts match your current filter.' : 'No monthly rental income entries recorded yet. Click "💳 Pay" on a unit or lease above to register monthly rent and generate a receipt.'}</td></tr>`;
+      return;
+    }
+
+    const uiLang = getRentalLang();
+    tbody.innerHTML = filtered.map(r => {
+      const badge = getReceiptStatusBadgeMeta(r.statusKey, uiLang);
+      const safeId = rentalEscape(r.id);
+      const methodLabel = (r.statusKey === 'pending' && r.paymentMethod === 'Pending')
+        ? (uiLang === 'ar' ? 'قيد السداد' : 'Awaiting Payment')
+        : formatRentalPaymentMethodLabel(r.paymentMethod, uiLang);
+      const remainingHtml = (r.statusKey === 'partial' || r.statusKey === 'pending')
+        ? `<div class="text-[10px] font-bold text-amber-700 dark:text-amber-300 mt-0.5">Rem: ${rentalEscape(formatReceiptCurrency(r.remainingBalance, 'en'))}</div>`
+        : '';
+      return `<tr>
+        <td class="py-3 px-2 align-top">
+          <div class="font-mono text-[11px] font-black text-slate-900 dark:text-white">${rentalEscape(r.receiptSerial)}</div>
+          <div class="text-[10px] text-slate-400 mt-0.5">${rentalEscape(formatReceiptDate(r.paymentDate, 'en'))}</div>
+        </td>
+        <td class="py-3 px-2 align-top">
+          <div class="font-bold text-slate-800 dark:text-slate-100">${rentalEscape(r.tenantName)}</div>
+          <div class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">${rentalEscape(r.propertyName)} · ${rentalEscape(localizeRentalType(r.rawRentalType, 'en', r.rawPropertyName))}</div>
+        </td>
+        <td class="py-3 px-2 align-top">
+          <div class="font-semibold text-slate-800 dark:text-slate-200">${rentalEscape(methodLabel)}</div>
+          <div class="text-[10px] text-slate-400 mt-0.5">${rentalEscape(formatReceiptBillingMonth(r.billingPeriod, r.paymentDate, 'en'))}</div>
+        </td>
+        <td class="py-3 px-2 align-top">
+          <div data-privacy-field="money" class="font-black text-emerald-700 dark:text-emerald-400">${rentalEscape(formatReceiptCurrency(r.paidAmount, 'en'))}</div>
+          <div data-privacy-field="money" class="text-[10px] text-slate-400">Due: ${rentalEscape(formatReceiptCurrency(r.totalDue, 'en'))}</div>
+          ${remainingHtml}
+        </td>
+        <td class="py-3 px-2 align-top">
+          <span class="${rentalEscape(badge.className)}">${rentalEscape(badge.label)}</span>
+        </td>
+        <td class="py-3 px-2 align-top text-center">
+          <button type="button" data-rrc-action="open" data-rrc-id="${safeId}" class="text-[10px] text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2.5 py-1 rounded-lg font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition cursor-pointer whitespace-nowrap">🧾 Receipt</button>
+        </td>
+      </tr>`;
+    }).join('');
+    window.ForecasterPrivacy?.applyMasking?.(tbody);
+  }
+  window.renderRentalIncomeHistory = renderRentalIncomeHistory;
+
+  window.openLatestContractReceipt = function (contractId) {
+    const c = Array.isArray(rentalContracts) ? rentalContracts.find(x => x && x.id === contractId) : null;
+    if (!c) return null;
+    const allRows = collectMonthlyRentalIncomeRows();
+    const matched = allRows.find(r => r.contractId === contractId && !r.isPendingPlaceholder)
+      || allRows.find(r => r.contractId === contractId);
+    if (matched) {
+      return window.openRentalReceiptPreviewModal(matched);
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    return window.openRentalReceiptPreviewModal(buildRentalReceiptModel({
+      contract: c,
+      isPendingPlaceholder: true,
+      payment: {
+        id: `pending_${c.id}_${today.slice(0, 7)}`,
+        receiptSerial: generateDeterministicReadOnlySerial(today, c.id),
+        date: c.nextPaymentDate || today,
+        billingPeriod: String(c.nextPaymentDate || today).slice(0, 7),
+        amount: 0,
+        baseMonthlyRent: c.rentAmount,
+        taxRate: c.taxRate,
+        taxPaidBy: c.taxPaidBy,
+        paymentMethod: 'Pending'
+      }
+    }));
+  };
+
+  window.RentalReceiptEngine = {
+    normalizeReceiptLang,
+    clampMoney2,
+    normalizeRentalPaymentMethod,
+    localizeRentalType,
+    normalizeWhatsAppPhone,
+    buildWhatsAppReceiptUrl,
+    computeReceiptFinancialStatus,
+    getReceiptStatusBadgeMeta,
+    generateUniqueReceiptSerial,
+    buildRentalReceiptModel,
+    buildReceiptWhatsAppMessage,
+    collectMonthlyRentalIncomeRows
+  };
+
   let _rentalPaySubmitting = false;
   let _activeRentalSubTab = 'register';
   const RENTAL_CONTRACT_DRAFT_KEY = 'pro_rental_contract_form_draft_v1';
@@ -1352,6 +2525,30 @@
         ? '0% · Security Deposit (tax-exempt)'
         : `${rawRate}% · Paid by ${resolvedPaidBy === 'tenant' ? 'Tenant' : 'Landlord'}`;
     }
+
+    const receiptHintEl = document.getElementById('rental-pay-receipt-status-hint');
+    if (receiptHintEl && receiptHintEl.classList) {
+      const typeRadio = document.querySelector('input[name="rental-pay-type"]:checked');
+      const currentType = typeRadio ? typeRadio.value : 'income';
+      if (currentType === 'income' && !isDeposit && ctx) {
+        const payDate = document.getElementById('rental-pay-date')?.value || new Date().toISOString().slice(0, 10);
+        const period = String(payDate).slice(0, 7);
+        const contractObj = ctx.contractId ? rentalContracts.find(x => x && x.id === ctx.contractId) : null;
+        const priorPaid = computePriorPaidInBillingMonth(contractObj, period, '');
+        const statusInfo = computeReceiptFinancialStatus({
+          baseMonthlyRent: ctx.rentAmount || baseRentAmount,
+          taxRate: rawRate,
+          taxPaidBy: resolvedPaidBy,
+          paidAmount: baseRentAmount,
+          priorPaidAmount: priorPaid
+        });
+        const badge = getReceiptStatusBadgeMeta(statusInfo.statusKey, 'en');
+        receiptHintEl.classList.remove('hidden');
+        receiptHintEl.textContent = `Receipt Status: ${badge.label} · Due ${formatReceiptCurrency(statusInfo.totalDue, 'en')}${statusInfo.remainingBalance > 0 ? ` · Remaining ${formatReceiptCurrency(statusInfo.remainingBalance, 'en')}` : ''}`;
+      } else {
+        receiptHintEl.classList.add('hidden');
+      }
+    }
   };
 
   window.toggleRentalPayType = function(type) {
@@ -1530,6 +2727,16 @@
     if (typeof window.populatePaymentAccountSelects === 'function') {
       window.populatePaymentAccountSelects();
     }
+    _rentalPayMethodUserTouched = false;
+    const payAccountEl = document.getElementById('rental-pay-account');
+    const payMethodEl = document.getElementById('rental-pay-method');
+    const payCustomWrap = document.getElementById('rental-pay-method-custom-wrap');
+    const payCustomInput = document.getElementById('rental-pay-method-custom');
+    if (payCustomInput) payCustomInput.value = '';
+    if (payCustomWrap && payCustomWrap.classList) payCustomWrap.classList.add('hidden');
+    if (payMethodEl) {
+      payMethodEl.value = inferDefaultPaymentMethodForAccount(payAccountEl ? payAccountEl.value : '');
+    }
     if (typeof window.updateRentalPaymentTaxPreview === 'function') {
       window.updateRentalPaymentTaxPreview();
     }
@@ -1663,6 +2870,9 @@
       const amount = Math.round(parsedAmount * 100) / 100;
       const date = document.getElementById('rental-pay-date')?.value || new Date().toISOString().split('T')[0];
       const accountId = document.getElementById('rental-pay-account')?.value || '';
+      const rawPayMethod = document.getElementById('rental-pay-method')?.value || inferDefaultPaymentMethodForAccount(accountId);
+      const rawCustomMethod = document.getElementById('rental-pay-method-custom')?.value || '';
+      const paymentMethod = normalizeRentalPaymentMethod(rawPayMethod, rawCustomMethod);
       const rawSubcat = String(document.getElementById('rental-pay-subcategory')?.value || '').trim();
       const defaultExpSubcat = profileRole === 'landlord' ? 'Building Maintenance' : 'Monthly Lease';
       const resolvedSubcat = requestedType === 'income'
@@ -1731,6 +2941,32 @@
       const rentalGroupId = shouldCreateTaxTxn ? rentalUid('rntg') : '';
       const billingPeriod = String(date || '').slice(0, 7);
 
+      const isMonthlyRentalIncome = classified.type === 'income' && !isSecurityDeposit;
+      const matchedUnit = findMatchedPropertyUnit(c, ctx);
+      const baseMonthlyRent = isMonthlyRentalIncome
+        ? clampMoney2((c && c.rentAmount) || (ctx && ctx.rentAmount) || (matchedUnit && matchedUnit.monthlyRent) || amount)
+        : amount;
+      const priorPaidInPeriod = isMonthlyRentalIncome
+        ? computePriorPaidInBillingMonth(c, billingPeriod, txId)
+        : 0;
+      const receiptStatusInfo = isMonthlyRentalIncome
+        ? computeReceiptFinancialStatus({
+            baseMonthlyRent,
+            taxRate: resolvedTaxRate,
+            taxPaidBy: resolvedTaxPaidBy,
+            paidAmount: amount,
+            priorPaidAmount: priorPaidInPeriod
+          })
+        : null;
+      const receiptSerial = isMonthlyRentalIncome
+        ? generateUniqueReceiptSerial(date, txId)
+        : '';
+      const rentalTypeVal = sanitizeReceiptText(
+        (c && (c.rentalType || c.unitType)) || (matchedUnit && matchedUnit.unitType) || '',
+        60
+      );
+      const landlordNameSnap = resolveLandlordDisplayName('en', c, matchedUnit);
+
       const entry = {
         id: txId,
         date: date,
@@ -1742,12 +2978,36 @@
         type: classified.type,
         accountId: accountId,
         paymentMethodId: accountId,
+        paymentMethod: paymentMethod,
         contractId: contractId || null,
         billingPeriod: billingPeriod,
         rentalRole: effectiveRole,
         taxRate: resolvedTaxRate,
         taxPaidBy: resolvedTaxPaidBy,
         taxAmount: shouldCreateTaxTxn ? calculatedTax : 0,
+        ...(isMonthlyRentalIncome ? {
+          receiptSerial,
+          receiptMeta: {
+            serial: receiptSerial,
+            paymentMethod,
+            baseMonthlyRent: receiptStatusInfo.baseMonthlyRent,
+            taxRate: receiptStatusInfo.taxRate,
+            taxPaidBy: receiptStatusInfo.taxPaidBy,
+            taxAmount: receiptStatusInfo.taxAmount,
+            totalDue: receiptStatusInfo.totalDue,
+            paidAmount: amount,
+            priorPaidAmount: priorPaidInPeriod,
+            remainingBalance: receiptStatusInfo.remainingBalance,
+            statusKey: receiptStatusInfo.statusKey,
+            propertyName: (ctx && ctx.property) || '',
+            unitCode: (ctx && ctx.unitCode) || (matchedUnit && matchedUnit.code) || '',
+            rentalType: rentalTypeVal,
+            tenantName: (ctx && ctx.tenantName) || '',
+            tenantPhone: (ctx && ctx.phone) || '',
+            landlordName: landlordNameSnap,
+            notes: desc
+          }
+        } : {}),
         ...(rentalGroupId ? { rentalGroupId } : {}),
         ...(ctx && ctx.propertyId ? { propertyId: ctx.propertyId } : {}),
         ...(receiptId ? { receiptId: receiptId, linkedTransactionId: txId } : {})
@@ -1791,7 +3051,7 @@
       }
 
       if (issueReceipt) {
-        const receiptNumber = `PI-${date.slice(0, 7).replace('-', '')}-${receiptId.slice(-4).toUpperCase()}`;
+        const receiptNumber = receiptSerial || `PI-${date.slice(0, 7).replace('-', '')}-${receiptId.slice(-4).toUpperCase()}`;
         const receiptPayload = {
           id: receiptId,
           receiptNumber,
@@ -1805,7 +3065,7 @@
           paymentDate: date,
           billingPeriod: billingPeriod,
           category: finalSubcategory || 'Monthly Rent',
-          paymentMethod: accountId || 'Cash',
+          paymentMethod: paymentMethod || 'Cash',
           baseRent: isSecurityDeposit ? 0 : amount,
           utilitiesAmount: 0,
           securityDepositAmount: isSecurityDeposit ? amount : 0,
@@ -1813,7 +3073,7 @@
           vatAmount: shouldCreateTaxTxn ? calculatedTax : 0,
           totalAmount: amount,
           currency: 'EGP',
-          status: 'Paid',
+          status: receiptStatusInfo && receiptStatusInfo.statusKey === 'partial' ? 'Partial' : 'Paid',
           notesEN: desc,
           notesAR: '',
           accountId: accountId || '',
@@ -1844,6 +3104,7 @@
         }
       }
 
+      let savedHistoryItem = null;
       if (c) {
         const resolvedNextDue = (isSecurityDeposit || isPropertyUpkeepExpense)
           ? (nextDueRaw || c.nextPaymentDate || '')
@@ -1851,6 +3112,17 @@
         const historyItem = {
           id: txId,
           receiptId: receiptId || null,
+          ...(isMonthlyRentalIncome ? {
+            receiptSerial,
+            baseMonthlyRent: receiptStatusInfo.baseMonthlyRent,
+            totalDue: receiptStatusInfo.totalDue,
+            priorPaidAmount: priorPaidInPeriod,
+            remainingBalance: receiptStatusInfo.remainingBalance,
+            paymentStatus: receiptStatusInfo.statusKey,
+            rentalType: rentalTypeVal,
+            tenantPhone: (ctx && ctx.phone) || c.phone || '',
+            landlordName: landlordNameSnap
+          } : {}),
           date: date,
           amount: amount,
           type: classified.type,
@@ -1858,6 +3130,7 @@
           paymentKind: isSecurityDeposit ? 'security_deposit' : 'rent',
           accountId: accountId,
           paymentMethodId: accountId,
+          paymentMethod: paymentMethod,
           description: desc,
           billingPeriod: billingPeriod,
           rentalRole: effectiveRole,
@@ -1868,6 +3141,7 @@
           rentalGroupId: rentalGroupId || null,
           createdAt: new Date().toISOString()
         };
+        savedHistoryItem = historyItem;
 
         if (rentalIsContributorOnly()) {
           void submitRentalChangeRequest({
@@ -1911,6 +3185,17 @@
 
       if (typeof window.renderAllViews === 'function') window.renderAllViews();
       renderRentalManagement();
+
+      if (isMonthlyRentalIncome && typeof window.openRentalReceiptPreviewModal === 'function') {
+        try {
+          window.openRentalReceiptPreviewModal({
+            contract: c || null,
+            unit: matchedUnit || null,
+            payment: savedHistoryItem || entry,
+            transaction: entry
+          });
+        } catch (_) {}
+      }
     } finally {
       _rentalPaySubmitting = false;
       if (submitBtn) submitBtn.disabled = false;
@@ -2421,7 +3706,8 @@
         <td class="py-3 px-2 align-top ${paymentClass}">${rentalEscape(paymentText)}</td>
         <td class="py-3 px-2 align-top"><div class="flex flex-wrap gap-1.5 justify-center">
           ${isViewer ? '' : `<button onclick="openRentalPaymentModal('${safeId}')" class="text-[10px] text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded font-black hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition shadow-2xs cursor-pointer">💳 Pay</button>`}
-          <button onclick="openContractReceiptsTab('${safeId}')" class="text-[10px] text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-2 py-0.5 rounded font-bold hover:bg-indigo-100 transition cursor-pointer">🧾 Receipts</button>
+          <button onclick="openLatestContractReceipt('${safeId}')" class="text-[10px] text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded font-bold hover:bg-emerald-100 transition cursor-pointer">🧾 Receipt</button>
+          <button onclick="openContractReceiptsTab('${safeId}')" class="text-[10px] text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-2 py-0.5 rounded font-bold hover:bg-indigo-100 transition cursor-pointer">📑 All Receipts</button>
           <button onclick="openContractCopyTab('${safeId}','contracts')" class="text-[10px] text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded font-bold hover:bg-slate-200 transition cursor-pointer">📄 Contract copy</button>
           <button onclick="openContractCopyTab('${safeId}','parties')" class="text-[10px] text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded font-bold hover:bg-slate-200 transition cursor-pointer">🪪 Tenant &amp; ID</button>
           ${isViewer ? '' : `<button onclick="createBilingualContractCopyFromRow('${safeId}')" class="text-[10px] text-blue-700 dark:text-blue-300 font-bold hover:underline cursor-pointer">+ Bilingual copy</button>`}
@@ -2436,6 +3722,7 @@
       </tr>`;
     }).join('') : `<tr><td colspan="6" class="py-10 text-center text-xs font-semibold text-slate-500 dark:text-slate-400">No rental contracts yet or none match current filters. Add a unit above or log a contract on the left to begin tracking leases and payments.</td></tr>`;
     window.ForecasterPrivacy?.applyMasking?.(table);
+    renderRentalIncomeHistory();
     renderRentalNotificationLog();
   }
 
@@ -2767,16 +4054,28 @@
           if (wrap && !wrap.contains(evt.target)) {
             closeRentalMobileSubTabMenu();
           }
+          const actionBtn = evt.target && typeof evt.target.closest === 'function'
+            ? evt.target.closest('[data-rrc-action="open"]')
+            : null;
+          if (actionBtn) {
+            const targetId = actionBtn.getAttribute('data-rrc-id');
+            const matchedRow = _rentalIncomeRowsCache.find(r => r && r.id === targetId);
+            if (matchedRow) {
+              window.openRentalReceiptPreviewModal(matchedRow);
+            }
+          }
         });
         document.addEventListener('keydown', function (evt) {
           if (evt.key === 'Escape') {
             closeRentalMobileSubTabMenu();
+            window.closeRentalReceiptModal();
           }
         });
       }
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
         window.addEventListener('forecaster:lang-changed', function () {
           renderRentalTabButtons(_activeRentalSubTab);
+          renderRentalIncomeHistory();
         });
       }
     }

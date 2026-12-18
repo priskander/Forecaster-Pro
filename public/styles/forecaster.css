@@ -484,6 +484,66 @@ html[dir="rtl"] .settings-chevron-collapsed {
     color: #0f172a !important;
   }
 
+  body[data-print-target="rental-receipt"] > *:not(#rental-receipt-modal-backdrop) {
+    display: none !important;
+  }
+
+  body[data-print-target="rental-receipt"] {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body[data-print-target="rental-receipt"] #rental-receipt-modal-backdrop {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  body[data-print-target="rental-receipt"] #rental-receipt-modal-backdrop > div {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
+  body[data-print-target="rental-receipt"] #rental-receipt-modal-backdrop .no-print {
+    display: none !important;
+  }
+
+  body[data-print-target="rental-receipt"] #printable-rental-receipt-card {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 10mm !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 12px !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body[data-print-target="rental-receipt"] #printable-rental-receipt-card * {
+    visibility: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   .contract-clause-block {
     break-inside: avoid;
     page-break-inside: avoid;
