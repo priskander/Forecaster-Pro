@@ -7120,18 +7120,24 @@ async function runSecurityTestSuite() {
         navSlice.includes('<svg') &&
         navSlice.includes('id="mobile-nav-profile-label"') &&
         !navSlice.includes('id="mobile-nav-settings-btn"') &&
+        headerSlice.includes('id="header-theme-toggle-btn"') &&
+        headerSlice.includes('id="header-lang-toggle-btn"') &&
+        headerSlice.indexOf('id="header-theme-toggle-btn"') < privacyNotifGroupIdx &&
+        headerSlice.indexOf('id="header-lang-toggle-btn"') < privacyNotifGroupIdx &&
         html.includes('id="profile-dropdown-menu"') &&
         html.includes('id="profile-menu-backdrop"') &&
         html.includes('id="dropdown-user-name"') &&
         html.includes('id="dropdown-user-email"') &&
         html.includes('id="dropdown-user-role"') &&
         html.includes('id="dropdown-user-tier"') &&
+        html.includes('window.ForecasterSubscription?.openModal()') &&
+        !html.includes('id="profile-menu-subscription-btn"') &&
+        !html.includes('id="profile-menu-theme-btn"') &&
+        !html.includes('id="profile-menu-lang-btn"') &&
         html.includes('id="mobile-beta-feedback-btn"') &&
         html.includes('id="header-beta-feedback-btn"') &&
         html.includes('id="profile-menu-settings-btn"') &&
         html.includes('id="profile-menu-feedback-btn"') &&
-        html.includes('id="profile-menu-theme-btn"') &&
-        html.includes('id="profile-menu-lang-btn"') &&
         html.includes('id="profile-menu-signout-btn"')
       );
     };

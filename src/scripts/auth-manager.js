@@ -248,7 +248,7 @@
     const workspaceRole = hasWorkspaceMembership ? verified.workspaceRole : null;
     const orgId = hasWorkspaceMembership ? verified.organizationId : null;
     const appRole = workspaceRole || (isSuperAdmin ? 'super_admin' : (isAppAdmin ? 'app_admin' : 'viewer'));
-    const tier = isSuperAdmin ? 'Enterprise Tier' : (profile?.subscription_tier || 'Free Tier');
+    const tier = profile?.subscription_tier || (isSuperAdmin ? 'Enterprise Tier' : 'Free Tier');
 
     return {
       id: sbUser.id,
@@ -1355,17 +1355,28 @@
         this.clearAuthErrors();
         if (typeof window !== 'undefined') {
           window.__forecasterClientDemoMode = true;
+          let demoProfileOverrides = {};
+          try {
+            if (typeof sessionStorage !== 'undefined') {
+              const rawDemoProf = sessionStorage.getItem('forecaster_demo_profile_v1');
+              if (rawDemoProf) {
+                const parsed = JSON.parse(rawDemoProf);
+                if (parsed && typeof parsed === 'object') demoProfileOverrides = parsed;
+              }
+            }
+          } catch (_) {}
           window.__forecasterClientDemoUser = {
             id: 'demo_explorer',
-            name: 'Demo Explorer',
+            name: demoProfileOverrides.name || 'Demo Explorer',
             email: 'demo@example.invalid',
             role: 'owner',
             isPrimary: true,
             isDemo: true,
             vaultId: 'demo-memory-sandbox',
             authProvider: 'local',
-            propertyRole: 'both',
-            subscription_tier: 'Demo Sandbox'
+            propertyRole: ['tenant', 'landlord', 'both'].includes(demoProfileOverrides.propertyRole) ? demoProfileOverrides.propertyRole : 'both',
+            avatarUrl: typeof demoProfileOverrides.avatarUrl === 'string' ? demoProfileOverrides.avatarUrl : '',
+            subscription_tier: demoProfileOverrides.subscription_tier || 'Demo Sandbox'
           };
           window.transactions = [];
           window.accounts = [];
@@ -1480,7 +1491,7 @@
       } else if (typeof window !== 'undefined') {
         const safeUiKeys = new Set(['pro_theme', 'forecaster_lang', 'forecaster_explicit_logout']);
         const knownKeys = [
-          AUTH_USER_KEY, AUTH_TOKEN_KEY, 'forecaster_is_demo', 'forecaster_profile_user',
+          AUTH_USER_KEY, AUTH_TOKEN_KEY, 'forecaster_is_demo', 'forecaster_profile_user', 'forecaster_subscription_tier_v1',
           'forecaster_active_vault_id', 'forecaster_cloud_vault_id', 'forecaster_cloud_last_sync_time',
           'forecaster_cloud_pending_changes', 'forecaster_cloud_autosync_enabled', 'forecaster_cloud_upload_error',
           'forecaster_pre_pull_local_snapshot_v1', 'forecaster_pre_pull_local_snapshot_staging_v1',
@@ -1852,12 +1863,28 @@
       document.body.classList.add('overflow-hidden');
     },
 
+    highlightSelectedPresetAvatar: function(avatarUrl) {
+      if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+      const activeKey = (typeof avatarUrl === 'string' && avatarUrl.startsWith('preset:'))
+        ? avatarUrl.slice('preset:'.length)
+        : '';
+      document.querySelectorAll('[data-preset-avatar]').forEach((btn) => {
+        const isActive = Boolean(activeKey && btn.getAttribute('data-preset-avatar') === activeKey);
+        btn.classList.toggle('ring-2', isActive);
+        btn.classList.toggle('ring-blue-600', isActive);
+        btn.classList.toggle('ring-offset-1', isActive);
+        btn.classList.toggle('dark:ring-offset-slate-800', isActive);
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      });
+    },
+
     updateAvatarPreview: function(avatarUrl, name) {
       const preview = document.getElementById('edit-profile-avatar-preview');
       if (!preview) return;
 
       const safeDataImage = sanitizeAvatarUrl(avatarUrl);
       if (safeDataImage) {
+        preview.className = 'relative w-16 h-16 rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 text-white font-black text-xl flex items-center justify-center shadow-md shrink-0 border-2 border-white dark:border-slate-800';
         const img = makeEl('img', 'w-full h-full object-cover');
         img.src = safeDataImage;
         img.alt = 'Avatar';
@@ -1882,47 +1909,99 @@
         preview.replaceChildren(makeEl('span', '', icon));
       } else {
         const initials = getInitials(name || 'User');
-        preview.className = `relative w-16 h-16 rounded-2xl overflow-hidden bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-xl flex items-center justify-center shadow-md shrink-0 border-2 border-white dark:border-slate-800`;
+        preview.className = 'relative w-16 h-16 rounded-2xl overflow-hidden bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-xl flex items-center justify-center shadow-md shrink-0 border-2 border-white dark:border-slate-800';
         preview.textContent = initials;
       }
+      this.highlightSelectedPresetAvatar(avatarUrl);
     },
 
     handleAvatarFileUpload: function(event) {
-      const file = event.target.files && event.target.files[0];
+      const fileInput = event && event.target ? event.target : null;
+      const file = fileInput && fileInput.files && fileInput.files[0];
       if (!file) return;
 
-      if (!file.type.startsWith('image/')) {
-        alert('Please choose a valid image file.');
+      const errEl = document.getElementById('edit-profile-error-banner');
+      const showUploadError = (msg) => {
+        if (errEl) {
+          errEl.textContent = msg;
+          errEl.classList.remove('hidden');
+        }
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast(msg, 'error');
+        }
+        if (fileInput) fileInput.value = '';
+      };
+
+      const ALLOWED_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
+      const MAX_FILE_BYTES = 5 * 1024 * 1024;
+      const TARGET_MAX_DATA_URL_LEN = 180 * 1024;
+      const fileType = String(file.type || '').toLowerCase();
+
+      if (!ALLOWED_TYPES.has(fileType)) {
+        showUploadError('Please upload a PNG, JPG, WebP, or GIF image (SVG is not supported).');
         return;
+      }
+      if (typeof file.size === 'number' && file.size > MAX_FILE_BYTES) {
+        const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+        showUploadError(`Image is too large (${sizeMb} MB). Maximum allowed size is 5.00 MB.`);
+        return;
+      }
+      if (errEl) {
+        errEl.textContent = '';
+        errEl.classList.add('hidden');
       }
 
       const reader = new FileReader();
+      reader.onerror = () => {
+        showUploadError('Could not read the selected image file.');
+      };
       reader.onload = (e) => {
         const img = new Image();
+        img.onerror = () => {
+          showUploadError('The selected file could not be loaded as a valid image.');
+        };
         img.onload = () => {
-          // Scale down to max 256x256 using canvas for optimal performance & compact storage
-          const canvas = document.createElement('canvas');
-          const maxDim = 256;
-          let width = img.width;
-          let height = img.height;
-          if (width > height) {
-            if (width > maxDim) {
-              height = Math.round((height * maxDim) / width);
-              width = maxDim;
+          try {
+            const renderCompressed = (maxDim, quality) => {
+              const canvas = document.createElement('canvas');
+              let width = img.width || maxDim;
+              let height = img.height || maxDim;
+              if (width > height) {
+                if (width > maxDim) {
+                  height = Math.max(1, Math.round((height * maxDim) / width));
+                  width = maxDim;
+                }
+              } else if (height > maxDim) {
+                width = Math.max(1, Math.round((width * maxDim) / height));
+                height = maxDim;
+              }
+              canvas.width = width;
+              canvas.height = height;
+              const ctx = canvas.getContext('2d');
+              if (!ctx) return '';
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, width, height);
+              ctx.drawImage(img, 0, 0, width, height);
+              return canvas.toDataURL('image/jpeg', quality);
+            };
+
+            let dataUrl = renderCompressed(256, 0.84);
+            if (dataUrl.length > TARGET_MAX_DATA_URL_LEN) {
+              dataUrl = renderCompressed(224, 0.72);
             }
-          } else {
-            if (height > maxDim) {
-              width = Math.round((width * maxDim) / height);
-              height = maxDim;
+            if (dataUrl.length > TARGET_MAX_DATA_URL_LEN) {
+              dataUrl = renderCompressed(160, 0.6);
             }
+            const safeUrl = sanitizeAvatarUrl(dataUrl);
+            if (!safeUrl) {
+              showUploadError('Image compression failed or exceeded storage limits. Please choose a smaller image.');
+              return;
+            }
+            this._pendingAvatarUrl = safeUrl;
+            this.updateAvatarPreview(safeUrl);
+          } catch (_) {
+            showUploadError('Failed to process the selected image. Please try another file.');
           }
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, width, height);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
-          this._pendingAvatarUrl = dataUrl;
-          this.updateAvatarPreview(dataUrl);
         };
         img.src = e.target.result;
       };
@@ -1930,6 +2009,7 @@
     },
 
     selectPresetAvatar: function(presetKey) {
+      if (!/^avatar_(purple|emerald|amber|cyan)$/.test(String(presetKey || ''))) return;
       this._pendingAvatarUrl = `preset:${presetKey}`;
       this.updateAvatarPreview(this._pendingAvatarUrl);
     },
@@ -1970,51 +2050,21 @@
         return;
       }
 
-      try {
-        const token = this.getToken() || '';
-        const payload = {
-          name,
-          propertyRole,
-          email,
-          avatarUrl: this._pendingAvatarUrl !== null ? this._pendingAvatarUrl : (currentUser.avatarUrl || ''),
-          ...(currentUser.personalRentalId ? { personalRentalId: currentUser.personalRentalId } : {})
-        };
+      const rawAvatar = this._pendingAvatarUrl !== null ? this._pendingAvatarUrl : (currentUser.avatarUrl || '');
+      const trimmedAvatar = typeof rawAvatar === 'string' ? rawAvatar.trim() : '';
+      const isPresetAvatar = /^preset:avatar_(purple|emerald|amber|cyan)$/.test(trimmedAvatar);
+      const safeDataAvatar = sanitizeAvatarUrl(trimmedAvatar);
+      const nextAvatarUrl = trimmedAvatar === '' ? '' : (isPresetAvatar ? trimmedAvatar : safeDataAvatar);
 
-        const res = await fetch('/api/auth/profile', {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': token ? `Bearer ${token}` : '',
-            'X-User-Email': email
-          },
-          body: JSON.stringify(payload)
-        });
-
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          throw new Error(data.error || 'Failed to update user account profile.');
+      if (trimmedAvatar !== '' && !isPresetAvatar && !safeDataAvatar) {
+        if (errEl) {
+          errEl.textContent = 'Invalid avatar image format. Please choose a preset or upload a PNG/JPG/WebP/GIF image.';
+          errEl.classList.remove('hidden');
         }
+        return;
+      }
 
-        // Store new active token if issued
-        if (data.token) {
-          localStorage.setItem(AUTH_TOKEN_KEY, data.token);
-        }
-        if (!data.user.personalRentalId && currentUser.personalRentalId) {
-          data.user.personalRentalId = currentUser.personalRentalId;
-        }
-
-        // Update local session storage
-        localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
-        try {
-          const prof = JSON.parse(localStorage.getItem('forecaster_profile_user') || '{}');
-          prof.name = data.user.name;
-          prof.propertyRole = data.user.propertyRole;
-          prof.avatarUrl = data.user.avatarUrl || '';
-          if (data.user.personalRentalId) prof.personalRentalId = data.user.personalRentalId;
-          localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
-        } catch (err) {}
-
-        // Reapply rent category logic dynamically across budgets, blueprints, and forms
+      const notifyPropertyRoleChange = () => {
         if (typeof window.applyPropertyRoleToBudgetBlueprints === 'function') {
           window.applyPropertyRoleToBudgetBlueprints();
         }
@@ -2024,20 +2074,145 @@
         try {
           window.dispatchEvent(new CustomEvent('forecaster:property-role-changed', { detail: { role: propertyRole } }));
         } catch (_) {}
+      };
 
+      // Demo Mode: strictly sessionStorage only (zero localStorage writes, zero network calls)
+      if (this.isDemoMode()) {
+        if (typeof window !== 'undefined' && window.__forecasterClientDemoUser && typeof window.__forecasterClientDemoUser === 'object') {
+          window.__forecasterClientDemoUser = {
+            ...window.__forecasterClientDemoUser,
+            name,
+            propertyRole,
+            avatarUrl: nextAvatarUrl
+          };
+        }
+        try {
+          if (typeof sessionStorage !== 'undefined') {
+            const prev = JSON.parse(sessionStorage.getItem('forecaster_demo_profile_v1') || '{}');
+            prev.name = name;
+            prev.propertyRole = propertyRole;
+            prev.avatarUrl = nextAvatarUrl;
+            sessionStorage.setItem('forecaster_demo_profile_v1', JSON.stringify(prev));
+          }
+        } catch (_) {}
+        notifyPropertyRoleChange();
         this.closeEditProfileModal();
         this.updateUI();
-
         if (typeof window.triggerToast === 'function') {
-          window.triggerToast(`Account updated! Property role set to ${propertyRole.toUpperCase()}.`, 'success');
+          window.triggerToast('Demo profile updated for this session.', 'success');
         }
-      } catch (err) {
+        return;
+      }
+
+      // Normal Mode: offline-first persistence to localStorage first
+      const localUpdatedUser = {
+        ...currentUser,
+        name,
+        propertyRole,
+        avatarUrl: nextAvatarUrl
+      };
+      try {
+        localStorage.setItem(AUTH_USER_KEY, JSON.stringify(localUpdatedUser));
+      } catch (storageErr) {
         if (errEl) {
-          errEl.textContent = err.message;
+          errEl.textContent = 'Browser storage is full. Please try a smaller profile image or remove the photo.';
           errEl.classList.remove('hidden');
-        } else if (typeof window.triggerToast === 'function') {
-          window.triggerToast(err.message, 'error');
         }
+        return;
+      }
+      try {
+        const prof = JSON.parse(localStorage.getItem('forecaster_profile_user') || '{}');
+        prof.name = name;
+        prof.propertyRole = propertyRole;
+        prof.avatarUrl = nextAvatarUrl;
+        if (localUpdatedUser.subscription_tier) prof.subscription_tier = localUpdatedUser.subscription_tier;
+        if (localUpdatedUser.personalRentalId) prof.personalRentalId = localUpdatedUser.personalRentalId;
+        localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
+      } catch (_) {}
+
+      let syncedRemote = false;
+
+      // Best-effort Supabase profile sync when signed in via Supabase
+      if (
+        currentUser.authProvider === 'supabase' &&
+        typeof window !== 'undefined' &&
+        window.ForecasterSupabase &&
+        typeof window.ForecasterSupabase.updateOwnProfile === 'function'
+      ) {
+        try {
+          const sbRes = await window.ForecasterSupabase.updateOwnProfile({
+            full_name: name,
+            property_role: propertyRole,
+            avatar_url: nextAvatarUrl
+          });
+          if (sbRes && !sbRes.error && sbRes.data) {
+            syncedRemote = true;
+          }
+        } catch (_) {}
+      }
+
+      // Best-effort local server sync when a local server auth token exists
+      const token = this.getToken() || '';
+      if (token) {
+        try {
+          const payload = {
+            name,
+            propertyRole,
+            email,
+            avatarUrl: nextAvatarUrl,
+            ...(currentUser.subscription_tier ? { tier: currentUser.subscription_tier } : {}),
+            ...(currentUser.personalRentalId ? { personalRentalId: currentUser.personalRentalId } : {})
+          };
+
+          const res = await fetch('/api/auth/profile', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`,
+              'X-User-Email': email
+            },
+            body: JSON.stringify(payload)
+          });
+
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data && data.ok && data.user) {
+            syncedRemote = true;
+            if (data.token) {
+              localStorage.setItem(AUTH_TOKEN_KEY, data.token);
+            }
+            if (!data.user.personalRentalId && currentUser.personalRentalId) {
+              data.user.personalRentalId = currentUser.personalRentalId;
+            }
+            const mergedUser = {
+              ...localUpdatedUser,
+              ...data.user,
+              avatarUrl: data.user.avatarUrl !== undefined ? data.user.avatarUrl : nextAvatarUrl,
+              subscription_tier: data.user.tier || localUpdatedUser.subscription_tier || 'Free Tier'
+            };
+            localStorage.setItem(AUTH_USER_KEY, JSON.stringify(mergedUser));
+            try {
+              const prof = JSON.parse(localStorage.getItem('forecaster_profile_user') || '{}');
+              prof.name = mergedUser.name;
+              prof.propertyRole = mergedUser.propertyRole;
+              prof.avatarUrl = mergedUser.avatarUrl || '';
+              if (mergedUser.personalRentalId) prof.personalRentalId = mergedUser.personalRentalId;
+              localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
+            } catch (_) {}
+          }
+        } catch (_) {}
+      }
+
+      notifyPropertyRoleChange();
+      this.closeEditProfileModal();
+      this.updateUI();
+
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(
+          syncedRemote
+            ? `Account updated & synced! Property role set to ${propertyRole.toUpperCase()}.`
+            : `Profile saved locally! Property role set to ${propertyRole.toUpperCase()}.`,
+          'success'
+        );
       }
     },
 
@@ -4004,7 +4179,6 @@
         [
           'profile-menu-accounts-btn',
           'profile-menu-inventory-btn',
-          'profile-menu-subscription-btn',
           'dropdown-user-role',
           'dropdown-user-tier',
           'dropdown-cloud-sync-badge'
@@ -4069,7 +4243,7 @@
         const renderDropdownAvatarInto = (el) => {
           if (!el) return;
           if (safeDataImage) {
-            el.className = 'w-11 h-11 rounded-2xl overflow-hidden shadow-md shrink-0 border border-slate-200 dark:border-slate-700';
+            el.className = 'w-11 h-11 rounded-2xl overflow-hidden shadow-md shrink-0 border border-slate-200 dark:border-slate-700 hover:ring-2 hover:ring-blue-500/50 transition cursor-pointer';
             const img = makeEl('img', 'w-full h-full object-cover');
             img.src = safeDataImage;
             img.alt = 'Profile';
@@ -4078,10 +4252,10 @@
             const p = avatarUrl.replace('preset:', '');
             const grads = { avatar_purple: 'from-purple-500 to-pink-500', avatar_emerald: 'from-emerald-500 to-teal-500', avatar_amber: 'from-amber-500 to-orange-500', avatar_cyan: 'from-cyan-500 to-blue-600' };
             const icons = { avatar_purple: '✨', avatar_emerald: '🌿', avatar_amber: '⚡', avatar_cyan: '🌊' };
-            el.className = `w-11 h-11 rounded-2xl bg-gradient-to-tr ${grads[p] || 'from-blue-600 to-indigo-600'} text-white font-black text-xl flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0`;
+            el.className = `w-11 h-11 rounded-2xl bg-gradient-to-tr ${grads[p] || 'from-blue-600 to-indigo-600'} text-white font-black text-xl flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0 hover:ring-2 hover:ring-blue-500/50 transition cursor-pointer overflow-hidden`;
             el.replaceChildren(makeEl('span', '', icons[p] || '👤'));
           } else {
-            el.className = 'w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0';
+            el.className = 'w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0 hover:ring-2 hover:ring-blue-500/50 transition cursor-pointer overflow-hidden';
             el.textContent = initials;
           }
         };
@@ -4205,7 +4379,7 @@
         if (loginBtn) loginBtn.classList.remove('hidden');
         if (subuserHint) subuserHint.classList.add('hidden');
         if (dropdownAvatar) {
-          dropdownAvatar.className = 'w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0';
+          dropdownAvatar.className = 'w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0 hover:ring-2 hover:ring-blue-500/50 transition cursor-pointer overflow-hidden';
           dropdownAvatar.replaceChildren(buildFallbackUserIcon('w-5 h-5'));
         }
         const mobileProfileAvatar = document.getElementById('mobile-nav-profile-avatar');
@@ -4556,6 +4730,15 @@
           prof.name = userObj.name || prof.name;
           prof.email = userObj.email || prof.email;
           prof.propertyRole = userObj.propertyRole || 'tenant';
+          if (userObj.avatarUrl) {
+            prof.avatarUrl = userObj.avatarUrl;
+          } else if (prof.avatarUrl) {
+            userObj.avatarUrl = prof.avatarUrl;
+            localStorage.setItem(AUTH_USER_KEY, JSON.stringify(userObj));
+          }
+          if (userObj.subscription_tier || userObj.tier) {
+            prof.subscription_tier = userObj.subscription_tier || userObj.tier;
+          }
           localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
         } catch (e) {}
         if (typeof window.refreshRentCategoryForPropertyRole === 'function') {

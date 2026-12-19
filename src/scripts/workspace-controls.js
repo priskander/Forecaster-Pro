@@ -255,14 +255,44 @@
           pill.textContent = isAr ? 'نشط' : 'Active';
         });
       }
+      const headerThemeBtn = document.getElementById('header-theme-toggle-btn');
+      if (headerThemeBtn) {
+        const themeTitle = isAr ? 'تبديل الوضع الليلي / الفاتح' : 'Toggle Dark / Light Mode';
+        headerThemeBtn.title = themeTitle;
+        headerThemeBtn.setAttribute('aria-label', themeTitle);
+      }
+      const headerLangBtn = document.getElementById('header-lang-toggle-btn');
+      if (headerLangBtn) {
+        const langTitle = isAr ? 'التبديل إلى اللغة الإنجليزية (LTR)' : 'Switch Language to Arabic (RTL)';
+        headerLangBtn.title = langTitle;
+        headerLangBtn.setAttribute('aria-label', langTitle);
+      }
+      setTxt('header-lang-label', 'EN', 'عربي');
+
+      const dropdownAvatarBtn = document.getElementById('dropdown-user-avatar');
+      if (dropdownAvatarBtn) {
+        const avTitle = isAr ? 'تعديل الملف الشخصي والصورة' : 'Edit Profile & Picture';
+        dropdownAvatarBtn.title = avTitle;
+        dropdownAvatarBtn.setAttribute('aria-label', avTitle);
+      }
+      const dropdownTierBtn = document.getElementById('dropdown-user-tier');
+      if (dropdownTierBtn) {
+        const tierTitle = isAr ? 'إدارة خطة الاشتراك' : 'Manage Subscription Plan';
+        dropdownTierBtn.title = tierTitle;
+        dropdownTierBtn.setAttribute('aria-label', tierTitle);
+      }
+      setTxt('edit-profile-photo-label', 'صورة الملف الشخصي', 'Profile Photo');
+      setTxt('edit-profile-upload-label', 'رفع صورة', 'Upload Photo');
+      setTxt('edit-profile-remove-label', 'إزالة', 'Remove');
+      setTxt('edit-profile-upload-hint', 'PNG أو JPG أو WebP أو GIF • الحد الأقصى 5 ميجابايت', 'PNG, JPG, WebP, or GIF • Max 5 MB');
+      setTxt('edit-profile-presets-label', 'صور جاهزة:', 'Presets:');
+
       setTxt('profile-menu-settings-title', 'الإعدادات', 'Settings');
       setTxt('profile-menu-settings-sub', 'التفضيلات وإعدادات الملف الشخصي', 'Preferences & profile configuration');
       setTxt('profile-menu-accounts-title', 'إدارة حسابات الدفع', 'Payment Accounts Manager');
       setTxt('profile-menu-accounts-sub', 'وسائل الدفع والمدفوعات والبوابات', 'Billing methods, payouts & gateways');
       setTxt('profile-menu-inventory-title', 'المخزون / الصيدلية', 'Inventory / Medicines');
       setTxt('profile-menu-inventory-sub', 'المخزون والصيدلية ومراقبة الصلاحية', 'Stock batches, pharmacy & expiry guard');
-      setTxt('profile-menu-subscription-title', 'خطط الاشتراك', 'SaaS Subscription Plans');
-      setTxt('profile-menu-subscription-sub', 'الباقة الحالية والترقيات والفوترة', 'Current tier, upgrades & billing');
       setTxt('profile-menu-admin-title', 'لوحة الإدارة', 'Admin Panel');
       setTxt('profile-menu-admin-sub', 'المستخدمون والحوكمة وضوابط المنصة', 'Users, governance & platform controls');
       setTxt('profile-menu-team-title', 'فريق مساحة العمل والوصول', 'Workspace Team & Access');
@@ -273,8 +303,6 @@
         const isSuper = isSuperAdminSafe();
         adminRoleBadge.textContent = isSuper ? (isAr ? 'مشرف أعلى' : 'Super Admin') : (isAr ? 'مدير' : 'Admin');
       }
-      setTxt('profile-menu-theme-label', 'المظهر', 'Theme');
-      setTxt('profile-menu-lang-label', 'English', 'عربي');
       const isSignedInForMenu = Boolean(typeof window !== 'undefined' && window.ForecasterAuth && window.ForecasterAuth.isLoggedIn && window.ForecasterAuth.isLoggedIn());
       if (isSignedInForMenu) {
         setTxt('profile-menu-signout-label', 'تسجيل الخروج', 'Sign Out');

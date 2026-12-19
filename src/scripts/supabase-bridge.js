@@ -173,6 +173,7 @@
       'forecaster_auth_token',
       'forecaster_is_demo',
       'forecaster_profile_user',
+      'forecaster_subscription_tier_v1',
       'forecaster_active_vault_id',
       'forecaster_cloud_vault_id',
       'forecaster_cloud_last_sync_time',
@@ -410,9 +411,10 @@
   }
 
   function resolveTierFromProfile(verifiedOrRole, rawTier) {
-    if (isSuperAdminRole(verifiedOrRole)) return 'Enterprise Tier';
     const t = String(rawTier || '').trim();
-    return t || 'Free Tier';
+    if (t) return t;
+    if (isSuperAdminRole(verifiedOrRole)) return 'Enterprise Tier';
+    return 'Free Tier';
   }
 
   function normalizeRoleFromSupabase(sbRole) {
@@ -1440,6 +1442,45 @@
 
     fetchUserProfile: fetchUserProfile,
     ensureUserProfile: ensureUserProfile,
+    updateOwnProfile: async function (fields) {
+      const sbClient = getClient();
+      if (!sbClient || !fields || typeof fields !== 'object') return { data: null, error: null };
+      try {
+        const session = await this.getSession();
+        const userId = session?.user?.id;
+        if (!userId) return { data: null, error: new Error('Not signed in') };
+        const payload = {};
+        if (typeof fields.full_name === 'string' && fields.full_name.trim()) {
+          payload.full_name = fields.full_name.trim();
+        }
+        if (typeof fields.property_role === 'string' && ['tenant', 'landlord', 'both'].includes(fields.property_role)) {
+          payload.property_role = fields.property_role;
+        }
+        if (typeof fields.avatar_url === 'string') {
+          const trimmed = fields.avatar_url.trim();
+          const isPreset = /^preset:avatar_(purple|emerald|amber|cyan)$/.test(trimmed);
+          const isDataImg = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed) && trimmed.length <= 512 * 1024;
+          if (trimmed === '' || isPreset || isDataImg) {
+            payload.avatar_url = trimmed;
+          }
+        }
+        if (typeof fields.subscription_tier === 'string' && fields.subscription_tier.trim()) {
+          payload.subscription_tier = fields.subscription_tier.trim();
+        }
+        if (Object.keys(payload).length === 0) return { data: null, error: null };
+        payload.updated_at = new Date().toISOString();
+        const { data, error } = await sbClient
+          .from('profiles')
+          .update(payload)
+          .eq('id', userId)
+          .select(SAFE_PROFILE_COLUMNS)
+          .maybeSingle();
+        if (data) _cachedProfile = data;
+        return { data: data || null, error: error || null };
+      } catch (err) {
+        return { data: null, error: err };
+      }
+    },
     fetchAllProfiles: fetchAllProfiles,
     fetchWorkspaceMemberships: fetchWorkspaceMemberships,
     verifyWorkspaceMembership: verifyWorkspaceMembership,
