@@ -406,16 +406,25 @@
         <span id="header-beta-feedback-label" class="hidden lg:inline">Beta Feedback</span>
       </button>
 
-      <!-- Theme Toggle (Sun & Moon Icon) -->
-      <button aria-label="Toggle dark mode" class="hidden md:flex relative p-2 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition shadow-xs items-center justify-center cursor-pointer" id="header-theme-toggle-btn" onclick="toggleDarkMode()" title="Toggle Dark / Light Mode" type="button">
-        <span class="moon-icon text-base leading-none">🌙</span>
-        <span class="sun-icon text-base leading-none hidden">☀️</span>
-      </button>
+      <!-- Theme & Language Icon Toggles (Next to Privacy & Notifications) -->
+      <div id="header-pref-toggles-group" class="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <!-- Theme Toggle (Sun & Moon Icon) -->
+        <button aria-label="Toggle dark mode" class="flex relative p-2 min-w-[36px] min-h-[36px] border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition shadow-xs items-center justify-center cursor-pointer shrink-0" id="header-theme-toggle-btn" onclick="toggleDarkMode()" title="Toggle Dark / Light Mode" type="button">
+          <span class="moon-icon text-sm sm:text-base leading-none" aria-hidden="true">🌙</span>
+          <span class="sun-icon text-sm sm:text-base leading-none hidden" aria-hidden="true">☀️</span>
+        </button>
+
+        <!-- Language Toggle (EN / AR) -->
+        <button aria-label="Switch language to Arabic" class="flex relative px-2 py-1.5 min-w-[36px] min-h-[36px] border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition shadow-xs items-center justify-center gap-1 text-xs font-bold whitespace-nowrap cursor-pointer shrink-0" id="header-lang-toggle-btn" onclick="window.ForecasterI18n?.setLang(window.ForecasterI18n?.isRtl() ? 'en' : 'ar')" title="Switch Language (EN / عربي)" type="button">
+          <span class="text-sm leading-none" aria-hidden="true">🌐</span>
+          <span id="header-lang-label" class="hidden sm:inline text-[11px] font-bold leading-none">عربي</span>
+        </button>
+      </div>
 
       <!-- Privacy + Notification Utility Group (Opposite Side) -->
-      <div id="header-privacy-notif-group" class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <div id="header-privacy-notif-group" class="flex items-center gap-1 sm:gap-1.5 md:gap-2 shrink-0">
         <!-- Global Privacy Mask Toggle (Alt + H) -->
-        <button type="button" id="header-privacy-toggle-btn" onclick="window.ForecasterPrivacy?.toggle()" title="Toggle Privacy Mask (Alt + H)" aria-label="Toggle Privacy Mask (Alt + H)" aria-pressed="false" class="px-2 sm:px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition min-w-[36px]">
+        <button type="button" id="header-privacy-toggle-btn" onclick="window.ForecasterPrivacy?.toggle()" title="Toggle Privacy Mask (Alt + H)" aria-label="Toggle Privacy Mask (Alt + H)" aria-pressed="false" class="px-2 sm:px-2.5 py-1.5 min-w-[36px] min-h-[36px] rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition">
           <span id="header-privacy-icon" class="text-sm leading-none" aria-hidden="true">👁</span>
           <span id="header-privacy-label" class="hidden">Privacy On</span>
         </button>
@@ -2560,9 +2569,9 @@
   <div class="hidden fixed inset-x-3 sm:inset-x-auto sm:end-4 bottom-20 w-auto sm:w-80 max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-6.5rem)] overflow-y-auto custom-scrollbar bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl z-[75] divide-y divide-slate-100 dark:divide-slate-700/80" style="display: none;" id="profile-dropdown-menu" role="menu" aria-label="User Account & Workspace Menu">
     <!-- 1. User Info Header -->
     <div class="p-4 bg-gradient-to-b from-slate-50 to-white dark:from-slate-800/90 dark:to-slate-800 flex items-center gap-3">
-      <div class="w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0" id="dropdown-user-avatar">
+      <button type="button" class="w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0 hover:ring-2 hover:ring-blue-500/50 transition cursor-pointer overflow-hidden" id="dropdown-user-avatar" onclick="if (window.ForecasterAuth?.isLoggedIn?.()) { window.ForecasterAuth.openEditProfileModal(); } else { window.ForecasterAuth?.closeProfileDropdown?.(); window.ForecasterAuth?.openAuthModal?.('login'); }" title="Edit Profile &amp; Picture" aria-label="Edit Profile &amp; Picture">
         FP
-      </div>
+      </button>
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-1.5">
           <h4 class="text-sm font-extrabold text-slate-900 dark:text-white truncate" id="dropdown-user-name">Not signed in</h4>
@@ -2573,9 +2582,9 @@
           <span class="inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold border" id="dropdown-user-role">
             Regular User
           </span>
-          <span class="saas-subscription-badge inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider border bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800" id="dropdown-user-tier">
-            Free Tier
-          </span>
+          <button type="button" class="saas-subscription-badge inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider border bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800 hover:opacity-90 active:scale-[0.98] transition cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600" id="dropdown-user-tier" onclick="window.ForecasterSubscription?.openModal(); window.ForecasterAuth?.closeProfileDropdown?.()" title="Manage Subscription Plan" aria-label="Manage Subscription Plan">
+            💎 Free Tier
+          </button>
           <button type="button" id="dropdown-cloud-sync-badge" onclick="window.ForecasterSettings?.openModal('sync'); window.ForecasterAuth.closeProfileDropdown()" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:opacity-90 transition cursor-pointer" title="Open Sync &amp; Backups settings">
             <span data-sync-dot class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
             <span data-sync-text>☁️ Cloud Synced</span>
@@ -2619,20 +2628,6 @@
         <span data-active-indicator class="hidden px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-blue-600 text-white shrink-0">Active</span>
       </button>
 
-      <button type="button" id="profile-menu-subscription-btn" data-profile-menu-item="subscription" role="menuitem" class="w-full min-h-[44px] text-start px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/60 transition flex items-center justify-between gap-2.5 cursor-pointer" onclick="window.ForecasterSubscription.openModal(); window.ForecasterAuth.closeProfileDropdown()">
-        <span class="flex items-center gap-2.5 min-w-0">
-          <span class="text-base shrink-0">💎</span>
-          <span class="min-w-0">
-            <span id="profile-menu-subscription-title" class="block font-bold text-slate-900 dark:text-white truncate">SaaS Subscription Plans</span>
-            <span id="profile-menu-subscription-sub" class="block text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">Current tier, upgrades &amp; billing</span>
-          </span>
-        </span>
-        <span class="flex items-center gap-1 shrink-0">
-          <span class="saas-subscription-badge px-1.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase border">Free Tier</span>
-          <span data-active-indicator class="hidden px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-blue-600 text-white">Active</span>
-        </span>
-      </button>
-
       <button type="button" id="profile-menu-feedback-btn" data-profile-menu-item="feedback" role="menuitem" class="hidden w-full min-h-[44px] text-start px-3 py-2 rounded-xl bg-amber-50/70 hover:bg-amber-100/80 dark:bg-amber-950/30 dark:hover:bg-amber-900/40 border border-amber-200/70 dark:border-amber-800/50 transition flex items-center justify-between gap-2.5 cursor-pointer" onclick="window.ForecasterAuth.closeProfileDropdown(); window.ForecasterSupabase?.openFeedbackModal()">
         <span class="flex items-center gap-2.5 min-w-0">
           <span class="text-base shrink-0">🐛</span>
@@ -2642,18 +2637,6 @@
           </span>
         </span>
         <span class="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-amber-200/80 dark:bg-amber-800 text-amber-900 dark:text-amber-100 shrink-0">BETA</span>
-      </button>
-    </div>
-
-    <!-- Quick Appearance & Language Switcher -->
-    <div class="px-3 py-2 bg-slate-50/60 dark:bg-slate-900/30 flex items-center gap-2">
-      <button type="button" id="profile-menu-theme-btn" onclick="toggleDarkMode()" class="flex-1 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer transition">
-        <span class="moon-icon">🌙</span><span class="sun-icon hidden">☀️</span>
-        <span id="profile-menu-theme-label">Theme</span>
-      </button>
-      <button type="button" id="profile-menu-lang-btn" onclick="window.ForecasterI18n?.setLang(window.ForecasterI18n?.isRtl() ? 'en' : 'ar')" class="flex-1 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer transition">
-        <span>🌐</span>
-        <span id="profile-menu-lang-label">عربي / EN</span>
       </button>
     </div>
 
@@ -4222,22 +4205,23 @@
           PB
         </div>
         <div class="flex-1 min-w-0">
-          <label class="block text-xs font-bold text-slate-800 dark:text-slate-100 mb-1">Profile Photo</label>
-          <input type="file" id="edit-profile-avatar-file" accept="image/*" class="sr-only" onchange="window.ForecasterAuth.handleAvatarFileUpload(event)"/>
+          <label id="edit-profile-photo-label" class="block text-xs font-bold text-slate-800 dark:text-slate-100 mb-1">Profile Photo</label>
+          <input type="file" id="edit-profile-avatar-file" accept="image/png,image/jpeg,image/webp,image/gif" class="sr-only" onchange="window.ForecasterAuth.handleAvatarFileUpload(event)"/>
           <div class="flex flex-wrap gap-2 items-center">
-            <button type="button" onclick="document.getElementById('edit-profile-avatar-file').click()" class="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold shadow-xs transition flex items-center gap-1 cursor-pointer">
-              <span>📷</span> Upload Photo
+            <button type="button" id="edit-profile-upload-btn" onclick="document.getElementById('edit-profile-avatar-file').click()" class="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold shadow-xs transition flex items-center gap-1 cursor-pointer">
+              <span>📷</span> <span id="edit-profile-upload-label">Upload Photo</span>
             </button>
-            <button type="button" onclick="window.ForecasterAuth.removeProfileAvatar()" class="px-2.5 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-rose-100 hover:text-rose-700 dark:hover:bg-rose-900/40 text-slate-700 dark:text-slate-300 text-[11px] font-bold transition flex items-center gap-1 cursor-pointer">
-              <span>🗑️</span> Remove
+            <button type="button" id="edit-profile-remove-btn" onclick="window.ForecasterAuth.removeProfileAvatar()" class="px-2.5 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-rose-100 hover:text-rose-700 dark:hover:bg-rose-900/40 text-slate-700 dark:text-slate-300 text-[11px] font-bold transition flex items-center gap-1 cursor-pointer">
+              <span>🗑️</span> <span id="edit-profile-remove-label">Remove</span>
             </button>
           </div>
+          <p id="edit-profile-upload-hint" class="mt-1 text-[10px] text-slate-400 dark:text-slate-500">PNG, JPG, WebP, or GIF &bull; Max 5 MB</p>
           <div class="mt-1.5 flex items-center gap-1.5">
-            <span class="text-[10px] text-slate-400 font-semibold">Presets:</span>
-            <button type="button" class="w-6 h-6 rounded-lg bg-gradient-to-tr from-purple-500 to-pink-500 text-white text-[11px] flex items-center justify-center hover:scale-110 transition cursor-pointer" onclick="window.ForecasterAuth.selectPresetAvatar('avatar_purple')" title="Purple Vibe">✨</button>
-            <button type="button" class="w-6 h-6 rounded-lg bg-gradient-to-tr from-emerald-500 to-teal-500 text-white text-[11px] flex items-center justify-center hover:scale-110 transition cursor-pointer" onclick="window.ForecasterAuth.selectPresetAvatar('avatar_emerald')" title="Emerald Growth">🌿</button>
-            <button type="button" class="w-6 h-6 rounded-lg bg-gradient-to-tr from-amber-500 to-orange-500 text-white text-[11px] flex items-center justify-center hover:scale-110 transition cursor-pointer" onclick="window.ForecasterAuth.selectPresetAvatar('avatar_amber')" title="Solar Gold">⚡</button>
-            <button type="button" class="w-6 h-6 rounded-lg bg-gradient-to-tr from-cyan-500 to-blue-600 text-white text-[11px] flex items-center justify-center hover:scale-110 transition cursor-pointer" onclick="window.ForecasterAuth.selectPresetAvatar('avatar_cyan')" title="Ocean Blue">🌊</button>
+            <span id="edit-profile-presets-label" class="text-[10px] text-slate-400 font-semibold">Presets:</span>
+            <button type="button" data-preset-avatar="avatar_purple" class="w-6 h-6 rounded-lg bg-gradient-to-tr from-purple-500 to-pink-500 text-white text-[11px] flex items-center justify-center hover:scale-110 transition cursor-pointer" onclick="window.ForecasterAuth.selectPresetAvatar('avatar_purple')" title="Purple Vibe" aria-label="Purple Vibe preset avatar">✨</button>
+            <button type="button" data-preset-avatar="avatar_emerald" class="w-6 h-6 rounded-lg bg-gradient-to-tr from-emerald-500 to-teal-500 text-white text-[11px] flex items-center justify-center hover:scale-110 transition cursor-pointer" onclick="window.ForecasterAuth.selectPresetAvatar('avatar_emerald')" title="Emerald Growth" aria-label="Emerald Growth preset avatar">🌿</button>
+            <button type="button" data-preset-avatar="avatar_amber" class="w-6 h-6 rounded-lg bg-gradient-to-tr from-amber-500 to-orange-500 text-white text-[11px] flex items-center justify-center hover:scale-110 transition cursor-pointer" onclick="window.ForecasterAuth.selectPresetAvatar('avatar_amber')" title="Solar Gold" aria-label="Solar Gold preset avatar">⚡</button>
+            <button type="button" data-preset-avatar="avatar_cyan" class="w-6 h-6 rounded-lg bg-gradient-to-tr from-cyan-500 to-blue-600 text-white text-[11px] flex items-center justify-center hover:scale-110 transition cursor-pointer" onclick="window.ForecasterAuth.selectPresetAvatar('avatar_cyan')" title="Ocean Blue" aria-label="Ocean Blue preset avatar">🌊</button>
           </div>
         </div>
       </div>

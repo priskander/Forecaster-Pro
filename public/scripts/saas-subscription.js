@@ -12,6 +12,7 @@
     free: {
       id: 'free',
       name: 'Starter Sandbox',
+      profileLabel: 'Free Tier',
       priceMonthly: 0,
       priceAnnual: 0,
       badge: 'Free Tier',
@@ -20,30 +21,81 @@
     pro: {
       id: 'pro',
       name: 'Pro Household',
+      profileLabel: 'Pro Tier',
       priceMonthly: 9.99,
       priceAnnual: 89.00,
       badge: 'Pro Member',
-      badgeClass: 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-500/20'
+      badgeClass: 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white border-blue-500/40 shadow-sm shadow-blue-500/20'
     },
     enterprise: {
       id: 'enterprise',
       name: 'Fleet & Landlord',
+      profileLabel: 'Enterprise Tier',
       priceMonthly: 24.99,
       priceAnnual: 229.00,
       badge: 'Fleet & Landlord',
-      badgeClass: 'bg-gradient-to-r from-purple-600 to-pink-600 text-white shadow-sm shadow-purple-500/20'
+      badgeClass: 'bg-gradient-to-r from-purple-600 to-pink-600 text-white border-purple-500/40 shadow-sm shadow-purple-500/20'
     }
   };
 
+  function isDemoSession() {
+    try {
+      if (typeof window !== 'undefined') {
+        if (window.__forecasterClientDemoMode === true) return true;
+        if (window.ForecasterAuth && typeof window.ForecasterAuth.isDemoMode === 'function' && window.ForecasterAuth.isDemoMode()) {
+          return true;
+        }
+        if (window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.isDemoMode === 'function' && window.ForecasterStorageSecurity.isDemoMode()) {
+          return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function readStoredTier() {
+    try {
+      if (isDemoSession()) {
+        if (typeof sessionStorage !== 'undefined') {
+          return sessionStorage.getItem(SUBSCRIPTION_STORAGE_KEY);
+        }
+        return null;
+      }
+      if (typeof localStorage !== 'undefined') {
+        return localStorage.getItem(SUBSCRIPTION_STORAGE_KEY);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function writeStoredTier(tierId) {
+    try {
+      if (isDemoSession()) {
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.setItem(SUBSCRIPTION_STORAGE_KEY, tierId);
+        }
+        return;
+      }
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, tierId);
+      }
+    } catch (_) {}
+  }
+
   function normalizeTierId(rawTier, role) {
+    const t = String(rawTier || '').trim().toLowerCase();
+    // Always honor an explicit plan value first so users (including super_admin) can switch freely
+    if (t) {
+      if (t.includes('enterprise') || t.includes('vip') || t.includes('fleet') || t.includes('landlord') || t.includes('property')) {
+        return 'enterprise';
+      }
+      if (t.includes('pro')) return 'pro';
+      if (t === 'free' || t.includes('free') || t.includes('starter') || t.includes('sandbox')) return 'free';
+    }
     const r = String(role || '').trim().toLowerCase();
     if (r === 'super_admin' || r === 'main_admin' || r === 'main admin') {
       return 'enterprise';
     }
-    const t = String(rawTier || '').trim().toLowerCase();
-    if (t.includes('enterprise') || t.includes('vip')) return 'enterprise';
-    if (t.includes('pro')) return 'pro';
-    if (t === 'free' || t.includes('free') || t.includes('starter')) return 'free';
     return null;
   }
 
@@ -53,31 +105,131 @@
         const u = window.ForecasterAuth.getUser();
         if (u) return u;
       }
-      const raw = localStorage.getItem('forecaster_auth_user');
+      if (isDemoSession()) return null;
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('forecaster_auth_user') : null;
       return raw ? JSON.parse(raw) : null;
     } catch (_) {
       return null;
     }
   }
 
+  function persistTierToProfile(tierId) {
+    const tier = TIERS[tierId];
+    if (!tier) return;
+    const profileLabel = tier.profileLabel;
+    const demo = isDemoSession();
+
+    if (demo) {
+      if (typeof window !== 'undefined' && window.__forecasterClientDemoUser && typeof window.__forecasterClientDemoUser === 'object') {
+        window.__forecasterClientDemoUser.subscription_tier = profileLabel;
+        window.__forecasterClientDemoUser.tier = profileLabel;
+      }
+      try {
+        if (typeof sessionStorage !== 'undefined') {
+          const prev = JSON.parse(sessionStorage.getItem('forecaster_demo_profile_v1') || '{}');
+          prev.subscription_tier = profileLabel;
+          prev.tier = profileLabel;
+          sessionStorage.setItem('forecaster_demo_profile_v1', JSON.stringify(prev));
+        }
+      } catch (_) {}
+      return;
+    }
+
+    let updatedUser = null;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const rawUser = localStorage.getItem('forecaster_auth_user');
+        if (rawUser) {
+          const parsed = JSON.parse(rawUser);
+          if (parsed && typeof parsed === 'object') {
+            parsed.subscription_tier = profileLabel;
+            parsed.tier = profileLabel;
+            localStorage.setItem('forecaster_auth_user', JSON.stringify(parsed));
+            updatedUser = parsed;
+          }
+        }
+        const prof = JSON.parse(localStorage.getItem('forecaster_profile_user') || '{}');
+        prof.subscription_tier = profileLabel;
+        prof.tier = profileLabel;
+        localStorage.setItem('forecaster_profile_user', JSON.stringify(prof));
+      }
+    } catch (_) {}
+
+    // Best-effort async cloud/server sync (non-blocking; offline-first local state is already saved)
+    const activeUser = updatedUser || getStoredAuthUserSafe();
+    if (!activeUser || activeUser.isDemo) return;
+
+    if (
+      activeUser.authProvider === 'supabase' &&
+      typeof window !== 'undefined' &&
+      window.ForecasterSupabase &&
+      typeof window.ForecasterSupabase.updateOwnProfile === 'function'
+    ) {
+      Promise.resolve(window.ForecasterSupabase.updateOwnProfile({ subscription_tier: profileLabel })).catch(() => {});
+    }
+
+    const token = typeof window !== 'undefined' && window.ForecasterAuth && typeof window.ForecasterAuth.getToken === 'function'
+      ? window.ForecasterAuth.getToken()
+      : '';
+    if (token && typeof fetch === 'function') {
+      fetch('/api/auth/profile', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+          'X-User-Email': activeUser.email || ''
+        },
+        body: JSON.stringify({
+          name: activeUser.name || 'User',
+          tier: profileLabel,
+          propertyRole: activeUser.propertyRole || 'tenant',
+          avatarUrl: activeUser.avatarUrl || '',
+          ...(activeUser.personalRentalId ? { personalRentalId: activeUser.personalRentalId } : {})
+        })
+      }).then((res) => (res && res.ok ? res.json() : null)).then((data) => {
+        if (data && data.ok && data.user && typeof localStorage !== 'undefined') {
+          if (!data.user.personalRentalId && activeUser.personalRentalId) {
+            data.user.personalRentalId = activeUser.personalRentalId;
+          }
+          // Preserve explicit client tier in case server normalized anything else
+          if (data.token) localStorage.setItem('forecaster_auth_token', data.token);
+          const merged = { ...activeUser, ...data.user, subscription_tier: profileLabel, tier: profileLabel };
+          localStorage.setItem('forecaster_auth_user', JSON.stringify(merged));
+        }
+      }).catch(() => {});
+    }
+  }
+
   window.ForecasterSubscription = {
     normalizeTierId: normalizeTierId,
+    _billingCycle: 'monthly',
 
     getTier: function() {
+      const saved = readStoredTier();
+      const normalizedSaved = saved && TIERS[saved] ? saved : null;
       const activeUser = getStoredAuthUserSafe();
-      if (activeUser && !activeUser.isDemo) {
-        if (activeUser.isSuperAdmin === true || activeUser.platformRole === 'super_admin') {
-          return 'enterprise';
+
+      if (isDemoSession()) {
+        if (normalizedSaved) return normalizedSaved;
+        if (activeUser) {
+          const demoTier = normalizeTierId(activeUser.subscription_tier || activeUser.tier);
+          if (demoTier) return demoTier;
         }
-        const rawRole = String(activeUser.supabaseRole || activeUser.role || '').trim().toLowerCase();
-        if (rawRole === 'super_admin' || rawRole === 'main_admin' || rawRole === 'main admin') {
-          return 'enterprise';
-        }
-        const fromUser = normalizeTierId(activeUser.subscription_tier || activeUser.tier, rawRole);
-        if (fromUser) return fromUser;
+        return 'free';
       }
-      const saved = localStorage.getItem(SUBSCRIPTION_STORAGE_KEY) || 'free';
-      return TIERS[saved] ? saved : 'free';
+
+      if (activeUser && !activeUser.isDemo) {
+        // Explicit user-selected tier stored on the user profile always wins over role defaults
+        const explicitUserTier = normalizeTierId(activeUser.subscription_tier || activeUser.tier);
+        if (explicitUserTier) return explicitUserTier;
+        if (normalizedSaved) return normalizedSaved;
+        const rawRole = String(activeUser.supabaseRole || activeUser.role || '').trim().toLowerCase();
+        if (activeUser.isSuperAdmin === true || activeUser.platformRole === 'super_admin' || rawRole === 'super_admin' || rawRole === 'main_admin' || rawRole === 'main admin') {
+          return 'enterprise';
+        }
+      }
+
+      return normalizedSaved || 'free';
     },
 
     syncFromUser: function(user) {
@@ -85,25 +237,40 @@
         this.updateBadge();
         return this.getTier();
       }
+      if (isDemoSession() || user.isDemo) {
+        const savedDemo = readStoredTier();
+        const resolvedDemo = (savedDemo && TIERS[savedDemo])
+          ? savedDemo
+          : (normalizeTierId(user.subscription_tier || user.tier) || 'free');
+        writeStoredTier(resolvedDemo);
+        this.updateBadge();
+        return resolvedDemo;
+      }
       const rawRole = String(user.supabaseRole || user.role || '').trim().toLowerCase();
+      const explicitUserTier = normalizeTierId(user.subscription_tier || user.tier);
       const isPlatformSuper = user.isSuperAdmin === true || user.platformRole === 'super_admin';
-      const resolved = (isPlatformSuper || rawRole === 'super_admin' || rawRole === 'main_admin' || rawRole === 'main admin')
-        ? 'enterprise'
-        : (normalizeTierId(user.subscription_tier || user.tier, rawRole) || 'free');
-      try {
-        localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, resolved);
-      } catch (_) {}
+      const resolved = explicitUserTier
+        || ((isPlatformSuper || rawRole === 'super_admin' || rawRole === 'main_admin' || rawRole === 'main admin') ? 'enterprise' : 'free');
+      writeStoredTier(resolved);
       this.updateBadge();
       return resolved;
     },
 
-    setTier: function(tierId) {
-      if (TIERS[tierId]) {
-        localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, tierId);
-        this.updateBadge();
-        if (typeof window.triggerToast === 'function') {
-          window.triggerToast(`Subscription updated to ${TIERS[tierId].name}!`, 'success');
-        }
+    setTier: function(tierId, opts) {
+      if (!TIERS[tierId]) return;
+      writeStoredTier(tierId);
+      persistTierToProfile(tierId);
+      this.updateBadge();
+      this.renderPlans(this._billingCycle || 'monthly');
+      try { window.ForecasterAuth?.syncProfileMenuActiveState?.(); } catch (_) {}
+      if (typeof window !== 'undefined') {
+        try {
+          window.dispatchEvent(new CustomEvent('forecaster:subscription-changed', { detail: { tierId, tier: TIERS[tierId] } }));
+        } catch (_) {}
+      }
+      if ((!opts || !opts.silent) && typeof window.triggerToast === 'function') {
+        const msg = (opts && opts.toastMessage) || `Subscription updated to ${TIERS[tierId].name}!`;
+        window.triggerToast(msg, (opts && opts.toastType) || 'success');
       }
     },
 
@@ -115,12 +282,10 @@
         }
         return;
       }
-      localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, 'free');
-      this.updateBadge();
-      this.renderPlans();
-      if (typeof window.triggerToast === 'function') {
-        window.triggerToast('Returned to Free Tier (Starter Sandbox). All local records preserved.', 'info');
-      }
+      this.setTier('free', {
+        toastMessage: 'Returned to Free Tier (Starter Sandbox). All local records preserved.',
+        toastType: 'info'
+      });
       this.closeModal();
     },
 
@@ -129,7 +294,7 @@
       if (modal) {
         modal.classList.remove('hidden');
         if (modal.style) modal.style.display = 'flex';
-        this.renderPlans('monthly');
+        this.renderPlans(this._billingCycle || 'monthly');
         try { window.ForecasterAuth?.syncProfileMenuActiveState?.(); } catch (_) {}
       }
     },
@@ -144,6 +309,7 @@
     },
 
     renderPlans: function(billingCycle = 'monthly') {
+      this._billingCycle = billingCycle;
       const currentTier = this.getTier();
       const isAnnual = billingCycle === 'annual';
 
@@ -173,7 +339,7 @@
               <span class="text-slate-500 dark:text-slate-400 font-semibold">Active Plan:</span>
               <span class="px-2.5 py-1 rounded-lg text-xs font-bold ${curInfo.badgeClass}">${curInfo.name} (${curInfo.badge})</span>
             </div>
-            <button type="button" onclick="window.ForecasterSubscription.returnToFreeTier()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800 transition flex items-center gap-1.5 shadow-sm">
+            <button type="button" onclick="window.ForecasterSubscription.returnToFreeTier()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800 transition flex items-center gap-1.5 shadow-sm cursor-pointer">
               <span>↩️</span> Return to Free Tier
             </button>
           `;
@@ -249,14 +415,20 @@
     updateBadge: function() {
       const tierId = this.getTier();
       const tier = TIERS[tierId] || TIERS.free;
+      const isAr = Boolean(typeof window !== 'undefined' && window.ForecasterI18n && typeof window.ForecasterI18n.isRtl === 'function' && window.ForecasterI18n.isRtl());
 
       const headerBadges = document.querySelectorAll('.saas-subscription-badge');
       headerBadges.forEach(b => {
         const isDropdownPill = b.id === 'dropdown-user-tier';
         b.className = isDropdownPill
-          ? `saas-subscription-badge inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider border cursor-pointer hover:opacity-90 transition ${tier.badgeClass}`
+          ? `saas-subscription-badge inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider border cursor-pointer hover:opacity-90 active:scale-[0.98] transition focus-visible:outline-2 focus-visible:outline-blue-600 ${tier.badgeClass}`
           : `saas-subscription-badge inline-flex items-center px-2.5 py-1 rounded-xl text-[11px] font-bold border cursor-pointer transition ${tier.badgeClass}`;
-        b.textContent = tier.badge;
+        b.textContent = isDropdownPill ? `💎 ${tier.badge}` : tier.badge;
+        if (isDropdownPill) {
+          const label = isAr ? `إدارة خطة الاشتراك (${tier.badge})` : `Manage Subscription Plan (${tier.badge})`;
+          b.title = label;
+          b.setAttribute('aria-label', label);
+        }
       });
 
       // Quick-action return buttons in dropdown and mobile drawer
@@ -281,6 +453,9 @@
   };
 
   window.addEventListener('DOMContentLoaded', function() {
+    window.ForecasterSubscription.updateBadge();
+  });
+  window.addEventListener('forecaster:lang-changed', function() {
     window.ForecasterSubscription.updateBadge();
   });
 })();
