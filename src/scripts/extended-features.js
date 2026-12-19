@@ -1883,12 +1883,18 @@
   }
 
   function rentalEffectiveStatus(c) {
-    const days = rentalDaysUntil(c.endDate);
-    if (c.status === 'Terminated') return 'Terminated';
+    const rawStatus = String((c && c.status) || '').trim();
+    const lowerStatus = rawStatus.toLowerCase();
+    const days = rentalDaysUntil(c && c.endDate);
+    if (lowerStatus === 'terminated' || lowerStatus === 'cancelled' || lowerStatus === 'canceled') return 'Terminated';
     if (days !== null && days < 0) return 'Expired';
-    if (c.renewalDecision === 'non-renew') return 'Pending Renewal';
-    if (days !== null && days <= (parseInt(c.alertDays, 10) || getGlobalRentalRenewalWindow())) return 'Pending Renewal';
-    return c.status || 'Active';
+    if (c && c.renewalDecision === 'non-renew') return 'Pending Renewal';
+    if (days !== null && days <= (parseInt(c && c.alertDays, 10) || getGlobalRentalRenewalWindow())) return 'Pending Renewal';
+    if (lowerStatus === 'active' || lowerStatus === 'registered') return 'Active';
+    if (lowerStatus === 'pending renewal') return 'Pending Renewal';
+    if (lowerStatus === 'expired') return 'Expired';
+    if (lowerStatus === 'draft' || lowerStatus === 'pending') return 'Draft';
+    return rawStatus || 'Active';
   }
 
   function rentalPaymentState(c) {
@@ -3538,12 +3544,194 @@
     return `<span class="inline-flex items-center px-2 py-0.5 rounded-lg border text-[10px] font-bold ${map[status] || map.Active}">${rentalEscape(status)}</span>`;
   }
 
+  function readRegisteredContractBucketReadOnly() {
+    try {
+      const isDemo = rentalIsDemo();
+      let uid = '';
+      let email = '';
+      if (!isDemo) {
+        try {
+          const rawUser = window.localStorage ? window.localStorage.getItem('forecaster_auth_user') : null;
+          const parsedUser = rawUser ? JSON.parse(rawUser) : null;
+          uid = parsedUser && parsedUser.id ? String(parsedUser.id).trim().slice(0, 80) : '';
+          email = parsedUser && parsedUser.email ? String(parsedUser.email).trim().toLowerCase().slice(0, 120) : '';
+        } catch (_) {}
+      }
+      if (isDemo) {
+        const rawDemo = window.sessionStorage ? window.sessionStorage.getItem('pro_demo_registered_contracts_v1') : null;
+        const parsedDemo = rawDemo ? JSON.parse(rawDemo) : null;
+        if (parsedDemo && typeof parsedDemo === 'object') {
+          return {
+            items: Array.isArray(parsedDemo.items) ? parsedDemo.items : [],
+            deletedIds: Array.isArray(parsedDemo.deletedIds) ? parsedDemo.deletedIds.map(d => String(d || '').trim()).filter(Boolean) : []
+          };
+        }
+        return { items: [], deletedIds: [] };
+      }
+      if (!rentalHasSession()) return { items: [], deletedIds: [] };
+      const rawMap = window.localStorage ? window.localStorage.getItem('pro_registered_contracts_v1') : null;
+      if (!rawMap) return { items: [], deletedIds: [] };
+      const parsedMap = JSON.parse(rawMap);
+      if (!parsedMap || typeof parsedMap !== 'object') return { items: [], deletedIds: [] };
+      const scopeKey = uid || email || 'default';
+      const bucket = parsedMap[scopeKey] || parsedMap.default;
+      if (!bucket || typeof bucket !== 'object') return { items: [], deletedIds: [] };
+      return {
+        items: Array.isArray(bucket.items) ? bucket.items : [],
+        deletedIds: Array.isArray(bucket.deletedIds) ? bucket.deletedIds.map(d => String(d || '').trim()).filter(Boolean) : []
+      };
+    } catch (_) {
+      return { items: [], deletedIds: [] };
+    }
+  }
+
+  function adaptRegisteredContractForPortfolio(c) {
+    if (!c || typeof c !== 'object') return null;
+    const id = String(c.id || '').trim();
+    if (!id) return null;
+    const snaps = Array.isArray(c.tenantSnapshots) && c.tenantSnapshots.length > 0
+      ? c.tenantSnapshots
+      : (c.tenantSnapshot && typeof c.tenantSnapshot === 'object' ? [c.tenantSnapshot] : []);
+    const tenantName = snaps
+      .map(s => s && (s.nameAR || s.fullName || ''))
+      .map(v => String(v || '').trim())
+      .filter(Boolean)
+      .join(' & ') || String(c.tenantName || '').trim();
+    const unitSnap = c.unitSnapshot && typeof c.unitSnapshot === 'object' ? c.unitSnapshot : {};
+    const statusLower = String(c.status || 'Active').trim().toLowerCase();
+    const status = (statusLower === 'terminated' || statusLower === 'cancelled' || statusLower === 'canceled')
+      ? 'Terminated'
+      : statusLower === 'expired'
+      ? 'Expired'
+      : (statusLower === 'draft' || statusLower === 'pending')
+      ? 'Draft'
+      : 'Active';
+    return {
+      id,
+      propertyId: String(c.propertyId || c.unitId || '').trim(),
+      unitCode: String(unitSnap.unitCode || c.unitCode || '').trim(),
+      unitNumber: String(unitSnap.unitNumber || '').trim(),
+      property: String(c.property || unitSnap.addressAR || unitSnap.unitNumber || unitSnap.unitCode || '').trim(),
+      unitSnapshot: {
+        unitCode: String(unitSnap.unitCode || '').trim(),
+        unitNumber: String(unitSnap.unitNumber || '').trim(),
+        addressAR: String(unitSnap.addressAR || '').trim()
+      },
+      tenantName,
+      startDate: c.startDate || '',
+      endDate: c.endDate || '',
+      rentAmount: Number(unitSnap.monthlyRent ?? c.rentAmount ?? 0) || 0,
+      deposit: Number(unitSnap.securityDeposit ?? c.deposit ?? 0) || 0,
+      status,
+      alertDays: c.alertDays,
+      renewalDecision: c.renewalDecision,
+      updatedAt: c.updatedAt || c.createdAt || '',
+      _isRegisteredContract: true
+    };
+  }
+
+  function getMergedPortfolioContracts() {
+    const regBucket = readRegisteredContractBucketReadOnly();
+    const deletedSet = new Set(regBucket.deletedIds);
+    const byId = new Map();
+
+    // Also allow React ForecasterContractStore to supply registered items if mounted
+    let regItems = regBucket.items;
+    try {
+      const isDemo = rentalIsDemo();
+      if (typeof window !== 'undefined' && window.ForecasterContractStore && typeof window.ForecasterContractStore.loadLocalContracts === 'function') {
+        let uid;
+        let email;
+        if (!isDemo && window.localStorage) {
+          try {
+            const rawUser = window.localStorage.getItem('forecaster_auth_user');
+            const parsedUser = rawUser ? JSON.parse(rawUser) : null;
+            uid = parsedUser && parsedUser.id ? String(parsedUser.id) : undefined;
+            email = parsedUser && parsedUser.email ? String(parsedUser.email) : undefined;
+          } catch (_) {}
+        }
+        const fromStore = window.ForecasterContractStore.loadLocalContracts(uid, email, isDemo);
+        if (Array.isArray(fromStore) && fromStore.length > 0) {
+          regItems = fromStore;
+        }
+      }
+    } catch (_) {}
+
+    if (Array.isArray(rentalContracts)) {
+      for (let i = 0; i < rentalContracts.length; i++) {
+        const legacy = rentalContracts[i];
+        if (!legacy || !legacy.id) continue;
+        const lid = String(legacy.id).trim();
+        if (!lid || deletedSet.has(lid)) continue;
+        byId.set(lid, legacy);
+      }
+    }
+
+    for (let i = 0; i < regItems.length; i++) {
+      const adapted = adaptRegisteredContractForPortfolio(regItems[i]);
+      if (!adapted || deletedSet.has(adapted.id)) continue;
+      const existing = byId.get(adapted.id);
+      if (!existing) {
+        byId.set(adapted.id, adapted);
+        continue;
+      }
+      const existingTime = Date.parse(existing.updatedAt || existing.createdAt || '') || 0;
+      const regTime = Date.parse(adapted.updatedAt || '') || 0;
+      if (regTime >= existingTime) {
+        byId.set(adapted.id, Object.assign({}, existing, adapted, {
+          // Preserve legacy editability flag only if legacy record was actually registered via form
+          _isRegisteredContract: true
+        }));
+      }
+    }
+
+    return Array.from(byId.values());
+  }
+
+  function contractMatchesUnit(c, p) {
+    if (!c || !p) return false;
+    const cPropId = String(c.propertyId || c.unitId || '').trim();
+    const pId = String(p.id || '').trim();
+    if (cPropId && pId && cPropId === pId) return true;
+    const norm = (v) => String(v || '').trim().toLowerCase();
+    const pNames = [p.name, p.nameEN, p.nameAR].map(norm).filter(Boolean);
+    const pCodes = [p.code, p.unitNumber].map(norm).filter(Boolean);
+    const uSnap = c.unitSnapshot && typeof c.unitSnapshot === 'object' ? c.unitSnapshot : {};
+    const cLabels = [c.property, c.unitNumber, uSnap.addressAR, uSnap.unitNumber].map(norm).filter(Boolean);
+    const cCodes = [c.unitCode, uSnap.unitCode].map(norm).filter(Boolean);
+    if (cLabels.some(lbl => pNames.includes(lbl))) return true;
+    if (cCodes.some(code => pCodes.includes(code))) return true;
+    return false;
+  }
+
+  function isActivePortfolioContractStatus(c) {
+    const st = String((c && c.status) || '').trim().toLowerCase();
+    return st !== 'terminated' && st !== 'cancelled' && st !== 'canceled' && st !== 'expired' && st !== 'draft';
+  }
+
+  function isNonTerminatedPortfolioContractStatus(c) {
+    const st = String((c && c.status) || '').trim().toLowerCase();
+    return st !== 'terminated' && st !== 'cancelled' && st !== 'canceled';
+  }
+
+  window.openRegisteredContractInSuite = function (contractId, propertyId, tenantName) {
+    if (typeof window.openRentalSubTab !== 'function') return;
+    window.openRentalSubTab('contracts', {
+      contractFocus: {
+        id: String(contractId || '').trim(),
+        propertyId: String(propertyId || '').trim(),
+        tenantName: String(tenantName || '').trim()
+      }
+    });
+  };
+
   function renderRentalPortfolioDirectory() {
     const tbody = document.getElementById('rental-portfolio-directory-body');
     if (!tbody) return;
     const isViewer = rentalIsViewerReadOnly();
     const canDelete = !(window.ForecasterAuth && typeof window.ForecasterAuth.canDeleteOrRestore === 'function' && !window.ForecasterAuth.canDeleteOrRestore());
     const props = typeof window.rpmGetProperties === 'function' ? window.rpmGetProperties() : [];
+    const portfolioContracts = getMergedPortfolioContracts();
     const search = (document.getElementById('rental-portfolio-search')?.value || '').trim().toLowerCase();
 
     const addBtn = document.getElementById('rental-add-unit-btn');
@@ -3554,15 +3742,20 @@
     }
 
     const enriched = props.map(p => {
-      const linkedContract = rentalContracts.find(c =>
-        c.status !== 'Terminated' && (
-          (c.propertyId && c.propertyId === p.id) ||
-          String(c.property || '').trim().toLowerCase() === String(p.name || '').trim().toLowerCase()
-        )
-      ) || rentalContracts.find(c =>
-        (c.propertyId && c.propertyId === p.id) ||
-        String(c.property || '').trim().toLowerCase() === String(p.name || '').trim().toLowerCase()
-      ) || null;
+      const unitContracts = portfolioContracts
+        .filter(c => contractMatchesUnit(c, p))
+        .slice()
+        .sort((a, b) => {
+          const tA = Date.parse(a.updatedAt || a.createdAt || '') || 0;
+          const tB = Date.parse(b.updatedAt || b.createdAt || '') || 0;
+          if (tB !== tA) return tB - tA;
+          return (b._isRegisteredContract ? 1 : 0) - (a._isRegisteredContract ? 1 : 0);
+        });
+      const linkedContract =
+        unitContracts.find(isActivePortfolioContractStatus) ||
+        unitContracts.find(isNonTerminatedPortfolioContractStatus) ||
+        unitContracts[0] ||
+        null;
       const derivedRent = Number(p.monthlyRent || (linkedContract && linkedContract.rentAmount) || 0);
       const derivedDeposit = Number(p.defaultDeposit || (linkedContract && linkedContract.deposit) || 0);
       const derivedStatus = p.status || (linkedContract ? (rentalEffectiveStatus(linkedContract) === 'Terminated' ? 'Vacant' : 'Occupied') : 'Vacant');
@@ -3589,6 +3782,12 @@
       const c = item.contract;
       const safePropId = rentalEscape(p.id);
       const safeCtrId = c ? rentalEscape(c.id) : '';
+      const safeCtrTenant = c ? rentalEscape(c.tenantName || '') : '';
+      const editLeaseBtn = c
+        ? (c._isRegisteredContract
+          ? `<button type="button" onclick="openRegisteredContractInSuite('${safeCtrId}','${safePropId}','${safeCtrTenant}')" class="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer">Edit Lease</button>`
+          : `<button type="button" onclick="editRentalContract('${safeCtrId}')" class="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer">Edit Lease</button>`)
+        : `<button type="button" onclick="prefillContractFromUnit('${safePropId}')" class="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer">+ Contract</button>`;
       return `<tr>
         <td class="py-3 px-2 align-top">
           <div class="flex items-center gap-1.5">
@@ -3610,7 +3809,7 @@
         <td class="py-3 px-2 align-top">
           <div class="flex flex-wrap gap-1.5 justify-center">
             ${isViewer ? '' : `<button type="button" onclick="openRentalPaymentModalForUnit('${safePropId}')" class="text-[10px] text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded font-black hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition cursor-pointer">💳 Pay</button>`}
-            ${isViewer ? '' : (c ? `<button type="button" onclick="editRentalContract('${safeCtrId}')" class="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer">Edit Lease</button>` : `<button type="button" onclick="prefillContractFromUnit('${safePropId}')" class="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer">+ Contract</button>`)}
+            ${isViewer ? '' : editLeaseBtn}
             ${isViewer ? '' : `<button type="button" onclick="window.rpmEditProperty?.('${safePropId}')" class="text-[10px] text-slate-600 dark:text-slate-300 font-bold hover:underline cursor-pointer">Edit Unit</button>`}
             ${!isViewer && canDelete ? `<button type="button" onclick="window.rpmDeleteProperty?.('${safePropId}')" class="text-[10px] text-rose-600 font-bold hover:underline cursor-pointer">Remove</button>` : ''}
           </div>
@@ -3635,17 +3834,17 @@
     if (typeof window.rpmRenderDropdown === 'function') window.rpmRenderDropdown();
 
     const props = typeof window.rpmGetProperties === 'function' ? window.rpmGetProperties() : [];
-    const active = rentalContracts.filter(c => rentalEffectiveStatus(c) === 'Active').length;
-    const renewal = rentalContracts.filter(c => rentalEffectiveStatus(c) === 'Pending Renewal').length;
+    const portfolioContracts = getMergedPortfolioContracts();
+    const active = portfolioContracts.filter(c => rentalEffectiveStatus(c) === 'Active').length;
+    const renewal = portfolioContracts.filter(c => rentalEffectiveStatus(c) === 'Pending Renewal').length;
     const overdue = rentalContracts.filter(c => rentalPaymentState(c) === 'overdue').length;
     const occupiedUnits = props.filter(p => {
       if (p.status === 'Occupied') return true;
-      return rentalContracts.some(c =>
-        rentalEffectiveStatus(c) !== 'Terminated' &&
-        ((c.propertyId && c.propertyId === p.id) || String(c.property || '').trim().toLowerCase() === String(p.name || '').trim().toLowerCase())
+      return portfolioContracts.some(c =>
+        rentalEffectiveStatus(c) !== 'Terminated' && contractMatchesUnit(c, p)
       );
     }).length;
-    const totalDeposits = rentalContracts
+    const totalDeposits = portfolioContracts
       .filter(c => rentalEffectiveStatus(c) !== 'Terminated')
       .reduce((sum, c) => sum + (parseFloat(c.deposit) || 0), 0);
 
@@ -4077,6 +4276,9 @@
         window.addEventListener('forecaster:lang-changed', function () {
           renderRentalTabButtons(_activeRentalSubTab);
           renderRentalIncomeHistory();
+        });
+        window.addEventListener('forecaster:rental-workspace-refresh', function () {
+          renderRentalManagement();
         });
       }
     }

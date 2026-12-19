@@ -83,6 +83,7 @@ import {
   resolveLandlordRegistrationStatus,
   savePersonalRentalIdentity
 } from './utils/personalIdStore';
+import { mergeWorkspaceContracts } from './utils/contractStore';
 import { mergeWorkspaceProperties } from './utils/propertyStore';
 import {
   hasCompletedOnboarding,
@@ -368,7 +369,8 @@ function AppShell() {
           ...prev,
           landlord: hydrateLandlordWithPersonalId(prev.landlord, user?.id, user?.email, Boolean(user?.isDemo)),
           tenants: mergeWorkspaceTenants(prev.tenants || [], user?.id, user?.email, Boolean(user?.isDemo)),
-          properties: mergeWorkspaceProperties(prev.properties || [], user?.id, user?.email, Boolean(user?.isDemo))
+          properties: mergeWorkspaceProperties(prev.properties || [], user?.id, user?.email, Boolean(user?.isDemo)),
+          contracts: mergeWorkspaceContracts(prev.contracts || [], user?.id, user?.email, Boolean(user?.isDemo))
         };
       });
     };

@@ -26,6 +26,7 @@ import type {
 } from '../types/propertyReceipt';
 import { mergeWorkspaceTenants } from '../utils/personalIdStore';
 import { canWriteWorkspaceRecords, hasPrivilege, isReadOnlyViewerSession } from '../utils/privileges';
+import { mergeWorkspaceContracts } from '../utils/contractStore';
 import { mergeWorkspaceProperties } from '../utils/propertyStore';
 import {
   normalizePropertyReceipt,
@@ -120,6 +121,10 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   const mergedTenants = useMemo(
     () => mergeWorkspaceTenants(tenants, user?.id, user?.email, user?.isDemo),
     [tenants, user?.id, user?.email, user?.isDemo, refreshTick]
+  );
+  const mergedContracts = useMemo(
+    () => mergeWorkspaceContracts(contracts, user?.id, user?.email, user?.isDemo),
+    [contracts, user?.id, user?.email, user?.isDemo, refreshTick]
   );
   const safeReceipts = useMemo(
     () => (Array.isArray(receipts) ? receipts.filter(Boolean).map((r, idx) => normalizePropertyReceipt(r, idx)) : []),
@@ -223,9 +228,13 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   }, [safeReceipts, search, statusFilter]);
 
   const resolveLinkedCoTenants = (unitId: string) => {
-    const unit = safeProperties.find(p => p.id === unitId);
-    const matchingContracts = (Array.isArray(contracts) ? contracts : []).filter(c => c.propertyId === unitId);
-    const activeContract = matchingContracts.find(c => c.status === 'Active') || matchingContracts[0];
+    const cleanUnitId = safeTrim(unitId);
+    const unit = safeProperties.find(p => p.id === cleanUnitId);
+    const matchingContracts = mergedContracts.filter(
+      c => safeTrim(c.propertyId) === cleanUnitId && cleanUnitId !== ''
+    );
+    const activeContract =
+      matchingContracts.find(c => safeTrim(c.status).toLowerCase() === 'active') || matchingContracts[0];
 
     const list: ReceiptCoTenantRef[] = [];
     const seenKeys = new Set<string>();
