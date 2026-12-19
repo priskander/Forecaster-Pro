@@ -277,6 +277,7 @@ export interface PropertyReceipt {
   dispatchHistory: ReceiptDispatchRecord[];
   createdAt: string;
   createdBy: string;
+  syncPending?: boolean;
   updatedAt: string;
 }
 

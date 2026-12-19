@@ -85,6 +85,7 @@ import {
 } from './utils/personalIdStore';
 import { mergeWorkspaceContracts } from './utils/contractStore';
 import { mergeWorkspaceProperties } from './utils/propertyStore';
+import { mergeWorkspaceReceipts } from './utils/receiptStore';
 import {
   hasCompletedOnboarding,
   ONBOARDING_DONE_KEY,
@@ -336,6 +337,18 @@ function AppShell() {
           userScope?.email ?? user?.email,
           userScope?.isDemo ?? Boolean(user?.isDemo)
         );
+        norm.contracts = mergeWorkspaceContracts(
+          norm.contracts,
+          userScope?.id ?? user?.id,
+          userScope?.email ?? user?.email,
+          userScope?.isDemo ?? Boolean(user?.isDemo)
+        );
+        norm.receipts = mergeWorkspaceReceipts(
+          norm.receipts,
+          userScope?.id ?? user?.id,
+          userScope?.email ?? user?.email,
+          userScope?.isDemo ?? Boolean(user?.isDemo)
+        );
         setWorkspace(norm);
         setUser(prev => {
           if (!prev) return prev;
@@ -370,7 +383,8 @@ function AppShell() {
           landlord: hydrateLandlordWithPersonalId(prev.landlord, user?.id, user?.email, Boolean(user?.isDemo)),
           tenants: mergeWorkspaceTenants(prev.tenants || [], user?.id, user?.email, Boolean(user?.isDemo)),
           properties: mergeWorkspaceProperties(prev.properties || [], user?.id, user?.email, Boolean(user?.isDemo)),
-          contracts: mergeWorkspaceContracts(prev.contracts || [], user?.id, user?.email, Boolean(user?.isDemo))
+          contracts: mergeWorkspaceContracts(prev.contracts || [], user?.id, user?.email, Boolean(user?.isDemo)),
+          receipts: mergeWorkspaceReceipts(prev.receipts || [], user?.id, user?.email, Boolean(user?.isDemo))
         };
       });
     };
@@ -648,7 +662,11 @@ function AppShell() {
 
   const handleReceiptCreated = (receipt: PropertyReceipt) => {
     const safeReceipt = normalizePropertyReceipt(receipt);
-    setWorkspace(prev => (prev ? { ...prev, receipts: [safeReceipt, ...(prev.receipts || [])] } : prev));
+    setWorkspace(prev =>
+      prev
+        ? { ...prev, receipts: [safeReceipt, ...(prev.receipts || []).filter(r => r.id !== safeReceipt.id)] }
+        : prev
+    );
   };
 
   const handleReceiptUpdated = (receipt: PropertyReceipt) => {

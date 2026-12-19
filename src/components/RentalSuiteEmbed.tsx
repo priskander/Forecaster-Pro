@@ -64,6 +64,11 @@ import {
   savePersonalRentalIdentity
 } from '../utils/personalIdStore';
 import { mergeWorkspaceProperties } from '../utils/propertyStore';
+import {
+  dispatchReceiptWorkspaceRefresh,
+  mergeWorkspaceReceipts,
+  upsertLocalReceipt
+} from '../utils/receiptStore';
 
 export type EmbeddedRentalTab =
   | 'overview'
@@ -242,6 +247,18 @@ function RentalSuiteEmbedInner() {
           userScope?.email ?? user?.email,
           userScope?.isDemo ?? Boolean(user?.isDemo)
         );
+        norm.contracts = mergeWorkspaceContracts(
+          norm.contracts,
+          userScope?.id ?? user?.id,
+          userScope?.email ?? user?.email,
+          userScope?.isDemo ?? Boolean(user?.isDemo)
+        );
+        norm.receipts = mergeWorkspaceReceipts(
+          norm.receipts,
+          userScope?.id ?? user?.id,
+          userScope?.email ?? user?.email,
+          userScope?.isDemo ?? Boolean(user?.isDemo)
+        );
         setWorkspace(norm);
         auditLogger.flushOfflineQueue().catch(() => {});
       } catch (err: any) {
@@ -276,6 +293,7 @@ function RentalSuiteEmbedInner() {
           demoWs.tenants = mergeWorkspaceTenants(demoWs.tenants, demoUser.id, demoUser.email, true);
           demoWs.properties = mergeWorkspaceProperties(demoWs.properties, demoUser.id, demoUser.email, true);
           demoWs.contracts = mergeWorkspaceContracts(demoWs.contracts, demoUser.id, demoUser.email, true);
+          demoWs.receipts = mergeWorkspaceReceipts(demoWs.receipts, demoUser.id, demoUser.email, true);
           setWorkspace(demoWs);
           return;
         }
@@ -433,6 +451,7 @@ function RentalSuiteEmbedInner() {
         demoWs.tenants = mergeWorkspaceTenants(demoWs.tenants, demoUser.id, demoUser.email, true);
         demoWs.properties = mergeWorkspaceProperties(demoWs.properties, demoUser.id, demoUser.email, true);
         demoWs.contracts = mergeWorkspaceContracts(demoWs.contracts, demoUser.id, demoUser.email, true);
+        demoWs.receipts = mergeWorkspaceReceipts(demoWs.receipts, demoUser.id, demoUser.email, true);
         setWorkspace(demoWs);
       } else {
         const curUser = userRef.current;
@@ -442,7 +461,8 @@ function RentalSuiteEmbedInner() {
             ...prev,
             properties: mergeWorkspaceProperties(prev.properties || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo)),
             tenants: mergeWorkspaceTenants(prev.tenants || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo)),
-            contracts: mergeWorkspaceContracts(prev.contracts || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo))
+            contracts: mergeWorkspaceContracts(prev.contracts || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo)),
+            receipts: mergeWorkspaceReceipts(prev.receipts || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo))
           };
         });
         if (tokenRef.current) {
@@ -525,10 +545,12 @@ function RentalSuiteEmbedInner() {
           createdBy: 'Demo Sandbox',
           updatedAt: now
         });
-        ws.receipts = [safeReceipt, ...(ws.receipts || []).filter(r => r.id !== safeReceipt.id)];
+        const persisted = upsertLocalReceipt(safeReceipt, 'demo_local_session', 'demo@example.invalid', true);
+        ws.receipts = [persisted, ...(ws.receipts || []).filter(r => r.id !== persisted.id)];
         ws.updatedAt = now;
         setWorkspace(normalizePropertyWorkspace(ws));
-        return safeReceipt;
+        dispatchReceiptWorkspaceRefresh();
+        return persisted;
       },
       notify
     };
@@ -575,7 +597,11 @@ function RentalSuiteEmbedInner() {
 
   const handleReceiptCreated = (receipt: PropertyReceipt) => {
     const safeReceipt = normalizePropertyReceipt(receipt);
-    setWorkspace(prev => (prev ? { ...prev, receipts: [safeReceipt, ...(prev.receipts || [])] } : prev));
+    setWorkspace(prev =>
+      prev
+        ? { ...prev, receipts: [safeReceipt, ...(prev.receipts || []).filter(r => r.id !== safeReceipt.id)] }
+        : prev
+    );
   };
 
   const handleReceiptUpdated = (receipt: PropertyReceipt) => {

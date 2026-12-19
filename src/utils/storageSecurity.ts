@@ -22,6 +22,15 @@ import {
   removeLocalContract,
   upsertLocalContract
 } from './contractStore';
+import {
+  DEMO_REGISTERED_RECEIPTS_KEY,
+  generateReceiptNumber,
+  loadLocalReceipts,
+  mergeWorkspaceReceipts,
+  normalizeStoredPropertyReceipt,
+  removeLocalReceipt,
+  upsertLocalReceipt
+} from './receiptStore';
 
 export const DEMO_MEMORY_TOKEN = '__demo_memory__';
 
@@ -472,6 +481,7 @@ export function resetDemoMemoryWorkspace(): void {
   if (typeof window !== 'undefined') {
     try {
       window.sessionStorage.removeItem(DEMO_REGISTERED_CONTRACTS_KEY);
+      window.sessionStorage.removeItem(DEMO_REGISTERED_RECEIPTS_KEY);
     } catch {}
   }
 }
@@ -495,6 +505,7 @@ export function handleDemoPropertyApiRequest<T>(url: string, options: RequestIni
   if (url === '/api/property-suite/workspace' && method === 'GET') {
     const demoUser = createSyntheticDemoSession();
     ws.contracts = mergeWorkspaceContracts(ws.contracts, 'demo_local_session', 'demo@example.invalid', true);
+    ws.receipts = mergeWorkspaceReceipts(ws.receipts, 'demo_local_session', 'demo@example.invalid', true);
     return {
       ok: true,
       workspace: ws,
@@ -570,13 +581,31 @@ export function handleDemoPropertyApiRequest<T>(url: string, options: RequestIni
     }
   }
   if (url === '/api/property-suite/receipts' && method === 'POST') {
-    const receipt: PropertyReceipt = {
-      id: `rcp_demo_${Date.now()}`,
-      receiptNumber: String(body.receiptNumber || `PI-DEMO-${ws.receipts.length + 1}`),
-      propertyId: String(body.propertyId || ''),
-      propertyNameEN: String(body.propertyNameEN || 'Sample Unit'),
-      propertyNameAR: String(body.propertyNameAR || ''),
-      unitCode: String(body.unitCode || 'DEMO'),
+    const demoScopeId = 'demo_local_session';
+    const demoEmail = 'demo@example.invalid';
+    const existingReceipts = mergeWorkspaceReceipts(ws.receipts, demoScopeId, demoEmail, true);
+    const matchedProp = body.propertyId ? ws.properties.find(p => p.id === body.propertyId) : undefined;
+    const baseRent = Number(body.baseRent || 0);
+    const utilitiesAmount = Number(body.utilitiesAmount || 0);
+    const securityDepositAmount = Number(body.securityDepositAmount || 0);
+    const vatRate = Number(body.vatRate || 0);
+    const vatAmount =
+      body.vatAmount !== undefined && body.vatAmount !== null
+        ? Number(body.vatAmount)
+        : Math.round((baseRent + utilitiesAmount) * (vatRate / 100) * 100) / 100;
+    const totalAmount =
+      body.totalAmount !== undefined && body.totalAmount !== null
+        ? Number(body.totalAmount)
+        : Math.round((baseRent + utilitiesAmount + securityDepositAmount + vatAmount) * 100) / 100;
+    const rawId = typeof body.id === 'string' && body.id.trim() ? body.id.trim() : `rcp_demo_${Date.now()}`;
+    const receipt = normalizeStoredPropertyReceipt({
+      ...body,
+      id: rawId,
+      receiptNumber: String(body.receiptNumber || generateReceiptNumber(existingReceipts.length, 'PI-DEMO')),
+      propertyId: String(matchedProp?.id || body.propertyId || ''),
+      propertyNameEN: String(body.propertyNameEN || matchedProp?.nameEN || 'Sample Unit'),
+      propertyNameAR: String(body.propertyNameAR || matchedProp?.nameAR || ''),
+      unitCode: String(body.unitCode || matchedProp?.code || 'DEMO'),
       tenantName: String(body.tenantName || ''),
       tenantPhone: String(body.tenantPhone || ''),
       tenantEmail: String(body.tenantEmail || ''),
@@ -586,55 +615,98 @@ export function handleDemoPropertyApiRequest<T>(url: string, options: RequestIni
       billingPeriod: String(body.billingPeriod || 'Sample Period'),
       category: body.category || 'Monthly Rent',
       paymentMethod: body.paymentMethod || 'Instapay',
-      baseRent: Number(body.baseRent || 0),
-      utilitiesAmount: Number(body.utilitiesAmount || 0),
-      securityDepositAmount: Number(body.securityDepositAmount || 0),
-      vatRate: Number(body.vatRate || 0),
-      vatAmount: Number(body.vatAmount || 0),
-      totalAmount: Number(body.totalAmount || 0),
-      currency: body.currency || 'EGP',
+      baseRent,
+      utilitiesAmount,
+      securityDepositAmount,
+      vatRate,
+      vatAmount,
+      totalAmount,
+      currency: body.currency || matchedProp?.currency || 'EGP',
       status: body.status || 'Paid',
       notesEN: String(body.notesEN || ''),
       notesAR: String(body.notesAR || ''),
       customFieldValues: body.customFieldValues || {},
-      dispatchHistory: [],
-      createdAt: now,
-      createdBy: 'Demo Sandbox',
+      dispatchHistory: Array.isArray(body.dispatchHistory) ? body.dispatchHistory : [],
+      createdAt: body.createdAt || now,
+      createdBy: body.createdBy || 'Demo Sandbox',
+      syncPending: false,
       updatedAt: now
-    };
-    ws.receipts = [receipt, ...ws.receipts];
-    return { ok: true, receipt } as unknown as T;
+    });
+    const saved = upsertLocalReceipt(receipt, demoScopeId, demoEmail, true);
+    ws.receipts = [saved, ...ws.receipts.filter(r => r.id !== saved.id)];
+    ws.updatedAt = now;
+    return { ok: true, receipt: saved } as unknown as T;
   }
   if (url.startsWith('/api/property-suite/receipts/') && url.endsWith('/dispatch') && method === 'POST') {
+    const demoScopeId = 'demo_local_session';
+    const demoEmail = 'demo@example.invalid';
     const parts = url.split('/');
     const id = decodeURIComponent(parts[parts.length - 2] || '');
-    const r = ws.receipts.find(x => x.id === id);
+    const r =
+      ws.receipts.find(x => x.id === id) ||
+      loadLocalReceipts(demoScopeId, demoEmail, true).find(x => x.id === id);
     if (r) {
-      r.dispatchHistory = [
-        {
-          id: `dsp_demo_${Date.now()}`,
-          channel: (body.channel || 'Print') as DispatchChannel,
-          recipient: String(body.recipient || r.tenantEmail || ''),
-          dispatchedAt: now,
-          dispatchedBy: 'Demo Sandbox',
-          deliveryStatus: 'Simulated (In-Memory Demo)'
-        },
-        ...(r.dispatchHistory || [])
-      ];
-      return { ok: true, receipt: r } as unknown as T;
+      const updated = normalizeStoredPropertyReceipt({
+        ...r,
+        dispatchHistory: [
+          {
+            id: `dsp_demo_${Date.now()}`,
+            channel: (body.channel || 'Print') as DispatchChannel,
+            recipient: String(body.recipient || r.tenantEmail || ''),
+            dispatchedAt: now,
+            dispatchedBy: 'Demo Sandbox',
+            deliveryStatus: 'Simulated (In-Memory Demo)'
+          },
+          ...(r.dispatchHistory || [])
+        ],
+        syncPending: false,
+        updatedAt: now
+      });
+      upsertLocalReceipt(updated, demoScopeId, demoEmail, true);
+      ws.receipts = [updated, ...ws.receipts.filter(x => x.id !== id)];
+      ws.updatedAt = now;
+      return { ok: true, receipt: updated } as unknown as T;
     }
   }
   if (url.startsWith('/api/property-suite/receipts/') && method === 'PUT') {
+    const demoScopeId = 'demo_local_session';
+    const demoEmail = 'demo@example.invalid';
     const id = decodeURIComponent(url.split('/').pop() || '');
     const idx = ws.receipts.findIndex(r => r.id === id);
-    if (idx >= 0) {
-      ws.receipts[idx] = { ...ws.receipts[idx], ...body, updatedAt: now };
-      return { ok: true, receipt: ws.receipts[idx] } as unknown as T;
+    const localMatch = idx < 0 ? loadLocalReceipts(demoScopeId, demoEmail, true).find(r => r.id === id) : undefined;
+    const baseReceipt = idx >= 0 ? ws.receipts[idx] : localMatch;
+    if (baseReceipt) {
+      const matchedProp = body.propertyId ? ws.properties.find(p => p.id === body.propertyId) : undefined;
+      const updated = normalizeStoredPropertyReceipt({
+        ...baseReceipt,
+        ...body,
+        id,
+        ...(matchedProp
+          ? {
+              propertyId: matchedProp.id,
+              propertyNameEN: body.propertyNameEN || matchedProp.nameEN,
+              propertyNameAR: body.propertyNameAR || matchedProp.nameAR,
+              unitCode: body.unitCode || matchedProp.code
+            }
+          : {}),
+        syncPending: false,
+        updatedAt: now
+      });
+      upsertLocalReceipt(updated, demoScopeId, demoEmail, true);
+      if (idx >= 0) {
+        ws.receipts[idx] = updated;
+      } else {
+        ws.receipts = [updated, ...ws.receipts];
+      }
+      ws.updatedAt = now;
+      return { ok: true, receipt: updated } as unknown as T;
     }
   }
   if (url.startsWith('/api/property-suite/receipts/') && method === 'DELETE') {
     const id = decodeURIComponent(url.split('/').pop() || '');
     ws.receipts = ws.receipts.filter(r => r.id !== id);
+    removeLocalReceipt(id, 'demo_local_session', 'demo@example.invalid', true);
+    ws.updatedAt = now;
     return { ok: true, deletedId: id } as unknown as T;
   }
   if (url === '/api/property-suite/template' && method === 'PUT') {

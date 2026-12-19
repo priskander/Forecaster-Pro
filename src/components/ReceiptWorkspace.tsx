@@ -28,6 +28,7 @@ import { mergeWorkspaceTenants } from '../utils/personalIdStore';
 import { canWriteWorkspaceRecords, hasPrivilege, isReadOnlyViewerSession } from '../utils/privileges';
 import { mergeWorkspaceContracts } from '../utils/contractStore';
 import { mergeWorkspaceProperties } from '../utils/propertyStore';
+import { mergeWorkspaceReceipts } from '../utils/receiptStore';
 import {
   normalizePropertyReceipt,
   normalizePropertyUnit,
@@ -127,8 +128,11 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     [contracts, user?.id, user?.email, user?.isDemo, refreshTick]
   );
   const safeReceipts = useMemo(
-    () => (Array.isArray(receipts) ? receipts.filter(Boolean).map((r, idx) => normalizePropertyReceipt(r, idx)) : []),
-    [receipts]
+    () =>
+      mergeWorkspaceReceipts(receipts, user?.id, user?.email, user?.isDemo)
+        .filter(Boolean)
+        .map((r, idx) => normalizePropertyReceipt(r, idx)),
+    [receipts, user?.id, user?.email, user?.isDemo, refreshTick]
   );
   const safeTemplate = useMemo(() => normalizeReceiptTemplate(template), [template]);
 
@@ -505,8 +509,24 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     }
     setSaving(true);
     try {
+      const matchedUnit = safeProperties.find(p => p.id === propertyId);
+      const baseRentVal = safeNumber(baseRent, 0);
+      const utilitiesVal = safeTemplate.showUtilitiesModule ? safeNumber(utilitiesAmount, 0) : 0;
+      const depositVal = safeTemplate.showSecurityDepositModule ? safeNumber(securityDepositAmount, 0) : 0;
+      const vatRateVal = safeTemplate.showVatModule ? safeNumber(vatRate, 0) : 0;
+      const vatAmountVal = Math.round((baseRentVal + utilitiesVal) * (vatRateVal / 100) * 100) / 100;
+      const totalAmountVal = Math.round((baseRentVal + utilitiesVal + depositVal + vatAmountVal) * 100) / 100;
+      const userScope = { id: user?.id, email: user?.email, isDemo: Boolean(user?.isDemo) };
+
       const payload: Partial<PropertyReceipt> = {
         propertyId,
+        ...(matchedUnit
+          ? {
+              propertyNameEN: matchedUnit.nameEN,
+              propertyNameAR: matchedUnit.nameAR,
+              unitCode: matchedUnit.code
+            }
+          : {}),
         tenantIds: linkedTenantIds,
         coTenants,
         tenantName,
@@ -516,24 +536,27 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
         billingPeriod,
         category,
         paymentMethod,
-        baseRent: safeNumber(baseRent, 0),
-        utilitiesAmount: safeTemplate.showUtilitiesModule ? safeNumber(utilitiesAmount, 0) : 0,
-        securityDepositAmount: safeTemplate.showSecurityDepositModule ? safeNumber(securityDepositAmount, 0) : 0,
-        vatRate: safeTemplate.showVatModule ? safeNumber(vatRate, 0) : 0,
+        baseRent: baseRentVal,
+        utilitiesAmount: utilitiesVal,
+        securityDepositAmount: depositVal,
+        vatRate: vatRateVal,
+        vatAmount: vatAmountVal,
+        totalAmount: totalAmountVal,
         currency,
         status,
         notesEN,
         notesAR,
-        customFieldValues
+        customFieldValues,
+        createdBy: editingReceipt?.createdBy || user?.name || user?.email || 'Workspace User'
       };
 
       if (editingReceipt) {
-        const res = await propertyApi.updateReceipt(token, editingReceipt.id, payload);
+        const res = await propertyApi.updateReceipt(token, editingReceipt.id, payload, userScope);
         onReceiptUpdated(res.receipt);
         setSelectedId(res.receipt.id);
         onNotify('success', `Updated receipt ${res.receipt.receiptNumber}.`);
       } else {
-        const res = await propertyApi.createReceipt(token, payload);
+        const res = await propertyApi.createReceipt(token, payload, userScope);
         onReceiptCreated(res.receipt);
         setSelectedId(res.receipt.id);
         onNotify('success', `Issued official receipt ${res.receipt.receiptNumber}.`);
@@ -553,7 +576,8 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       return;
     }
     try {
-      await propertyApi.deleteReceipt(token, confirmDeleteTarget.id);
+      const userScope = { id: user?.id, email: user?.email, isDemo: Boolean(user?.isDemo) };
+      await propertyApi.deleteReceipt(token, confirmDeleteTarget.id, userScope);
       onReceiptDeleted(confirmDeleteTarget.id);
       onNotify('success', `Deleted receipt ${confirmDeleteTarget.receiptNumber} and logged audit entry.`);
       setConfirmDeleteTarget(null);
@@ -568,7 +592,8 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       return;
     }
     try {
-      const res = await propertyApi.dispatchReceipt(token, receipt.id, channel, receipt.tenantName);
+      const userScope = { id: user?.id, email: user?.email, isDemo: Boolean(user?.isDemo) };
+      const res = await propertyApi.dispatchReceipt(token, receipt.id, channel, receipt.tenantName, userScope);
       onReceiptUpdated(res.receipt);
       document.body.dataset.printTarget = 'receipt';
       const cleanupPrint = () => {
@@ -615,11 +640,13 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       return;
     }
     try {
+      const userScope = { id: user?.id, email: user?.email, isDemo: Boolean(user?.isDemo) };
       const res = await propertyApi.dispatchReceipt(
         token,
         dispatchReceipt.id,
         dispatchChannel,
-        dispatchRecipient
+        dispatchRecipient,
+        userScope
       );
       onReceiptUpdated(res.receipt);
       onNotify('success', `Logged ${dispatchChannel} dispatch to ${dispatchRecipient || dispatchReceipt.tenantName}.`);

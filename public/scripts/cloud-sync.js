@@ -273,6 +273,24 @@
     }
   }
 
+  function hydrateRegisteredReceiptsAfterRestore(receiptsList, mode) {
+    if (isCloudSyncDemoMode() || typeof localStorage === 'undefined') return;
+    const scope = getRegisteredTenantsUserScope();
+    if (scope.isDemo || scope.scopeKey === 'demo') return;
+
+    if (typeof window !== 'undefined' && window.ForecasterReceiptStore && typeof window.ForecasterReceiptStore.hydrateRegisteredReceiptsFromBackup === 'function') {
+      try {
+        window.ForecasterReceiptStore.hydrateRegisteredReceiptsFromBackup(
+          receiptsList,
+          mode === 'replace' ? 'replace' : 'merge',
+          scope.userId,
+          scope.email,
+          false
+        );
+      } catch (_) {}
+    }
+  }
+
   const LOCAL_SNAPSHOT_STORAGE_KEYS = [
     'pro_transactions',
     'pro_accounts',
@@ -1077,6 +1095,9 @@
             }
             if (Array.isArray(remote.rentalReceipts)) {
               localStorage.setItem('pro_rental_receipts_v1', JSON.stringify(scrubCloudStorageValue(remote.rentalReceipts)));
+              if (!this._skipReceiptHydrationInApplyRemote) {
+                hydrateRegisteredReceiptsAfterRestore(remote.rentalReceipts, 'replace');
+              }
             }
             if (Array.isArray(remote.rentalDepositDeductions)) {
               localStorage.setItem('pro_rental_deposit_deductions_v1', JSON.stringify(remote.rentalDepositDeductions));
@@ -1499,6 +1520,9 @@
         hydrateRegisteredTenantsAfterRestore(remoteVault.rentalTenants, 'merge');
       }
       mergePendingStorageList('pro_rental_receipts_v1', remoteVault.rentalReceipts);
+      if (!this._skipReceiptHydrationInApplyRemote && Array.isArray(remoteVault.rentalReceipts)) {
+        hydrateRegisteredReceiptsAfterRestore(remoteVault.rentalReceipts, 'merge');
+      }
       mergePendingStorageList('pro_rental_deposit_deductions_v1', remoteVault.rentalDepositDeductions);
       mergePendingStorageList('pro_rental_notifications_v1', remoteVault.rentalNotifications);
       if (remoteVault.rentalNotificationConfig && !hasPendingLocal) {
@@ -1645,12 +1669,14 @@
         this._skipTenantHydrationInApplyRemote = true;
         this._skipPropertyHydrationInApplyRemote = true;
         this._skipContractHydrationInApplyRemote = true;
+        this._skipReceiptHydrationInApplyRemote = true;
         try {
           this.applyRemoteData(data.vault);
         } finally {
           this._skipTenantHydrationInApplyRemote = false;
           this._skipPropertyHydrationInApplyRemote = false;
           this._skipContractHydrationInApplyRemote = false;
+          this._skipReceiptHydrationInApplyRemote = false;
         }
       }
       if (!isCloudSyncDemoMode() && restoresRentals) {
@@ -1668,6 +1694,11 @@
           ? data.vault.rentalContracts
           : (Array.isArray(backupData?.modules?.rentals?.contracts) ? backupData.modules.rentals.contracts : (Array.isArray(backupData?.rentalContracts) ? backupData.rentalContracts : []));
         hydrateRegisteredContractsAfterRestore(restoredContracts, mode === 'replace' ? 'replace' : 'merge');
+
+        const restoredReceipts = (data.vault && Array.isArray(data.vault.rentalReceipts))
+          ? data.vault.rentalReceipts
+          : (Array.isArray(backupData?.modules?.rentals?.receipts) ? backupData.modules.rentals.receipts : (Array.isArray(backupData?.rentalReceipts) ? backupData.rentalReceipts : []));
+        hydrateRegisteredReceiptsAfterRestore(restoredReceipts, mode === 'replace' ? 'replace' : 'merge');
       }
       if (window.ForecasterSupabase && typeof window.ForecasterSupabase.restoreBackupToSupabase === 'function') {
         await window.ForecasterSupabase.restoreBackupToSupabase(backupData, mode, selectedModules);

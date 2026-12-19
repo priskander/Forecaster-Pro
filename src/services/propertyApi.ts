@@ -53,6 +53,16 @@ import {
   restoreLocalContractSnapshot,
   upsertLocalContract
 } from '../utils/contractStore';
+import {
+  dispatchReceiptWorkspaceRefresh,
+  generateReceiptNumber,
+  loadLocalReceipts,
+  mergeWorkspaceReceipts,
+  normalizeStoredPropertyReceipt,
+  removeLocalReceipt,
+  restoreLocalReceiptSnapshot,
+  upsertLocalReceipt
+} from '../utils/receiptStore';
 
 interface UserScopeContext {
   id?: string;
@@ -360,6 +370,7 @@ export const propertyApi = {
       normDemo.tenants = mergeWorkspaceTenants(normDemo.tenants, scope.id || 'demo_local_session', scope.email, true);
       normDemo.properties = mergeWorkspaceProperties(normDemo.properties, scope.id || 'demo_local_session', scope.email, true);
       normDemo.contracts = mergeWorkspaceContracts(normDemo.contracts, scope.id || 'demo_local_session', scope.email, true);
+      normDemo.receipts = mergeWorkspaceReceipts(normDemo.receipts, scope.id || 'demo_local_session', scope.email, true);
       return {
         ...demoRes,
         workspace: normDemo
@@ -376,6 +387,7 @@ export const propertyApi = {
       normWs.tenants = mergeWorkspaceTenants(normWs.tenants, scope.id, scope.email, scope.isDemo);
       normWs.properties = mergeWorkspaceProperties(normWs.properties, scope.id, scope.email, scope.isDemo);
       normWs.contracts = mergeWorkspaceContracts(normWs.contracts, scope.id, scope.email, scope.isDemo);
+      normWs.receipts = mergeWorkspaceReceipts(normWs.receipts, scope.id, scope.email, scope.isDemo);
       return {
         ...res,
         workspace: normWs
@@ -406,7 +418,7 @@ export const propertyApi = {
             landlord: hydratedLandlord,
             tenants: mergeWorkspaceTenants([], u.id, u.email, u.isDemo),
             properties: mergeWorkspaceProperties([], u.id, u.email, u.isDemo),
-            receipts: [],
+            receipts: mergeWorkspaceReceipts([], u.id, u.email, u.isDemo),
             contracts: mergeWorkspaceContracts([], u.id, u.email, u.isDemo),
             template: createDefaultReceiptTemplate({
               landlordNameEN: u.name,
@@ -459,7 +471,7 @@ export const propertyApi = {
                 landlord: hydratedLandlord,
                 tenants: mergeWorkspaceTenants([], cachedUser.id, cachedUser.email, Boolean(cachedUser.isDemo)),
                 properties: mergeWorkspaceProperties([], cachedUser.id, cachedUser.email, Boolean(cachedUser.isDemo)),
-                receipts: [],
+                receipts: mergeWorkspaceReceipts([], cachedUser.id, cachedUser.email, Boolean(cachedUser.isDemo)),
                 contracts: mergeWorkspaceContracts([], cachedUser.id, cachedUser.email, Boolean(cachedUser.isDemo)),
                 template: createDefaultReceiptTemplate({
                   landlordNameEN: cachedUser.name,
@@ -1093,40 +1105,299 @@ export const propertyApi = {
     return { ok: true, property: normalizeStoredPropertyUnit(localProperty), synced: false, offlineSaved: true };
   },
 
-  createReceipt(token: string, payload: Partial<PropertyReceipt>) {
-    return requestJson<{ ok: boolean; receipt: PropertyReceipt; auditEvent?: AuditEventPayload }>(
-      '/api/property-suite/receipts',
-      { method: 'POST', body: JSON.stringify(payload) },
-      token
+  async createReceipt(token: string, payload: Partial<PropertyReceipt>, userScope?: UserScopeContext) {
+    const scope = resolveUserScopeContext(userScope);
+    const now = new Date().toISOString();
+
+    if (token === DEMO_MEMORY_TOKEN) {
+      const demoRes = handleDemoPropertyApiRequest<{ ok: boolean; receipt: PropertyReceipt; auditEvent?: AuditEventPayload }>(
+        '/api/property-suite/receipts',
+        { method: 'POST', body: JSON.stringify(payload) }
+      );
+      const savedDemo = upsertLocalReceipt(
+        { ...demoRes.receipt, syncPending: false },
+        scope.id || 'demo_local_session',
+        scope.email,
+        true
+      );
+      dispatchReceiptWorkspaceRefresh();
+      return { ok: true, receipt: savedDemo, auditEvent: demoRes.auditEvent, synced: true };
+    }
+
+    const existingLocal = loadLocalReceipts(scope.id, scope.email, scope.isDemo);
+    const tempId =
+      typeof payload.id === 'string' && payload.id.trim()
+        ? payload.id.trim()
+        : `rcp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const receiptNumber = String(payload.receiptNumber || '').trim() || generateReceiptNumber(existingLocal.length);
+    const localReceipt = upsertLocalReceipt(
+      {
+        ...payload,
+        id: tempId,
+        receiptNumber,
+        createdAt: payload.createdAt || now,
+        createdBy: payload.createdBy || scope.email || 'Local Workspace',
+        syncPending: true,
+        updatedAt: now
+      },
+      scope.id,
+      scope.email,
+      scope.isDemo
     );
+    dispatchReceiptWorkspaceRefresh();
+
+    try {
+      const res = await requestJson<{ ok: boolean; receipt: PropertyReceipt; auditEvent?: AuditEventPayload }>(
+        '/api/property-suite/receipts',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            ...payload,
+            id: localReceipt.id,
+            receiptNumber: localReceipt.receiptNumber
+          })
+        },
+        token
+      );
+      if (res?.receipt) {
+        const reconciled = upsertLocalReceipt(
+          { ...localReceipt, ...res.receipt, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo,
+          localReceipt.id
+        );
+        dispatchReceiptWorkspaceRefresh();
+        return { ok: true, receipt: reconciled, auditEvent: res.auditEvent, synced: true };
+      }
+    } catch (err) {
+      if (!shouldFallbackOffline(err)) {
+        removeLocalReceipt(localReceipt.id, scope.id, scope.email, scope.isDemo);
+        dispatchReceiptWorkspaceRefresh();
+        throw err;
+      }
+    }
+
+    return { ok: true, receipt: localReceipt, synced: false, offlineSaved: true };
   },
 
-  updateReceipt(token: string, id: string, payload: Partial<PropertyReceipt>) {
-    return requestJson<{ ok: boolean; receipt: PropertyReceipt; auditEvent?: AuditEventPayload }>(
-      `/api/property-suite/receipts/${encodeURIComponent(id)}`,
-      { method: 'PUT', body: JSON.stringify(payload) },
-      token
+  async updateReceipt(token: string, id: string, payload: Partial<PropertyReceipt>, userScope?: UserScopeContext) {
+    const scope = resolveUserScopeContext(userScope);
+    const now = new Date().toISOString();
+
+    if (token === DEMO_MEMORY_TOKEN) {
+      const demoRes = handleDemoPropertyApiRequest<{ ok: boolean; receipt: PropertyReceipt; auditEvent?: AuditEventPayload }>(
+        `/api/property-suite/receipts/${encodeURIComponent(id)}`,
+        { method: 'PUT', body: JSON.stringify(payload) }
+      );
+      const savedDemo = upsertLocalReceipt(
+        { ...demoRes.receipt, syncPending: false },
+        scope.id || 'demo_local_session',
+        scope.email,
+        true
+      );
+      dispatchReceiptWorkspaceRefresh();
+      return { ok: true, receipt: savedDemo, auditEvent: demoRes.auditEvent, synced: true };
+    }
+
+    const prevLocal = loadLocalReceipts(scope.id, scope.email, scope.isDemo).find(r => r.id === id);
+    const localReceipt = upsertLocalReceipt(
+      { ...(prevLocal || {}), ...payload, id, syncPending: true, updatedAt: now },
+      scope.id,
+      scope.email,
+      scope.isDemo
     );
+    dispatchReceiptWorkspaceRefresh();
+
+    try {
+      const res = await requestJson<{ ok: boolean; receipt: PropertyReceipt; auditEvent?: AuditEventPayload }>(
+        `/api/property-suite/receipts/${encodeURIComponent(id)}`,
+        { method: 'PUT', body: JSON.stringify(payload) },
+        token
+      );
+      if (res?.receipt) {
+        const reconciled = upsertLocalReceipt(
+          { ...localReceipt, ...res.receipt, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        );
+        dispatchReceiptWorkspaceRefresh();
+        return { ok: true, receipt: reconciled, auditEvent: res.auditEvent, synced: true };
+      }
+    } catch (err) {
+      if (Number((err as any)?.status || 0) === 404) {
+        try {
+          const promoted = await requestJson<{ ok: boolean; receipt: PropertyReceipt; auditEvent?: AuditEventPayload }>(
+            '/api/property-suite/receipts',
+            { method: 'POST', body: JSON.stringify({ ...localReceipt, ...payload, id }) },
+            token
+          );
+          if (promoted?.receipt) {
+            const reconciled = upsertLocalReceipt(
+              { ...localReceipt, ...promoted.receipt, syncPending: false },
+              scope.id,
+              scope.email,
+              scope.isDemo,
+              id
+            );
+            dispatchReceiptWorkspaceRefresh();
+            return { ok: true, receipt: reconciled, auditEvent: promoted.auditEvent, synced: true };
+          }
+        } catch (postErr) {
+          if (!shouldFallbackOffline(postErr)) {
+            if (prevLocal) {
+              restoreLocalReceiptSnapshot(prevLocal, scope.id, scope.email, scope.isDemo);
+            } else {
+              removeLocalReceipt(id, scope.id, scope.email, scope.isDemo);
+            }
+            dispatchReceiptWorkspaceRefresh();
+            throw postErr;
+          }
+        }
+      } else if (!shouldFallbackOffline(err)) {
+        if (prevLocal) {
+          restoreLocalReceiptSnapshot(prevLocal, scope.id, scope.email, scope.isDemo);
+        } else {
+          removeLocalReceipt(id, scope.id, scope.email, scope.isDemo);
+        }
+        dispatchReceiptWorkspaceRefresh();
+        throw err;
+      }
+    }
+
+    return { ok: true, receipt: normalizeStoredPropertyReceipt(localReceipt), synced: false, offlineSaved: true };
   },
 
-  deleteReceipt(token: string, id: string) {
-    return requestJson<{ ok: boolean; deletedId: string; auditEvent?: AuditEventPayload }>(
-      `/api/property-suite/receipts/${encodeURIComponent(id)}`,
-      { method: 'DELETE' },
-      token
-    );
+  async deleteReceipt(token: string, id: string, userScope?: UserScopeContext) {
+    const scope = resolveUserScopeContext(userScope);
+
+    if (token === DEMO_MEMORY_TOKEN) {
+      const demoRes = handleDemoPropertyApiRequest<{ ok: boolean; deletedId: string; auditEvent?: AuditEventPayload }>(
+        `/api/property-suite/receipts/${encodeURIComponent(id)}`,
+        { method: 'DELETE' }
+      );
+      removeLocalReceipt(id, scope.id || 'demo_local_session', scope.email, true);
+      dispatchReceiptWorkspaceRefresh();
+      return { ok: true, deletedId: demoRes.deletedId || id, auditEvent: demoRes.auditEvent, synced: true };
+    }
+
+    const prevLocal = loadLocalReceipts(scope.id, scope.email, scope.isDemo).find(r => r.id === id);
+    removeLocalReceipt(id, scope.id, scope.email, scope.isDemo);
+    dispatchReceiptWorkspaceRefresh();
+
+    try {
+      const res = await requestJson<{ ok: boolean; deletedId: string; auditEvent?: AuditEventPayload }>(
+        `/api/property-suite/receipts/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        token
+      );
+      return { ok: true, deletedId: res?.deletedId || id, auditEvent: res?.auditEvent, synced: true };
+    } catch (err) {
+      const status = Number((err as any)?.status || 0);
+      if (status !== 404 && !shouldFallbackOffline(err)) {
+        if (prevLocal) {
+          restoreLocalReceiptSnapshot(prevLocal, scope.id, scope.email, scope.isDemo);
+          dispatchReceiptWorkspaceRefresh();
+        }
+        throw err;
+      }
+    }
+
+    return { ok: true, deletedId: id, synced: false, offlineSaved: true };
   },
 
-  dispatchReceipt(token: string, id: string, channel: DispatchChannel, recipient?: string) {
-    return requestJson<{
-      ok: boolean;
-      receipt: PropertyReceipt;
-      auditEvent?: AuditEventPayload;
-    }>(
-      `/api/property-suite/receipts/${encodeURIComponent(id)}/dispatch`,
-      { method: 'POST', body: JSON.stringify({ channel, recipient }) },
-      token
-    );
+  async dispatchReceipt(
+    token: string,
+    id: string,
+    channel: DispatchChannel,
+    recipient?: string,
+    userScope?: UserScopeContext
+  ) {
+    const scope = resolveUserScopeContext(userScope);
+    const now = new Date().toISOString();
+
+    if (token === DEMO_MEMORY_TOKEN) {
+      const demoRes = handleDemoPropertyApiRequest<{
+        ok: boolean;
+        receipt: PropertyReceipt;
+        auditEvent?: AuditEventPayload;
+      }>(
+        `/api/property-suite/receipts/${encodeURIComponent(id)}/dispatch`,
+        { method: 'POST', body: JSON.stringify({ channel, recipient }) }
+      );
+      if (demoRes?.receipt) {
+        const savedDemo = upsertLocalReceipt(
+          { ...demoRes.receipt, syncPending: false },
+          scope.id || 'demo_local_session',
+          scope.email,
+          true
+        );
+        dispatchReceiptWorkspaceRefresh();
+        return { ok: true, receipt: savedDemo, auditEvent: demoRes.auditEvent, synced: true };
+      }
+      return demoRes;
+    }
+
+    const prevLocal = loadLocalReceipts(scope.id, scope.email, scope.isDemo).find(r => r.id === id);
+    const localUpdated = prevLocal
+      ? upsertLocalReceipt(
+          {
+            ...prevLocal,
+            dispatchHistory: [
+              {
+                id: `dsp_local_${Date.now()}`,
+                channel,
+                recipient: String(recipient || prevLocal.tenantEmail || prevLocal.tenantPhone || prevLocal.tenantName || ''),
+                dispatchedAt: now,
+                dispatchedBy: scope.email || 'Local Workspace',
+                deliveryStatus: 'recorded_offline'
+              },
+              ...(prevLocal.dispatchHistory || [])
+            ],
+            syncPending: true,
+            updatedAt: now
+          },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        )
+      : null;
+    if (localUpdated) {
+      dispatchReceiptWorkspaceRefresh();
+    }
+
+    try {
+      const res = await requestJson<{
+        ok: boolean;
+        receipt: PropertyReceipt;
+        auditEvent?: AuditEventPayload;
+      }>(
+        `/api/property-suite/receipts/${encodeURIComponent(id)}/dispatch`,
+        { method: 'POST', body: JSON.stringify({ channel, recipient }) },
+        token
+      );
+      if (res?.receipt) {
+        const reconciled = upsertLocalReceipt(
+          { ...res.receipt, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        );
+        dispatchReceiptWorkspaceRefresh();
+        return { ok: true, receipt: reconciled, auditEvent: res.auditEvent, synced: true };
+      }
+      return res;
+    } catch (err) {
+      if (!shouldFallbackOffline(err) || !localUpdated) {
+        if (prevLocal) {
+          restoreLocalReceiptSnapshot(prevLocal, scope.id, scope.email, scope.isDemo);
+          dispatchReceiptWorkspaceRefresh();
+        }
+        throw err;
+      }
+      return { ok: true, receipt: localUpdated, synced: false, offlineSaved: true };
+    }
   },
 
   updateTemplate(token: string, template: ReceiptTemplateConfig) {

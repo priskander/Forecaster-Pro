@@ -3092,8 +3092,33 @@
         if (rentalIsDemo()) {
           if (window.__forecasterRentalEmbed && typeof window.__forecasterRentalEmbed.addDemoReceipt === 'function') {
             window.__forecasterRentalEmbed.addDemoReceipt(receiptPayload);
+          } else if (window.ForecasterReceiptStore && typeof window.ForecasterReceiptStore.upsertLocalReceipt === 'function') {
+            window.ForecasterReceiptStore.upsertLocalReceipt(
+              Object.assign({}, receiptPayload, { syncPending: false }),
+              'demo_local_session',
+              'demo@example.invalid',
+              true
+            );
+            dispatchRentalWorkspaceRefresh();
           }
         } else {
+          let scopeUserId = '';
+          let scopeEmail = '';
+          try {
+            const rawAuthUser = window.localStorage ? window.localStorage.getItem('forecaster_auth_user') : null;
+            const parsedAuthUser = rawAuthUser ? JSON.parse(rawAuthUser) : null;
+            scopeUserId = (parsedAuthUser && parsedAuthUser.id) ? String(parsedAuthUser.id) : '';
+            scopeEmail = (parsedAuthUser && parsedAuthUser.email) ? String(parsedAuthUser.email) : '';
+          } catch (_) {}
+          if (window.ForecasterReceiptStore && typeof window.ForecasterReceiptStore.upsertLocalReceipt === 'function') {
+            window.ForecasterReceiptStore.upsertLocalReceipt(
+              Object.assign({}, receiptPayload, { syncPending: true }),
+              scopeUserId,
+              scopeEmail,
+              false
+            );
+            dispatchRentalWorkspaceRefresh();
+          }
           void resolveSupabaseBearerToken().then(function (tok) {
             const headers = { 'Content-Type': 'application/json' };
             if (tok) headers.Authorization = `Bearer ${tok}`;
@@ -3104,7 +3129,23 @@
               body: JSON.stringify(receiptPayload)
             });
           }).then(function (resp) {
-            if (resp && resp.ok) {
+            if (!resp) return;
+            if (resp.ok) {
+              return resp.json().catch(function () { return null; }).then(function (data) {
+                if (data && data.receipt && window.ForecasterReceiptStore && typeof window.ForecasterReceiptStore.upsertLocalReceipt === 'function') {
+                  window.ForecasterReceiptStore.upsertLocalReceipt(
+                    Object.assign({}, receiptPayload, data.receipt, { syncPending: false }),
+                    scopeUserId,
+                    scopeEmail,
+                    false,
+                    receiptPayload.id
+                  );
+                }
+                dispatchRentalWorkspaceRefresh();
+              });
+            }
+            if ((resp.status === 400 || resp.status === 403) && window.ForecasterReceiptStore && typeof window.ForecasterReceiptStore.removeLocalReceipt === 'function') {
+              window.ForecasterReceiptStore.removeLocalReceipt(receiptPayload.id, scopeUserId, scopeEmail, false);
               dispatchRentalWorkspaceRefresh();
             }
           }).catch(function () {});
