@@ -1491,7 +1491,7 @@
           'pro_custom_categories', 'pro_custom_subcategories', 'pro_installment_plans_v1', 'pro_category_icon_overrides_v1', 'pro_stock', 'pro_pharmacy',
           'pro_medical_cases_v1', 'pro_medical_deduction_logs_v1', 'pro_family_members_v1',
           'pro_spare_parts', 'pro_hidden_items', 'pro_vehicles', 'pro_vehicle_fuel', 'pro_vehicle_maintenance',
-          'pro_rental_properties_v1', 'pro_registered_properties_v1', 'pro_rental_contracts_v1', 'pro_rental_tenants_v1', 'pro_registered_tenants_v1', 'pro_personal_rental_id_v1',
+          'pro_rental_properties_v1', 'pro_registered_properties_v1', 'pro_rental_contracts_v1', 'pro_registered_contracts_v1', 'pro_rental_tenants_v1', 'pro_registered_tenants_v1', 'pro_personal_rental_id_v1',
           'pro_rental_receipts_v1', 'pro_rental_deposit_deductions_v1', 'pro_rental_notifications_v1',
           'pro_rental_notification_config_v1', 'pro_rental_suite_config_v1',
           'pro_notification_read_signatures_v2', 'pro_notification_read_signatures', 'pro_privacy_mask_v1'

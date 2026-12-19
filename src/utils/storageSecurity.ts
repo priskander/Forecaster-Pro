@@ -13,6 +13,15 @@ import type {
 } from '../types/propertyReceipt';
 import { createDefaultContractTemplate } from './contractTemplate';
 import { createDefaultReceiptTemplate } from './receiptNormalizer';
+import {
+  DEMO_REGISTERED_CONTRACTS_KEY,
+  generateContractNumber,
+  loadLocalContracts,
+  mergeWorkspaceContracts,
+  normalizeStoredLeaseContract,
+  removeLocalContract,
+  upsertLocalContract
+} from './contractStore';
 
 export const DEMO_MEMORY_TOKEN = '__demo_memory__';
 
@@ -460,6 +469,11 @@ export function getDemoMemoryWorkspace(): PropertyWorkspace {
 
 export function resetDemoMemoryWorkspace(): void {
   _demoWorkspaceState = null;
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.removeItem(DEMO_REGISTERED_CONTRACTS_KEY);
+    } catch {}
+  }
 }
 
 export function handleDemoPropertyApiRequest<T>(url: string, options: RequestInit = {}): T {
@@ -480,6 +494,7 @@ export function handleDemoPropertyApiRequest<T>(url: string, options: RequestIni
   }
   if (url === '/api/property-suite/workspace' && method === 'GET') {
     const demoUser = createSyntheticDemoSession();
+    ws.contracts = mergeWorkspaceContracts(ws.contracts, 'demo_local_session', 'demo@example.invalid', true);
     return {
       ok: true,
       workspace: ws,
@@ -631,44 +646,69 @@ export function handleDemoPropertyApiRequest<T>(url: string, options: RequestIni
     return { ok: true, contractTemplate: ws.contractTemplate } as unknown as T;
   }
   if (url === '/api/property-suite/contracts' && method === 'POST') {
+    const demoScopeId = 'demo_local_session';
+    const demoEmail = 'demo@example.invalid';
+    const existingContracts = mergeWorkspaceContracts(ws.contracts, demoScopeId, demoEmail, true);
     const tenantIds = Array.isArray(body.tenantIds)
       ? body.tenantIds.map((x: unknown) => String(x || '').trim()).filter(Boolean)
       : body.tenantId
       ? [String(body.tenantId).trim()]
       : [];
-    const contract = {
-      id: `ct_demo_${Date.now()}`,
+    const contractNumber = String(body.contractNumber || '').trim() || generateContractNumber(existingContracts.length);
+    const rawContract = {
+      id: body.id ? String(body.id) : `ct_demo_${Date.now()}`,
       ...body,
+      contractNumber,
       tenantIds,
       tenantId: tenantIds[0] || String(body.tenantId || ''),
       createdAt: now,
       createdBy: 'Demo Sandbox',
+      syncPending: false,
       updatedAt: now
     } as LeaseContractRecord;
-    ws.contracts = [contract, ...(ws.contracts || [])];
-    return { ok: true, contract } as unknown as T;
+    const saved = upsertLocalContract(rawContract, demoScopeId, demoEmail, true);
+    ws.contracts = [saved, ...(ws.contracts || []).filter(c => c.id !== saved.id)];
+    ws.updatedAt = now;
+    return { ok: true, contract: saved } as unknown as T;
   }
   if (url.startsWith('/api/property-suite/contracts/') && method === 'PUT') {
+    const demoScopeId = 'demo_local_session';
+    const demoEmail = 'demo@example.invalid';
     const id = decodeURIComponent(url.split('/').pop() || '');
-    const idx = (ws.contracts || []).findIndex(c => c.id === id);
-    if (idx >= 0 && ws.contracts) {
+    const existingList = ws.contracts || [];
+    const idx = existingList.findIndex(c => c.id === id);
+    const localMatch = idx < 0 ? loadLocalContracts(demoScopeId, demoEmail, true).find(c => c.id === id) : undefined;
+    const baseContract = idx >= 0 ? existingList[idx] : localMatch;
+    if (baseContract) {
       const tenantIds = Array.isArray(body.tenantIds)
         ? body.tenantIds.map((x: unknown) => String(x || '').trim()).filter(Boolean)
         : body.tenantId !== undefined
         ? (body.tenantId ? [String(body.tenantId).trim()] : [])
-        : ws.contracts[idx].tenantIds;
-      ws.contracts[idx] = {
-        ...ws.contracts[idx],
+        : baseContract.tenantIds;
+      const updated = normalizeStoredLeaseContract({
+        ...baseContract,
         ...body,
+        id,
+        contractNumber: String(body.contractNumber || baseContract.contractNumber || generateContractNumber(existingList.length)).trim(),
         ...(tenantIds ? { tenantIds, tenantId: tenantIds[0] || '' } : {}),
+        syncPending: false,
         updatedAt: now
-      };
-      return { ok: true, contract: ws.contracts[idx] } as unknown as T;
+      });
+      upsertLocalContract(updated, demoScopeId, demoEmail, true);
+      if (idx >= 0 && ws.contracts) {
+        ws.contracts[idx] = updated;
+      } else {
+        ws.contracts = [updated, ...existingList];
+      }
+      ws.updatedAt = now;
+      return { ok: true, contract: updated } as unknown as T;
     }
   }
   if (url.startsWith('/api/property-suite/contracts/') && method === 'DELETE') {
     const id = decodeURIComponent(url.split('/').pop() || '');
     ws.contracts = (ws.contracts || []).filter(c => c.id !== id);
+    removeLocalContract(id, 'demo_local_session', 'demo@example.invalid', true);
+    ws.updatedAt = now;
     return { ok: true, deletedId: id } as unknown as T;
   }
 

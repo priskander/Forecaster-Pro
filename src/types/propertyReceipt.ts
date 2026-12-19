@@ -234,6 +234,7 @@ export interface LeaseContractRecord {
   clauses: ContractClauseItem[];
   createdAt: string;
   createdBy: string;
+  syncPending?: boolean;
   updatedAt: string;
 }
 

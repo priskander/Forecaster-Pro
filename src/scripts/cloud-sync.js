@@ -255,6 +255,24 @@
     }
   }
 
+  function hydrateRegisteredContractsAfterRestore(contractsList, mode) {
+    if (isCloudSyncDemoMode() || typeof localStorage === 'undefined') return;
+    const scope = getRegisteredTenantsUserScope();
+    if (scope.isDemo || scope.scopeKey === 'demo') return;
+
+    if (typeof window !== 'undefined' && window.ForecasterContractStore && typeof window.ForecasterContractStore.hydrateRegisteredContractsFromBackup === 'function') {
+      try {
+        window.ForecasterContractStore.hydrateRegisteredContractsFromBackup(
+          contractsList,
+          mode === 'replace' ? 'replace' : 'merge',
+          scope.userId,
+          scope.email,
+          false
+        );
+      } catch (_) {}
+    }
+  }
+
   const LOCAL_SNAPSHOT_STORAGE_KEYS = [
     'pro_transactions',
     'pro_accounts',
@@ -1050,6 +1068,9 @@
             }
             if (Array.isArray(remote.rentalContracts)) {
               localStorage.setItem('pro_rental_contracts_v1', JSON.stringify(scrubCloudStorageValue(remote.rentalContracts)));
+              if (!this._skipContractHydrationInApplyRemote) {
+                hydrateRegisteredContractsAfterRestore(remote.rentalContracts, 'replace');
+              }
             }
             if (Array.isArray(remote.rentalTenants)) {
               localStorage.setItem('pro_rental_tenants_v1', JSON.stringify(scrubCloudStorageValue(remote.rentalTenants)));
@@ -1470,6 +1491,9 @@
         hydrateRegisteredPropertiesAfterRestore(remoteVault.rentalProperties, 'merge');
       }
       mergePendingStorageList('pro_rental_contracts_v1', remoteVault.rentalContracts);
+      if (!this._skipContractHydrationInApplyRemote && Array.isArray(remoteVault.rentalContracts)) {
+        hydrateRegisteredContractsAfterRestore(remoteVault.rentalContracts, 'merge');
+      }
       mergePendingStorageList('pro_rental_tenants_v1', remoteVault.rentalTenants);
       if (!this._skipTenantHydrationInApplyRemote && Array.isArray(remoteVault.rentalTenants)) {
         hydrateRegisteredTenantsAfterRestore(remoteVault.rentalTenants, 'merge');
@@ -1620,11 +1644,13 @@
         }
         this._skipTenantHydrationInApplyRemote = true;
         this._skipPropertyHydrationInApplyRemote = true;
+        this._skipContractHydrationInApplyRemote = true;
         try {
           this.applyRemoteData(data.vault);
         } finally {
           this._skipTenantHydrationInApplyRemote = false;
           this._skipPropertyHydrationInApplyRemote = false;
+          this._skipContractHydrationInApplyRemote = false;
         }
       }
       if (!isCloudSyncDemoMode() && restoresRentals) {
@@ -1637,6 +1663,11 @@
           ? data.vault.rentalProperties
           : (Array.isArray(backupData?.modules?.rentals?.properties) ? backupData.modules.rentals.properties : (Array.isArray(backupData?.rentalProperties) ? backupData.rentalProperties : []));
         hydrateRegisteredPropertiesAfterRestore(restoredProperties, mode === 'replace' ? 'replace' : 'merge');
+
+        const restoredContracts = (data.vault && Array.isArray(data.vault.rentalContracts))
+          ? data.vault.rentalContracts
+          : (Array.isArray(backupData?.modules?.rentals?.contracts) ? backupData.modules.rentals.contracts : (Array.isArray(backupData?.rentalContracts) ? backupData.rentalContracts : []));
+        hydrateRegisteredContractsAfterRestore(restoredContracts, mode === 'replace' ? 'replace' : 'merge');
       }
       if (window.ForecasterSupabase && typeof window.ForecasterSupabase.restoreBackupToSupabase === 'function') {
         await window.ForecasterSupabase.restoreBackupToSupabase(backupData, mode, selectedModules);

@@ -43,6 +43,7 @@ import type {
 } from '../types/propertyReceipt';
 import { createDefaultContractTemplate } from '../utils/contractTemplate';
 import { hasPrivilege, isStrictSuperAdminSession } from '../utils/privileges';
+import { mergeWorkspaceContracts } from '../utils/contractStore';
 import {
   normalizeLeaseContractRecord,
   normalizePropertyReceipt,
@@ -274,6 +275,7 @@ function RentalSuiteEmbedInner() {
           demoWs.landlord = hydrateLandlordWithPersonalId(demoWs.landlord, demoUser.id, demoUser.email, true);
           demoWs.tenants = mergeWorkspaceTenants(demoWs.tenants, demoUser.id, demoUser.email, true);
           demoWs.properties = mergeWorkspaceProperties(demoWs.properties, demoUser.id, demoUser.email, true);
+          demoWs.contracts = mergeWorkspaceContracts(demoWs.contracts, demoUser.id, demoUser.email, true);
           setWorkspace(demoWs);
           return;
         }
@@ -430,6 +432,7 @@ function RentalSuiteEmbedInner() {
         demoWs.landlord = hydrateLandlordWithPersonalId(demoWs.landlord, demoUser.id, demoUser.email, true);
         demoWs.tenants = mergeWorkspaceTenants(demoWs.tenants, demoUser.id, demoUser.email, true);
         demoWs.properties = mergeWorkspaceProperties(demoWs.properties, demoUser.id, demoUser.email, true);
+        demoWs.contracts = mergeWorkspaceContracts(demoWs.contracts, demoUser.id, demoUser.email, true);
         setWorkspace(demoWs);
       } else {
         const curUser = userRef.current;
@@ -438,7 +441,8 @@ function RentalSuiteEmbedInner() {
           return {
             ...prev,
             properties: mergeWorkspaceProperties(prev.properties || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo)),
-            tenants: mergeWorkspaceTenants(prev.tenants || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo))
+            tenants: mergeWorkspaceTenants(prev.tenants || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo)),
+            contracts: mergeWorkspaceContracts(prev.contracts || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo))
           };
         });
         if (tokenRef.current) {

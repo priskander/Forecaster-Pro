@@ -2072,6 +2072,7 @@
       rentalContracts.unshift(record);
     }
     saveRentalDatabase();
+    dispatchRentalWorkspaceRefresh();
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertRentalContract === 'function') {
       window.ForecasterSupabase.upsertRentalContract(savedRecord);
     }

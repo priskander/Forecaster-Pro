@@ -1029,12 +1029,13 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
         clauses: draftClauses
       };
 
+      const userScope = user ? { id: user.id, email: user.email, isDemo: Boolean(user.isDemo) } : undefined;
       if (editingContract) {
         if (!canEdit) {
           onNotify('error', 'Read-only viewer role cannot update lease contracts directly. Submit a change request instead.');
           return;
         }
-        const res = await propertyApi.updateContract(token, editingContract.id, payload);
+        const res = await propertyApi.updateContract(token, editingContract.id, payload, userScope);
         onContractUpdated(res.contract);
         setSelectedContractId(res.contract.id);
         onNotify('success', `Updated lease contract ${res.contract.contractNumber}.`);
@@ -1043,7 +1044,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
           onNotify('error', 'Read-only viewer role cannot create lease contracts directly. Submit a change request instead.');
           return;
         }
-        const res = await propertyApi.createContract(token, payload);
+        const res = await propertyApi.createContract(token, payload, userScope);
         onContractCreated(res.contract);
         setSelectedContractId(res.contract.id);
         onNotify('success', `Generated auto-filled contract ${res.contract.contractNumber}.`);
@@ -1062,7 +1063,8 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
       return;
     }
     try {
-      await propertyApi.deleteContract(token, id);
+      const userScope = user ? { id: user.id, email: user.email, isDemo: Boolean(user.isDemo) } : undefined;
+      await propertyApi.deleteContract(token, id, userScope);
       onContractDeleted(id);
       setConfirmDeleteContractId(null);
       onNotify('success', 'Lease contract deleted.');

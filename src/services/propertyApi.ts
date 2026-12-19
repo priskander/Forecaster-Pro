@@ -43,6 +43,16 @@ import {
   removeLocalProperty,
   upsertLocalProperty
 } from '../utils/propertyStore';
+import {
+  dispatchContractWorkspaceRefresh,
+  generateContractNumber,
+  loadLocalContracts,
+  mergeWorkspaceContracts,
+  normalizeStoredLeaseContract,
+  removeLocalContract,
+  restoreLocalContractSnapshot,
+  upsertLocalContract
+} from '../utils/contractStore';
 
 interface UserScopeContext {
   id?: string;
@@ -349,6 +359,7 @@ export const propertyApi = {
       normDemo.landlord = hydrateLandlordWithPersonalId(normDemo.landlord, scope.id || 'demo_local_session', scope.email, true);
       normDemo.tenants = mergeWorkspaceTenants(normDemo.tenants, scope.id || 'demo_local_session', scope.email, true);
       normDemo.properties = mergeWorkspaceProperties(normDemo.properties, scope.id || 'demo_local_session', scope.email, true);
+      normDemo.contracts = mergeWorkspaceContracts(normDemo.contracts, scope.id || 'demo_local_session', scope.email, true);
       return {
         ...demoRes,
         workspace: normDemo
@@ -364,6 +375,7 @@ export const propertyApi = {
       normWs.landlord = hydrateLandlordWithPersonalId(normWs.landlord, scope.id, scope.email, scope.isDemo);
       normWs.tenants = mergeWorkspaceTenants(normWs.tenants, scope.id, scope.email, scope.isDemo);
       normWs.properties = mergeWorkspaceProperties(normWs.properties, scope.id, scope.email, scope.isDemo);
+      normWs.contracts = mergeWorkspaceContracts(normWs.contracts, scope.id, scope.email, scope.isDemo);
       return {
         ...res,
         workspace: normWs
@@ -395,7 +407,7 @@ export const propertyApi = {
             tenants: mergeWorkspaceTenants([], u.id, u.email, u.isDemo),
             properties: mergeWorkspaceProperties([], u.id, u.email, u.isDemo),
             receipts: [],
-            contracts: [],
+            contracts: mergeWorkspaceContracts([], u.id, u.email, u.isDemo),
             template: createDefaultReceiptTemplate({
               landlordNameEN: u.name,
               landlordNameAR: '',
@@ -448,7 +460,7 @@ export const propertyApi = {
                 tenants: mergeWorkspaceTenants([], cachedUser.id, cachedUser.email, Boolean(cachedUser.isDemo)),
                 properties: mergeWorkspaceProperties([], cachedUser.id, cachedUser.email, Boolean(cachedUser.isDemo)),
                 receipts: [],
-                contracts: [],
+                contracts: mergeWorkspaceContracts([], cachedUser.id, cachedUser.email, Boolean(cachedUser.isDemo)),
                 template: createDefaultReceiptTemplate({
                   landlordNameEN: cachedUser.name,
                   landlordNameAR: '',
@@ -747,28 +759,196 @@ export const propertyApi = {
     );
   },
 
-  createContract(token: string, payload: Partial<LeaseContractRecord>) {
-    return requestJson<{ ok: boolean; contract: LeaseContractRecord; auditEvent?: AuditEventPayload }>(
-      '/api/property-suite/contracts',
-      { method: 'POST', body: JSON.stringify(payload) },
-      token
+  async createContract(token: string, payload: Partial<LeaseContractRecord>, userScope?: UserScopeContext) {
+    const scope = resolveUserScopeContext(userScope);
+    const now = new Date().toISOString();
+
+    if (token === DEMO_MEMORY_TOKEN) {
+      const demoRes = handleDemoPropertyApiRequest<{ ok: boolean; contract: LeaseContractRecord }>(
+        '/api/property-suite/contracts',
+        { method: 'POST', body: JSON.stringify(payload) }
+      );
+      const savedDemo = upsertLocalContract(
+        { ...demoRes.contract, syncPending: false },
+        scope.id || 'demo_local_session',
+        scope.email,
+        true
+      );
+      dispatchContractWorkspaceRefresh();
+      return { ok: true, contract: savedDemo, synced: true };
+    }
+
+    const existingLocal = loadLocalContracts(scope.id, scope.email, scope.isDemo);
+    const tempId = payload.id || `ctr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const contractNumber = String(payload.contractNumber || '').trim() || generateContractNumber(existingLocal.length);
+    const localContract = upsertLocalContract(
+      {
+        ...payload,
+        id: tempId,
+        contractNumber,
+        createdAt: payload.createdAt || now,
+        createdBy: payload.createdBy || scope.email || 'Local Workspace',
+        syncPending: true,
+        updatedAt: now
+      },
+      scope.id,
+      scope.email,
+      scope.isDemo
     );
+    dispatchContractWorkspaceRefresh();
+
+    try {
+      const res = await requestJson<{ ok: boolean; contract: LeaseContractRecord; auditEvent?: AuditEventPayload }>(
+        '/api/property-suite/contracts',
+        { method: 'POST', body: JSON.stringify({ ...payload, id: localContract.id, contractNumber: localContract.contractNumber }) },
+        token
+      );
+      if (res?.contract) {
+        const reconciled = upsertLocalContract(
+          { ...localContract, ...res.contract, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo,
+          localContract.id
+        );
+        dispatchContractWorkspaceRefresh();
+        return { ok: true, contract: reconciled, auditEvent: res.auditEvent, synced: true };
+      }
+    } catch (err) {
+      if (!shouldFallbackOffline(err)) {
+        removeLocalContract(localContract.id, scope.id, scope.email, scope.isDemo);
+        dispatchContractWorkspaceRefresh();
+        throw err;
+      }
+    }
+
+    return { ok: true, contract: localContract, synced: false, offlineSaved: true };
   },
 
-  updateContract(token: string, id: string, payload: Partial<LeaseContractRecord>) {
-    return requestJson<{ ok: boolean; contract: LeaseContractRecord; auditEvent?: AuditEventPayload }>(
-      `/api/property-suite/contracts/${encodeURIComponent(id)}`,
-      { method: 'PUT', body: JSON.stringify(payload) },
-      token
+  async updateContract(token: string, id: string, payload: Partial<LeaseContractRecord>, userScope?: UserScopeContext) {
+    const scope = resolveUserScopeContext(userScope);
+    const now = new Date().toISOString();
+
+    if (token === DEMO_MEMORY_TOKEN) {
+      const demoRes = handleDemoPropertyApiRequest<{ ok: boolean; contract: LeaseContractRecord }>(
+        `/api/property-suite/contracts/${encodeURIComponent(id)}`,
+        { method: 'PUT', body: JSON.stringify(payload) }
+      );
+      const savedDemo = upsertLocalContract(
+        { ...demoRes.contract, syncPending: false },
+        scope.id || 'demo_local_session',
+        scope.email,
+        true
+      );
+      dispatchContractWorkspaceRefresh();
+      return { ok: true, contract: savedDemo, synced: true };
+    }
+
+    const prevLocal = loadLocalContracts(scope.id, scope.email, scope.isDemo).find(c => c.id === id);
+    const localContract = upsertLocalContract(
+      { ...(prevLocal || {}), ...payload, id, syncPending: true, updatedAt: now },
+      scope.id,
+      scope.email,
+      scope.isDemo
     );
+    dispatchContractWorkspaceRefresh();
+
+    try {
+      const res = await requestJson<{ ok: boolean; contract: LeaseContractRecord; auditEvent?: AuditEventPayload }>(
+        `/api/property-suite/contracts/${encodeURIComponent(id)}`,
+        { method: 'PUT', body: JSON.stringify(payload) },
+        token
+      );
+      if (res?.contract) {
+        const reconciled = upsertLocalContract(
+          { ...localContract, ...res.contract, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        );
+        dispatchContractWorkspaceRefresh();
+        return { ok: true, contract: reconciled, auditEvent: res.auditEvent, synced: true };
+      }
+    } catch (err) {
+      if (Number((err as any)?.status || 0) === 404) {
+        try {
+          const promoted = await requestJson<{ ok: boolean; contract: LeaseContractRecord; auditEvent?: AuditEventPayload }>(
+            '/api/property-suite/contracts',
+            { method: 'POST', body: JSON.stringify({ ...localContract, ...payload, id }) },
+            token
+          );
+          if (promoted?.contract) {
+            const reconciled = upsertLocalContract(
+              { ...localContract, ...promoted.contract, syncPending: false },
+              scope.id,
+              scope.email,
+              scope.isDemo,
+              id
+            );
+            dispatchContractWorkspaceRefresh();
+            return { ok: true, contract: reconciled, auditEvent: promoted.auditEvent, synced: true };
+          }
+        } catch (postErr) {
+          if (!shouldFallbackOffline(postErr)) {
+            if (prevLocal) {
+              restoreLocalContractSnapshot(prevLocal, scope.id, scope.email, scope.isDemo);
+            } else {
+              removeLocalContract(id, scope.id, scope.email, scope.isDemo);
+            }
+            dispatchContractWorkspaceRefresh();
+            throw postErr;
+          }
+        }
+      } else if (!shouldFallbackOffline(err)) {
+        if (prevLocal) {
+          restoreLocalContractSnapshot(prevLocal, scope.id, scope.email, scope.isDemo);
+        } else {
+          removeLocalContract(id, scope.id, scope.email, scope.isDemo);
+        }
+        dispatchContractWorkspaceRefresh();
+        throw err;
+      }
+    }
+
+    return { ok: true, contract: normalizeStoredLeaseContract(localContract), synced: false, offlineSaved: true };
   },
 
-  deleteContract(token: string, id: string) {
-    return requestJson<{ ok: boolean; deletedId: string; auditEvent?: AuditEventPayload }>(
-      `/api/property-suite/contracts/${encodeURIComponent(id)}`,
-      { method: 'DELETE' },
-      token
-    );
+  async deleteContract(token: string, id: string, userScope?: UserScopeContext) {
+    const scope = resolveUserScopeContext(userScope);
+
+    if (token === DEMO_MEMORY_TOKEN) {
+      const demoRes = handleDemoPropertyApiRequest<{ ok: boolean; deletedId: string }>(
+        `/api/property-suite/contracts/${encodeURIComponent(id)}`,
+        { method: 'DELETE' }
+      );
+      removeLocalContract(id, scope.id || 'demo_local_session', scope.email, true);
+      dispatchContractWorkspaceRefresh();
+      return { ok: true, deletedId: demoRes.deletedId || id, synced: true };
+    }
+
+    const prevLocal = loadLocalContracts(scope.id, scope.email, scope.isDemo).find(c => c.id === id);
+    removeLocalContract(id, scope.id, scope.email, scope.isDemo);
+    dispatchContractWorkspaceRefresh();
+
+    try {
+      const res = await requestJson<{ ok: boolean; deletedId: string; auditEvent?: AuditEventPayload }>(
+        `/api/property-suite/contracts/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        token
+      );
+      return { ok: true, deletedId: res?.deletedId || id, auditEvent: res?.auditEvent, synced: true };
+    } catch (err) {
+      const status = Number((err as any)?.status || 0);
+      if (status !== 404 && !shouldFallbackOffline(err)) {
+        if (prevLocal) {
+          restoreLocalContractSnapshot(prevLocal, scope.id, scope.email, scope.isDemo);
+          dispatchContractWorkspaceRefresh();
+        }
+        throw err;
+      }
+    }
+
+    return { ok: true, deletedId: id, synced: false, offlineSaved: true };
   },
 
   async createProperty(token: string, payload: Partial<PropertyUnit>, userScope?: UserScopeContext) {
