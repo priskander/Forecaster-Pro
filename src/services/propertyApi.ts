@@ -105,6 +105,60 @@ function shouldFallbackOffline(err: unknown): boolean {
   return true;
 }
 
+function getSupabaseBridge(): any {
+  if (typeof window === 'undefined') return null;
+  return (window as any).ForecasterSupabase || null;
+}
+
+function notifyCloudSyncDirty(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const sync = (window as any).ForecasterCloudSync;
+    if (sync && !sync._isApplyingRemote && typeof sync.notifyDataChanged === 'function') {
+      sync.notifyDataChanged();
+    }
+  } catch {
+    // ignore sync notification errors
+  }
+}
+
+async function trySupabaseUpsert(
+  method: 'upsertRentalProperty' | 'upsertRentalTenant' | 'upsertRentalContract' | 'upsertRentalReceipt',
+  record: unknown
+): Promise<boolean> {
+  const bridge = getSupabaseBridge();
+  if (!bridge || typeof bridge[method] !== 'function') return false;
+  try {
+    const res = await bridge[method](record);
+    return Boolean(res && res.ok);
+  } catch {
+    return false;
+  }
+}
+
+async function trySupabaseDelete(
+  method: 'deleteRentalProperty' | 'deleteRentalTenant' | 'deleteRentalContract' | 'deleteRentalReceipt',
+  id: string
+): Promise<boolean> {
+  const bridge = getSupabaseBridge();
+  if (!bridge || typeof bridge[method] !== 'function') return false;
+  try {
+    const res = await bridge[method](id);
+    return Boolean(res && res.ok);
+  } catch {
+    return false;
+  }
+}
+
+async function isSupabaseSessionActive(): Promise<boolean> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    return Boolean(data?.session?.user);
+  } catch {
+    return false;
+  }
+}
+
 const ALL_OWNER_PRIVILEGES: PrivilegeKey[] = [
   'receipt:create',
   'receipt:dispatch',
@@ -411,15 +465,33 @@ export const propertyApi = {
           u.email,
           u.isDemo
         );
+        let remoteTenants: TenantProfile[] = [];
+        let remoteProperties: PropertyUnit[] = [];
+        let remoteContracts: LeaseContractRecord[] = [];
+        let remoteReceipts: PropertyReceipt[] = [];
+        const bridge = getSupabaseBridge();
+        if (bridge && typeof bridge.pullWorkspaceFromSupabase === 'function') {
+          try {
+            const pulled = await bridge.pullWorkspaceFromSupabase();
+            if (pulled?.ok && pulled.vault) {
+              if (Array.isArray(pulled.vault.rentalTenants)) remoteTenants = pulled.vault.rentalTenants;
+              if (Array.isArray(pulled.vault.rentalProperties)) remoteProperties = pulled.vault.rentalProperties;
+              if (Array.isArray(pulled.vault.rentalContracts)) remoteContracts = pulled.vault.rentalContracts;
+              if (Array.isArray(pulled.vault.rentalReceipts)) remoteReceipts = pulled.vault.rentalReceipts;
+            }
+          } catch {
+            // keep local merged fallback
+          }
+        }
         return {
           ok: true,
           workspace: normalizePropertyWorkspace({
             vaultId: u.vaultId || 'org_default',
             landlord: hydratedLandlord,
-            tenants: mergeWorkspaceTenants([], u.id, u.email, u.isDemo),
-            properties: mergeWorkspaceProperties([], u.id, u.email, u.isDemo),
-            receipts: mergeWorkspaceReceipts([], u.id, u.email, u.isDemo),
-            contracts: mergeWorkspaceContracts([], u.id, u.email, u.isDemo),
+            tenants: mergeWorkspaceTenants(remoteTenants, u.id, u.email, u.isDemo),
+            properties: mergeWorkspaceProperties(remoteProperties, u.id, u.email, u.isDemo),
+            receipts: mergeWorkspaceReceipts(remoteReceipts, u.id, u.email, u.isDemo),
+            contracts: mergeWorkspaceContracts(remoteContracts, u.id, u.email, u.isDemo),
             template: createDefaultReceiptTemplate({
               landlordNameEN: u.name,
               landlordNameAR: '',
@@ -616,7 +688,23 @@ export const propertyApi = {
       scope.isDemo
     );
 
-    // 2. Best-effort server sync; offline/401 keeps local active registration intact
+    // 2. Direct Supabase persistence when a Supabase session is active
+    if (await isSupabaseSessionActive()) {
+      const sbOk = await trySupabaseUpsert('upsertRentalTenant', localTenant);
+      if (sbOk) {
+        const reconciled = upsertLocalTenant(
+          { ...localTenant, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        );
+        return { ok: true, tenant: reconciled, synced: true };
+      }
+      notifyCloudSyncDirty();
+      return { ok: true, tenant: localTenant, synced: false, offlineSaved: true };
+    }
+
+    // 3. Best-effort Express server sync; offline/401 keeps local active registration intact
     try {
       const res = await requestJson<{ ok: boolean; tenant: TenantProfile }>(
         '/api/property-suite/tenants',
@@ -645,6 +733,7 @@ export const propertyApi = {
       }
     }
 
+    notifyCloudSyncDirty();
     return { ok: true, tenant: localTenant, synced: false, offlineSaved: true };
   },
 
@@ -680,7 +769,23 @@ export const propertyApi = {
       scope.isDemo
     );
 
-    // 2. Best-effort server sync (if 404 because record was created offline/pending locally, promote via POST)
+    // 2. Direct Supabase persistence when a Supabase session is active
+    if (await isSupabaseSessionActive()) {
+      const sbOk = await trySupabaseUpsert('upsertRentalTenant', localTenant);
+      if (sbOk) {
+        const reconciled = upsertLocalTenant(
+          { ...localTenant, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        );
+        return { ok: true, tenant: reconciled, synced: true };
+      }
+      notifyCloudSyncDirty();
+      return { ok: true, tenant: normalizeTenantProfile(localTenant), synced: false, offlineSaved: true };
+    }
+
+    // 3. Best-effort server sync (if 404 because record was created offline/pending locally, promote via POST)
     try {
       const res = await requestJson<{ ok: boolean; tenant: TenantProfile }>(
         `/api/property-suite/tenants/${encodeURIComponent(id)}`,
@@ -734,6 +839,7 @@ export const propertyApi = {
       }
     }
 
+    notifyCloudSyncDirty();
     return { ok: true, tenant: normalizeTenantProfile(localTenant), synced: false, offlineSaved: true };
   },
 
@@ -749,6 +855,11 @@ export const propertyApi = {
     }
 
     removeLocalTenant(id, scope.id, scope.email, scope.isDemo);
+    if (await isSupabaseSessionActive()) {
+      const sbOk = await trySupabaseDelete('deleteRentalTenant', id);
+      if (!sbOk) notifyCloudSyncDirty();
+      return { ok: true, deletedId: id, synced: sbOk, ...(sbOk ? {} : { offlineSaved: true }) };
+    }
     try {
       return await requestJson<{ ok: boolean; deletedId: string }>(
         `/api/property-suite/tenants/${encodeURIComponent(id)}`,
@@ -759,6 +870,7 @@ export const propertyApi = {
       if (!shouldFallbackOffline(err) && Number((err as any)?.status || 0) !== 404) {
         throw err;
       }
+      notifyCloudSyncDirty();
       return { ok: true, deletedId: id, synced: false, offlineSaved: true };
     }
   },
@@ -809,6 +921,22 @@ export const propertyApi = {
     );
     dispatchContractWorkspaceRefresh();
 
+    if (await isSupabaseSessionActive()) {
+      const sbOk = await trySupabaseUpsert('upsertRentalContract', localContract);
+      if (sbOk) {
+        const reconciled = upsertLocalContract(
+          { ...localContract, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        );
+        dispatchContractWorkspaceRefresh();
+        return { ok: true, contract: reconciled, synced: true };
+      }
+      notifyCloudSyncDirty();
+      return { ok: true, contract: localContract, synced: false, offlineSaved: true };
+    }
+
     try {
       const res = await requestJson<{ ok: boolean; contract: LeaseContractRecord; auditEvent?: AuditEventPayload }>(
         '/api/property-suite/contracts',
@@ -834,6 +962,7 @@ export const propertyApi = {
       }
     }
 
+    notifyCloudSyncDirty();
     return { ok: true, contract: localContract, synced: false, offlineSaved: true };
   },
 
@@ -864,6 +993,22 @@ export const propertyApi = {
       scope.isDemo
     );
     dispatchContractWorkspaceRefresh();
+
+    if (await isSupabaseSessionActive()) {
+      const sbOk = await trySupabaseUpsert('upsertRentalContract', localContract);
+      if (sbOk) {
+        const reconciled = upsertLocalContract(
+          { ...localContract, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        );
+        dispatchContractWorkspaceRefresh();
+        return { ok: true, contract: reconciled, synced: true };
+      }
+      notifyCloudSyncDirty();
+      return { ok: true, contract: normalizeStoredLeaseContract(localContract), synced: false, offlineSaved: true };
+    }
 
     try {
       const res = await requestJson<{ ok: boolean; contract: LeaseContractRecord; auditEvent?: AuditEventPayload }>(
@@ -922,6 +1067,7 @@ export const propertyApi = {
       }
     }
 
+    notifyCloudSyncDirty();
     return { ok: true, contract: normalizeStoredLeaseContract(localContract), synced: false, offlineSaved: true };
   },
 
@@ -942,6 +1088,12 @@ export const propertyApi = {
     removeLocalContract(id, scope.id, scope.email, scope.isDemo);
     dispatchContractWorkspaceRefresh();
 
+    if (await isSupabaseSessionActive()) {
+      const sbOk = await trySupabaseDelete('deleteRentalContract', id);
+      if (!sbOk) notifyCloudSyncDirty();
+      return { ok: true, deletedId: id, synced: sbOk, ...(sbOk ? {} : { offlineSaved: true }) };
+    }
+
     try {
       const res = await requestJson<{ ok: boolean; deletedId: string; auditEvent?: AuditEventPayload }>(
         `/api/property-suite/contracts/${encodeURIComponent(id)}`,
@@ -960,6 +1112,7 @@ export const propertyApi = {
       }
     }
 
+    notifyCloudSyncDirty();
     return { ok: true, deletedId: id, synced: false, offlineSaved: true };
   },
 
@@ -1002,6 +1155,22 @@ export const propertyApi = {
     );
     dispatchPropertyWorkspaceRefresh();
 
+    if (await isSupabaseSessionActive()) {
+      const sbOk = await trySupabaseUpsert('upsertRentalProperty', localProperty);
+      if (sbOk) {
+        const reconciled = upsertLocalProperty(
+          { ...localProperty, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        );
+        dispatchPropertyWorkspaceRefresh();
+        return { ok: true, property: reconciled, synced: true };
+      }
+      notifyCloudSyncDirty();
+      return { ok: true, property: localProperty, synced: false, offlineSaved: true };
+    }
+
     try {
       const res = await requestJson<{ ok: boolean; property: PropertyUnit }>(
         '/api/property-suite/properties',
@@ -1027,6 +1196,7 @@ export const propertyApi = {
       }
     }
 
+    notifyCloudSyncDirty();
     return { ok: true, property: localProperty, synced: false, offlineSaved: true };
   },
 
@@ -1056,6 +1226,22 @@ export const propertyApi = {
       scope.isDemo
     );
     dispatchPropertyWorkspaceRefresh();
+
+    if (await isSupabaseSessionActive()) {
+      const sbOk = await trySupabaseUpsert('upsertRentalProperty', localProperty);
+      if (sbOk) {
+        const reconciled = upsertLocalProperty(
+          { ...localProperty, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        );
+        dispatchPropertyWorkspaceRefresh();
+        return { ok: true, property: reconciled, synced: true };
+      }
+      notifyCloudSyncDirty();
+      return { ok: true, property: normalizeStoredPropertyUnit(localProperty), synced: false, offlineSaved: true };
+    }
 
     try {
       const res = await requestJson<{ ok: boolean; property: PropertyUnit }>(
@@ -1102,6 +1288,7 @@ export const propertyApi = {
       }
     }
 
+    notifyCloudSyncDirty();
     return { ok: true, property: normalizeStoredPropertyUnit(localProperty), synced: false, offlineSaved: true };
   },
 
@@ -1146,6 +1333,22 @@ export const propertyApi = {
     );
     dispatchReceiptWorkspaceRefresh();
 
+    if (await isSupabaseSessionActive()) {
+      const sbOk = await trySupabaseUpsert('upsertRentalReceipt', localReceipt);
+      if (sbOk) {
+        const reconciled = upsertLocalReceipt(
+          { ...localReceipt, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        );
+        dispatchReceiptWorkspaceRefresh();
+        return { ok: true, receipt: reconciled, synced: true };
+      }
+      notifyCloudSyncDirty();
+      return { ok: true, receipt: localReceipt, synced: false, offlineSaved: true };
+    }
+
     try {
       const res = await requestJson<{ ok: boolean; receipt: PropertyReceipt; auditEvent?: AuditEventPayload }>(
         '/api/property-suite/receipts',
@@ -1178,6 +1381,7 @@ export const propertyApi = {
       }
     }
 
+    notifyCloudSyncDirty();
     return { ok: true, receipt: localReceipt, synced: false, offlineSaved: true };
   },
 
@@ -1208,6 +1412,22 @@ export const propertyApi = {
       scope.isDemo
     );
     dispatchReceiptWorkspaceRefresh();
+
+    if (await isSupabaseSessionActive()) {
+      const sbOk = await trySupabaseUpsert('upsertRentalReceipt', localReceipt);
+      if (sbOk) {
+        const reconciled = upsertLocalReceipt(
+          { ...localReceipt, syncPending: false },
+          scope.id,
+          scope.email,
+          scope.isDemo
+        );
+        dispatchReceiptWorkspaceRefresh();
+        return { ok: true, receipt: reconciled, synced: true };
+      }
+      notifyCloudSyncDirty();
+      return { ok: true, receipt: normalizeStoredPropertyReceipt(localReceipt), synced: false, offlineSaved: true };
+    }
 
     try {
       const res = await requestJson<{ ok: boolean; receipt: PropertyReceipt; auditEvent?: AuditEventPayload }>(
@@ -1266,6 +1486,7 @@ export const propertyApi = {
       }
     }
 
+    notifyCloudSyncDirty();
     return { ok: true, receipt: normalizeStoredPropertyReceipt(localReceipt), synced: false, offlineSaved: true };
   },
 
@@ -1286,6 +1507,12 @@ export const propertyApi = {
     removeLocalReceipt(id, scope.id, scope.email, scope.isDemo);
     dispatchReceiptWorkspaceRefresh();
 
+    if (await isSupabaseSessionActive()) {
+      const sbOk = await trySupabaseDelete('deleteRentalReceipt', id);
+      if (!sbOk) notifyCloudSyncDirty();
+      return { ok: true, deletedId: id, synced: sbOk, ...(sbOk ? {} : { offlineSaved: true }) };
+    }
+
     try {
       const res = await requestJson<{ ok: boolean; deletedId: string; auditEvent?: AuditEventPayload }>(
         `/api/property-suite/receipts/${encodeURIComponent(id)}`,
@@ -1304,6 +1531,7 @@ export const propertyApi = {
       }
     }
 
+    notifyCloudSyncDirty();
     return { ok: true, deletedId: id, synced: false, offlineSaved: true };
   },
 
@@ -1365,6 +1593,21 @@ export const propertyApi = {
       : null;
     if (localUpdated) {
       dispatchReceiptWorkspaceRefresh();
+      if (await isSupabaseSessionActive()) {
+        const sbOk = await trySupabaseUpsert('upsertRentalReceipt', localUpdated);
+        if (sbOk) {
+          const reconciled = upsertLocalReceipt(
+            { ...localUpdated, syncPending: false },
+            scope.id,
+            scope.email,
+            scope.isDemo
+          );
+          dispatchReceiptWorkspaceRefresh();
+          return { ok: true, receipt: reconciled, synced: true };
+        }
+        notifyCloudSyncDirty();
+        return { ok: true, receipt: localUpdated, synced: false, offlineSaved: true };
+      }
     }
 
     try {

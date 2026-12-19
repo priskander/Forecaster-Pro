@@ -212,6 +212,7 @@
       'pro_rental_properties_v1',
       'pro_registered_properties_v1',
       'pro_rental_contracts_v1',
+      'pro_registered_contracts_v1',
       'pro_rental_tenants_v1',
       'pro_registered_tenants_v1',
       'pro_personal_rental_id_v1',
@@ -1169,18 +1170,33 @@
     };
   }
 
+  function scrubPersonalRentalIdDeep(val) {
+    if (Array.isArray(val)) return val.map(scrubPersonalRentalIdDeep);
+    if (!val || typeof val !== 'object') return val;
+    const out = {};
+    Object.keys(val).forEach((k) => {
+      if (String(k).toLowerCase().replace(/[^a-z0-9]/g, '') === 'personalrentalid') return;
+      if (val[k] !== undefined) out[k] = scrubPersonalRentalIdDeep(val[k]);
+    });
+    return out;
+  }
+
   function toRentalContractRow(c, orgId) {
-    const id = String(c?.id || generateUuidV4());
+    const clean = scrubPersonalRentalIdDeep({ ...(c || {}) });
+    const id = String(clean.id || generateUuidV4());
+    clean.id = id;
+    clean.syncPending = false;
+    const rent = Number(clean.unitSnapshot?.monthlyRent ?? clean.rentAmount ?? 0);
     return {
       id,
       organization_id: orgId,
-      property_id: c?.propertyId || c?.property || null,
-      tenant_id: c?.tenantId || c?.tenantName || null,
-      start_date: c?.startDate || null,
-      end_date: c?.endDate || null,
-      rent_amount: Number(c?.rentAmount || 0),
-      status: c?.status || null,
-      data: { ...(c || {}), id },
+      property_id: clean.propertyId || clean.property || null,
+      tenant_id: clean.tenantId || (Array.isArray(clean.tenantIds) ? clean.tenantIds[0] : null) || clean.tenantSnapshot?.nameAR || clean.tenantName || null,
+      start_date: toDateOnly(clean.startDate) || null,
+      end_date: toDateOnly(clean.endDate) || null,
+      rent_amount: Number.isFinite(rent) ? rent : 0,
+      status: clean.status || null,
+      data: clean,
       updated_at: new Date().toISOString()
     };
   }
@@ -1220,45 +1236,55 @@
   }
 
   function toRentalPropertyRow(p, orgId, uid) {
-    const id = String(p?.id || generateUuidV4());
+    const clean = scrubPersonalRentalIdDeep({ ...(p || {}) });
+    const id = String(clean.id || generateUuidV4());
+    clean.id = id;
+    clean.syncPending = false;
     return {
       id,
       organization_id: orgId,
       ...(uid ? { created_by: uid } : {}),
-      name: p?.name || p?.propertyName || null,
-      unit_number: p?.unitNumber || null,
-      electricity_meter: p?.electricityMeter || null,
-      water_meter: p?.waterMeter || null,
-      gas_meter: p?.gasMeter || null,
-      data: { ...(p || {}), id },
+      name: clean.nameEN || clean.nameAR || clean.name || clean.propertyName || null,
+      unit_number: clean.unitNumber || clean.code || null,
+      electricity_meter: clean.electricityMeter || null,
+      water_meter: clean.waterMeter || null,
+      gas_meter: clean.gasMeter || null,
+      data: clean,
       updated_at: new Date().toISOString()
     };
   }
 
   function toRentalTenantRow(t, orgId, uid) {
-    const id = String(t?.id || generateUuidV4());
+    const clean = scrubPersonalRentalIdDeep({ ...(t || {}) });
+    const id = String(clean.id || generateUuidV4());
+    clean.id = id;
+    clean.syncPending = false;
     return {
       id,
       organization_id: orgId,
       ...(uid ? { created_by: uid } : {}),
-      full_name: t?.fullName || t?.name || null,
-      phone: t?.phone || null,
-      data: { ...(t || {}), id },
+      full_name: clean.fullName || clean.name || null,
+      phone: clean.phone || null,
+      data: clean,
       updated_at: new Date().toISOString()
     };
   }
 
   function toRentalReceiptRow(r, orgId, uid) {
-    const id = String(r?.id || generateUuidV4());
+    const clean = scrubPersonalRentalIdDeep({ ...(r || {}) });
+    const id = String(clean.id || generateUuidV4());
+    clean.id = id;
+    clean.syncPending = false;
+    const amt = Number(clean.totalAmount ?? clean.amount ?? clean.baseRent ?? 0);
     return {
       id,
       organization_id: orgId,
       ...(uid ? { created_by: uid } : {}),
-      contract_id: r?.contractId || null,
-      receipt_number: r?.receiptNumber || null,
-      amount: Number(r?.amount || 0),
-      payment_date: toDateOnly(r?.paymentDate || r?.date),
-      data: { ...(r || {}), id }
+      contract_id: clean.contractId || null,
+      receipt_number: clean.receiptNumber || clean.receiptSerial || null,
+      amount: Number.isFinite(amt) ? amt : 0,
+      payment_date: toDateOnly(clean.paymentDate || clean.issueDate || clean.date),
+      data: clean
     };
   }
 
@@ -1859,10 +1885,73 @@
       return { ok: true, deletedId: String(id) };
     },
 
-    upsertRentalContract: async function (contract) {
-      if (!contract || typeof contract !== 'object') return { ok: false, skipped: true };
+    upsertRentalProperty: async function (property) {
+      if (!property || typeof property !== 'object' || isStorageSecurityDemoMode()) return { ok: false, skipped: true };
       const ctx = await getSupabaseContext();
-      if (!ctx) return { ok: false, skipped: true };
+      if (!ctx || !ctx.orgId) return { ok: false, skipped: true };
+      if (ctx.workspaceRole === 'viewer') return { ok: false, skipped: true, reason: 'viewer_read_only' };
+      const row = toRentalPropertyRow(property, ctx.orgId, ctx.session?.user?.id);
+      const { error } = await ctx.sbClient.from('rental_properties').upsert(row, { onConflict: 'id' });
+      if (error) {
+        console.warn('[ForecasterSupabase] upsertRentalProperty warning:', error?.code || error?.name || 'SUPABASE_WARN');
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, id: row.id };
+    },
+
+    deleteRentalProperty: async function (id) {
+      if (!id || isStorageSecurityDemoMode()) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx || !ctx.orgId) return { ok: false, skipped: true };
+      if (ctx.workspaceRole === 'viewer') return { ok: false, skipped: true, reason: 'viewer_read_only' };
+      const { error } = await ctx.sbClient
+        .from('rental_properties')
+        .delete()
+        .eq('id', String(id))
+        .eq('organization_id', ctx.orgId);
+      if (error) {
+        console.warn('[ForecasterSupabase] deleteRentalProperty warning:', error?.code || error?.name || 'SUPABASE_WARN');
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, deletedId: String(id) };
+    },
+
+    upsertRentalTenant: async function (tenant) {
+      if (!tenant || typeof tenant !== 'object' || isStorageSecurityDemoMode()) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx || !ctx.orgId) return { ok: false, skipped: true };
+      if (ctx.workspaceRole === 'viewer') return { ok: false, skipped: true, reason: 'viewer_read_only' };
+      const row = toRentalTenantRow(tenant, ctx.orgId, ctx.session?.user?.id);
+      const { error } = await ctx.sbClient.from('rental_tenants').upsert(row, { onConflict: 'id' });
+      if (error) {
+        console.warn('[ForecasterSupabase] upsertRentalTenant warning:', error?.code || error?.name || 'SUPABASE_WARN');
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, id: row.id };
+    },
+
+    deleteRentalTenant: async function (id) {
+      if (!id || isStorageSecurityDemoMode()) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx || !ctx.orgId) return { ok: false, skipped: true };
+      if (ctx.workspaceRole === 'viewer') return { ok: false, skipped: true, reason: 'viewer_read_only' };
+      const { error } = await ctx.sbClient
+        .from('rental_tenants')
+        .delete()
+        .eq('id', String(id))
+        .eq('organization_id', ctx.orgId);
+      if (error) {
+        console.warn('[ForecasterSupabase] deleteRentalTenant warning:', error?.code || error?.name || 'SUPABASE_WARN');
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, deletedId: String(id) };
+    },
+
+    upsertRentalContract: async function (contract) {
+      if (!contract || typeof contract !== 'object' || isStorageSecurityDemoMode()) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx || !ctx.orgId) return { ok: false, skipped: true };
+      if (ctx.workspaceRole === 'viewer') return { ok: false, skipped: true, reason: 'viewer_read_only' };
       const row = toRentalContractRow(contract, ctx.orgId);
       const { error } = await ctx.sbClient.from('rental_contracts').upsert(row, { onConflict: 'id' });
       if (error) {
@@ -1873,9 +1962,10 @@
     },
 
     deleteRentalContract: async function (id) {
-      if (!id) return { ok: false, skipped: true };
+      if (!id || isStorageSecurityDemoMode()) return { ok: false, skipped: true };
       const ctx = await getSupabaseContext();
-      if (!ctx) return { ok: false, skipped: true };
+      if (!ctx || !ctx.orgId) return { ok: false, skipped: true };
+      if (ctx.workspaceRole === 'viewer') return { ok: false, skipped: true, reason: 'viewer_read_only' };
       const { error } = await ctx.sbClient
         .from('rental_contracts')
         .delete()
@@ -1883,6 +1973,37 @@
         .eq('organization_id', ctx.orgId);
       if (error) {
         console.warn('[ForecasterSupabase] deleteRentalContract warning:', error?.code || error?.name || 'SUPABASE_WARN');
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, deletedId: String(id) };
+    },
+
+    upsertRentalReceipt: async function (receipt) {
+      if (!receipt || typeof receipt !== 'object' || isStorageSecurityDemoMode()) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx || !ctx.orgId) return { ok: false, skipped: true };
+      if (ctx.workspaceRole === 'viewer') return { ok: false, skipped: true, reason: 'viewer_read_only' };
+      const row = toRentalReceiptRow(receipt, ctx.orgId, ctx.session?.user?.id);
+      const { error } = await ctx.sbClient.from('rental_receipts').upsert(row, { onConflict: 'id' });
+      if (error) {
+        console.warn('[ForecasterSupabase] upsertRentalReceipt warning:', error?.code || error?.name || 'SUPABASE_WARN');
+        return { ok: false, error: error.message };
+      }
+      return { ok: true, id: row.id };
+    },
+
+    deleteRentalReceipt: async function (id) {
+      if (!id || isStorageSecurityDemoMode()) return { ok: false, skipped: true };
+      const ctx = await getSupabaseContext();
+      if (!ctx || !ctx.orgId) return { ok: false, skipped: true };
+      if (ctx.workspaceRole === 'viewer') return { ok: false, skipped: true, reason: 'viewer_read_only' };
+      const { error } = await ctx.sbClient
+        .from('rental_receipts')
+        .delete()
+        .eq('id', String(id))
+        .eq('organization_id', ctx.orgId);
+      if (error) {
+        console.warn('[ForecasterSupabase] deleteRentalReceipt warning:', error?.code || error?.name || 'SUPABASE_WARN');
         return { ok: false, error: error.message };
       }
       return { ok: true, deletedId: String(id) };
@@ -2111,8 +2232,75 @@
         try { const v = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; }
       };
 
+      const getScopedRegistered = (storageKey) => {
+        if (isStorageSecurityDemoMode() || typeof localStorage === 'undefined') return { items: [], deletedSet: new Set() };
+        try {
+          const rawMap = localStorage.getItem(storageKey);
+          if (!rawMap) return { items: [], deletedSet: new Set() };
+          const parsedMap = JSON.parse(rawMap);
+          if (!parsedMap || typeof parsedMap !== 'object' || Array.isArray(parsedMap)) return { items: [], deletedSet: new Set() };
+          let scopeKey = 'default';
+          try {
+            const u = JSON.parse(localStorage.getItem('forecaster_auth_user') || 'null');
+            if (u && typeof u === 'object') {
+              if (u.isDemo) return { items: [], deletedSet: new Set() };
+              scopeKey = String(u.id || (u.email ? String(u.email).toLowerCase() : '') || 'default').trim() || 'default';
+            }
+          } catch (_) {}
+          const keys = scopeKey === 'default' ? ['default'] : [scopeKey, 'default'];
+          const items = [];
+          const seen = new Set();
+          const deletedSet = new Set();
+          keys.forEach((k) => {
+            if (!k || k === 'demo') return;
+            const bucket = parsedMap[k];
+            if (!bucket || typeof bucket !== 'object') return;
+            if (Array.isArray(bucket.deletedIds)) {
+              bucket.deletedIds.forEach((d) => { const s = String(d || '').trim(); if (s) deletedSet.add(s); });
+            }
+            if (Array.isArray(bucket.items)) {
+              bucket.items.forEach((it) => {
+                if (!it || typeof it !== 'object') return;
+                const id = String(it.id || '').trim();
+                if (!id || deletedSet.has(id) || seen.has(id)) return;
+                seen.add(id);
+                items.push(it);
+              });
+            }
+          });
+          return { items, deletedSet };
+        } catch (_) {
+          return { items: [], deletedSet: new Set() };
+        }
+      };
+
+      const mergeRentalList = (legacyList, regBucket) => {
+        const map = new Map();
+        const delSet = regBucket.deletedSet || new Set();
+        (Array.isArray(legacyList) ? legacyList : []).forEach((it) => {
+          if (!it || typeof it !== 'object') return;
+          const id = String(it.id || '').trim();
+          if (id && delSet.has(id)) return;
+          const key = id || (it.name ? `name:${String(it.name).trim().toLowerCase()}` : '');
+          if (!key) return;
+          map.set(key, it);
+        });
+        (Array.isArray(regBucket.items) ? regBucket.items : []).forEach((it) => {
+          if (!it || typeof it !== 'object') return;
+          const id = String(it.id || '').trim();
+          if (!id || delSet.has(id)) return;
+          const prev = map.get(id) || {};
+          map.set(id, { ...prev, ...it, id });
+        });
+        return Array.from(map.values());
+      };
+
       const rentalMem = (typeof window.getRentalInMemoryState === 'function') ? window.getRentalInMemoryState() : null;
       const rpmPropsMem = (typeof window.rpmGetProperties === 'function') ? window.rpmGetProperties() : null;
+      const regProps = getScopedRegistered('pro_registered_properties_v1');
+      const regContracts = getScopedRegistered('pro_registered_contracts_v1');
+      const regTenants = getScopedRegistered('pro_registered_tenants_v1');
+      const regReceipts = getScopedRegistered('pro_registered_receipts_v1');
       const dataSrc = overrideData || {
         accounts: getArr('pro_accounts', window.accounts),
         transactions: getArr('pro_transactions', window.transactions),
@@ -2124,10 +2312,10 @@
         vehicles: getArr('pro_vehicles', window.vehicles),
         fuels: getArr('pro_vehicle_fuel', window.fuels),
         maint: getArr('pro_vehicle_maintenance', window.maint),
-        rentalProperties: getArr('pro_rental_properties_v1', rpmPropsMem),
-        rentalContracts: getArr('pro_rental_contracts_v1', rentalMem && rentalMem.rentalContracts),
-        rentalTenants: getArr('pro_rental_tenants_v1'),
-        rentalReceipts: getArr('pro_rental_receipts_v1'),
+        rentalProperties: mergeRentalList(getArr('pro_rental_properties_v1', rpmPropsMem), regProps),
+        rentalContracts: mergeRentalList(getArr('pro_rental_contracts_v1', rentalMem && rentalMem.rentalContracts), regContracts),
+        rentalTenants: mergeRentalList(getArr('pro_rental_tenants_v1'), regTenants),
+        rentalReceipts: mergeRentalList(getArr('pro_rental_receipts_v1'), regReceipts),
         depositDeductions: getArr('pro_rental_deposit_deductions_v1')
       };
 

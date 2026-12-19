@@ -237,6 +237,159 @@
     } catch (_) {}
   }
 
+  const REGISTERED_PROPERTIES_STORAGE_KEY = 'pro_registered_properties_v1';
+  const REGISTERED_CONTRACTS_STORAGE_KEY = 'pro_registered_contracts_v1';
+  const REGISTERED_RECEIPTS_STORAGE_KEY = 'pro_registered_receipts_v1';
+
+  function scrubPersonalRentalIdOnly(val) {
+    if (Array.isArray(val)) return val.map(scrubPersonalRentalIdOnly);
+    if (!val || typeof val !== 'object') return val;
+    const out = {};
+    Object.keys(val).forEach((k) => {
+      if (String(k).toLowerCase().replace(/[^a-z0-9]/g, '') === 'personalrentalid') return;
+      if (val[k] !== undefined) out[k] = scrubPersonalRentalIdOnly(val[k]);
+    });
+    return out;
+  }
+
+  function collectRegisteredBucketForBackup(storageKey) {
+    if (isCloudSyncDemoMode()) return { items: [], deletedSet: new Set() };
+    const scope = getRegisteredTenantsUserScope();
+    if (scope.isDemo || scope.scopeKey === 'demo') return { items: [], deletedSet: new Set() };
+    try {
+      const rawMap = typeof localStorage !== 'undefined' ? localStorage.getItem(storageKey) : null;
+      if (!rawMap) return { items: [], deletedSet: new Set() };
+      const parsedMap = JSON.parse(rawMap);
+      if (!parsedMap || typeof parsedMap !== 'object' || Array.isArray(parsedMap)) return { items: [], deletedSet: new Set() };
+      const keysToRead = scope.scopeKey === 'default' ? ['default'] : [scope.scopeKey, 'default'];
+      const items = [];
+      const seenIds = new Set();
+      const deletedSet = new Set();
+      keysToRead.forEach((k) => {
+        if (!k || k === 'demo') return;
+        const bucket = parsedMap[k];
+        if (!bucket || typeof bucket !== 'object') return;
+        if (Array.isArray(bucket.deletedIds)) {
+          bucket.deletedIds.forEach((d) => {
+            const clean = String(d || '').trim();
+            if (clean) deletedSet.add(clean);
+          });
+        }
+        if (Array.isArray(bucket.items)) {
+          bucket.items.forEach((item) => {
+            if (!item || typeof item !== 'object') return;
+            const id = String(item.id || '').trim();
+            if (!id || deletedSet.has(id) || seenIds.has(id)) return;
+            seenIds.add(id);
+            items.push(scrubPersonalRentalIdOnly({ ...item, id }));
+          });
+        }
+      });
+      return { items, deletedSet };
+    } catch (_) {
+      return { items: [], deletedSet: new Set() };
+    }
+  }
+
+  function mergeRegisteredListForBackup(baseList, regBucket) {
+    const map = new Map();
+    const deletedSet = (regBucket && regBucket.deletedSet) ? regBucket.deletedSet : new Set();
+    (Array.isArray(baseList) ? baseList : []).forEach((item) => {
+      if (!item || typeof item !== 'object') return;
+      const rawId = item.id ? String(item.id).trim() : '';
+      if (rawId && deletedSet.has(rawId)) return;
+      const rawName = String(item.nameEN || item.name || '').trim();
+      const key = rawId || (rawName ? `name:${rawName.toLowerCase()}` : '');
+      if (!key) return;
+      map.set(key, scrubPersonalRentalIdOnly({ ...item }));
+    });
+    const regItems = (regBucket && Array.isArray(regBucket.items)) ? regBucket.items : [];
+    regItems.forEach((item) => {
+      if (!item || typeof item !== 'object') return;
+      const id = String(item.id || '').trim();
+      if (!id || deletedSet.has(id)) return;
+      const prev = map.get(id) || {};
+      map.set(id, scrubPersonalRentalIdOnly({ ...prev, ...item, id }));
+    });
+    return Array.from(map.values());
+  }
+
+  function hydrateRegisteredBucketFallback(storageKey, incomingList, mode) {
+    if (isCloudSyncDemoMode() || typeof localStorage === 'undefined') return;
+    const scope = getRegisteredTenantsUserScope();
+    if (scope.isDemo || scope.scopeKey === 'demo') return;
+    try {
+      const normalizedIncoming = (Array.isArray(incomingList) ? incomingList : [])
+        .filter((it) => it && typeof it === 'object' && String(it.id || '').trim())
+        .map((it) => ({
+          ...scrubPersonalRentalIdOnly(it),
+          id: String(it.id).trim(),
+          syncPending: false,
+          updatedAt: String(it.updatedAt || '').trim() || new Date().toISOString()
+        }));
+
+      let map = {};
+      try {
+        const existingRaw = localStorage.getItem(storageKey);
+        const parsed = existingRaw ? JSON.parse(existingRaw) : {};
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) map = parsed;
+      } catch (_) {
+        map = {};
+      }
+
+      if (mode === 'replace') {
+        map[scope.scopeKey] = {
+          items: normalizedIncoming,
+          deletedIds: [],
+          updatedAt: new Date().toISOString()
+        };
+        localStorage.setItem(storageKey, JSON.stringify(map));
+        return;
+      }
+
+      const curBucket = (map[scope.scopeKey] && typeof map[scope.scopeKey] === 'object')
+        ? map[scope.scopeKey]
+        : { items: [], deletedIds: [] };
+      const restoredIdSet = new Set(normalizedIncoming.map((t) => t.id));
+      const nextDeletedIds = (Array.isArray(curBucket.deletedIds) ? curBucket.deletedIds : [])
+        .map((d) => String(d || '').trim())
+        .filter((d) => d && !restoredIdSet.has(d));
+      const deletedSet = new Set(nextDeletedIds);
+      const byId = new Map();
+
+      normalizedIncoming.forEach((it) => {
+        if (!deletedSet.has(it.id)) byId.set(it.id, it);
+      });
+
+      const localItems = Array.isArray(curBucket.items) ? curBucket.items : [];
+      localItems.forEach((rawLocal) => {
+        if (!rawLocal || typeof rawLocal !== 'object') return;
+        const id = String(rawLocal.id || '').trim();
+        if (!id) return;
+        const localItem = { ...scrubPersonalRentalIdOnly(rawLocal), id };
+        const existing = byId.get(id);
+        if (!existing) {
+          byId.set(id, localItem);
+          return;
+        }
+        const localTime = Date.parse(localItem.updatedAt || '') || 0;
+        const remoteTime = Date.parse(existing.updatedAt || '') || 0;
+        const preferLocal = Boolean(rawLocal.syncPending) || localTime >= remoteTime;
+        byId.set(id, preferLocal ? { ...existing, ...localItem } : { ...localItem, ...existing });
+      });
+
+      const mergedList = Array.from(byId.values()).sort(
+        (a, b) => (Date.parse(b.updatedAt || '') || 0) - (Date.parse(a.updatedAt || '') || 0)
+      );
+      map[scope.scopeKey] = {
+        items: mergedList,
+        deletedIds: nextDeletedIds,
+        updatedAt: new Date().toISOString()
+      };
+      localStorage.setItem(storageKey, JSON.stringify(map));
+    } catch (_) {}
+  }
+
   function hydrateRegisteredPropertiesAfterRestore(propertiesList, mode) {
     if (isCloudSyncDemoMode() || typeof localStorage === 'undefined') return;
     const scope = getRegisteredTenantsUserScope();
@@ -251,8 +404,10 @@
           scope.email,
           false
         );
+        return;
       } catch (_) {}
     }
+    hydrateRegisteredBucketFallback(REGISTERED_PROPERTIES_STORAGE_KEY, propertiesList, mode === 'replace' ? 'replace' : 'merge');
   }
 
   function hydrateRegisteredContractsAfterRestore(contractsList, mode) {
@@ -269,8 +424,10 @@
           scope.email,
           false
         );
+        return;
       } catch (_) {}
     }
+    hydrateRegisteredBucketFallback(REGISTERED_CONTRACTS_STORAGE_KEY, contractsList, mode === 'replace' ? 'replace' : 'merge');
   }
 
   function hydrateRegisteredReceiptsAfterRestore(receiptsList, mode) {
@@ -287,8 +444,10 @@
           scope.email,
           false
         );
+        return;
       } catch (_) {}
     }
+    hydrateRegisteredBucketFallback(REGISTERED_RECEIPTS_STORAGE_KEY, receiptsList, mode === 'replace' ? 'replace' : 'merge');
   }
 
   const LOCAL_SNAPSHOT_STORAGE_KEYS = [
@@ -1083,6 +1242,9 @@
             // Rentals, Tenants, Receipts, Deductions & Contracts
             if (Array.isArray(remote.rentalProperties)) {
               localStorage.setItem('pro_rental_properties_v1', JSON.stringify(scrubCloudStorageValue(remote.rentalProperties)));
+              if (!this._skipPropertyHydrationInApplyRemote) {
+                hydrateRegisteredPropertiesAfterRestore(remote.rentalProperties, 'replace');
+              }
             }
             if (Array.isArray(remote.rentalContracts)) {
               localStorage.setItem('pro_rental_contracts_v1', JSON.stringify(scrubCloudStorageValue(remote.rentalContracts)));
@@ -1092,6 +1254,9 @@
             }
             if (Array.isArray(remote.rentalTenants)) {
               localStorage.setItem('pro_rental_tenants_v1', JSON.stringify(scrubCloudStorageValue(remote.rentalTenants)));
+              if (!this._skipTenantHydrationInApplyRemote) {
+                hydrateRegisteredTenantsAfterRestore(remote.rentalTenants, 'replace');
+              }
             }
             if (Array.isArray(remote.rentalReceipts)) {
               localStorage.setItem('pro_rental_receipts_v1', JSON.stringify(scrubCloudStorageValue(remote.rentalReceipts)));
@@ -1237,10 +1402,19 @@
         fuels: Array.isArray(window.fuels) ? window.fuels : A('pro_vehicle_fuel'),
         maint: Array.isArray(window.maint) ? window.maint : A('pro_vehicle_maintenance'),
         // 8. Rental properties, contracts, tenants, receipts, deductions & suite config
-        rentalProperties: (Array.isArray(rpmPropsMem) && (rpmPropsMem.length > 0 || localStorage.getItem('pro_rental_properties_v1') === null)) ? rpmPropsMem : A('pro_rental_properties_v1'),
-        rentalContracts: (rentalMem && Array.isArray(rentalMem.rentalContracts) && (rentalMem.rentalContracts.length > 0 || localStorage.getItem('pro_rental_contracts_v1') === null)) ? rentalMem.rentalContracts : A('pro_rental_contracts_v1'),
+        rentalProperties: mergeRegisteredListForBackup(
+          (Array.isArray(rpmPropsMem) && (rpmPropsMem.length > 0 || localStorage.getItem('pro_rental_properties_v1') === null)) ? rpmPropsMem : A('pro_rental_properties_v1'),
+          collectRegisteredBucketForBackup(REGISTERED_PROPERTIES_STORAGE_KEY)
+        ),
+        rentalContracts: mergeRegisteredListForBackup(
+          (rentalMem && Array.isArray(rentalMem.rentalContracts) && (rentalMem.rentalContracts.length > 0 || localStorage.getItem('pro_rental_contracts_v1') === null)) ? rentalMem.rentalContracts : A('pro_rental_contracts_v1'),
+          collectRegisteredBucketForBackup(REGISTERED_CONTRACTS_STORAGE_KEY)
+        ),
         rentalTenants: mergeTenantsForBackup(A('pro_rental_tenants_v1'), collectRegisteredTenantsForBackup()),
-        rentalReceipts: A('pro_rental_receipts_v1'),
+        rentalReceipts: mergeRegisteredListForBackup(
+          A('pro_rental_receipts_v1'),
+          collectRegisteredBucketForBackup(REGISTERED_RECEIPTS_STORAGE_KEY)
+        ),
         rentalDepositDeductions: A('pro_rental_deposit_deductions_v1'),
         rentalSuiteConfig: O('pro_rental_suite_config_v1', null),
         // 9. Notifications and user settings
@@ -2422,7 +2596,15 @@
           ? window.ForecasterAttachmentStaging.getPendingAttachmentCount() : 0) + Number(qCounts.attachments?.active || 0),
         inventory: countPending('pro_stock', window.stockData) + countPending('pro_pharmacy', window.pharmacyData) + countPending('pro_spare_parts', null) + (reversals.stock || []).length + (reversals.pharmacy || []).length + Number(qCounts.pharmacy_stock?.active || 0),
         vehicles: countPending('pro_vehicles', window.vehicles) + countPending('pro_vehicle_fuel', window.fuels) + countPending('pro_vehicle_maintenance', window.maint) + (reversals.maint || []).length + Number(qCounts.vehicles?.active || 0),
-        property: countPending('pro_rental_properties_v1', null) + countPending('pro_rental_contracts_v1', null) + (reversals.rental || []).length + Number(qCounts.rentals?.active || 0),
+        property:
+          countPending('pro_rental_properties_v1', null) +
+          countPending('pro_rental_contracts_v1', null) +
+          collectRegisteredBucketForBackup(REGISTERED_PROPERTIES_STORAGE_KEY).items.filter((i) => i && i.syncPending).length +
+          collectRegisteredBucketForBackup(REGISTERED_CONTRACTS_STORAGE_KEY).items.filter((i) => i && i.syncPending).length +
+          collectRegisteredBucketForBackup(REGISTERED_TENANTS_STORAGE_KEY).items.filter((i) => i && i.syncPending).length +
+          collectRegisteredBucketForBackup(REGISTERED_RECEIPTS_STORAGE_KEY).items.filter((i) => i && i.syncPending).length +
+          (reversals.rental || []).length +
+          Number(qCounts.rentals?.active || 0),
         transactions: countPending('pro_transactions', window.transactions) + countPending('pro_account_transfers', window.accountTransfers) + (reversals.txn || []).length + (reversals.transfer || []).length + Number(qCounts.transactions?.active || 0),
         queueByModule: qCounts
       };

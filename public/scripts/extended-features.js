@@ -1953,17 +1953,18 @@
     const props = typeof window.rpmGetProperties === 'function' ? window.rpmGetProperties() : [];
     const unit = props.find(p => p.id === unitId);
     if (!unit) return;
-    resetRentalForm();
-    if (typeof window.rpmRenderDropdown === 'function') window.rpmRenderDropdown();
-    const propSel = document.getElementById('rental-property');
-    if (propSel) propSel.value = unit.name || '';
-    const rentEl = document.getElementById('rental-rent');
-    const depEl = document.getElementById('rental-deposit');
-    if (rentEl && Number(unit.monthlyRent || 0) > 0) rentEl.value = String(unit.monthlyRent);
-    if (depEl && Number(unit.defaultDeposit || 0) > 0) depEl.value = String(unit.defaultDeposit);
-    const tenantEl = document.getElementById('rental-tenant-name');
-    if (tenantEl && typeof tenantEl.focus === 'function') tenantEl.focus();
-    document.getElementById('rental-contract-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (typeof window.openRentalSubTab === 'function') {
+      window.openRentalSubTab('contracts', {
+        createContract: true,
+        contractDraft: {
+          propertyId: unit.id || '',
+          propertyName: unit.name || '',
+          monthlyRent: Number(unit.monthlyRent || 0),
+          securityDeposit: Number(unit.defaultDeposit || 0)
+        }
+      });
+      return;
+    }
   };
 
   window.handleRentalSubmit = function (event) {
@@ -3578,6 +3579,8 @@
       'Pending Renewal': 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800',
       Expired: 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800',
       Terminated: 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-600',
+      Draft: 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800',
+      'No Contract': 'bg-slate-100 dark:bg-slate-700/70 text-slate-500 dark:text-slate-300 border-slate-200 dark:border-slate-600',
       Occupied: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
       Vacant: 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800',
       Maintenance: 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
@@ -3642,8 +3645,10 @@
     const statusLower = String(c.status || 'Active').trim().toLowerCase();
     const status = (statusLower === 'terminated' || statusLower === 'cancelled' || statusLower === 'canceled')
       ? 'Terminated'
-      : statusLower === 'expired'
+      : (statusLower === 'expired' || statusLower === 'finished')
       ? 'Expired'
+      : (statusLower === 'pending renewal' || statusLower === 'needs renewal')
+      ? 'Pending Renewal'
       : (statusLower === 'draft' || statusLower === 'pending')
       ? 'Draft'
       : 'Active';
@@ -3799,8 +3804,9 @@
         null;
       const derivedRent = Number(p.monthlyRent || (linkedContract && linkedContract.rentAmount) || 0);
       const derivedDeposit = Number(p.defaultDeposit || (linkedContract && linkedContract.deposit) || 0);
-      const derivedStatus = p.status || (linkedContract ? (rentalEffectiveStatus(linkedContract) === 'Terminated' ? 'Vacant' : 'Occupied') : 'Vacant');
-      return { prop: p, contract: linkedContract, rent: derivedRent, deposit: derivedDeposit, status: derivedStatus };
+      const linkedContractStatus = linkedContract ? rentalEffectiveStatus(linkedContract) : 'No Contract';
+      const derivedStatus = p.status || (linkedContract ? (linkedContractStatus === 'Terminated' ? 'Vacant' : 'Occupied') : 'Vacant');
+      return { prop: p, contract: linkedContract, contractStatus: linkedContractStatus, rent: derivedRent, deposit: derivedDeposit, status: derivedStatus };
     }).filter(item => {
       if (!search) return true;
       const hay = [
@@ -3808,13 +3814,14 @@
         item.prop.name,
         item.prop.unitType,
         item.contract?.tenantName,
-        item.status
+        item.status,
+        item.contractStatus
       ].join(' ').toLowerCase();
       return hay.includes(search);
     });
 
     if (!enriched.length) {
-      tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-xs font-semibold text-slate-500 dark:text-slate-400">${props.length ? 'No portfolio units match your search.' : 'No portfolio units yet. Click "+ Add Unit" to register a property unit, track occupancy, and reflect rent or security deposit payments into Transactions.'}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-xs font-semibold text-slate-500 dark:text-slate-400">${props.length ? 'No portfolio units match your search.' : 'No portfolio units yet. Click "+ Add Unit" to register a property unit, track occupancy, and link bilingual lease contracts.'}</td></tr>`;
       return;
     }
 
@@ -3827,18 +3834,18 @@
       const editLeaseBtn = c
         ? (c._isRegisteredContract
           ? `<button type="button" onclick="openRegisteredContractInSuite('${safeCtrId}','${safePropId}','${safeCtrTenant}')" class="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer">Edit Lease</button>`
-          : `<button type="button" onclick="editRentalContract('${safeCtrId}')" class="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer">Edit Lease</button>`)
-        : `<button type="button" onclick="prefillContractFromUnit('${safePropId}')" class="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer">+ Contract</button>`;
+          : `<button type="button" onclick="openContractCopyTab('${safeCtrId}','contracts')" class="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer">Edit Lease</button>`)
+        : `<button type="button" onclick="prefillContractFromUnit('${safePropId}')" class="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer">+ Add Lease</button>`;
       return `<tr>
         <td class="py-3 px-2 align-top">
           <div class="flex items-center gap-1.5">
             ${p.code ? `<span class="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">${rentalEscape(p.code)}</span>` : ''}
             <span class="font-bold text-slate-900 dark:text-white">${rentalEscape(p.name)}</span>
           </div>
-          <div class="text-[10px] text-slate-400 mt-0.5">${rentalEscape(p.unitType || 'Residential')}</div>
+          <div class="text-[10px] text-slate-400 mt-0.5">${rentalEscape(p.unitType || 'Residential')} · ${rentalEscape(item.status)}</div>
         </td>
         <td class="py-3 px-2 align-top">
-          ${c ? `<div class="font-bold text-slate-800 dark:text-slate-100">${rentalEscape(c.tenantName)}</div><div class="text-[10px] text-slate-400">${rentalFormatDate(c.startDate)} → ${rentalFormatDate(c.endDate)}</div>` : '<span class="text-slate-400 font-medium">No active contract</span>'}
+          ${c ? `<div class="font-bold text-slate-800 dark:text-slate-100">${rentalEscape(c.tenantName)}</div><div class="text-[10px] text-slate-400">${rentalFormatDate(c.startDate)} → ${rentalFormatDate(c.endDate)}</div>` : '<span class="text-slate-400 font-medium">No linked contract</span>'}
         </td>
         <td class="py-3 px-2 align-top">
           <span data-privacy-field="money" class="font-black text-slate-900 dark:text-white">${rentalFormatMoney(item.rent)}</span>
@@ -3846,7 +3853,7 @@
         <td class="py-3 px-2 align-top">
           <span data-privacy-field="money" class="font-bold text-amber-700 dark:text-amber-300">${rentalFormatMoney(item.deposit)}</span>
         </td>
-        <td class="py-3 px-2 align-top">${rentalStatusBadge(item.status)}</td>
+        <td class="py-3 px-2 align-top">${rentalStatusBadge(item.contractStatus)}</td>
         <td class="py-3 px-2 align-top">
           <div class="flex flex-wrap gap-1.5 justify-center">
             ${isViewer ? '' : `<button type="button" onclick="openRentalPaymentModalForUnit('${safePropId}')" class="text-[10px] text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded font-black hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition cursor-pointer">💳 Pay</button>`}
@@ -3878,23 +3885,25 @@
     const portfolioContracts = getMergedPortfolioContracts();
     const active = portfolioContracts.filter(c => rentalEffectiveStatus(c) === 'Active').length;
     const renewal = portfolioContracts.filter(c => rentalEffectiveStatus(c) === 'Pending Renewal').length;
-    const overdue = rentalContracts.filter(c => rentalPaymentState(c) === 'overdue').length;
+    const expired = portfolioContracts.filter(c => rentalEffectiveStatus(c) === 'Expired').length;
     const occupiedUnits = props.filter(p => {
       if (p.status === 'Occupied') return true;
       return portfolioContracts.some(c =>
-        rentalEffectiveStatus(c) !== 'Terminated' && contractMatchesUnit(c, p)
+        ['Active', 'Pending Renewal'].includes(rentalEffectiveStatus(c)) && contractMatchesUnit(c, p)
       );
     }).length;
+    const vacantUnits = Math.max(0, props.length - occupiedUnits);
+    const occupancyPct = props.length > 0 ? Math.round((occupiedUnits / props.length) * 100) : 0;
     const totalDeposits = portfolioContracts
       .filter(c => rentalEffectiveStatus(c) !== 'Terminated')
       .reduce((sum, c) => sum + (parseFloat(c.deposit) || 0), 0);
 
     const summary = document.getElementById('rental-summary-cards');
     if (summary) summary.innerHTML = [
-      ['Portfolio Units', `${props.length}`, `${occupiedUnits} occupied`, 'text-slate-900 dark:text-white'],
-      ['Active Leases', `${active}`, `${renewal} renewal due`, 'text-emerald-700 dark:text-emerald-400'],
-      ['Security Deposits', rentalFormatMoney(totalDeposits), 'Held across leases', 'text-amber-700 dark:text-amber-300'],
-      ['Payments Overdue', `${overdue}`, 'Needs follow-up', overdue > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white']
+      ['Portfolio Units', `${props.length}`, `${occupiedUnits} rented · ${vacantUnits} vacant`, 'text-slate-900 dark:text-white'],
+      ['Occupancy Rate', `${occupancyPct}%`, `${occupiedUnits} of ${props.length || 0} units occupied`, occupancyPct >= 80 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300'],
+      ['Lease Status', `${active} active`, `${renewal} renewal due · ${expired} expired`, renewal > 0 ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'],
+      ['Security Deposits', rentalFormatMoney(totalDeposits), 'Held across leases', 'text-amber-700 dark:text-amber-300']
     ].map(x => `<div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm"><p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${x[0]}</p><p class="text-2xl font-black ${x[3]} mt-1">${x[1]}</p><p class="text-[11px] font-semibold text-slate-400 mt-1">${x[2]}</p></div>`).join('');
 
     renderRentalPortfolioDirectory();
@@ -4106,7 +4115,7 @@
   }
 
   const RENTAL_SUBTAB_LABELS = {
-    register: { en: 'Portfolio & Contracts', ar: 'المحفظة والعقود' },
+    register: { en: 'Portfolio', ar: 'المحفظة' },
     receipts: { en: 'Bilingual Receipts', ar: 'إيصالات ثنائية اللغة' },
     contracts: { en: 'Bilingual Contracts', ar: 'عقود ثنائية اللغة' },
     parties: { en: 'Tenant & ID', ar: 'المستأجر والهوية' },
@@ -5904,6 +5913,9 @@
       rpmProperties.unshift(savedProp);
     }
     rpmSave();
+    if (!rpmIsDemo() && savedProp && window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertRentalProperty === 'function') {
+      try { Promise.resolve(window.ForecasterSupabase.upsertRentalProperty(savedProp)).catch(() => {}); } catch (_) {}
+    }
     rpmResetModalForm();
     window.rpmRenderModalList();
     window.rpmRenderDropdown();
@@ -5941,6 +5953,9 @@
   window.rpmDeleteProperty = function(id) {
     rpmProperties = rpmProperties.filter(p => p.id !== id);
     rpmSave();
+    if (!rpmIsDemo() && id && window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteRentalProperty === 'function') {
+      try { Promise.resolve(window.ForecasterSupabase.deleteRentalProperty(id)).catch(() => {}); } catch (_) {}
+    }
     window.rpmRenderModalList();
     window.rpmRenderDropdown();
     if (typeof window.renderRentalManagement === 'function') window.renderRentalManagement();

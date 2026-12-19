@@ -191,7 +191,7 @@ export interface LeaseContractRecord {
   propertyId: string;
   tenantId?: string;
   tenantIds?: string[];
-  status: 'Draft' | 'Active' | 'Expired' | 'Terminated';
+  status: 'Draft' | 'Active' | 'Pending Renewal' | 'Expired' | 'Terminated';
   contractDay: string;
   contractDate: string;
   contractTime: string;
@@ -230,6 +230,15 @@ export interface LeaseContractRecord {
   leaseDuration: string;
   terminationNoticePeriod: string;
   lateGracePeriod: string;
+  taxRate?: number;
+  taxPaidBy?: 'landlord' | 'tenant';
+  contractRole?: 'landlord' | 'tenant' | '';
+  frequency?: 'Monthly' | 'Quarterly' | 'Semi-Annual' | 'Annual';
+  nextPaymentDate?: string;
+  alertDays?: number;
+  documentLink?: string;
+  notes?: string;
+  renewalDecision?: '' | 'renewed' | 'non-renew';
   inventoryItems: string[];
   clauses: ContractClauseItem[];
   createdAt: string;

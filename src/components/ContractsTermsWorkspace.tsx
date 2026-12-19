@@ -252,6 +252,18 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   const [securityDeposit, setSecurityDeposit] = useState<string>(cd.securityDeposit ?? '0');
   const [securityDepositWords, setSecurityDepositWords] = useState<string>(cd.securityDepositWords || '');
   const [currency, setCurrency] = useState<'EGP' | 'USD' | 'SAR' | 'EUR'>(cd.currency || 'EGP');
+  const [taxRate, setTaxRate] = useState<string>(cd.taxRate ?? '0');
+  const [taxPaidBy, setTaxPaidBy] = useState<'landlord' | 'tenant'>(cd.taxPaidBy === 'tenant' ? 'tenant' : 'landlord');
+  const [contractRole, setContractRole] = useState<'landlord' | 'tenant' | ''>(
+    cd.contractRole === 'landlord' || cd.contractRole === 'tenant' ? cd.contractRole : ''
+  );
+  const [frequency, setFrequency] = useState<'Monthly' | 'Quarterly' | 'Semi-Annual' | 'Annual'>(
+    cd.frequency === 'Quarterly' || cd.frequency === 'Semi-Annual' || cd.frequency === 'Annual' ? cd.frequency : 'Monthly'
+  );
+  const [nextPaymentDate, setNextPaymentDate] = useState<string>(cd.nextPaymentDate || '');
+  const [alertDays, setAlertDays] = useState<string>(cd.alertDays ?? '60');
+  const [documentLink, setDocumentLink] = useState<string>(cd.documentLink || '');
+  const [notes, setNotes] = useState<string>(cd.notes || '');
   const [inventoryText, setInventoryText] = useState<string>(cd.inventoryText || '');
   const [draftClauses, setDraftClauses] = useState<ContractClauseItem[]>(contractTemplate.clauses);
   const [showBuilderClauses, setShowBuilderClauses] = useState(false);
@@ -420,6 +432,14 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
               securityDeposit,
               securityDepositWords,
               currency,
+              taxRate,
+              taxPaidBy,
+              contractRole,
+              frequency,
+              nextPaymentDate,
+              alertDays,
+              documentLink,
+              notes,
               inventoryText,
               updatedAt: new Date().toISOString()
             }
@@ -507,6 +527,14 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     securityDeposit,
     securityDepositWords,
     currency,
+    taxRate,
+    taxPaidBy,
+    contractRole,
+    frequency,
+    nextPaymentDate,
+    alertDays,
+    documentLink,
+    notes,
     inventoryText
   ]);
 
@@ -759,6 +787,14 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     setLeaseDuration(computeLeaseDurationAR(today, oneYearEnd));
     setTerminationNoticePeriod(contractTemplate.terminationNoticePeriod || 'شهر');
     setLateGracePeriod(contractTemplate.lateGracePeriod || 'أسبوع');
+    setTaxRate('0');
+    setTaxPaidBy('landlord');
+    setContractRole(propertyRole === 'tenant' ? 'tenant' : propertyRole === 'landlord' ? 'landlord' : '');
+    setFrequency('Monthly');
+    setNextPaymentDate('');
+    setAlertDays('60');
+    setDocumentLink('');
+    setNotes('');
     setDraftClauses(JSON.parse(JSON.stringify(contractTemplate.clauses)));
     setShowBuilderClauses(false);
     if (propertyRole === 'tenant') {
@@ -932,6 +968,18 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     setSecurityDeposit(String(ctr.unitSnapshot.securityDeposit));
     setSecurityDepositWords(ctr.unitSnapshot.securityDepositWords);
     setCurrency(ctr.unitSnapshot.currency);
+    setTaxRate(String(ctr.taxRate ?? 0));
+    setTaxPaidBy(ctr.taxPaidBy === 'tenant' ? 'tenant' : 'landlord');
+    setContractRole(ctr.contractRole === 'landlord' || ctr.contractRole === 'tenant' ? ctr.contractRole : '');
+    setFrequency(
+      ctr.frequency === 'Quarterly' || ctr.frequency === 'Semi-Annual' || ctr.frequency === 'Annual'
+        ? ctr.frequency
+        : 'Monthly'
+    );
+    setNextPaymentDate(ctr.nextPaymentDate || '');
+    setAlertDays(String(ctr.alertDays ?? 60));
+    setDocumentLink(ctr.documentLink || '');
+    setNotes(ctr.notes || '');
     setInventoryText((ctr.inventoryItems || []).join('\n'));
     setDraftClauses(JSON.parse(JSON.stringify(ctr.clauses || contractTemplate.clauses)));
     setShowBuilderClauses(false);
@@ -1022,6 +1070,15 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
         leaseDuration,
         terminationNoticePeriod,
         lateGracePeriod,
+        taxRate: Math.min(100, Math.max(0, Number(taxRate) || 0)),
+        taxPaidBy,
+        contractRole,
+        frequency,
+        nextPaymentDate: nextPaymentDate.trim() || undefined,
+        alertDays: parseInt(alertDays, 10) || 60,
+        documentLink: documentLink.trim() || undefined,
+        notes: notes.trim() || undefined,
+        renewalDecision: editingContract?.renewalDecision,
         inventoryItems: inventoryText
           .split('\n')
           .map(line => line.trim())
@@ -1660,7 +1717,19 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                         <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">
                           {ctr.contractNumber}
                         </span>
-                        <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded">
+                        <span
+                          className={`text-[11px] font-semibold border px-2 py-0.5 rounded ${
+                            ctr.status === 'Pending Renewal'
+                              ? 'text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30'
+                              : ctr.status === 'Expired'
+                              ? 'text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800'
+                              : ctr.status === 'Terminated'
+                              ? 'text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30'
+                              : ctr.status === 'Draft'
+                              ? 'text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30'
+                              : 'text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                          }`}
+                        >
                           {ctr.status}
                         </span>
                       </div>
@@ -2622,6 +2691,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
                     >
                       <option value="Active">Active</option>
+                      <option value="Pending Renewal">Pending Renewal</option>
                       <option value="Draft">Draft</option>
                       <option value="Expired">Expired</option>
                       <option value="Terminated">Terminated</option>
@@ -3035,6 +3105,103 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-arabic"
                     />
                   </div>
+                </div>
+
+                {/* Migrated Portfolio Lease Settings: Tax, Schedule, Renewal Window, Link & Notes */}
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-700/70 grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-slate-500 mb-0.5">Tax Rate (%)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      value={taxRate}
+                      onChange={e => setTaxRate(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 mb-0.5">Tax Paid By</label>
+                    <select
+                      value={taxPaidBy}
+                      onChange={e => setTaxPaidBy(e.target.value === 'tenant' ? 'tenant' : 'landlord')}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                    >
+                      <option value="landlord">Landlord</option>
+                      <option value="tenant">Tenant</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 mb-0.5">Payment Frequency</label>
+                    <select
+                      value={frequency}
+                      onChange={e => setFrequency(e.target.value as 'Monthly' | 'Quarterly' | 'Semi-Annual' | 'Annual')}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                    >
+                      <option value="Monthly">Monthly</option>
+                      <option value="Quarterly">Quarterly</option>
+                      <option value="Semi-Annual">Semi-Annual</option>
+                      <option value="Annual">Annual</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 mb-0.5">Next Payment Date</label>
+                    <input
+                      type="date"
+                      value={nextPaymentDate}
+                      onChange={e => setNextPaymentDate(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-slate-500 mb-0.5">Renewal Alert</label>
+                    <select
+                      value={alertDays}
+                      onChange={e => setAlertDays(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                    >
+                      <option value="30">30 days</option>
+                      <option value="60">60 days</option>
+                      <option value="90">90 days</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 mb-0.5">Contract Role</label>
+                    <select
+                      value={contractRole}
+                      onChange={e => setContractRole(e.target.value as '' | 'landlord' | 'tenant')}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                    >
+                      <option value="">Default</option>
+                      <option value="landlord">Landlord</option>
+                      <option value="tenant">Tenant</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-slate-500 mb-0.5">Document Link (optional)</label>
+                    <input
+                      type="url"
+                      value={documentLink}
+                      onChange={e => setDocumentLink(e.target.value)}
+                      placeholder="https://..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-slate-500 mb-0.5">Lease Notes (renewal terms, internal remarks)</label>
+                  <textarea
+                    rows={2}
+                    value={notes}
+                    onChange={e => setNotes(e.target.value)}
+                    placeholder="Renewal terms, special conditions, notes..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  />
                 </div>
               </div>
 

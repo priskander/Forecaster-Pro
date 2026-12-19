@@ -10,8 +10,16 @@ const LEGACY_RENTAL_CONTRACTS_KEY = 'pro_rental_contracts_v1';
 const VALID_CONTRACT_STATUSES = new Set<LeaseContractRecord['status']>([
   'Draft',
   'Active',
+  'Pending Renewal',
   'Expired',
   'Terminated'
+]);
+
+const VALID_PAYMENT_FREQUENCIES = new Set<NonNullable<LeaseContractRecord['frequency']>>([
+  'Monthly',
+  'Quarterly',
+  'Semi-Annual',
+  'Annual'
 ]);
 
 const VALID_CURRENCIES = new Set<LeaseContractRecord['unitSnapshot']['currency']>([
@@ -77,9 +85,10 @@ export function generateContractNumber(existingCount = 0, prefix = 'LC'): string
 function normalizeContractStatus(rawStatus: unknown): LeaseContractRecord['status'] {
   const clean = sanitizeField(rawStatus, 40).toLowerCase();
   if (clean === 'draft' || clean === 'pending') return 'Draft';
-  if (clean === 'expired') return 'Expired';
+  if (clean === 'pending renewal' || clean === 'needs renewal') return 'Pending Renewal';
+  if (clean === 'expired' || clean === 'finished') return 'Expired';
   if (clean === 'terminated' || clean === 'cancelled' || clean === 'canceled') return 'Terminated';
-  if (clean === 'active' || clean === 'registered' || clean === 'pending renewal') return 'Active';
+  if (clean === 'active' || clean === 'registered') return 'Active';
   const exact = sanitizeField(rawStatus, 40) as LeaseContractRecord['status'];
   return VALID_CONTRACT_STATUSES.has(exact) ? exact : 'Active';
 }
@@ -216,6 +225,47 @@ export function normalizeStoredLeaseContract(
     createdBy: sanitizeField(base.createdBy || scrubbed.createdBy || 'Local Workspace', 120),
     updatedAt: sanitizeField(base.updatedAt || scrubbed.updatedAt || now, 40)
   };
+
+  const rawTaxRate = Number(base.taxRate ?? scrubbed.taxRate);
+  if (Number.isFinite(rawTaxRate) && rawTaxRate >= 0) {
+    normalized.taxRate = Math.min(100, rawTaxRate);
+  }
+  const rawTaxPaidBy = sanitizeField(base.taxPaidBy ?? scrubbed.taxPaidBy, 20).toLowerCase();
+  if (rawTaxPaidBy === 'landlord' || rawTaxPaidBy === 'tenant') {
+    normalized.taxPaidBy = rawTaxPaidBy;
+  }
+  const rawRole = sanitizeField(base.contractRole ?? scrubbed.contractRole, 20).toLowerCase();
+  if (rawRole === 'landlord' || rawRole === 'tenant' || rawRole === '') {
+    if (base.contractRole !== undefined || scrubbed.contractRole !== undefined) {
+      normalized.contractRole = rawRole as '' | 'landlord' | 'tenant';
+    }
+  }
+  const rawFreq = sanitizeField(base.frequency ?? scrubbed.frequency, 24) as NonNullable<LeaseContractRecord['frequency']>;
+  if (VALID_PAYMENT_FREQUENCIES.has(rawFreq)) {
+    normalized.frequency = rawFreq;
+  }
+  const rawNextPay = sanitizeField(base.nextPaymentDate ?? scrubbed.nextPaymentDate, 20);
+  if (rawNextPay) {
+    normalized.nextPaymentDate = rawNextPay;
+  }
+  const rawAlertDays = parseInt(String(base.alertDays ?? scrubbed.alertDays ?? ''), 10);
+  if (Number.isFinite(rawAlertDays) && rawAlertDays > 0) {
+    normalized.alertDays = rawAlertDays;
+  }
+  const rawDocLink = sanitizeField(base.documentLink ?? scrubbed.documentLink, 500);
+  if (rawDocLink) {
+    normalized.documentLink = rawDocLink;
+  }
+  const rawNotes = typeof (base.notes ?? scrubbed.notes) === 'string'
+    ? String(base.notes ?? scrubbed.notes).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, 2000)
+    : '';
+  if (rawNotes) {
+    normalized.notes = rawNotes;
+  }
+  const rawRenewal = sanitizeField(base.renewalDecision ?? scrubbed.renewalDecision, 20).toLowerCase();
+  if (rawRenewal === 'renewed' || rawRenewal === 'non-renew') {
+    normalized.renewalDecision = rawRenewal;
+  }
 
   if (typeof scrubbed.syncPending === 'boolean') {
     normalized.syncPending = scrubbed.syncPending;
