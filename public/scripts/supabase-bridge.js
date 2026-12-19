@@ -210,6 +210,7 @@
       'pro_vehicle_fuel',
       'pro_vehicle_maintenance',
       'pro_rental_properties_v1',
+      'pro_registered_properties_v1',
       'pro_rental_contracts_v1',
       'pro_rental_tenants_v1',
       'pro_registered_tenants_v1',

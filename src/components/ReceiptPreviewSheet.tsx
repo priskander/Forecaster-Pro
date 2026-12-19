@@ -140,7 +140,7 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
           {Array.isArray(safeReceipt.coTenants) && safeReceipt.coTenants.length > 0 && (
             <div className="pt-1.5 border-t border-slate-200/80 space-y-1">
               {safeReceipt.coTenants.map((ct, idx) => (
-                <p key={`${ct.tenantId || ct.fullName}_${idx}`} className="text-[11px] text-slate-700 font-mono">
+                <p key={`${ct.id || ct.fullName}_${idx}`} className="text-[11px] text-slate-700 font-mono">
                   <span className="font-semibold text-slate-900">{ct.fullName}</span>
                   {ct.nationalId ? (
                     <>

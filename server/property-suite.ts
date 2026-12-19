@@ -1004,7 +1004,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         status: ['Occupied', 'Vacant', 'Maintenance'].includes(body.status) ? body.status : 'Occupied',
         tenantId: sanitizeSafeText(body.tenantId, 60),
         ...(Array.isArray(body.tenantIds)
-          ? { tenantIds: Array.from(new Set(body.tenantIds.slice(0, 20).map((tid: unknown) => sanitizeSafeText(tid, 60)).filter(Boolean))) }
+          ? { tenantIds: Array.from(new Set<string>(body.tenantIds.slice(0, 20).map((tid: unknown) => sanitizeSafeText(tid, 60)).filter(Boolean))) }
           : {}),
         tenantName: sanitizeSafeText(body.tenantName, 120),
         tenantPhone: sanitizeSafeText(body.tenantPhone, 40),
@@ -1137,8 +1137,8 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         : 'rcp_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex');
       const linkedTransactionId = `tx_${resolvedId}`;
 
-      const receiptTenantIds = Array.isArray(body.tenantIds)
-        ? Array.from(new Set(body.tenantIds.slice(0, 20).map((tid: unknown) => sanitizeSafeText(tid, 60)).filter(Boolean)))
+      const receiptTenantIds: string[] | undefined = Array.isArray(body.tenantIds)
+        ? Array.from(new Set<string>(body.tenantIds.slice(0, 20).map((tid: unknown) => sanitizeSafeText(tid, 60)).filter(Boolean)))
         : undefined;
       const receiptCoTenants = Array.isArray(body.coTenants)
         ? body.coTenants
@@ -1281,7 +1281,7 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       if (body.notesAR !== undefined) existing.notesAR = sanitizeSafeText(body.notesAR, 500);
       if (Array.isArray(body.tenantIds)) {
         (existing as any).tenantIds = Array.from(
-          new Set(body.tenantIds.slice(0, 20).map((tid: unknown) => sanitizeSafeText(tid, 60)).filter(Boolean))
+          new Set<string>(body.tenantIds.slice(0, 20).map((tid: unknown) => sanitizeSafeText(tid, 60)).filter(Boolean))
         );
       }
       if (Array.isArray(body.coTenants)) {
@@ -2465,8 +2465,8 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       }
 
       if (Array.isArray(body.tenantIds)) {
-        const cleanIds = Array.from(
-          new Set(body.tenantIds.slice(0, 20).map((tid: unknown) => sanitizeSafeText(tid, 60)).filter(Boolean))
+        const cleanIds: string[] = Array.from(
+          new Set<string>(body.tenantIds.slice(0, 20).map((tid: unknown) => sanitizeSafeText(tid, 60)).filter(Boolean))
         );
         existing.tenantIds = cleanIds;
         existing.tenantId = cleanIds[0] || '';

@@ -983,14 +983,12 @@ async function main() {
 
       // Verify ContractDocumentSheet & ReceiptWorkspace/ReceiptPreviewSheet render co-tenants in EN/AR + merged properties
       const { ContractDocumentSheet } = await viteServer.ssrLoadModule('/src/components/ContractDocumentSheet.tsx');
-      const { ReceiptWorkspace } = await viteServer.ssrLoadModule('/src/components/ReceiptWorkspace.tsx');
-      const { ReceiptPreviewSheet } = await viteServer.ssrLoadModule('/src/components/ReceiptPreviewSheet.tsx');
       const coTenantContract = {
         ...demoWs.contracts[0],
         tenantId: 'ten_co_1',
         tenantIds: ['ten_co_1', 'ten_co_2'],
         tenantSnapshot: {
-          tenantId: 'ten_co_1',
+          id: 'ten_co_1',
           nameAR: 'أحمد سامي علي',
           nationalId: '29501011234561',
           idIssuePlace: 'قسم المعادي',
@@ -1002,7 +1000,7 @@ async function main() {
         },
         tenantSnapshots: [
           {
-            tenantId: 'ten_co_1',
+            id: 'ten_co_1',
             nameAR: 'أحمد سامي علي',
             nationalId: '29501011234561',
             idIssuePlace: 'قسم المعادي',
@@ -1013,7 +1011,7 @@ async function main() {
             email: 'ahmed@example.com'
           },
           {
-            tenantId: 'ten_co_2',
+            id: 'ten_co_2',
             nameAR: 'منى طارق حسن',
             nationalId: '29602021234562',
             idIssuePlace: 'قسم التجمع',
@@ -1057,8 +1055,8 @@ async function main() {
         tenantName: 'أحمد سامي علي & منى طارق حسن',
         tenantIds: ['ten_co_1', 'ten_co_2'],
         coTenants: [
-          { tenantId: 'ten_co_1', fullName: 'أحمد سامي علي', nationalId: '29501011234561', phone: '01011112222' },
-          { tenantId: 'ten_co_2', fullName: 'منى طارق حسن', nationalId: '29602021234562', phone: '01033334444' }
+          { id: 'ten_co_1', fullName: 'أحمد سامي علي', nationalId: '29501011234561', phone: '01011112222' },
+          { id: 'ten_co_2', fullName: 'منى طارق حسن', nationalId: '29602021234562', phone: '01033334444' }
         ]
       };
       const coTenantPreviewHtml = renderToStaticMarkup(
@@ -2140,7 +2138,7 @@ async function main() {
         propertyId: offlinePropRes.property.id,
         tenantIds: multiTenantIds,
         tenantSnapshot: {
-          tenantId: tenantCreateOnline.tenant.id,
+          id: tenantCreateOnline.tenant.id,
           nameAR: tenantCreateOnline.tenant.fullName,
           nationalId: tenantCreateOnline.tenant.nationalId,
           phone: '01012345678',
@@ -2148,14 +2146,14 @@ async function main() {
         },
         tenantSnapshots: [
           {
-            tenantId: tenantCreateOnline.tenant.id,
+            id: tenantCreateOnline.tenant.id,
             nameAR: tenantCreateOnline.tenant.fullName,
             nationalId: tenantCreateOnline.tenant.nationalId,
             phone: '01012345678',
             addressAR: 'المعادي'
           },
           {
-            tenantId: secondOnlineTenant.tenant.id,
+            id: secondOnlineTenant.tenant.id,
             nameAR: secondOnlineTenant.tenant.fullName,
             nationalId: secondOnlineTenant.tenant.nationalId,
             phone: '01299887766',

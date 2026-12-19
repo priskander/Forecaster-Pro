@@ -114,7 +114,7 @@ export const ContractDocumentSheet: React.FC<ContractDocumentSheetProps> = ({
               )}
               {coTenants.map((t, idx) => (
                 <div
-                  key={`${t.tenantId || t.nameAR || 'tenant'}_${idx}`}
+                  key={`${t.id || t.nameAR || 'tenant'}_${idx}`}
                   className={coTenants.length > 1 ? 'pr-3 border-r-2 border-slate-300 space-y-1' : 'space-y-1'}
                 >
                   <p>
@@ -262,7 +262,7 @@ export const ContractDocumentSheet: React.FC<ContractDocumentSheetProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {coTenants.map((t, idx) => (
-                    <tr key={`${t.tenantId || t.nameAR || 'en_t'}_${idx}`}>
+                    <tr key={`${t.id || t.nameAR || 'en_t'}_${idx}`}>
                       <td className="py-2 px-3 font-mono text-slate-500">{idx + 1}</td>
                       <td className="py-2 px-3 font-bold text-slate-900">{t.nameAR || '—'}</td>
                       <td className="py-2 px-3 font-mono tabular-nums text-slate-800">
@@ -314,7 +314,7 @@ export const ContractDocumentSheet: React.FC<ContractDocumentSheetProps> = ({
               <p>{viewMode === 'en' ? 'Signature: ........................................' : 'التوقيع: ........................................'}</p>
             </div>
             {coTenants.map((t, idx) => (
-              <div key={`sig_${t.tenantId || t.nameAR}_${idx}`} className="space-y-2 p-3 rounded-lg border border-slate-200">
+              <div key={`sig_${t.id || t.nameAR}_${idx}`} className="space-y-2 p-3 rounded-lg border border-slate-200">
                 <p className="font-extrabold text-center">
                   {viewMode === 'en'
                     ? `Second Party — Tenant${coTenants.length > 1 ? ` #${idx + 1}` : ''}`

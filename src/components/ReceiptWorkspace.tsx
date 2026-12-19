@@ -235,13 +235,13 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       const cleanName = safeTrim(ref.fullName);
       const cleanNid = safeTrim(ref.nationalId);
       if (!cleanName && !cleanNid) return;
-      const tid = safeTrim(ref.tenantId);
+      const tid = safeTrim(ref.id);
       const dedupeKey = tid || `${cleanName.toLowerCase()}::${cleanNid}`;
       if (seenKeys.has(dedupeKey)) return;
       seenKeys.add(dedupeKey);
       if (tid && !tenantIdsOut.includes(tid)) tenantIdsOut.push(tid);
       list.push({
-        ...(tid ? { tenantId: tid } : {}),
+        ...(tid ? { id: tid } : {}),
         fullName: cleanName || cleanNid,
         nationalId: cleanNid,
         phone: safeTrim(ref.phone),
@@ -264,10 +264,10 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
           : [];
 
       snapshots.forEach((snap, idx) => {
-        const refId = safeTrim(snap.tenantId || contractTenantIds[idx]);
+        const refId = safeTrim(snap.id || contractTenantIds[idx]);
         const fromReg = refId ? mergedTenants.find(t => t.id === refId) : undefined;
         pushRef({
-          tenantId: refId || fromReg?.id,
+          id: refId || fromReg?.id,
           fullName: snap.nameAR || fromReg?.fullName || '',
           nationalId: snap.nationalId || fromReg?.nationalId || '',
           phone: snap.phone || fromReg?.phone || '',
@@ -279,7 +279,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
         const fromReg = mergedTenants.find(t => t.id === cid);
         if (fromReg) {
           pushRef({
-            tenantId: fromReg.id,
+            id: fromReg.id,
             fullName: fromReg.fullName,
             nationalId: fromReg.nationalId,
             phone: fromReg.phone,
@@ -300,7 +300,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
         const fromReg = mergedTenants.find(t => t.id === uid);
         if (fromReg) {
           pushRef({
-            tenantId: fromReg.id,
+            id: fromReg.id,
             fullName: fromReg.fullName,
             nationalId: fromReg.nationalId,
             phone: fromReg.phone,
@@ -310,7 +310,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       });
       if (list.length === 0 && (unit.tenantName || unit.tenantNationalId)) {
         pushRef({
-          tenantId: unit.tenantId,
+          id: unit.tenantId,
           fullName: unit.tenantName,
           nationalId: unit.tenantNationalId,
           phone: unit.tenantPhone,
@@ -978,7 +978,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                     {coTenants.map((ct, idx) => (
                       <button
-                        key={`${ct.tenantId || ct.fullName}_${idx}`}
+                        key={`${ct.id || ct.fullName}_${idx}`}
                         type="button"
                         onClick={() => {
                           if (ct.phone) setTenantPhone(ct.phone);

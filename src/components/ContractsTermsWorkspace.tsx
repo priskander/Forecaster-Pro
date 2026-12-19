@@ -591,7 +591,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   };
 
   const toTenantSnapshot = (t: TenantProfile): ContractTenantSnapshot => ({
-    tenantId: t.id,
+    id: t.id,
     nameAR: t.fullName || '',
     nationalId: t.nationalId || '',
     idIssuePlace: t.idIssuePlace || '',
@@ -637,7 +637,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
       if (found) {
         nextSnapshots.push(toTenantSnapshot(found));
       } else {
-        const existingSnap = coTenantSnapshots.find(s => s.tenantId === id);
+        const existingSnap = coTenantSnapshots.find(s => s.id === id);
         if (existingSnap) nextSnapshots.push(existingSnap);
       }
     });
@@ -876,9 +876,9 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
             const matched = tenants.find(t => t.id === id);
             if (matched) return toTenantSnapshot(matched);
             return idx === 0
-              ? { tenantId: id, ...ctr.tenantSnapshot }
+              ? { id, ...ctr.tenantSnapshot }
               : {
-                  tenantId: id,
+                  id,
                   nameAR: '',
                   nationalId: '',
                   idIssuePlace: '',
@@ -943,7 +943,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     setSavingContract(true);
     try {
       const primarySnapshot: ContractTenantSnapshot = {
-        ...(selectedTenantIds[0] ? { tenantId: selectedTenantIds[0] } : {}),
+        ...(selectedTenantIds[0] ? { id: selectedTenantIds[0] } : {}),
         nameAR: tenantNameAR,
         nationalId: tenantNationalId,
         idIssuePlace: tenantIdIssuePlace,
@@ -957,13 +957,13 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
       let finalTenantSnapshots: ContractTenantSnapshot[] = [];
       if (selectedTenantIds.length > 0) {
         finalTenantSnapshots = selectedTenantIds.map((id, idx) => {
-          if (idx === 0) return { ...primarySnapshot, tenantId: id };
+          if (idx === 0) return { ...primarySnapshot, id };
           const fromRegistry = tenants.find(t => t.id === id);
           if (fromRegistry) return toTenantSnapshot(fromRegistry);
-          const fromState = coTenantSnapshots.find(s => s.tenantId === id);
+          const fromState = coTenantSnapshots.find(s => s.id === id);
           return (
             fromState || {
-              tenantId: id,
+              id,
               nameAR: '',
               nationalId: '',
               idIssuePlace: '',
@@ -2875,7 +2875,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
                       </p>
                       <div className="space-y-1">
                         {coTenantSnapshots.map((snap, idx) => (
-                          <p key={`${snap.tenantId || snap.nameAR}_${idx}`} className="text-[10px] text-slate-600 dark:text-slate-300 font-mono truncate">
+                          <p key={`${snap.id || snap.nameAR}_${idx}`} className="text-[10px] text-slate-600 dark:text-slate-300 font-mono truncate">
                             {idx + 1}. {idx === 0 ? (tenantNameAR || snap.nameAR) : snap.nameAR} — ID:{' '}
                             {isPrivacyMasked ? '••••••••' : maskSensitiveId(idx === 0 ? (tenantNationalId || snap.nationalId) : snap.nationalId) || '—'} ·{' '}
                             {(idx === 0 ? (tenantPhone || snap.phone) : snap.phone) || '—'}
