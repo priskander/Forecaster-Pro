@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -176,6 +176,124 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   const [notesEN, setNotesEN] = useState('');
   const [notesAR, setNotesAR] = useState('');
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
+  const [linkedAccountId, setLinkedAccountId] = useState('');
+
+  const manualEditsRef = useRef({
+    baseRent: false,
+    securityDepositAmount: false,
+    vatRate: false,
+    accountId: false
+  });
+  const lastAppliedKeyRef = useRef<{ contractKey: string; paymentKind: 'rent' | 'security_deposit' | 'other' }>({
+    contractKey: '',
+    paymentKind: 'rent'
+  });
+
+  const getPaymentKindFromCategory = (cat: PropertyReceipt['category']): 'rent' | 'security_deposit' | 'other' => {
+    if (cat === 'Security Deposit') return 'security_deposit';
+    if (cat === 'Monthly Rent' || cat === 'Contract Renewal') return 'rent';
+    return 'other';
+  };
+
+  const findActiveContractForUnit = (unitId: string): LeaseContractRecord | null => {
+    const cleanUnitId = safeTrim(unitId);
+    if (!cleanUnitId) return null;
+    const matching = mergedContracts.filter(c => safeTrim(c.propertyId) === cleanUnitId);
+    return (
+      matching.find(c => safeTrim(c.status).toLowerCase() === 'active') ||
+      matching.find(c => safeTrim(c.status).toLowerCase() !== 'terminated') ||
+      matching[0] ||
+      null
+    );
+  };
+
+  const resolveLinkedAccountFromRecords = (
+    contract: LeaseContractRecord | null,
+    unit: PropertyUnit | undefined
+  ): string => {
+    const pick = (obj: unknown) => {
+      if (!obj || typeof obj !== 'object') return '';
+      const rec = obj as Record<string, unknown>;
+      return safeTrim(rec.accountId ?? rec.linkedAccountId ?? rec.defaultAccountId ?? rec.paymentMethodId, '');
+    };
+    return pick(contract) || pick(unit) || '';
+  };
+
+  const isDepositTaxableOnRecords = (
+    contract: LeaseContractRecord | null,
+    unit: PropertyUnit | undefined
+  ): boolean => {
+    const flagged = (obj: unknown) => {
+      if (!obj || typeof obj !== 'object') return false;
+      const rec = obj as Record<string, unknown>;
+      return Boolean(rec.taxableDeposit || rec.depositTaxable || rec.applyTaxToDeposit);
+    };
+    return flagged(contract) || flagged(unit);
+  };
+
+  const activeFormUnit = useMemo(
+    () => safeProperties.find(p => p.id === safeTrim(propertyId)) || undefined,
+    [safeProperties, propertyId]
+  );
+
+  const activeFormContract = useMemo(
+    () => findActiveContractForUnit(propertyId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [propertyId, mergedContracts]
+  );
+
+  useEffect(() => {
+    if (!formOpen || editingReceipt) return;
+    const contractKey = activeFormContract?.id || activeFormUnit?.id || '';
+    const paymentKind = getPaymentKindFromCategory(category);
+    const prev = lastAppliedKeyRef.current;
+    const contractChanged = contractKey !== prev.contractKey;
+    const typeChanged = paymentKind !== prev.paymentKind;
+    if (!contractChanged && !typeChanged) return;
+
+    manualEditsRef.current = {
+      baseRent: false,
+      securityDepositAmount: false,
+      vatRate: false,
+      accountId: contractChanged ? false : manualEditsRef.current.accountId
+    };
+
+    const rentDefault = safeNumber(
+      activeFormContract?.unitSnapshot?.monthlyRent ?? activeFormUnit?.monthlyRent,
+      0
+    );
+    const depositDefault = safeNumber(
+      activeFormContract?.unitSnapshot?.securityDeposit ??
+        activeFormUnit?.defaultSecurityDeposit ??
+        activeFormUnit?.monthlyRent,
+      0
+    );
+    const depositTaxable = isDepositTaxableOnRecords(activeFormContract, activeFormUnit);
+    const defaultTaxRate =
+      paymentKind === 'security_deposit' && !depositTaxable
+        ? 0
+        : activeFormContract?.taxRate !== undefined
+        ? safeNumber(activeFormContract.taxRate, 0)
+        : safeTemplate.showVatModule
+        ? safeNumber(safeTemplate.defaultVatPercent, 0)
+        : 0;
+
+    if (paymentKind === 'security_deposit') {
+      setBaseRent('0');
+      setSecurityDepositAmount(String(depositDefault));
+    } else if (paymentKind === 'rent') {
+      setBaseRent(String(rentDefault));
+      setSecurityDepositAmount('0');
+    }
+    setVatRate(String(defaultTaxRate));
+    if (contractChanged) {
+      setCurrency(activeFormContract?.unitSnapshot?.currency || activeFormUnit?.currency || 'EGP');
+      const nextLinkedAcc = resolveLinkedAccountFromRecords(activeFormContract, activeFormUnit);
+      if (nextLinkedAcc) setLinkedAccountId(nextLinkedAcc);
+      else setLinkedAccountId('');
+    }
+    lastAppliedKeyRef.current = { contractKey, paymentKind };
+  }, [formOpen, editingReceipt, activeFormContract, activeFormUnit, category, safeTemplate.showVatModule, safeTemplate.defaultVatPercent]);
 
   useEffect(() => {
     if (safeReceipts.length > 0 && !safeReceipts.some(r => r.id === selectedId)) {
@@ -347,23 +465,76 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   const applyPropertySelection = (unitId: string) => {
     setPropertyId(unitId);
     const match = safeProperties.find(p => p.id === unitId);
+    const activeCtr = findActiveContractForUnit(unitId);
     const linked = resolveLinkedCoTenants(unitId);
     setCoTenants(linked.coTenants);
     setLinkedTenantIds(linked.tenantIds);
-    if (match) {
-      if (!editingReceipt) {
-        setTenantName(linked.displayName || match.tenantName || '');
-        setTenantPhone(linked.primaryPhone || match.tenantPhone || '');
-        setTenantEmail(linked.primaryEmail || match.tenantEmail || '');
-        setBaseRent(String(safeNumber(match.monthlyRent, 0)));
-        setCurrency(match.currency || 'EGP');
+    if (!editingReceipt && (match || activeCtr)) {
+      const paymentKind = getPaymentKindFromCategory(category);
+      const rentVal = safeNumber(activeCtr?.unitSnapshot?.monthlyRent ?? match?.monthlyRent, 0);
+      const depositVal = safeNumber(
+        activeCtr?.unitSnapshot?.securityDeposit ?? match?.defaultSecurityDeposit ?? match?.monthlyRent,
+        0
+      );
+      const depositTaxable = isDepositTaxableOnRecords(activeCtr, match);
+      const taxVal =
+        paymentKind === 'security_deposit' && !depositTaxable
+          ? 0
+          : activeCtr?.taxRate !== undefined
+          ? safeNumber(activeCtr.taxRate, 0)
+          : safeTemplate.showVatModule
+          ? safeNumber(safeTemplate.defaultVatPercent, 0)
+          : 0;
+
+      manualEditsRef.current = {
+        baseRent: false,
+        securityDepositAmount: false,
+        vatRate: false,
+        accountId: false
+      };
+      setTenantName(linked.displayName || match?.tenantName || '');
+      setTenantPhone(linked.primaryPhone || match?.tenantPhone || '');
+      setTenantEmail(linked.primaryEmail || match?.tenantEmail || '');
+      if (paymentKind === 'security_deposit') {
+        setBaseRent('0');
+        setSecurityDepositAmount(String(depositVal));
+      } else {
+        setBaseRent(String(rentVal));
+        setSecurityDepositAmount('0');
       }
+      setVatRate(String(taxVal));
+      setCurrency(activeCtr?.unitSnapshot?.currency || match?.currency || 'EGP');
+      setLinkedAccountId(resolveLinkedAccountFromRecords(activeCtr, match));
+      lastAppliedKeyRef.current = {
+        contractKey: activeCtr?.id || match?.id || '',
+        paymentKind
+      };
     }
   };
 
   const openCreateModal = (initialProperty?: PropertyUnit) => {
     const defaultUnit = initialProperty ? normalizePropertyUnit(initialProperty) : safeProperties[0];
+    const activeCtr = defaultUnit ? findActiveContractForUnit(defaultUnit.id) : null;
     const linked = defaultUnit ? resolveLinkedCoTenants(defaultUnit.id) : { coTenants: [], tenantIds: [], displayName: '', primaryPhone: '', primaryEmail: '' };
+    const defaultRent = safeNumber(activeCtr?.unitSnapshot?.monthlyRent ?? defaultUnit?.monthlyRent, 0);
+    const defaultTaxRate =
+      activeCtr?.taxRate !== undefined
+        ? safeNumber(activeCtr.taxRate, 0)
+        : safeTemplate.showVatModule
+        ? safeNumber(safeTemplate.defaultVatPercent, 0)
+        : 0;
+
+    manualEditsRef.current = {
+      baseRent: false,
+      securityDepositAmount: false,
+      vatRate: false,
+      accountId: false
+    };
+    lastAppliedKeyRef.current = {
+      contractKey: activeCtr?.id || defaultUnit?.id || '',
+      paymentKind: 'rent'
+    };
+
     setEditingReceipt(null);
     setSmartPrompt('');
     setPropertyId(defaultUnit?.id || '');
@@ -376,11 +547,12 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     setBillingPeriod(new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }));
     setCategory('Monthly Rent');
     setPaymentMethod('Bank Transfer');
-    setBaseRent(String(safeNumber(defaultUnit?.monthlyRent, 0)));
+    setBaseRent(String(defaultRent));
     setUtilitiesAmount('0');
     setSecurityDepositAmount('0');
-    setVatRate(String(safeTemplate.showVatModule ? safeTemplate.defaultVatPercent : 0));
-    setCurrency(defaultUnit?.currency || 'EGP');
+    setVatRate(String(defaultTaxRate));
+    setCurrency(activeCtr?.unitSnapshot?.currency || defaultUnit?.currency || 'EGP');
+    setLinkedAccountId(resolveLinkedAccountFromRecords(activeCtr, defaultUnit));
     setStatus('Paid');
     setNotesEN('');
     setNotesAR('');
@@ -391,6 +563,18 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   const openEditModal = (receipt: PropertyReceipt) => {
     const safeItem = normalizePropertyReceipt(receipt);
     const linked = resolveLinkedCoTenants(safeItem.propertyId);
+    const activeCtr = findActiveContractForUnit(safeItem.propertyId);
+    const savedRec = safeItem as PropertyReceipt & Record<string, unknown>;
+    manualEditsRef.current = {
+      baseRent: true,
+      securityDepositAmount: true,
+      vatRate: true,
+      accountId: true
+    };
+    lastAppliedKeyRef.current = {
+      contractKey: activeCtr?.id || safeItem.propertyId || '',
+      paymentKind: getPaymentKindFromCategory(safeItem.category)
+    };
     setEditingReceipt(safeItem);
     setSmartPrompt('');
     setPropertyId(safeItem.propertyId);
@@ -408,6 +592,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     setSecurityDepositAmount(String(safeNumber(safeItem.securityDepositAmount, 0)));
     setVatRate(String(safeNumber(safeItem.vatRate, 0)));
     setCurrency(safeItem.currency);
+    setLinkedAccountId(safeTrim(savedRec.accountId ?? savedRec.paymentMethodId, ''));
     setStatus(safeItem.status);
     setNotesEN(safeItem.notesEN);
     setNotesAR(safeItem.notesAR);
@@ -419,11 +604,37 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     const b = safeNumber(baseRent, 0);
     const u = safeTemplate.showUtilitiesModule ? safeNumber(utilitiesAmount, 0) : 0;
     const s = safeTemplate.showSecurityDepositModule ? safeNumber(securityDepositAmount, 0) : 0;
-    const vr = safeTemplate.showVatModule ? safeNumber(vatRate, 0) : 0;
-    const vat = Math.round((b + u) * (vr / 100) * 100) / 100;
-    const total = Math.round((b + u + s + vat) * 100) / 100;
-    return { vat, total };
-  }, [baseRent, utilitiesAmount, securityDepositAmount, vatRate, safeTemplate]);
+    const isDeposit = category === 'Security Deposit';
+    const depositTaxable = isDeposit && isDepositTaxableOnRecords(activeFormContract, activeFormUnit);
+    const hasContractTaxCfg = Boolean(activeFormContract && activeFormContract.taxRate !== undefined);
+    const canApplyTax = safeTemplate.showVatModule || hasContractTaxCfg;
+    const vr = !canApplyTax
+      ? 0
+      : isDeposit && !depositTaxable && !manualEditsRef.current.vatRate
+      ? 0
+      : safeNumber(vatRate, 0);
+    const taxableBase = isDeposit && depositTaxable ? s : isDeposit ? 0 : b + u;
+    const vat = Math.round(taxableBase * (vr / 100) * 100) / 100;
+    const taxPaidBy: 'landlord' | 'tenant' = activeFormContract?.taxPaidBy === 'tenant' ? 'tenant' : 'landlord';
+    const role = activeFormContract?.contractRole || 'landlord';
+    const taxAbsorbedByLandlord = Boolean(activeFormContract?.taxPaidBy === 'landlord');
+    const landlordTax = taxPaidBy === 'landlord' ? vat : 0;
+    const tenantTax = taxPaidBy === 'tenant' ? vat : 0;
+    const total = taxAbsorbedByLandlord
+      ? Math.round((b + u + s) * 100) / 100
+      : Math.round((b + u + s + vat) * 100) / 100;
+    const netLandlord = Math.max(0, Math.round((b + u - landlordTax) * 100) / 100);
+    return {
+      vat,
+      total,
+      taxRate: vr,
+      taxPaidBy,
+      role,
+      landlordTax,
+      tenantTax,
+      netLandlord
+    };
+  }, [baseRent, utilitiesAmount, securityDepositAmount, vatRate, safeTemplate, category, activeFormContract, activeFormUnit]);
 
   const handleGeminiSmartParse = async () => {
     if (!smartPrompt.trim()) return;
@@ -510,12 +721,25 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     setSaving(true);
     try {
       const matchedUnit = safeProperties.find(p => p.id === propertyId);
+      const matchedContract = findActiveContractForUnit(propertyId);
       const baseRentVal = safeNumber(baseRent, 0);
       const utilitiesVal = safeTemplate.showUtilitiesModule ? safeNumber(utilitiesAmount, 0) : 0;
       const depositVal = safeTemplate.showSecurityDepositModule ? safeNumber(securityDepositAmount, 0) : 0;
-      const vatRateVal = safeTemplate.showVatModule ? safeNumber(vatRate, 0) : 0;
-      const vatAmountVal = Math.round((baseRentVal + utilitiesVal) * (vatRateVal / 100) * 100) / 100;
-      const totalAmountVal = Math.round((baseRentVal + utilitiesVal + depositVal + vatAmountVal) * 100) / 100;
+      const isDeposit = category === 'Security Deposit';
+      const depositTaxable = isDeposit && isDepositTaxableOnRecords(matchedContract, matchedUnit);
+      const hasContractTaxCfg = Boolean(matchedContract && matchedContract.taxRate !== undefined);
+      const vatRateVal =
+        !safeTemplate.showVatModule && !hasContractTaxCfg
+          ? 0
+          : isDeposit && !depositTaxable && !manualEditsRef.current.vatRate
+          ? 0
+          : safeNumber(vatRate, 0);
+      const taxableBaseVal = isDeposit && depositTaxable ? depositVal : isDeposit ? 0 : baseRentVal + utilitiesVal;
+      const vatAmountVal = Math.round(taxableBaseVal * (vatRateVal / 100) * 100) / 100;
+      const taxAbsorbedByLandlord = Boolean(matchedContract?.taxPaidBy === 'landlord');
+      const totalAmountVal = taxAbsorbedByLandlord
+        ? Math.round((baseRentVal + utilitiesVal + depositVal) * 100) / 100
+        : Math.round((baseRentVal + utilitiesVal + depositVal + vatAmountVal) * 100) / 100;
       const userScope = { id: user?.id, email: user?.email, isDemo: Boolean(user?.isDemo) };
 
       const payload: Partial<PropertyReceipt> = {
@@ -547,8 +771,9 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
         notesEN,
         notesAR,
         customFieldValues,
+        ...(linkedAccountId ? { accountId: linkedAccountId, paymentMethodId: linkedAccountId } : {}),
         createdBy: editingReceipt?.createdBy || user?.name || user?.email || 'Workspace User'
-      };
+      } as Partial<PropertyReceipt>;
 
       if (editingReceipt) {
         const res = await propertyApi.updateReceipt(token, editingReceipt.id, payload, userScope);
@@ -1115,7 +1340,10 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                     step="0.01"
                     required
                     value={baseRent}
-                    onChange={e => setBaseRent(e.target.value)}
+                    onChange={e => {
+                      manualEditsRef.current.baseRent = true;
+                      setBaseRent(e.target.value);
+                    }}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
                   />
                 </div>
@@ -1140,7 +1368,10 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                       min="0"
                       step="0.01"
                       value={securityDepositAmount}
-                      onChange={e => setSecurityDepositAmount(e.target.value)}
+                      onChange={e => {
+                        manualEditsRef.current.securityDepositAmount = true;
+                        setSecurityDepositAmount(e.target.value);
+                      }}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
                     />
                   </div>
@@ -1154,7 +1385,10 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                       max="50"
                       step="0.1"
                       value={vatRate}
-                      onChange={e => setVatRate(e.target.value)}
+                      onChange={e => {
+                        manualEditsRef.current.vatRate = true;
+                        setVatRate(e.target.value);
+                      }}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
                     />
                   </div>
