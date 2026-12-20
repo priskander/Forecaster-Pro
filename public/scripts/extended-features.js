@@ -2934,8 +2934,78 @@
   let _rentalPayAmountUserTouched = false;
   let _rentalPayTaxRateUserTouched = false;
   let _rentalPayAccountUserTouched = false;
+  let _rentalPayNextDueUserTouched = false;
+  let _rentalPayLastDateValue = '';
   let _rentalPayLastContractKey = '';
   let _rentalPayLastPaymentKind = '';
+
+  function formatLocalDateYMD(d) {
+    const dt = (d instanceof Date && !Number.isNaN(d.getTime())) ? d : rentalToday();
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  }
+
+  function getFirstOfFollowingMonthLocal(dateStr) {
+    const raw = String(dateStr || '').trim();
+    let y;
+    let m;
+    const match = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (match) {
+      y = parseInt(match[1], 10);
+      m = parseInt(match[2], 10);
+    } else {
+      const d = dateStr ? rentalDate(dateStr) : rentalToday();
+      if (!d || Number.isNaN(d.getTime())) return '';
+      y = d.getFullYear();
+      m = d.getMonth() + 1;
+    }
+    if (!Number.isFinite(y) || !Number.isFinite(m) || m < 1 || m > 12) return '';
+    // Local Date constructor rolls month index 12 (December + 1) cleanly to Jan 1 of y + 1 without UTC shifts.
+    const next = new Date(y, m, 1);
+    return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-01`;
+  }
+
+  function isRecurringRentPaymentKind(type, subcat) {
+    const cleanSubcat = String(subcat || '').trim();
+    if (normalizeRentalPayKind(cleanSubcat) === 'security_deposit') return false;
+    return cleanSubcat === 'Monthly Rent' || cleanSubcat === 'Monthly Lease' || cleanSubcat === 'Lease Amount';
+  }
+
+  function syncRentalPayNextDueDefault(opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const nextEl = document.getElementById('rental-pay-next-due');
+    if (!nextEl) return;
+    const typeRadio = document.querySelector('input[name="rental-pay-type"]:checked');
+    const currentType = o.type || (typeRadio ? typeRadio.value : 'income');
+    const subcat = o.subcategory !== undefined
+      ? o.subcategory
+      : String(document.getElementById('rental-pay-subcategory')?.value || '').trim();
+    const isRecurringRent = isRecurringRentPaymentKind(currentType, subcat);
+    const payDateEl = document.getElementById('rental-pay-date');
+    const payDate = String(o.paymentDate !== undefined ? o.paymentDate : (payDateEl ? payDateEl.value : '')).trim();
+    const dateChanged = Boolean(o.dateChanged || (payDate !== _rentalPayLastDateValue));
+
+    if (dateChanged) {
+      _rentalPayLastDateValue = payDate;
+      if (o.resetTouchedOnDateChange) {
+        _rentalPayNextDueUserTouched = false;
+      }
+    }
+
+    if (!isRecurringRent) {
+      if (o.force || o.kindChanged) {
+        nextEl.value = '';
+        _rentalPayNextDueUserTouched = false;
+      }
+      return;
+    }
+
+    if (o.force || o.kindChanged || (dateChanged && !_rentalPayNextDueUserTouched) || (!nextEl.value && !_rentalPayNextDueUserTouched)) {
+      nextEl.value = payDate ? getFirstOfFollowingMonthLocal(payDate) : '';
+      if (o.force || o.kindChanged) {
+        _rentalPayNextDueUserTouched = false;
+      }
+    }
+  }
 
   function normalizeRentalPayKind(val) {
     const clean = String(val || '').trim().toLowerCase();
@@ -3327,6 +3397,30 @@
         }
       });
     }
+    const dateEl = document.getElementById('rental-pay-date');
+    if (dateEl && typeof dateEl.addEventListener === 'function' && (!dateEl.dataset || dateEl.dataset.payStateBound !== '1')) {
+      if (dateEl.dataset) dateEl.dataset.payStateBound = '1';
+      const handleDateUpdate = function () {
+        const nextDateVal = String(dateEl.value || '').trim();
+        if (nextDateVal === _rentalPayLastDateValue) return;
+        syncRentalPayNextDueDefault({
+          paymentDate: nextDateVal,
+          dateChanged: true,
+          resetTouchedOnDateChange: true
+        });
+      };
+      dateEl.addEventListener('change', handleDateUpdate);
+      dateEl.addEventListener('input', handleDateUpdate);
+    }
+    const nextDueEl = document.getElementById('rental-pay-next-due');
+    if (nextDueEl && typeof nextDueEl.addEventListener === 'function' && (!nextDueEl.dataset || nextDueEl.dataset.payStateBound !== '1')) {
+      if (nextDueEl.dataset) nextDueEl.dataset.payStateBound = '1';
+      const handleNextDueEdit = function () {
+        _rentalPayNextDueUserTouched = true;
+      };
+      nextDueEl.addEventListener('input', handleNextDueEdit);
+      nextDueEl.addEventListener('change', handleNextDueEdit);
+    }
   }
 
   window.onRentalPayAmountInput = function () {
@@ -3462,6 +3556,7 @@
       if (contractChanged || kindChanged) {
         _rentalPayAmountUserTouched = false;
         _rentalPayTaxRateUserTouched = false;
+        _rentalPayNextDueUserTouched = false;
       }
 
       if (amountEl && (contractChanged || kindChanged || !_rentalPayAmountUserTouched)) {
@@ -3499,12 +3594,19 @@
         }
       }
 
-      if (nextEl && ctx.contractId) {
-        if (isDeposit) {
-          nextEl.value = '';
-        } else if (!nextEl.value) {
-          const today = document.getElementById('rental-pay-date')?.value || new Date().toISOString().split('T')[0];
-          nextEl.value = advanceDateByFrequency(ctx.nextPaymentDate || today, ctx.frequency);
+      if (nextEl) {
+        if (contractChanged || kindChanged) {
+          syncRentalPayNextDueDefault({
+            type: currentType,
+            subcategory: subcat,
+            kindChanged: true,
+            force: true
+          });
+        } else {
+          syncRentalPayNextDueDefault({
+            type: currentType,
+            subcategory: subcat
+          });
         }
       }
       if (hintEl) {
@@ -3591,6 +3693,16 @@
     const isDeposit = subcat === 'Security Deposit';
     const typeRadio = document.querySelector('input[name="rental-pay-type"]:checked');
     const currentType = typeRadio ? typeRadio.value : 'income';
+    const payDateVal = String(document.getElementById('rental-pay-date')?.value || '').trim();
+    if (payDateVal !== _rentalPayLastDateValue) {
+      syncRentalPayNextDueDefault({
+        type: currentType,
+        subcategory: subcat,
+        paymentDate: payDateVal,
+        dateChanged: true,
+        resetTouchedOnDateChange: true
+      });
+    }
 
     const modTaxCfg = getRentalModuleTaxSettings();
     const ctx = _rentalPayContext;
@@ -3840,6 +3952,7 @@
       _rentalPayTaxRateUserTouched = false;
       _rentalPayAccountUserTouched = false;
       _rentalPayMethodUserTouched = false;
+      _rentalPayNextDueUserTouched = false;
 
       const radio = document.querySelector(`input[name="rental-pay-type"][value="${defaultType}"]`);
       if (radio) radio.checked = true;
@@ -3861,8 +3974,9 @@
         ? (_rentalPayContext.deposit || '')
         : (_rentalPayContext.rentAmount || '');
       document.getElementById('rental-pay-amount').value = initialAmount;
-      const today = new Date().toISOString().split('T')[0];
+      const today = formatLocalDateYMD(rentalToday());
       document.getElementById('rental-pay-date').value = today;
+      _rentalPayLastDateValue = today;
 
       const monthName = new Date().toLocaleDateString('default', { month: 'short', year: 'numeric' });
       document.getElementById('rental-pay-desc').value = activeKind === 'security_deposit'
@@ -3871,8 +3985,8 @@
 
       const nextInput = document.getElementById('rental-pay-next-due');
       if (nextInput) {
-        nextInput.value = (activeKind !== 'security_deposit' && _rentalPayContext.contractId)
-          ? advanceDateByFrequency(_rentalPayContext.nextPaymentDate || today, _rentalPayContext.frequency)
+        nextInput.value = isRecurringRentPaymentKind(defaultType, defaultSubcat)
+          ? getFirstOfFollowingMonthLocal(today)
           : '';
       }
       const hintEl = document.getElementById('rental-pay-next-due-hint');
@@ -4041,7 +4155,7 @@
         return;
       }
       const amount = Math.round(parsedAmount * 100) / 100;
-      const date = document.getElementById('rental-pay-date')?.value || new Date().toISOString().split('T')[0];
+      const date = document.getElementById('rental-pay-date')?.value || formatLocalDateYMD(rentalToday());
       const accountId = document.getElementById('rental-pay-account')?.value || '';
       const rawPayMethod = document.getElementById('rental-pay-method')?.value || 'Cash';
       const rawCustomMethod = document.getElementById('rental-pay-method-custom')?.value || '';
