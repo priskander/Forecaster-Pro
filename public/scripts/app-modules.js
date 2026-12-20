@@ -2015,6 +2015,7 @@
     }).join('') || `<option value="">No Accounts Registered</option>`;
 
     selects.forEach(sel => {
+      if (sel.id === 'rental-pay-account') return;
       if (document.activeElement === sel) return;
 
       const currentVal = sel.value;
@@ -2031,6 +2032,7 @@
         sel.value = accounts[0].id;
       }
     });
+    if (typeof window.populateRentalPayAccountSelect === 'function') window.populateRentalPayAccountSelect();
     if (typeof window.toggleExpenseInstaPayFeeVisibility === 'function') window.toggleExpenseInstaPayFeeVisibility();
     if (typeof window.toggleTransferInstaPayFeeVisibility === 'function') window.toggleTransferInstaPayFeeVisibility();
     if (typeof window.toggleQuickAddInstaPayFeeVisibility === 'function') window.toggleQuickAddInstaPayFeeVisibility();

@@ -1176,13 +1176,6 @@
 
   window.onRentalPayAccountChange = function () {
     _rentalPayAccountUserTouched = true;
-    if (_rentalPayMethodUserTouched) return;
-    const accEl = document.getElementById('rental-pay-account');
-    const methodEl = document.getElementById('rental-pay-method');
-    const customWrap = document.getElementById('rental-pay-method-custom-wrap');
-    if (!accEl || !methodEl) return;
-    methodEl.value = inferDefaultPaymentMethodForAccount(accEl.value);
-    if (customWrap && customWrap.classList) customWrap.classList.add('hidden');
   };
 
   function collectMonthlyRentalIncomeRows() {
@@ -2381,6 +2374,191 @@
     return isFlagged(contract) || isFlagged(unit);
   }
 
+  function normalizeRentalAccountText(val) {
+    return String(val == null ? '' : val).trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
+  function normalizeRentalAccountNumber(val) {
+    return String(val == null ? '' : val).replace(/[^a-z0-9]/gi, '').toLowerCase();
+  }
+
+  function getRelevantRentalPaymentAccounts(contextOverride) {
+    const rawAccounts = (typeof window !== 'undefined' && Array.isArray(window.accounts)) ? window.accounts : [];
+    if (rawAccounts.length === 0) return [];
+
+    const ctx = (contextOverride && typeof contextOverride === 'object') ? contextOverride : (_rentalPayContext || {});
+    const isDemo = rentalIsDemo();
+    const authUser = (typeof window !== 'undefined' && window.ForecasterAuth && typeof window.ForecasterAuth.getUser === 'function')
+      ? window.ForecasterAuth.getUser()
+      : null;
+    const activeUserId = normalizeRentalAccountText(authUser && authUser.id);
+    const activeOrgId = normalizeRentalAccountText(authUser && authUser.organizationId);
+
+    const profileRole = rentalNormalizeProfileRole((typeof window.getPropertyRole === 'function') ? window.getPropertyRole() : 'landlord');
+    const contractRole = rentalNormalizeContractRole(ctx.contractRole || '');
+    const contract = ctx.contractId && Array.isArray(rentalContracts)
+      ? rentalContracts.find(x => x && x.id === ctx.contractId)
+      : null;
+    const effectiveRole = profileRole === 'tenant'
+      ? 'tenant'
+      : (profileRole === 'landlord' ? 'landlord' : (contractRole || rentalNormalizeContractRole(contract && contract.contractRole) || 'landlord'));
+
+    const typeRadio = (typeof document !== 'undefined' && typeof document.querySelector === 'function')
+      ? document.querySelector('input[name="rental-pay-type"]:checked')
+      : null;
+    const txType = typeRadio && typeRadio.value
+      ? (typeRadio.value === 'expense' ? 'expense' : 'income')
+      : (effectiveRole === 'tenant' ? 'expense' : 'income');
+
+    const activeContractId = normalizeRentalAccountText(ctx.contractId || (contract && contract.id) || '');
+    const linkedAccountId = normalizeRentalAccountText(ctx.accountId || (contract && (contract.accountId || contract.linkedAccountId || contract.defaultAccountId || contract.paymentMethodId)) || '');
+
+    const contractAllowedIds = new Set();
+    const addAllowedList = (arr) => {
+      if (!Array.isArray(arr)) return;
+      arr.forEach(item => {
+        const key = normalizeRentalAccountText(item);
+        if (key) contractAllowedIds.add(key);
+      });
+    };
+    addAllowedList(ctx.accountIds || ctx.allowedAccountIds || ctx.paymentAccountIds);
+    if (contract) {
+      addAllowedList(contract.accountIds || contract.allowedAccountIds || contract.paymentAccountIds);
+    }
+
+    const filtered = rawAccounts.filter(acc => {
+      if (!acc || typeof acc !== 'object') return false;
+      const accId = normalizeRentalAccountText(acc.id);
+      if (!accId) return false;
+      if (acc.deleted || acc.archived || acc.isArchived || acc.active === false || acc.enabled === false) return false;
+
+      const isDemoAcc = Boolean(acc.isDemo || acc.demo || /^demo_/i.test(String(acc.id || '')));
+      if (!isDemo && isDemoAcc) return false;
+
+      const accOrgId = normalizeRentalAccountText(acc.organizationId || acc.orgId);
+      if (activeOrgId && accOrgId && accOrgId !== activeOrgId) return false;
+
+      const accUserId = normalizeRentalAccountText(acc.userId || acc.ownerId);
+      if (activeUserId && accUserId && accUserId !== activeUserId && !acc.shared && !(activeOrgId && accOrgId === activeOrgId)) {
+        return false;
+      }
+
+      const isExplicitlyLinked = Boolean(linkedAccountId && accId === linkedAccountId);
+      if (isExplicitlyLinked) return true;
+
+      if (acc.contractId && activeContractId && normalizeRentalAccountText(acc.contractId) !== activeContractId) {
+        return false;
+      }
+      if (Array.isArray(acc.contractIds) && acc.contractIds.length > 0 && activeContractId) {
+        const matchesContract = acc.contractIds.some(cid => normalizeRentalAccountText(cid) === activeContractId);
+        if (!matchesContract) return false;
+      }
+
+      if (contractAllowedIds.size > 0 && !contractAllowedIds.has(accId)) {
+        return false;
+      }
+
+      const accRole = normalizeRentalAccountText(acc.rentalRole || acc.contractRole || acc.usageRole || acc.roleScope);
+      if (accRole && accRole !== 'both' && accRole !== 'all') {
+        if ((accRole === 'landlord' || accRole === 'tenant') && accRole !== effectiveRole) return false;
+        if ((accRole === 'income' || accRole === 'expense') && accRole !== txType) return false;
+      }
+
+      const accDirection = normalizeRentalAccountText(acc.direction || acc.transactionType);
+      if ((accDirection === 'income' || accDirection === 'expense') && accDirection !== txType) {
+        return false;
+      }
+
+      const accModule = normalizeRentalAccountText(acc.module || acc.scope);
+      if (accModule && !['all', 'general', 'rental', 'rentals', 'property', 'property_management'].includes(accModule)) {
+        return false;
+      }
+
+      return true;
+    });
+
+    const scored = filtered.map((acc, idx) => {
+      const accId = normalizeRentalAccountText(acc.id);
+      const isLinked = Boolean(linkedAccountId && accId === linkedAccountId);
+      const isContractScoped = Boolean(activeContractId && normalizeRentalAccountText(acc.contractId) === activeContractId);
+      const hasNumber = Boolean(acc.accountNumber || acc.account_number || acc.iban || acc.maskedNumber || acc.last4 || acc.last_4);
+      const priority = (isLinked ? 4 : 0) + (isContractScoped ? 2 : 0) + (hasNumber ? 1 : 0);
+      return { acc, idx, priority };
+    }).sort((a, b) => (b.priority - a.priority) || (a.idx - b.idx));
+
+    const seenIds = new Set();
+    const seenNames = new Set();
+    const seenNumbers = new Set();
+    const deduped = [];
+
+    for (let i = 0; i < scored.length; i++) {
+      const acc = scored[i].acc;
+      const normId = normalizeRentalAccountText(acc.id);
+      const normName = normalizeRentalAccountText(acc.label || acc.name || acc.nickname || '');
+      const fullRawNum = acc.accountNumber || acc.account_number || acc.iban || acc.maskedNumber || '';
+      const normFullNum = normalizeRentalAccountNumber(fullRawNum);
+      const normLast4 = normalizeRentalAccountNumber(acc.last4 || acc.last_4 || '');
+      const institutionKey = normalizeRentalAccountText(acc.bank || acc.provider || acc.type || normName);
+      const numKey = normFullNum.length >= 4
+        ? `full:${normFullNum}`
+        : (/^\d{4}$/.test(normLast4) ? `last4:${institutionKey}:${normLast4}` : '');
+
+      if (seenIds.has(normId)) continue;
+      if (normName && seenNames.has(normName)) continue;
+      if (numKey && seenNumbers.has(numKey)) continue;
+
+      seenIds.add(normId);
+      if (normName) seenNames.add(normName);
+      if (numKey) seenNumbers.add(numKey);
+      deduped.push(acc);
+    }
+
+    return deduped;
+  }
+
+  function populateRentalPayAccountSelect(preferredAccountId) {
+    const accEl = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+      ? document.getElementById('rental-pay-account')
+      : null;
+    if (!accEl) return [];
+    if (typeof document !== 'undefined' && document.activeElement === accEl && !preferredAccountId) return [];
+
+    const accounts = getRelevantRentalPaymentAccounts();
+    const prevVal = accEl.value || '';
+    const iconFn = (typeof window !== 'undefined' && typeof window.accountIcon === 'function')
+      ? window.accountIcon
+      : () => '';
+
+    const optionsHtml = accounts.map(a => {
+      const labelText = String(a.label || a.name || a.nickname || a.id || '').trim();
+      const rawLast4 = String(a.last4 || a.last_4 || '').trim();
+      const showLast4 = /^\d{4}$/.test(rawLast4) && !labelText.includes(rawLast4);
+      const l4 = showLast4 ? ` (•••• ${rawLast4})` : '';
+      const icon = iconFn(a.type);
+      const prefix = icon ? `${icon} ` : '';
+      return `<option value="${rentalEscape(a.id)}">${prefix}${rentalEscape(labelText)}${rentalEscape(l4)}</option>`;
+    }).join('') || `<option value="">No Relevant Accounts Available</option>`;
+
+    if (accEl.innerHTML !== optionsHtml) {
+      accEl.innerHTML = optionsHtml;
+    }
+
+    const pref = String(preferredAccountId || '').trim();
+    if (pref && accounts.some(a => a.id === pref)) {
+      accEl.value = pref;
+    } else if (prevVal && accounts.some(a => a.id === prevVal)) {
+      accEl.value = prevVal;
+    } else if (accounts.length > 0) {
+      accEl.value = accounts[0].id;
+    } else {
+      accEl.value = '';
+    }
+    return accounts;
+  }
+
+  window.getRelevantRentalPaymentAccounts = getRelevantRentalPaymentAccounts;
+  window.populateRentalPayAccountSelect = populateRentalPayAccountSelect;
+
   function applyRentalPayAccountDefault(accountId) {
     const accEl = document.getElementById('rental-pay-account');
     if (!accEl || !accountId) return false;
@@ -2809,6 +2987,9 @@
         </span>
       `;
     }
+    if (typeof window.populateRentalPayAccountSelect === 'function') {
+      window.populateRentalPayAccountSelect();
+    }
     if (typeof window.updateRentalPaymentTaxPreview === 'function') {
       window.updateRentalPaymentTaxPreview();
     }
@@ -2907,9 +3088,6 @@
       }
     }
 
-    const issueReceiptCb = document.getElementById('rental-pay-issue-receipt');
-    if (issueReceiptCb && !preserveManualEdits) issueReceiptCb.checked = false;
-
     const role = rentalNormalizeProfileRole((typeof window.getPropertyRole === 'function') ? window.getPropertyRole() : 'landlord');
     const incLbl = document.getElementById('rental-pay-type-income-lbl');
     const expLbl = document.getElementById('rental-pay-type-expense-lbl');
@@ -2981,9 +3159,7 @@
           : 'Advances the contract schedule automatically when left blank.';
       }
 
-      if (typeof window.populatePaymentAccountSelects === 'function') {
-        window.populatePaymentAccountSelects();
-      }
+      populateRentalPayAccountSelect(linkedAccountId);
       const payAccountEl = document.getElementById('rental-pay-account');
       if (linkedAccountId) {
         applyRentalPayAccountDefault(linkedAccountId);
@@ -2993,8 +3169,8 @@
       const payCustomInput = document.getElementById('rental-pay-method-custom');
       if (payCustomInput) payCustomInput.value = '';
       if (payCustomWrap && payCustomWrap.classList) payCustomWrap.classList.add('hidden');
-      if (payMethodEl) {
-        payMethodEl.value = inferDefaultPaymentMethodForAccount(payAccountEl ? payAccountEl.value : '');
+      if (payMethodEl && !payMethodEl.value) {
+        payMethodEl.value = 'Cash';
       }
       _rentalPayLastContractKey = nextContractKey;
       _rentalPayLastPaymentKind = activeKind;
@@ -3141,7 +3317,7 @@
       const amount = Math.round(parsedAmount * 100) / 100;
       const date = document.getElementById('rental-pay-date')?.value || new Date().toISOString().split('T')[0];
       const accountId = document.getElementById('rental-pay-account')?.value || '';
-      const rawPayMethod = document.getElementById('rental-pay-method')?.value || inferDefaultPaymentMethodForAccount(accountId);
+      const rawPayMethod = document.getElementById('rental-pay-method')?.value || 'Cash';
       const rawCustomMethod = document.getElementById('rental-pay-method-custom')?.value || '';
       const paymentMethod = normalizeRentalPaymentMethod(rawPayMethod, rawCustomMethod);
       const rawSubcat = String(document.getElementById('rental-pay-subcategory')?.value || '').trim();
@@ -3158,7 +3334,7 @@
         260
       );
       const nextDueRaw = (document.getElementById('rental-pay-next-due')?.value || '').trim();
-      const issueReceipt = Boolean(document.getElementById('rental-pay-issue-receipt')?.checked);
+      const issueReceipt = true;
 
       const modTaxCfg = getRentalModuleTaxSettings();
       const payTaxRateEl = document.getElementById('rental-pay-tax-rate');
@@ -3329,12 +3505,15 @@
 
       if (issueReceipt) {
         const receiptNumber = receiptSerial || `PI-${date.slice(0, 7).replace('-', '')}-${receiptId.slice(-4).toUpperCase()}`;
+        const defaultNotesAR = isSecurityDeposit
+          ? `سداد مبلغ التأمين - ${(ctx && (ctx.tenantName || ctx.property)) || ''}`.replace(/\s*-\s*$/, '')
+          : `سداد إيجار - ${(ctx && (ctx.tenantName || ctx.property)) || ''}`.replace(/\s*-\s*$/, '');
         const receiptPayload = {
           id: receiptId,
           receiptNumber,
           propertyId: (ctx && ctx.propertyId) || '',
           propertyNameEN: (ctx && ctx.property) || 'Rental Property',
-          propertyNameAR: '',
+          propertyNameAR: (matchedUnit && (matchedUnit.nameAR || matchedUnit.propertyNameAR)) || (ctx && (ctx.propertyNameAR || ctx.propertyAR)) || (ctx && ctx.property) || 'وحدة عقارية',
           unitCode: (ctx && ctx.unitCode) || 'RENT',
           tenantName: (ctx && ctx.tenantName) || 'Tenant',
           tenantPhone: (ctx && ctx.phone) || '',
@@ -3352,7 +3531,9 @@
           currency: 'EGP',
           status: receiptStatusInfo && receiptStatusInfo.statusKey === 'partial' ? 'Partial' : 'Paid',
           notesEN: desc,
-          notesAR: '',
+          notesAR: (ctx && ctx.notesAR) || defaultNotesAR,
+          bilingual: true,
+          languages: ['en', 'ar'],
           accountId: accountId || '',
           paymentMethodId: accountId || '',
           contractId: contractId || null,
