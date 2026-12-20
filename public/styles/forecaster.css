@@ -571,3 +571,249 @@ html[dir="rtl"] .settings-chevron-collapsed {
 html[dir="rtl"] #rental-subtab-mobile-menu button {
   text-align: right;
 }
+
+/* ==========================================================================
+   RENTAL PAYMENT & RECEIPT MODALS — MOBILE RESPONSIVENESS (<= 639.98px only)
+   ========================================================================== */
+@media screen and (max-width: 639.98px) {
+  #custom-modal:has(#rental-payment-modal:not(.hidden)) {
+    align-items: flex-start;
+    padding: 0.75rem;
+    overflow-y: auto;
+    overflow-x: hidden;
+    box-sizing: border-box;
+  }
+
+  #rental-payment-modal {
+    width: 100%;
+    max-width: 100%;
+    max-height: 90dvh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 1rem;
+    margin: auto 0;
+    box-sizing: border-box;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #rental-payment-modal *,
+  #rental-payment-modal *::before,
+  #rental-payment-modal *::after,
+  #rental-receipt-modal-backdrop *,
+  #rental-receipt-modal-backdrop *::before,
+  #rental-receipt-modal-backdrop *::after {
+    box-sizing: border-box;
+  }
+
+  #rental-payment-modal > div,
+  #rental-payment-form,
+  #rental-payment-form > div,
+  #rental-payment-form .grid > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  #rental-payment-modal > div:first-child {
+    align-items: flex-start;
+    gap: 0.75rem;
+  }
+
+  #rental-payment-modal > div:first-child > div {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  #rental-payment-modal > div:first-child > button {
+    flex-shrink: 0;
+    width: auto;
+    padding-inline: 0.375rem;
+  }
+
+  #rental-payment-modal > div:nth-child(2) > div,
+  #rental-payment-form > div:has(#rental-pay-classification-info),
+  #rental-pay-tax-preview-wrap,
+  #rental-pay-receipt-status-hint {
+    flex-wrap: wrap;
+    gap: 0.25rem 0.5rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  #rental-payment-modal > div:nth-child(2) > div > span,
+  #rental-pay-classification-info,
+  #rental-pay-classification-info > span,
+  #rental-pay-tax-preview-wrap > div,
+  #rental-pay-tax-preview-wrap > span {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
+  #rental-payment-modal h4,
+  #rental-payment-modal p,
+  #rental-payment-modal span,
+  #rental-payment-modal label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  #rental-payment-form .grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.625rem;
+  }
+
+  #rental-payment-form input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  #rental-payment-form select,
+  #rental-payment-form textarea,
+  #rental-payment-form button {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  #rental-payment-form select {
+    white-space: normal;
+    text-overflow: ellipsis;
+  }
+
+  #rental-payment-form select option {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  #rental-payment-form input[type="date"] {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  #rental-payment-form label[id^="rental-pay-type-"] {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    text-align: center;
+    justify-content: center;
+  }
+
+  #rental-payment-form > div:last-child {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
+  #rental-payment-form > div:last-child > button {
+    justify-content: center;
+    width: 100%;
+  }
+
+  /* Rental Payment Receipt Preview Modal */
+  #rental-receipt-modal-backdrop {
+    align-items: flex-start;
+    padding: 0.75rem;
+    overflow-y: auto;
+    overflow-x: hidden;
+    box-sizing: border-box;
+  }
+
+  #rental-receipt-modal-backdrop > div {
+    width: 100%;
+    max-width: 100%;
+    max-height: 90dvh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 1rem;
+    margin: auto 0;
+    box-sizing: border-box;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #rental-receipt-modal-backdrop > div > div:first-child > div:first-child > div {
+    flex-wrap: wrap;
+  }
+
+  #rental-receipt-modal-backdrop h3,
+  #rental-receipt-modal-backdrop h4,
+  #rental-receipt-modal-backdrop p,
+  #rental-receipt-modal-backdrop span,
+  #rental-receipt-modal-backdrop td,
+  #rental-receipt-modal-backdrop th {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  #rental-receipt-wa-notice {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  #rental-receipt-copy-wa-btn {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  #printable-rental-receipt-card {
+    width: 100%;
+    max-width: 100%;
+    padding: 0.875rem;
+    overflow-x: hidden;
+    box-sizing: border-box;
+  }
+
+  #printable-rental-receipt-card > div:first-child > div:last-child {
+    align-items: flex-start;
+    max-width: 100%;
+  }
+
+  #printable-rental-receipt-card .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #printable-rental-receipt-card .grid > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  #printable-rental-receipt-card table {
+    width: 100%;
+    table-layout: fixed;
+  }
+
+  #printable-rental-receipt-card th,
+  #printable-rental-receipt-card td {
+    padding-inline: 0.625rem;
+  }
+
+  #rental-receipt-modal-backdrop > div > div:last-child {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
+  #rental-receipt-modal-backdrop > div > div:last-child > div {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    gap: 0.5rem;
+  }
+
+  #rental-receipt-modal-backdrop > div > div:last-child button,
+  #rental-receipt-modal-backdrop > div > div:last-child a {
+    width: 100%;
+    max-width: 100%;
+    min-height: 44px;
+    justify-content: center;
+    box-sizing: border-box;
+  }
+
+  html[dir="rtl"] #rental-payment-modal,
+  html[dir="rtl"] #rental-payment-form,
+  html[dir="rtl"] #rental-receipt-modal-backdrop > div {
+    text-align: start;
+  }
+}
+
