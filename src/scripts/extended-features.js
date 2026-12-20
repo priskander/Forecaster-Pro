@@ -2119,6 +2119,66 @@
     return Promise.all(tasks).then(function () { return restore; });
   }
 
+  const RECEIPT_CAPTURE_CARD_IDS = ['printable-rental-receipt-card', 'printable-receipt-sheet'];
+  const RECEIPT_COVERAGE_ROW_IDS = ['rrc-row-coverage', 'receipt-row-coverage'];
+
+  function findRentalReceiptCaptureTarget(doc) {
+    if (!doc || typeof doc.getElementById !== 'function') return null;
+    for (let i = 0; i < RECEIPT_CAPTURE_CARD_IDS.length; i++) {
+      const id = RECEIPT_CAPTURE_CARD_IDS[i];
+      const el = doc.getElementById(id);
+      if (el) {
+        return {
+          el: el,
+          id: id,
+          printTarget: id === 'printable-receipt-sheet' ? 'receipt' : 'rental-receipt'
+        };
+      }
+    }
+    return null;
+  }
+
+  function findRentalCoverageRow(doc, rootEl) {
+    for (let i = 0; i < RECEIPT_COVERAGE_ROW_IDS.length; i++) {
+      const id = RECEIPT_COVERAGE_ROW_IDS[i];
+      const inRoot = rootEl && typeof rootEl.querySelector === 'function' ? rootEl.querySelector('#' + id) : null;
+      const el = inRoot || (doc && typeof doc.getElementById === 'function' ? doc.getElementById(id) : null);
+      if (el) return { el: el, id: id };
+    }
+    return null;
+  }
+
+  function waitForRentalReceiptTarget(doc, timeoutMs) {
+    const limit = Number(timeoutMs) > 0 ? Number(timeoutMs) : 1200;
+    const start = (typeof performance !== 'undefined' && typeof performance.now === 'function')
+      ? performance.now()
+      : Date.now();
+    const nowFn = function () {
+      return (typeof performance !== 'undefined' && typeof performance.now === 'function')
+        ? performance.now()
+        : Date.now();
+    };
+    return new Promise(function (resolve) {
+      const tick = function () {
+        const target = findRentalReceiptCaptureTarget(doc);
+        if (target && target.el && target.el.isConnected !== false) {
+          resolve(target);
+          return;
+        }
+        if (nowFn() - start >= limit) {
+          resolve(target);
+          return;
+        }
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(tick);
+        } else {
+          setTimeout(tick, 16);
+        }
+      };
+      tick();
+    });
+  }
+
   window.triggerRentalReceiptPrint = async function (mode) {
     const isAr = _activeRentalReceiptLang === 'ar';
     if (!_activeRentalReceiptModel) {
@@ -2132,19 +2192,51 @@
       return false;
     }
 
-    renderRentalReceiptModal();
-
     const doc = typeof document !== 'undefined' ? document : null;
     const body = doc ? doc.body : null;
     const backdrop = doc && typeof doc.getElementById === 'function'
       ? doc.getElementById('rental-receipt-modal-backdrop')
       : null;
-    const card = doc && typeof doc.getElementById === 'function'
-      ? doc.getElementById('printable-rental-receipt-card')
-      : null;
+
+    const prevBackdropHidden = Boolean(backdrop && backdrop.classList && backdrop.classList.contains('hidden'));
+    const prevBackdropStyle = backdrop && backdrop.style ? {
+      display: backdrop.style.display,
+      visibility: backdrop.style.visibility,
+      opacity: backdrop.style.opacity
+    } : null;
+
+    // Ensure the receipt preview modal is opened/visible before polling for capture node.
+    renderRentalReceiptModal();
+    if (backdrop) {
+      if (backdrop.classList && typeof backdrop.classList.remove === 'function') backdrop.classList.remove('hidden');
+      if (backdrop.style) {
+        backdrop.style.display = 'flex';
+        backdrop.style.visibility = 'visible';
+        backdrop.style.opacity = '1';
+      }
+    }
+
+    const target = await waitForRentalReceiptTarget(doc, 1200);
+    const card = target ? target.el : null;
+    const cardId = target ? target.id : 'printable-rental-receipt-card';
+    const printTargetName = target ? target.printTarget : 'rental-receipt';
+
+    const restoreBackdrop = function () {
+      if (backdrop && prevBackdropStyle) {
+        if (prevBackdropHidden && backdrop.classList && typeof backdrop.classList.add === 'function') {
+          backdrop.classList.add('hidden');
+        }
+        if (backdrop.style) {
+          backdrop.style.display = prevBackdropStyle.display;
+          backdrop.style.visibility = prevBackdropStyle.visibility;
+          backdrop.style.opacity = prevBackdropStyle.opacity;
+        }
+      }
+    };
 
     if (!card) {
-      console.error('[Receipt PDF Capture] Aborted: #printable-rental-receipt-card not found in DOM.');
+      restoreBackdrop();
+      console.error('[Receipt PDF Capture] Aborted: #printable-rental-receipt-card / #printable-receipt-sheet not found in DOM.');
       if (typeof window.triggerToast === 'function') {
         window.triggerToast(
           isAr ? 'تعذر تصدير PDF: عنصر الإيصال غير موجود.' : 'Unable to export PDF: receipt element is missing.',
@@ -2156,12 +2248,8 @@
 
     const dir = isAr ? 'rtl' : 'ltr';
     const langCode = isAr ? 'ar' : 'en';
-    const prevBackdropHidden = Boolean(backdrop && backdrop.classList && backdrop.classList.contains('hidden'));
-    const prevBackdropStyle = backdrop && backdrop.style ? {
-      display: backdrop.style.display,
-      visibility: backdrop.style.visibility,
-      opacity: backdrop.style.opacity
-    } : null;
+    const prevCardDir = typeof card.getAttribute === 'function' ? card.getAttribute('dir') : null;
+    const prevCardLang = typeof card.getAttribute === 'function' ? card.getAttribute('lang') : null;
     const prevCardStyle = card.style ? {
       backgroundColor: card.style.backgroundColor,
       color: card.style.color,
@@ -2169,24 +2257,17 @@
       opacity: card.style.opacity,
       display: card.style.display
     } : null;
-    const covRow = doc && typeof doc.getElementById === 'function'
-      ? doc.getElementById('rrc-row-coverage')
-      : null;
+    const covMatch = findRentalCoverageRow(doc, card);
+    const covRow = covMatch ? covMatch.el : null;
+    const covRowId = covMatch ? covMatch.id : 'rrc-row-coverage';
+    const prevCovDir = covRow && typeof covRow.getAttribute === 'function' ? covRow.getAttribute('dir') : null;
+    const prevCovLang = covRow && typeof covRow.getAttribute === 'function' ? covRow.getAttribute('lang') : null;
     const prevCovStyle = covRow && covRow.style ? {
       display: covRow.style.display,
       visibility: covRow.style.visibility,
       backgroundColor: covRow.style.backgroundColor,
       color: covRow.style.color
     } : null;
-
-    if (backdrop) {
-      if (backdrop.classList && typeof backdrop.classList.remove === 'function') backdrop.classList.remove('hidden');
-      if (backdrop.style) {
-        backdrop.style.display = 'flex';
-        backdrop.style.visibility = 'visible';
-        backdrop.style.opacity = '1';
-      }
-    }
 
     if (typeof card.setAttribute === 'function') {
       card.setAttribute('dir', dir);
@@ -2215,7 +2296,7 @@
     }
 
     if (body && body.dataset) {
-      body.dataset.printTarget = 'rental-receipt';
+      body.dataset.printTarget = printTargetName;
       body.dataset.printLang = langCode;
     }
 
@@ -2230,7 +2311,7 @@
         fallbackTimer = null;
       }
       try { restoreImages(); } catch (_) {}
-      if (body && body.dataset && body.dataset.printTarget === 'rental-receipt') {
+      if (body && body.dataset && body.dataset.printTarget === printTargetName) {
         delete body.dataset.printTarget;
         delete body.dataset.printLang;
       }
@@ -2241,29 +2322,32 @@
         card.style.opacity = prevCardStyle.opacity;
         card.style.display = prevCardStyle.display;
       }
+      if (typeof card.setAttribute === 'function' && typeof card.removeAttribute === 'function') {
+        if (prevCardDir !== null) card.setAttribute('dir', prevCardDir);
+        else card.removeAttribute('dir');
+        if (prevCardLang !== null) card.setAttribute('lang', prevCardLang);
+        else card.removeAttribute('lang');
+      }
       if (covRow && covRow.style && prevCovStyle) {
         covRow.style.display = prevCovStyle.display;
         covRow.style.visibility = prevCovStyle.visibility;
         covRow.style.backgroundColor = prevCovStyle.backgroundColor;
         covRow.style.color = prevCovStyle.color;
       }
-      if (backdrop && prevBackdropStyle) {
-        if (prevBackdropHidden && backdrop.classList && typeof backdrop.classList.add === 'function') {
-          backdrop.classList.add('hidden');
-        }
-        if (backdrop.style) {
-          backdrop.style.display = prevBackdropStyle.display;
-          backdrop.style.visibility = prevBackdropStyle.visibility;
-          backdrop.style.opacity = prevBackdropStyle.opacity;
-        }
+      if (covRow && typeof covRow.setAttribute === 'function' && typeof covRow.removeAttribute === 'function') {
+        if (prevCovDir !== null) covRow.setAttribute('dir', prevCovDir);
+        else covRow.removeAttribute('dir');
+        if (prevCovLang !== null) covRow.setAttribute('lang', prevCovLang);
+        else covRow.removeAttribute('lang');
       }
+      restoreBackdrop();
     };
 
     try {
       restoreImages = await sanitizeReceiptImagesForCapture(card);
       await waitForReceiptCaptureFrames();
 
-      const cardCheck = validateReceiptCaptureElement(card, 'printable-rental-receipt-card');
+      const cardCheck = validateReceiptCaptureElement(card, cardId);
       if (!cardCheck.ok) {
         cleanup();
         if (typeof window.triggerToast === 'function') {
@@ -2278,7 +2362,7 @@
       }
 
       if (covRow) {
-        const covCheck = validateReceiptCaptureElement(covRow, 'rrc-row-coverage');
+        const covCheck = validateReceiptCaptureElement(covRow, covRowId);
         if (!covCheck.ok) {
           cleanup();
           if (typeof window.triggerToast === 'function') {

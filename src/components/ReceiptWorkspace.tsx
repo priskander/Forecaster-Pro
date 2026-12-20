@@ -887,6 +887,28 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       return;
     }
 
+    const RECEIPT_SHEET_IDS = ['printable-receipt-sheet', 'printable-rental-receipt-card'] as const;
+    const COVERAGE_ROW_IDS = ['receipt-row-coverage', 'rrc-row-coverage'] as const;
+
+    const findReceiptCaptureTarget = () => {
+      for (const id of RECEIPT_SHEET_IDS) {
+        const el = document.getElementById(id);
+        if (el) {
+          const printTarget = id === 'printable-rental-receipt-card' ? 'rental-receipt' : 'receipt';
+          return { el, id, printTarget } as const;
+        }
+      }
+      return null;
+    };
+
+    const findCoverageRow = (root: HTMLElement | null) => {
+      for (const id of COVERAGE_ROW_IDS) {
+        const el = (root?.querySelector(`#${id}`) as HTMLElement | null) || document.getElementById(id);
+        if (el) return { el, id } as const;
+      }
+      return null;
+    };
+
     const waitForCaptureFrames = async () => {
       try {
         if (document.fonts && document.fonts.ready) {
@@ -898,6 +920,34 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       await new Promise<void>(resolve => {
         window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
       });
+    };
+
+    const isCaptureNodeUsable = (el: HTMLElement | null) => {
+      if (!el || !el.isConnected) return false;
+      const style = window.getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      const hidden =
+        el.classList.contains('hidden') ||
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        Number(style.opacity) === 0;
+      return !hidden && rect.width > 0 && rect.height > 0;
+    };
+
+    const waitForReceiptTarget = async (timeoutMs = 1200) => {
+      const deadline = performance.now() + timeoutMs;
+      while (true) {
+        const candidate = findReceiptCaptureTarget();
+        if (candidate && isCaptureNodeUsable(candidate.el)) {
+          return candidate;
+        }
+        if (performance.now() >= deadline) {
+          return candidate;
+        }
+        await new Promise<void>(resolve => {
+          window.requestAnimationFrame(() => resolve());
+        });
+      }
     };
 
     const validateCaptureNode = (el: HTMLElement | null, label: string) => {
@@ -976,8 +1026,35 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       };
     };
 
-    const preSheet = document.getElementById('printable-receipt-sheet');
-    if (!validateCaptureNode(preSheet, 'printable-receipt-sheet').ok) {
+    // Ensure the requested receipt preview is selected/mounted before checking.
+    if (selectedId !== receipt.id) {
+      setSelectedId(receipt.id);
+    }
+    const modalBackdrop = document.getElementById('rental-receipt-modal-backdrop');
+    const fallbackCard = document.getElementById('printable-rental-receipt-card');
+    let openedFallbackBackdrop = false;
+    const prevBackdropHidden = Boolean(modalBackdrop?.classList.contains('hidden'));
+    const prevBackdropDisplay = modalBackdrop?.style.display ?? '';
+    const restoreFallbackBackdrop = () => {
+      if (!openedFallbackBackdrop || !modalBackdrop) return;
+      openedFallbackBackdrop = false;
+      if (prevBackdropHidden) modalBackdrop.classList.add('hidden');
+      modalBackdrop.style.display = prevBackdropDisplay;
+    };
+    if (
+      !document.getElementById('printable-receipt-sheet') &&
+      modalBackdrop &&
+      fallbackCard &&
+      modalBackdrop.classList.contains('hidden')
+    ) {
+      modalBackdrop.classList.remove('hidden');
+      modalBackdrop.style.display = 'flex';
+      openedFallbackBackdrop = true;
+    }
+
+    const preTarget = await waitForReceiptTarget(1200);
+    if (!preTarget || !validateCaptureNode(preTarget.el, preTarget.id).ok) {
+      restoreFallbackBackdrop();
       onNotify('error', `Unable to export ${channel}: receipt preview element is missing, hidden, or 0x0.`);
       return;
     }
@@ -988,14 +1065,19 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       const res = await propertyApi.dispatchReceipt(token, receipt.id, channel, receipt.tenantName, userScope);
       onReceiptUpdated(res.receipt);
 
-      const sheet = document.getElementById('printable-receipt-sheet');
-      if (!sheet) {
-        console.error('[Receipt PDF Capture] Aborted: #printable-receipt-sheet unmounted before capture.');
+      const target = await waitForReceiptTarget(1200);
+      if (!target) {
+        restoreFallbackBackdrop();
+        console.error('[Receipt PDF Capture] Aborted: #printable-receipt-sheet / #printable-rental-receipt-card unmounted before capture.');
         onNotify('error', `Unable to export ${channel}: receipt element is not mounted.`);
         return;
       }
 
-      const covRow = document.getElementById('receipt-row-coverage');
+      const sheet = target.el;
+      const sheetId = target.id;
+      const covMatch = findCoverageRow(sheet);
+      const covRow = covMatch?.el || null;
+      const covRowId = covMatch?.id || 'receipt-row-coverage';
       const isArOnly = previewLang === 'ar';
       const dir = isArOnly ? 'rtl' : 'ltr';
       const langCode = isArOnly ? 'ar' : 'en';
@@ -1013,7 +1095,9 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
             display: covRow.style.display,
             visibility: covRow.style.visibility,
             backgroundColor: covRow.style.backgroundColor,
-            color: covRow.style.color
+            color: covRow.style.color,
+            dir: covRow.getAttribute('dir'),
+            lang: covRow.getAttribute('lang')
           }
         : null;
 
@@ -1026,13 +1110,15 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
 
       if (covRow) {
         covRow.classList.remove('hidden');
+        covRow.setAttribute('dir', dir);
+        covRow.setAttribute('lang', langCode);
         covRow.style.display = 'table-row';
         covRow.style.visibility = 'visible';
         covRow.style.backgroundColor = '#f8fafc';
         covRow.style.color = '#0f172a';
       }
 
-      document.body.dataset.printTarget = 'receipt';
+      document.body.dataset.printTarget = target.printTarget;
       document.body.dataset.printLang = langCode;
 
       let cleaned = false;
@@ -1061,18 +1147,23 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
           covRow.style.visibility = prevCovStyles.visibility;
           covRow.style.backgroundColor = prevCovStyles.backgroundColor;
           covRow.style.color = prevCovStyles.color;
+          if (prevCovStyles.dir !== null) covRow.setAttribute('dir', prevCovStyles.dir);
+          else covRow.removeAttribute('dir');
+          if (prevCovStyles.lang !== null) covRow.setAttribute('lang', prevCovStyles.lang);
+          else covRow.removeAttribute('lang');
         }
+        restoreFallbackBackdrop();
       };
 
       restoreImages = await sanitizeImagesForCapture(sheet);
       await waitForCaptureFrames();
 
-      if (!validateCaptureNode(sheet, 'printable-receipt-sheet').ok) {
+      if (!validateCaptureNode(sheet, sheetId).ok) {
         cleanupPrint();
         onNotify('error', `Unable to export ${channel}: receipt capture element is hidden or 0x0.`);
         return;
       }
-      if (covRow && !validateCaptureNode(covRow, 'receipt-row-coverage').ok) {
+      if (covRow && !validateCaptureNode(covRow, covRowId).ok) {
         cleanupPrint();
         onNotify('error', `Unable to export ${channel}: receipt coverage-period row is hidden or 0x0.`);
         return;

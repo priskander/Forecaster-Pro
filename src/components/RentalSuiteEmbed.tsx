@@ -965,7 +965,7 @@ function RentalSuiteEmbedInner() {
           </div>
         }
       >
-        {loadingWorkspace ? (
+        {loadingWorkspace && !workspace ? (
           <div className="space-y-4">
             <div className="h-28 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
             <div className="h-64 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
