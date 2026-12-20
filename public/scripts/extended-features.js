@@ -258,8 +258,44 @@
     InstaPay: 'إنستاباي (InstaPay)',
     'Bank Transfer': 'تحويل بنكي',
     Fawry: 'فوري (Fawry)',
-    Card: 'بطاقة بنكية'
+    Card: 'بطاقة بنكية',
+    Cheque: 'شيك بنكي',
+    Pending: 'قيد السداد'
   };
+  const RENTAL_ROLE_LABELS = {
+    landlord: { en: 'Landlord', ar: 'المؤجر' },
+    tenant: { en: 'Tenant', ar: 'المستأجر' }
+  };
+  const PAYMENT_TYPE_LABELS = {
+    'monthly rent': { en: 'Monthly Rent', ar: 'إيجار شهري' },
+    'monthly lease': { en: 'Monthly Lease', ar: 'قيمة الإيجار الشهري' },
+    'security deposit': { en: 'Security Deposit', ar: 'مبلغ التأمين' },
+    'utilities settlement': { en: 'Utilities Settlement', ar: 'تسوية المرافق' },
+    'maintenance fee': { en: 'Maintenance Fee', ar: 'رسوم صيانة' },
+    'building maintenance': { en: 'Building Maintenance', ar: 'صيانة المبنى' },
+    'parking space': { en: 'Parking Space', ar: 'موقف سيارات' },
+    'contract renewal': { en: 'Contract Renewal', ar: 'تجديد عقد' },
+    rent: { en: 'Monthly Rent', ar: 'إيجار شهري' },
+    security_deposit: { en: 'Security Deposit', ar: 'مبلغ التأمين' },
+    other: { en: 'Rental Payment', ar: 'دفعة إيجارية' }
+  };
+  const ACCOUNT_NAME_LABELS_AR = {
+    cash: 'الخزينة النقدية (كاش)',
+    'cash wallet': 'محفظة نقدية',
+    wallet: 'محفظة إلكترونية',
+    bank: 'حساب بنكي',
+    'bank account': 'حساب بنكي',
+    checking: 'حساب جاري',
+    savings: 'حساب توفير',
+    instapay: 'إنستاباي',
+    fawry: 'فوري',
+    card: 'بطاقة بنكية',
+    'credit card': 'بطاقة ائتمان',
+    'debit card': 'بطاقة خصم مباشر'
+  };
+  const ARABIC_SCRIPT_RE = /[\u0600-\u06FF]/;
+  const ARABIC_MONTHS_LONG = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  const ARABIC_MONTHS_SHORT = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
   const RENTAL_TYPE_LABELS = {
     apartment: { en: 'Apartment', ar: 'شقة' },
     residential: { en: 'Residential Apartment', ar: 'شقة سكنية' },
@@ -467,7 +503,10 @@
 
   function getReceiptStatusBadgeMeta(statusKey, lang) {
     const safeLang = normalizeReceiptLang(lang);
-    const key = statusKey === 'paid' || statusKey === 'partial' ? statusKey : 'pending';
+    const rawKey = String(statusKey || '').trim().toLowerCase();
+    const key = (rawKey === 'paid' || rawKey === 'partial' || rawKey === 'overdue' || rawKey === 'refunded')
+      ? rawKey
+      : 'pending';
     if (key === 'paid') {
       return {
         key,
@@ -482,11 +521,158 @@
         className: 'inline-flex items-center px-3 py-1 rounded-full border text-xs font-black tracking-wide bg-amber-50 text-amber-900 border-amber-300'
       };
     }
+    if (key === 'overdue') {
+      return {
+        key,
+        label: safeLang === 'ar' ? 'متأخر' : 'Overdue',
+        className: 'inline-flex items-center px-3 py-1 rounded-full border text-xs font-black tracking-wide bg-red-50 text-red-800 border-red-300'
+      };
+    }
+    if (key === 'refunded') {
+      return {
+        key,
+        label: safeLang === 'ar' ? 'مسترد' : 'Refunded',
+        className: 'inline-flex items-center px-3 py-1 rounded-full border text-xs font-black tracking-wide bg-blue-50 text-blue-800 border-blue-300'
+      };
+    }
     return {
       key: 'pending',
       label: safeLang === 'ar' ? 'قيد الانتظار' : 'Pending',
       className: 'inline-flex items-center px-3 py-1 rounded-full border text-xs font-black tracking-wide bg-slate-100 text-slate-700 border-slate-300'
     };
+  }
+
+  function getReceiptCurrencyName(lang) {
+    return normalizeReceiptLang(lang) === 'ar' ? 'جنيه مصري' : 'Egyptian Pound';
+  }
+
+  function localizeReceiptRole(rawRole, lang) {
+    const safeLang = normalizeReceiptLang(lang);
+    const normalized = rentalNormalizeContractRole(rawRole) === 'tenant' ? 'tenant' : 'landlord';
+    return RENTAL_ROLE_LABELS[normalized][safeLang];
+  }
+
+  function localizeReceiptPaymentType(rawType, lang) {
+    const safeLang = normalizeReceiptLang(lang);
+    const clean = sanitizeReceiptText(rawType, 60);
+    const key = clean.toLowerCase();
+    if (PAYMENT_TYPE_LABELS[key]) {
+      return PAYMENT_TYPE_LABELS[key][safeLang];
+    }
+    if (key.includes('deposit') || key.includes('تأمين')) {
+      return PAYMENT_TYPE_LABELS['security deposit'][safeLang];
+    }
+    if (key.includes('utilit') || key.includes('مرافق')) {
+      return PAYMENT_TYPE_LABELS['utilities settlement'][safeLang];
+    }
+    if (key.includes('maint') || key.includes('صيانة')) {
+      return PAYMENT_TYPE_LABELS['maintenance fee'][safeLang];
+    }
+    if (key.includes('renew') || key.includes('تجديد')) {
+      return PAYMENT_TYPE_LABELS['contract renewal'][safeLang];
+    }
+    if (key.includes('park') || key.includes('موقف') || key.includes('جراج')) {
+      return PAYMENT_TYPE_LABELS['parking space'][safeLang];
+    }
+    if (key.includes('rent') || key.includes('lease') || key.includes('إيجار')) {
+      return PAYMENT_TYPE_LABELS['monthly rent'][safeLang];
+    }
+    return clean || PAYMENT_TYPE_LABELS['monthly rent'][safeLang];
+  }
+
+  function resolveReceiptAccountName(accountId, explicitAccountName, lang) {
+    const safeLang = normalizeReceiptLang(lang);
+    let rawName = sanitizeReceiptText(explicitAccountName, 100);
+    if (!rawName && accountId) {
+      try {
+        const accs = (typeof window !== 'undefined' && Array.isArray(window.accounts)) ? window.accounts : [];
+        const matched = accs.find(a => a && a.id === accountId);
+        if (matched) {
+          rawName = safeLang === 'ar'
+            ? sanitizeReceiptText(matched.nameAR || matched.name || matched.provider || matched.type || '', 100)
+            : sanitizeReceiptText(matched.nameEN || matched.name || matched.provider || matched.type || '', 100);
+        }
+      } catch (_) {}
+    }
+    if (!rawName) return '';
+    if (safeLang === 'ar' && !ARABIC_SCRIPT_RE.test(rawName)) {
+      const key = rawName.toLowerCase();
+      if (ACCOUNT_NAME_LABELS_AR[key]) return ACCOUNT_NAME_LABELS_AR[key];
+      if (key.includes('instapay')) return 'إنستاباي';
+      if (key.includes('fawry')) return 'فوري';
+      if (key.includes('vodafone') && key.includes('cash')) return 'فودافون كاش';
+      if (key.includes('cash')) return `كاش (${rawName})`;
+      if (key.includes('checking') || key.includes('savings') || key.includes('bank')) return `حساب بنكي (${rawName})`;
+      if (key.includes('card') || key.includes('visa') || key.includes('mastercard')) return `بطاقة بنكية (${rawName})`;
+    }
+    return rawName;
+  }
+
+  function extractReceiptContractFields(contract, existingFields) {
+    const c = contract && typeof contract === 'object' ? contract : null;
+    const prev = existingFields && typeof existingFields === 'object' ? existingFields : {};
+    const lSnap = c && c.landlordSnapshot && typeof c.landlordSnapshot === 'object' ? c.landlordSnapshot : {};
+    const tSnap = c && c.tenantSnapshot && typeof c.tenantSnapshot === 'object' ? c.tenantSnapshot : {};
+    const uSnap = c && c.unitSnapshot && typeof c.unitSnapshot === 'object' ? c.unitSnapshot : {};
+    const pick = (a, b, max) => sanitizeReceiptText(a || b || '', max || 200);
+    const out = {
+      contractNumber: pick(c && c.contractNumber, prev.contractNumber, 60),
+      headerTitleAR: pick(c && c.headerTitleAR, prev.headerTitleAR, 160),
+      legalNoticeAR: pick(c && c.legalNoticeAR, prev.legalNoticeAR, 200),
+      lawReferenceAR: pick(c && c.lawReferenceAR, prev.lawReferenceAR, 240),
+      notaryOffice: pick(c && c.notaryOffice, prev.notaryOffice, 160),
+      landlordNameAR: pick(lSnap.nameAR || (c && c.landlordNameAR), prev.landlordNameAR, 140),
+      landlordNationalityAR: pick(lSnap.nationalityAR, prev.landlordNationalityAR, 80),
+      landlordAddressAR: pick(lSnap.addressAR, prev.landlordAddressAR, 240),
+      landlordNationalId: pick(lSnap.nationalId, prev.landlordNationalId, 40),
+      tenantNameAR: pick(tSnap.nameAR || (c && c.tenantNameAR), prev.tenantNameAR, 140),
+      tenantNationalityAR: pick(tSnap.nationalityAR, prev.tenantNationalityAR, 80),
+      tenantAddressAR: pick(tSnap.addressAR, prev.tenantAddressAR, 240),
+      tenantNationalId: pick(tSnap.nationalId, prev.tenantNationalId, 40),
+      unitNumber: pick(uSnap.unitNumber, prev.unitNumber, 60),
+      unitFloor: pick(uSnap.floorNumber, prev.unitFloor, 40),
+      unitAddressAR: pick(uSnap.addressAR, prev.unitAddressAR, 240),
+      usagePurposeAR: pick(uSnap.usagePurposeAR, prev.usagePurposeAR, 160),
+      monthlyRentWords: pick(uSnap.monthlyRentWords, prev.monthlyRentWords, 200),
+      securityDepositWords: pick(uSnap.securityDepositWords, prev.securityDepositWords, 200),
+      startDate: pick(c && c.startDate, prev.startDate, 20),
+      endDate: pick(c && c.endDate, prev.endDate, 20),
+      leaseDuration: pick(c && c.leaseDuration, prev.leaseDuration, 80)
+    };
+    const cleaned = {};
+    let hasAny = false;
+    Object.keys(out).forEach(k => {
+      if (out[k]) {
+        cleaned[k] = out[k];
+        hasAny = true;
+      }
+    });
+    return hasAny ? cleaned : null;
+  }
+
+  function resolveLocalizedNotes(opts, lang) {
+    const safeLang = normalizeReceiptLang(lang);
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const notesEN = sanitizeReceiptText(o.notesEN || '', 240);
+    const notesAR = sanitizeReceiptText(o.notesAR || '', 240);
+    const rawDesc = sanitizeReceiptText(o.description || o.notes || '', 240);
+    const fallbackSubject = sanitizeReceiptText(o.fallbackSubject || '', 120);
+    if (safeLang === 'ar') {
+      if (notesAR) return notesAR;
+      if (rawDesc && ARABIC_SCRIPT_RE.test(rawDesc)) return rawDesc;
+      if (/^security deposit\b/i.test(rawDesc)) {
+        const tail = rawDesc.replace(/^security deposit\s*/i, '').replace(/^\((.*)\)$/, '$1').trim();
+        const subject = (fallbackSubject && ARABIC_SCRIPT_RE.test(fallbackSubject)) ? fallbackSubject : tail;
+        return subject ? `سداد مبلغ التأمين - ${subject}` : 'سداد مبلغ التأمين';
+      }
+      if (/^rent payment\b/i.test(rawDesc)) {
+        const tail = rawDesc.replace(/^rent payment\s*/i, '').replace(/^\((.*)\)$/, '$1').trim();
+        const subject = (fallbackSubject && ARABIC_SCRIPT_RE.test(fallbackSubject)) ? fallbackSubject : tail;
+        return subject ? `سداد إيجار شهري - ${subject}` : 'سداد إيجار شهري';
+      }
+      return rawDesc || '';
+    }
+    return notesEN || rawDesc || '';
   }
 
   function collectUsedReceiptSerials() {
@@ -559,7 +745,12 @@
 
   function resolveLandlordDisplayName(lang, contract, unit) {
     const safeLang = normalizeReceiptLang(lang);
-    const fromContract = contract && (safeLang === 'ar' ? (contract.landlordNameAR || contract.landlordName) : (contract.landlordNameEN || contract.landlordName));
+    const cSnap = contract && contract.landlordSnapshot && typeof contract.landlordSnapshot === 'object'
+      ? contract.landlordSnapshot
+      : null;
+    const fromContract = contract && (safeLang === 'ar'
+      ? ((cSnap && cSnap.nameAR) || contract.landlordNameAR || contract.landlordName)
+      : (contract.landlordNameEN || contract.landlordName || (cSnap && cSnap.nameAR)));
     if (sanitizeReceiptText(fromContract, 120)) return sanitizeReceiptText(fromContract, 120);
     const fromUnit = unit && (safeLang === 'ar' ? (unit.landlordNameAR || unit.landlordName) : (unit.landlordNameEN || unit.landlordName));
     if (sanitizeReceiptText(fromUnit, 120)) return sanitizeReceiptText(fromUnit, 120);
@@ -603,6 +794,73 @@
     return safeLang === 'ar' ? 'المؤجر' : 'Landlord';
   }
 
+  function resolveReceiptTenantDisplayName(lang, contract, payment, meta, isPendingPlaceholder) {
+    const safeLang = normalizeReceiptLang(lang);
+    const tSnap = contract && contract.tenantSnapshot && typeof contract.tenantSnapshot === 'object'
+      ? contract.tenantSnapshot
+      : null;
+    if (safeLang === 'ar') {
+      const arName = sanitizeReceiptText(
+        (tSnap && tSnap.nameAR)
+          || (meta && meta.tenantNameAR)
+          || (payment && payment.tenantNameAR)
+          || (contract && (contract.tenantNameAR || contract.tenantName))
+          || (payment && payment.tenantName)
+          || (meta && meta.tenantName)
+          || '',
+        120
+      );
+      return arName || (isPendingPlaceholder ? 'المستأجر' : 'الطرف الثاني');
+    }
+    const enName = sanitizeReceiptText(
+      (contract && (contract.tenantNameEN || contract.tenantName))
+        || (meta && meta.tenantNameEN)
+        || (payment && (payment.tenantNameEN || payment.tenantName))
+        || (meta && meta.tenantName)
+        || (tSnap && tSnap.nameAR)
+        || '',
+      120
+    );
+    return enName || (isPendingPlaceholder ? 'Tenant' : 'Counterparty');
+  }
+
+  function resolveReceiptPropertyDisplayName(lang, contract, unit, payment, meta) {
+    const safeLang = normalizeReceiptLang(lang);
+    const uSnap = contract && contract.unitSnapshot && typeof contract.unitSnapshot === 'object'
+      ? contract.unitSnapshot
+      : null;
+    const rawName = safeLang === 'ar'
+      ? sanitizeReceiptText(
+          (unit && (unit.nameAR || unit.propertyNameAR))
+            || (meta && meta.propertyNameAR)
+            || (payment && payment.propertyNameAR)
+            || (contract && contract.propertyNameAR)
+            || (uSnap && uSnap.unitNumber)
+            || (contract && contract.property)
+            || (unit && (unit.name || unit.nameEN))
+            || (payment && (payment.property || payment.propertyName))
+            || (meta && meta.propertyName)
+            || 'وحدة عقارية',
+          140
+        )
+      : sanitizeReceiptText(
+          (contract && contract.property)
+            || (unit && (unit.nameEN || unit.name))
+            || (meta && (meta.propertyNameEN || meta.propertyName))
+            || (payment && (payment.propertyNameEN || payment.property || payment.propertyName))
+            || 'Rental Property',
+          140
+        );
+    const unitCode = sanitizeReceiptText(
+      (contract && contract.unitCode) || (uSnap && uSnap.unitCode) || (unit && unit.code) || (payment && payment.unitCode) || (meta && meta.unitCode) || '',
+      32
+    );
+    const display = unitCode && !rawName.toLowerCase().includes(unitCode.toLowerCase())
+      ? `${rawName} (${unitCode})`
+      : rawName;
+    return { rawName, unitCode, display };
+  }
+
   function formatReceiptCurrency(amount, lang) {
     const safeLang = normalizeReceiptLang(lang);
     const val = clampMoney2(amount);
@@ -615,12 +873,19 @@
     const d = rentalDate(dateStr);
     if (!d) return sanitizeReceiptText(dateStr, 24) || '—';
     try {
-      return d.toLocaleDateString(safeLang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-US', {
+      const formatted = d.toLocaleDateString(safeLang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-US', {
         year: 'numeric',
         month: 'short',
         day: '2-digit'
       });
+      if (safeLang === 'ar' && !ARABIC_SCRIPT_RE.test(formatted)) {
+        return `${String(d.getDate()).padStart(2, '0')} ${ARABIC_MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`;
+      }
+      return formatted;
     } catch (_) {
+      if (safeLang === 'ar') {
+        return `${String(d.getDate()).padStart(2, '0')} ${ARABIC_MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`;
+      }
       return rentalDateInput(d) || '—';
     }
   }
@@ -633,11 +898,18 @@
     const d = new Date(Number(m[1]), Number(m[2]) - 1, 1);
     if (Number.isNaN(d.getTime())) return raw;
     try {
-      return d.toLocaleDateString(safeLang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-US', {
+      const formatted = d.toLocaleDateString(safeLang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-US', {
         year: 'numeric',
         month: 'long'
       });
+      if (safeLang === 'ar' && !ARABIC_SCRIPT_RE.test(formatted)) {
+        return `${ARABIC_MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`;
+      }
+      return formatted;
     } catch (_) {
+      if (safeLang === 'ar') {
+        return `${ARABIC_MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`;
+      }
       return raw;
     }
   }
@@ -672,6 +944,254 @@
       }
     });
     return clampMoney2(total);
+  }
+
+  function buildLocalizedReceiptPayload(model, lang) {
+    if (!model || typeof model !== 'object') return null;
+    const safeLang = lang === 'ar' ? 'ar' : 'en';
+    const isAr = safeLang === 'ar';
+    const badge = getReceiptStatusBadgeMeta(model.statusKey, safeLang);
+    const roleKey = rentalNormalizeContractRole(model.rentalRole) === 'tenant' ? 'tenant' : 'landlord';
+    const roleLabel = localizeReceiptRole(roleKey, safeLang);
+    const paymentTypeRaw = sanitizeReceiptText(model.paymentType || model.subcategory || model.paymentKind || 'Monthly Rent', 60);
+    const paymentTypeLabel = localizeReceiptPaymentType(paymentTypeRaw, safeLang);
+    const isDeposit = paymentTypeRaw.toLowerCase().includes('deposit') || paymentTypeRaw === 'security_deposit';
+
+    const landlordName = isAr
+      ? sanitizeReceiptText(model.landlordNameAR || resolveLandlordDisplayName('ar', model.contract, model.unit), 120)
+      : sanitizeReceiptText(model.landlordNameEN || resolveLandlordDisplayName('en', model.contract, model.unit), 120);
+    const tenantName = isAr
+      ? sanitizeReceiptText(model.tenantNameAR || model.tenantName || 'المستأجر', 120)
+      : sanitizeReceiptText(model.tenantNameEN || model.tenantName || 'Tenant', 120);
+    const propertyName = isAr
+      ? sanitizeReceiptText(model.propertyNameAR || model.propertyName || 'وحدة عقارية', 140)
+      : sanitizeReceiptText(model.propertyNameEN || model.propertyName || 'Rental Property', 140);
+    const rawPropForType = isAr ? (model.rawPropertyNameAR || model.rawPropertyName) : model.rawPropertyName;
+    const rentalTypeLabel = localizeRentalType(model.rawRentalType, safeLang, rawPropForType);
+    const methodLabel = (model.statusKey === 'pending' && model.paymentMethod === 'Pending')
+      ? (isAr ? 'قيد السداد' : 'Awaiting Payment')
+      : formatRentalPaymentMethodLabel(model.paymentMethod, safeLang);
+    const accountName = resolveReceiptAccountName(model.accountId, model.accountName, safeLang);
+    const accountMethodDisplay = (accountName && accountName.toLowerCase() !== methodLabel.toLowerCase())
+      ? `${methodLabel} — ${accountName}`
+      : methodLabel;
+    const billingMonthLabel = formatReceiptBillingMonth(model.billingPeriod, model.paymentDate, safeLang);
+    const paymentDateLabel = formatReceiptDate(model.paymentDate, safeLang);
+    const currencyLabel = isAr ? 'ج.م' : 'EGP';
+    const currencyName = getReceiptCurrencyName(safeLang);
+
+    const baseMonthlyRentFormatted = formatReceiptCurrency(model.baseMonthlyRent, safeLang);
+    const taxAmountFormatted = formatReceiptCurrency(model.taxAmount, safeLang);
+    const totalDueFormatted = formatReceiptCurrency(model.totalDue, safeLang);
+    const paidAmountFormatted = formatReceiptCurrency(model.paidAmount, safeLang);
+    const priorPaidAmountFormatted = formatReceiptCurrency(model.priorPaidAmount, safeLang);
+    const remainingBalanceFormatted = formatReceiptCurrency(model.remainingBalance, safeLang);
+
+    const taxPaidByLabel = model.taxPaidBy === 'tenant'
+      ? (isAr ? 'على المستأجر' : 'Paid by Tenant')
+      : (isAr ? 'مشمولة على المؤجر' : 'Absorbed by Landlord');
+    const taxPaidByShort = model.taxPaidBy === 'tenant'
+      ? (isAr ? 'على المستأجر' : 'Tenant')
+      : (isAr ? 'على المؤجر' : 'Landlord');
+    const taxLabel = isAr
+      ? `ضريبة الإيجار / القيمة المضافة (${model.taxRate}% · ${taxPaidByShort})`
+      : `Rental Tax / VAT (${model.taxRate}% · ${taxPaidByShort})`;
+    const baseItemLabel = isDeposit
+      ? (isAr ? 'مبلغ التأمين' : 'Security Deposit')
+      : (isAr ? 'الإيجار الشهري الأساسي' : 'Base Monthly Rent');
+    const title = isDeposit
+      ? (isAr ? 'إيصال سداد مبلغ التأمين' : 'Security Deposit Receipt')
+      : (isAr ? 'إيصال سداد إيجار شهري' : 'Monthly Rental Payment Receipt');
+    const notes = resolveLocalizedNotes({
+      notesEN: model.notesEN,
+      notesAR: model.notesAR,
+      description: model.notes,
+      fallbackSubject: isAr ? (tenantName || propertyName) : ''
+    }, safeLang);
+    const footerNote = isAr
+      ? 'سجل إداري لإيصال الإيجار (بالجنيه المصري - ج.م) — لا يغني عن المستندات الضريبية أو العقود الرسمية.'
+      : 'Administrative rental receipt record (Egyptian Pound - EGP) — does not replace official tax or legal documents.';
+    const contractFields = model.contractFields || extractReceiptContractFields(model.contract);
+
+    const labels = isAr
+      ? {
+          receiptNo: 'رقم الإيصال',
+          status: 'الحالة',
+          role: 'الصفة',
+          paymentType: 'نوع السداد',
+          landlord: 'المؤجر',
+          tenant: 'المستأجر',
+          tenantPhone: 'هاتف المستأجر',
+          property: 'العقار / الوحدة',
+          rentalType: 'النوع',
+          billingMonth: 'شهر الاستحقاق',
+          paymentDate: 'تاريخ الإصدار / السداد',
+          account: 'الحساب',
+          method: 'طريقة السداد',
+          currency: 'العملة',
+          baseRent: baseItemLabel,
+          tax: taxLabel,
+          totalDue: 'إجمالي المستحق',
+          amountPaid: 'المبلغ المدفوع',
+          priorPaid: 'دفعات سابقة لنفس الشهر',
+          remaining: 'المبلغ المتبقي',
+          notes: 'ملاحظات',
+          contractInfo: 'بيانات العقد',
+          footer: footerNote
+        }
+      : {
+          receiptNo: 'Receipt Serial',
+          status: 'Status',
+          role: 'Role',
+          paymentType: 'Payment Type',
+          landlord: 'Landlord',
+          tenant: 'Tenant',
+          tenantPhone: 'Tenant Phone',
+          property: 'Property / Unit',
+          rentalType: 'Type',
+          billingMonth: 'Billing Month',
+          paymentDate: 'Issue / Payment Date',
+          account: 'Account',
+          method: 'Payment Method',
+          currency: 'Currency',
+          baseRent: baseItemLabel,
+          tax: taxLabel,
+          totalDue: 'Total Due',
+          amountPaid: 'Amount Paid',
+          priorPaid: 'Prior Payments (Same Month)',
+          remaining: 'Remaining Balance',
+          notes: 'Notes',
+          contractInfo: 'Contract Details',
+          footer: footerNote
+        };
+
+    const lines = isAr
+      ? [
+          title,
+          `رقم الإيصال: ${sanitizeWhatsAppLine(model.receiptSerial, 40)}`,
+          `الحالة: ${badge.label}`,
+          `الصفة: ${roleLabel}`,
+          `نوع السداد: ${paymentTypeLabel}`,
+          `المؤجر: ${sanitizeWhatsAppLine(landlordName, 100)}`,
+          `المستأجر: ${sanitizeWhatsAppLine(tenantName, 100)}`,
+          `العقار / الوحدة: ${sanitizeWhatsAppLine(propertyName, 120)} (${sanitizeWhatsAppLine(rentalTypeLabel, 60)})`,
+          `شهر الاستحقاق: ${sanitizeWhatsAppLine(billingMonthLabel, 40)}`,
+          `تاريخ الإصدار / السداد: ${sanitizeWhatsAppLine(paymentDateLabel, 40)}`,
+          `الحساب / طريقة السداد: ${sanitizeWhatsAppLine(accountMethodDisplay, 90)}`,
+          `العملة: ${currencyName} (${currencyLabel})`,
+          `${baseItemLabel}: ${baseMonthlyRentFormatted}`
+        ]
+      : [
+          title,
+          `Receipt Serial: ${sanitizeWhatsAppLine(model.receiptSerial, 40)}`,
+          `Status: ${badge.label}`,
+          `Role: ${roleLabel}`,
+          `Payment Type: ${paymentTypeLabel}`,
+          `Landlord: ${sanitizeWhatsAppLine(landlordName, 100)}`,
+          `Tenant: ${sanitizeWhatsAppLine(tenantName, 100)}`,
+          `Property / Unit: ${sanitizeWhatsAppLine(propertyName, 120)} (${sanitizeWhatsAppLine(rentalTypeLabel, 60)})`,
+          `Billing Month: ${sanitizeWhatsAppLine(billingMonthLabel, 40)}`,
+          `Issue / Payment Date: ${sanitizeWhatsAppLine(paymentDateLabel, 40)}`,
+          `Account / Payment Method: ${sanitizeWhatsAppLine(accountMethodDisplay, 90)}`,
+          `Currency: ${currencyName} (${currencyLabel})`,
+          `${baseItemLabel}: ${baseMonthlyRentFormatted}`
+        ];
+
+    if (model.taxRate > 0) {
+      lines.push(
+        isAr
+          ? `ضريبة الإيجار / القيمة المضافة (${model.taxRate}% - ${taxPaidByLabel}): ${taxAmountFormatted}`
+          : `Rental Tax / VAT (${model.taxRate}% - ${taxPaidByLabel}): ${taxAmountFormatted}`
+      );
+    }
+    lines.push(`${labels.totalDue}: ${totalDueFormatted}`);
+    lines.push(`${labels.amountPaid}: ${paidAmountFormatted}`);
+    if (model.priorPaidAmount > 0 && model.statusKey !== 'pending') {
+      lines.push(`${labels.priorPaid}: ${priorPaidAmountFormatted}`);
+    }
+    if (model.statusKey === 'partial' || model.statusKey === 'pending') {
+      lines.push(`${labels.remaining}: ${remainingBalanceFormatted}`);
+    }
+    if (notes) {
+      lines.push(`${labels.notes}: ${sanitizeWhatsAppLine(notes, 200)}`);
+    }
+    if (contractFields) {
+      const cfLines = [];
+      if (contractFields.contractNumber) cfLines.push(`${isAr ? 'رقم العقد' : 'Contract No.'}: ${sanitizeWhatsAppLine(contractFields.contractNumber, 60)}`);
+      if (isAr && contractFields.headerTitleAR) cfLines.push(`عنوان العقد: ${sanitizeWhatsAppLine(contractFields.headerTitleAR, 100)}`);
+      if (isAr && contractFields.unitAddressAR) cfLines.push(`عنوان الوحدة: ${sanitizeWhatsAppLine(contractFields.unitAddressAR, 140)}`);
+      if (isAr && contractFields.monthlyRentWords) cfLines.push(`القيمة بالحروف: ${sanitizeWhatsAppLine(contractFields.monthlyRentWords, 120)}`);
+      if (contractFields.startDate || contractFields.endDate) {
+        const rangeLabel = [contractFields.startDate, contractFields.endDate].filter(Boolean).map(d => formatReceiptDate(d, safeLang)).join(' - ');
+        cfLines.push(`${isAr ? 'فترة العقد' : 'Lease Term'}: ${sanitizeWhatsAppLine(rangeLabel, 80)}`);
+      }
+      if (isAr && contractFields.notaryOffice) cfLines.push(`مكتب التوثيق: ${sanitizeWhatsAppLine(contractFields.notaryOffice, 100)}`);
+      if (isAr && contractFields.lawReferenceAR) cfLines.push(`المرجع القانوني: ${sanitizeWhatsAppLine(contractFields.lawReferenceAR, 140)}`);
+      if (cfLines.length) {
+        lines.push(`${labels.contractInfo}:`);
+        cfLines.forEach(line => lines.push(`- ${line}`));
+      }
+    }
+
+    return {
+      lang: safeLang,
+      dir: isAr ? 'rtl' : 'ltr',
+      title,
+      receiptSerial: sanitizeReceiptText(model.receiptSerial, 48),
+      statusKey: badge.key,
+      statusLabel: badge.label,
+      roleKey,
+      roleLabel,
+      paymentType: paymentTypeRaw,
+      paymentTypeLabel,
+      landlordName,
+      tenantName,
+      tenantPhone: sanitizeReceiptText(model.tenantPhoneRaw || '', 40),
+      propertyName,
+      rentalTypeLabel,
+      accountId: sanitizeReceiptText(model.accountId || '', 80),
+      accountName,
+      paymentMethod: sanitizeReceiptText(model.paymentMethod || '', 50),
+      paymentMethodLabel: methodLabel,
+      accountMethodDisplay,
+      billingPeriod: sanitizeReceiptText(model.billingPeriod || '', 16),
+      billingMonthLabel,
+      paymentDate: sanitizeReceiptText(model.paymentDate || '', 20),
+      paymentDateLabel,
+      currency: 'EGP',
+      currencyLabel,
+      currencyName,
+      baseMonthlyRent: model.baseMonthlyRent,
+      baseMonthlyRentFormatted,
+      taxRate: model.taxRate,
+      taxPaidBy: model.taxPaidBy,
+      taxPaidByLabel,
+      taxPaidByShort,
+      taxAmount: model.taxAmount,
+      taxAmountFormatted,
+      taxLabel,
+      baseItemLabel,
+      totalDue: model.totalDue,
+      totalDueFormatted,
+      paidAmount: model.paidAmount,
+      paidAmountFormatted,
+      priorPaidAmount: model.priorPaidAmount,
+      priorPaidAmountFormatted,
+      remainingBalance: model.remainingBalance,
+      remainingBalanceFormatted,
+      notes,
+      footerNote,
+      contractFields: contractFields || null,
+      labels,
+      text: lines.join('\n')
+    };
+  }
+
+  function buildReceiptPayloads(model) {
+    return {
+      en: buildLocalizedReceiptPayload(model, 'en'),
+      ar: buildLocalizedReceiptPayload(model, 'ar')
+    };
   }
 
   function buildRentalReceiptModel(opts) {
@@ -728,37 +1248,52 @@
       explicitTotalDue
     });
 
-    const rawMethod = payment.paymentMethod || meta.paymentMethod || (txn && txn.paymentMethod) || inferDefaultPaymentMethodForAccount(payment.paymentMethodId || payment.accountId || (txn && txn.accountId));
+    const accountId = sanitizeReceiptText(
+      payment.accountId || payment.paymentMethodId || meta.accountId || (txn && (txn.accountId || txn.paymentMethodId)) || '',
+      80
+    );
+    const accountName = resolveReceiptAccountName(accountId, payment.accountName || meta.accountName || '', 'en');
+    const rawMethod = payment.paymentMethod || meta.paymentMethod || (txn && txn.paymentMethod) || inferDefaultPaymentMethodForAccount(accountId);
     const paymentMethod = isPendingPlaceholder ? 'Pending' : normalizeRentalPaymentMethod(rawMethod);
 
-    const propertyName = sanitizeReceiptText(
-      (contract && contract.property) || (unit && unit.name) || payment.property || meta.propertyName || 'Rental Property',
-      140
-    );
-    const unitCode = sanitizeReceiptText(
-      (contract && contract.unitCode) || (unit && unit.code) || payment.unitCode || meta.unitCode || '',
-      32
-    );
-    const propertyDisplay = unitCode && !propertyName.toLowerCase().includes(unitCode.toLowerCase())
-      ? `${propertyName} (${unitCode})`
-      : propertyName;
+    const propEN = resolveReceiptPropertyDisplayName('en', contract, unit, payment, meta);
+    const propAR = resolveReceiptPropertyDisplayName('ar', contract, unit, payment, meta);
 
     const rawRentalType = sanitizeReceiptText(
       payment.rentalType || meta.rentalType || (contract && (contract.rentalType || contract.unitType)) || (unit && unit.unitType) || '',
       60
     );
-    const tenantName = sanitizeReceiptText(
-      (contract && contract.tenantName) || payment.tenantName || meta.tenantName || (isPendingPlaceholder ? 'Tenant' : 'Counterparty'),
-      120
+    const rentalRole = rentalNormalizeContractRole(
+      payment.rentalRole || meta.rentalRole || (txn && txn.rentalRole) || (contract && contract.contractRole)
+    ) || (String(payment.type || (txn && txn.type) || '').toLowerCase() === 'expense' ? 'tenant' : 'landlord');
+    const paymentType = sanitizeReceiptText(
+      payment.subcategory || meta.paymentType || (txn && txn.subcategory) || payment.category || payment.paymentKind || 'Monthly Rent',
+      60
     );
+    const landlordNameEN = sanitizeReceiptText(meta.landlordNameEN || payment.landlordNameEN || resolveLandlordDisplayName('en', contract, unit), 120);
+    const landlordNameAR = sanitizeReceiptText(meta.landlordNameAR || payment.landlordNameAR || resolveLandlordDisplayName('ar', contract, unit), 120);
+    const tenantNameEN = resolveReceiptTenantDisplayName('en', contract, payment, meta, isPendingPlaceholder);
+    const tenantNameAR = resolveReceiptTenantDisplayName('ar', contract, payment, meta, isPendingPlaceholder);
     const rawPhone = sanitizeReceiptText(
       (contract && contract.phone) || payment.tenantPhone || meta.tenantPhone || '',
       40
     );
     const phoneInfo = normalizeWhatsAppPhone(rawPhone);
-    const notes = sanitizeReceiptText(payment.description || (txn && txn.description) || meta.notes || '', 240);
+    const rawNotes = sanitizeReceiptText(payment.description || (txn && txn.description) || meta.notes || '', 240);
+    const notesEN = resolveLocalizedNotes({
+      notesEN: meta.notesEN || payment.notesEN || (txn && txn.notesEN) || '',
+      notesAR: meta.notesAR || payment.notesAR || (txn && txn.notesAR) || '',
+      description: rawNotes
+    }, 'en');
+    const notesAR = resolveLocalizedNotes({
+      notesEN: meta.notesEN || payment.notesEN || (txn && txn.notesEN) || '',
+      notesAR: meta.notesAR || payment.notesAR || (txn && txn.notesAR) || '',
+      description: rawNotes,
+      fallbackSubject: tenantNameAR || propAR.rawName
+    }, 'ar');
+    const contractFields = extractReceiptContractFields(contract, meta.contractFields || payment.contractFields);
 
-    return rentalSafeAssign({}, {
+    const model = rentalSafeAssign({}, {
       id: sanitizeReceiptText(payment.id || (txn && txn.id) || (contract && contract.id) || receiptSerial, 80),
       contractId: contract ? contract.id : (payment.contractId || ''),
       propertyId: (contract && contract.propertyId) || (unit && unit.id) || payment.propertyId || '',
@@ -767,16 +1302,30 @@
       paymentDate,
       billingPeriod,
       paymentMethod,
-      propertyName: propertyDisplay,
-      rawPropertyName: propertyName,
+      paymentType,
+      rentalRole,
+      accountId,
+      accountName,
+      propertyName: propEN.display,
+      propertyNameEN: propEN.display,
+      propertyNameAR: propAR.display,
+      rawPropertyName: propEN.rawName,
+      rawPropertyNameAR: propAR.rawName,
       rawRentalType,
-      tenantName,
+      landlordNameEN,
+      landlordNameAR,
+      tenantName: tenantNameEN,
+      tenantNameEN,
+      tenantNameAR,
       tenantPhoneRaw: rawPhone,
       tenantPhoneDigits: phoneInfo.valid ? phoneInfo.digits : '',
       hasValidPhone: phoneInfo.valid,
       contract,
       unit,
-      notes,
+      contractFields,
+      notes: rawNotes,
+      notesEN,
+      notesAR,
       baseMonthlyRent: statusInfo.baseMonthlyRent,
       taxRate: statusInfo.taxRate,
       taxPaidBy: statusInfo.taxPaidBy,
@@ -787,82 +1336,23 @@
       remainingBalance: statusInfo.remainingBalance,
       statusKey: statusInfo.statusKey
     });
+
+    const storedPayloads = (payment.receiptPayloads && typeof payment.receiptPayloads === 'object')
+      ? payment.receiptPayloads
+      : ((meta.payloads && typeof meta.payloads === 'object')
+        ? meta.payloads
+        : ((payment.localizedPayloads && typeof payment.localizedPayloads === 'object') ? payment.localizedPayloads : null));
+    model.receiptPayloads = (storedPayloads && storedPayloads.en && storedPayloads.ar)
+      ? storedPayloads
+      : buildReceiptPayloads(model);
+    return model;
   }
 
   function buildReceiptWhatsAppMessage(model, lang) {
     if (!model || typeof model !== 'object') return '';
     const safeLang = normalizeReceiptLang(lang);
-    const badge = getReceiptStatusBadgeMeta(model.statusKey, safeLang);
-    const landlordName = sanitizeWhatsAppLine(resolveLandlordDisplayName(safeLang, model.contract, model.unit), 100);
-    const tenantName = sanitizeWhatsAppLine(model.tenantName, 100);
-    const propertyName = sanitizeWhatsAppLine(model.propertyName, 120);
-    const rentalTypeLabel = sanitizeWhatsAppLine(localizeRentalType(model.rawRentalType, safeLang, model.rawPropertyName), 60);
-    const methodLabel = model.statusKey === 'pending' && model.paymentMethod === 'Pending'
-      ? (safeLang === 'ar' ? 'قيد السداد' : 'Awaiting Payment')
-      : sanitizeWhatsAppLine(formatRentalPaymentMethodLabel(model.paymentMethod, safeLang), 50);
-    const billingMonthLabel = sanitizeWhatsAppLine(formatReceiptBillingMonth(model.billingPeriod, model.paymentDate, safeLang), 40);
-    const dateLabel = sanitizeWhatsAppLine(formatReceiptDate(model.paymentDate, safeLang), 40);
-
-    const baseStr = formatReceiptCurrency(model.baseMonthlyRent, safeLang);
-    const taxStr = formatReceiptCurrency(model.taxAmount, safeLang);
-    const totalDueStr = formatReceiptCurrency(model.totalDue, safeLang);
-    const paidStr = formatReceiptCurrency(model.paidAmount, safeLang);
-    const priorStr = formatReceiptCurrency(model.priorPaidAmount, safeLang);
-    const remainingStr = formatReceiptCurrency(model.remainingBalance, safeLang);
-
-    if (safeLang === 'ar') {
-      const lines = [
-        `إيصال سداد إيجار شهري`,
-        `رقم الإيصال: ${sanitizeWhatsAppLine(model.receiptSerial, 40)}`,
-        `الحالة: ${badge.label}`,
-        `المؤجر: ${landlordName}`,
-        `المستأجر: ${tenantName}`,
-        `العقار / الوحدة: ${propertyName} (${rentalTypeLabel})`,
-        `شهر الاستحقاق: ${billingMonthLabel}`,
-        `تاريخ الإصدار / السداد: ${dateLabel}`,
-        `طريقة السداد: ${methodLabel}`,
-        `الإيجار الشهري الأساسي: ${baseStr}`
-      ];
-      if (model.taxRate > 0) {
-        const bearer = model.taxPaidBy === 'tenant' ? 'على المستأجر' : 'مشمولة على المؤجر';
-        lines.push(`ضريبة الإيجار (${model.taxRate}% - ${bearer}): ${taxStr}`);
-      }
-      lines.push(`إجمالي المستحق: ${totalDueStr}`);
-      lines.push(`المبلغ المدفوع: ${paidStr}`);
-      if (model.priorPaidAmount > 0 && model.statusKey !== 'pending') {
-        lines.push(`دفعات سابقة لنفس الشهر: ${priorStr}`);
-      }
-      if (model.statusKey === 'partial' || model.statusKey === 'pending') {
-        lines.push(`المبلغ المتبقي: ${remainingStr}`);
-      }
-      return lines.join('\n');
-    }
-
-    const lines = [
-      `Monthly Rental Payment Receipt`,
-      `Receipt Serial: ${sanitizeWhatsAppLine(model.receiptSerial, 40)}`,
-      `Status: ${badge.label}`,
-      `Landlord: ${landlordName}`,
-      `Tenant: ${tenantName}`,
-      `Property / Unit: ${propertyName} (${rentalTypeLabel})`,
-      `Billing Month: ${billingMonthLabel}`,
-      `Issue / Payment Date: ${dateLabel}`,
-      `Payment Method: ${methodLabel}`,
-      `Base Monthly Rent: ${baseStr}`
-    ];
-    if (model.taxRate > 0) {
-      const bearer = model.taxPaidBy === 'tenant' ? 'Paid by Tenant' : 'Absorbed by Landlord';
-      lines.push(`Rental Tax (${model.taxRate}% - ${bearer}): ${taxStr}`);
-    }
-    lines.push(`Total Due: ${totalDueStr}`);
-    lines.push(`Amount Paid: ${paidStr}`);
-    if (model.priorPaidAmount > 0 && model.statusKey !== 'pending') {
-      lines.push(`Prior Payments (Same Month): ${priorStr}`);
-    }
-    if (model.statusKey === 'partial' || model.statusKey === 'pending') {
-      lines.push(`Remaining Balance: ${remainingStr}`);
-    }
-    return lines.join('\n');
+    const payload = buildLocalizedReceiptPayload(model, safeLang);
+    return payload ? payload.text : '';
   }
 
   function setSafeTextById(id, value) {
@@ -873,26 +1363,97 @@
     return el;
   }
 
+  function setElementDir(el, dir) {
+    if (el && typeof el.setAttribute === 'function') {
+      el.setAttribute('dir', dir);
+    }
+  }
+
+  function renderReceiptContractFieldsBlock(card, contractFields, isAr) {
+    if (!card || typeof document === 'undefined') return;
+    let wrap = typeof document.getElementById === 'function'
+      ? document.getElementById('rrc-contract-fields-wrap')
+      : null;
+    const rows = [];
+    if (contractFields && typeof contractFields === 'object') {
+      if (contractFields.contractNumber) rows.push([isAr ? 'رقم العقد' : 'Contract No.', contractFields.contractNumber]);
+      if (isAr && contractFields.headerTitleAR) rows.push(['عنوان العقد', contractFields.headerTitleAR]);
+      if (contractFields.startDate || contractFields.endDate) {
+        const range = [contractFields.startDate, contractFields.endDate]
+          .filter(Boolean)
+          .map(d => formatReceiptDate(d, isAr ? 'ar' : 'en'))
+          .join(' - ');
+        rows.push([isAr ? 'فترة العقد' : 'Lease Term', range]);
+      }
+      if (isAr && contractFields.unitAddressAR) rows.push(['عنوان الوحدة', contractFields.unitAddressAR]);
+      if (isAr && contractFields.usagePurposeAR) rows.push(['غرض الاستخدام', contractFields.usagePurposeAR]);
+      if (isAr && contractFields.monthlyRentWords) rows.push(['القيمة الإيجارية بالحروف', contractFields.monthlyRentWords]);
+      if (isAr && contractFields.notaryOffice) rows.push(['مكتب التوثيق', contractFields.notaryOffice]);
+      if (isAr && contractFields.lawReferenceAR) rows.push(['المرجع القانوني', contractFields.lawReferenceAR]);
+    }
+
+    if (!rows.length) {
+      if (wrap && wrap.classList) wrap.classList.add('hidden');
+      return;
+    }
+
+    if (!wrap && typeof document.createElement === 'function') {
+      wrap = document.createElement('div');
+      wrap.id = 'rrc-contract-fields-wrap';
+      wrap.className = 'p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5';
+      const notesWrap = document.getElementById('rrc-notes-wrap');
+      if (notesWrap && notesWrap.parentNode && typeof notesWrap.parentNode.insertBefore === 'function') {
+        notesWrap.parentNode.insertBefore(wrap, notesWrap);
+      } else if (typeof card.appendChild === 'function') {
+        card.appendChild(wrap);
+      }
+    }
+    if (!wrap) return;
+    if (wrap.classList) wrap.classList.remove('hidden');
+    setElementDir(wrap, isAr ? 'rtl' : 'ltr');
+    if (typeof wrap.setAttribute === 'function') {
+      wrap.setAttribute('lang', isAr ? 'ar' : 'en');
+    }
+    if (wrap.innerHTML !== undefined) {
+      wrap.innerHTML = '';
+    }
+    if (typeof document.createElement === 'function' && typeof wrap.appendChild === 'function') {
+      const heading = document.createElement('p');
+      heading.className = 'text-[10px] font-bold uppercase tracking-wider text-slate-500';
+      heading.textContent = isAr ? 'بيانات العقد المرجعية' : 'Contract Reference Details';
+      wrap.appendChild(heading);
+      rows.forEach(pair => {
+        const line = document.createElement('p');
+        line.className = 'text-[11px] text-slate-700 break-words';
+        const lbl = document.createElement('span');
+        lbl.className = 'font-bold text-slate-800';
+        lbl.textContent = `${pair[0]}: `;
+        const val = document.createElement('span');
+        val.textContent = String(pair[1] || '');
+        line.appendChild(lbl);
+        line.appendChild(val);
+        wrap.appendChild(line);
+      });
+    } else {
+      wrap.textContent = rows.map(pair => `${pair[0]}: ${pair[1]}`).join(' | ');
+    }
+  }
+
   function renderRentalReceiptModal() {
     if (!_activeRentalReceiptModel) return;
     const model = _activeRentalReceiptModel;
     const lang = normalizeReceiptLang(_activeRentalReceiptLang);
     const isAr = lang === 'ar';
+    const payload = buildLocalizedReceiptPayload(model, lang);
     const badge = getReceiptStatusBadgeMeta(model.statusKey, lang);
-    const landlordName = resolveLandlordDisplayName(lang, model.contract, model.unit);
-    const rentalTypeLabel = localizeRentalType(model.rawRentalType, lang, model.rawPropertyName);
-    const methodLabel = (model.statusKey === 'pending' && model.paymentMethod === 'Pending')
-      ? (isAr ? 'قيد السداد' : 'Awaiting Payment')
-      : formatRentalPaymentMethodLabel(model.paymentMethod, lang);
-    const billingMonthLabel = formatReceiptBillingMonth(model.billingPeriod, model.paymentDate, lang);
-    const issueDateLabel = formatReceiptDate(model.paymentDate, lang);
+    const dir = isAr ? 'rtl' : 'ltr';
 
     const card = typeof document !== 'undefined' && typeof document.getElementById === 'function'
       ? document.getElementById('printable-rental-receipt-card')
       : null;
     if (card) {
       if (typeof card.setAttribute === 'function') {
-        card.setAttribute('dir', isAr ? 'rtl' : 'ltr');
+        card.setAttribute('dir', dir);
         card.setAttribute('lang', isAr ? 'ar' : 'en');
       }
       if (card.classList && typeof card.classList.toggle === 'function') {
@@ -923,64 +1484,67 @@
     setSafeTextById('rental-receipt-btn-print-label', isAr ? 'طباعة' : 'Print');
     setSafeTextById('rental-receipt-copy-wa-btn', isAr ? 'نسخ نص الرسالة' : 'Copy Message Text');
 
-    setSafeTextById('rrc-portfolio-label', isAr ? 'إيصال سداد إيجار شهري' : 'Official Rental Payment Receipt');
-    setSafeTextById('rrc-landlord-name', landlordName);
-    setSafeTextById('rrc-serial-line', `${isAr ? 'رقم الإيصال:' : 'Receipt Serial:'} ${model.receiptSerial}`);
+    setSafeTextById('rrc-portfolio-label', isAr
+      ? `${payload.title} · ${payload.currencyName} (${payload.currencyLabel})`
+      : payload.title);
+    setSafeTextById('rrc-landlord-name', payload.landlordName);
+    setSafeTextById('rrc-serial-line', `${payload.labels.receiptNo}: ${model.receiptSerial}`);
 
     const statusBadgeEl = document.getElementById('rrc-status-badge');
     if (statusBadgeEl) {
       statusBadgeEl.textContent = badge.label;
       statusBadgeEl.className = badge.className;
     }
-    setSafeTextById('rrc-issue-date-top', `${isAr ? 'تاريخ الإصدار:' : 'Issued:'} ${issueDateLabel}`);
+    setSafeTextById('rrc-issue-date-top', `${isAr ? 'تاريخ الإصدار:' : 'Issued:'} ${payload.paymentDateLabel}`);
 
-    setSafeTextById('rrc-lbl-tenant', isAr ? 'المستأجر' : 'Tenant');
-    setSafeTextById('rrc-val-tenant', model.tenantName);
+    setSafeTextById('rrc-lbl-tenant', payload.labels.tenant);
+    setElementDir(setSafeTextById('rrc-val-tenant', payload.tenantName), dir);
     setSafeTextById('rrc-val-tenant-phone', model.hasValidPhone ? model.tenantPhoneRaw : (isAr ? 'لا يوجد رقم واتساب' : 'No WhatsApp phone linked'));
 
-    setSafeTextById('rrc-lbl-property', isAr ? 'العقار / الوحدة' : 'Property / Unit');
-    setSafeTextById('rrc-val-property', model.propertyName);
-    setSafeTextById('rrc-val-rental-type', `${isAr ? 'النوع:' : 'Type:'} ${rentalTypeLabel}`);
+    setSafeTextById('rrc-lbl-property', payload.labels.property);
+    setElementDir(setSafeTextById('rrc-val-property', payload.propertyName), dir);
+    setElementDir(
+      setSafeTextById('rrc-val-rental-type', `${payload.labels.rentalType}: ${payload.rentalTypeLabel} · ${payload.labels.paymentType}: ${payload.paymentTypeLabel}`),
+      dir
+    );
 
     setSafeTextById('rrc-lbl-billing-month', isAr ? 'شهر الاستحقاق وتاريخ السداد' : 'Billing Month & Payment Date');
-    setSafeTextById('rrc-val-billing-month', billingMonthLabel);
-    setSafeTextById('rrc-val-payment-date', issueDateLabel);
+    setElementDir(setSafeTextById('rrc-val-billing-month', payload.billingMonthLabel), dir);
+    setSafeTextById('rrc-val-payment-date', payload.paymentDateLabel);
 
-    setSafeTextById('rrc-lbl-method', isAr ? 'طريقة السداد' : 'Payment Method');
-    setSafeTextById('rrc-val-method', methodLabel);
-    setSafeTextById('rrc-val-landlord-sub', `${isAr ? 'المؤجر:' : 'Landlord:'} ${landlordName}`);
+    setSafeTextById('rrc-lbl-method', isAr ? 'الحساب / طريقة السداد' : 'Account / Payment Method');
+    setElementDir(setSafeTextById('rrc-val-method', payload.accountMethodDisplay), dir);
+    setElementDir(
+      setSafeTextById('rrc-val-landlord-sub', `${payload.labels.landlord}: ${payload.landlordName} · ${payload.labels.role}: ${payload.roleLabel}`),
+      dir
+    );
 
     setSafeTextById('rrc-th-item', isAr ? 'البند' : 'Description');
-    setSafeTextById('rrc-th-amount', isAr ? 'المبلغ' : 'Amount');
-    setSafeTextById('rrc-lbl-base-rent', isAr ? 'الإيجار الشهري الأساسي' : 'Base Monthly Rent');
-    setSafeTextById('rrc-val-base-rent', formatReceiptCurrency(model.baseMonthlyRent, lang));
+    setSafeTextById('rrc-th-amount', isAr ? 'المبلغ (ج.م)' : 'Amount (EGP)');
+    setSafeTextById('rrc-lbl-base-rent', payload.baseItemLabel);
+    setSafeTextById('rrc-val-base-rent', payload.baseMonthlyRentFormatted);
 
     const taxRow = document.getElementById('rrc-row-tax');
     if (model.taxRate > 0) {
       if (taxRow && taxRow.classList) taxRow.classList.remove('hidden');
-      const taxBearerText = model.taxPaidBy === 'tenant'
-        ? (isAr ? 'على المستأجر' : 'Tenant')
-        : (isAr ? 'على المؤجر' : 'Landlord');
-      setSafeTextById('rrc-lbl-tax', isAr
-        ? `ضريبة الإيجار (${model.taxRate}% · ${taxBearerText})`
-        : `Rental Tax (${model.taxRate}% · ${taxBearerText})`);
-      setSafeTextById('rrc-val-tax', formatReceiptCurrency(model.taxAmount, lang));
+      setSafeTextById('rrc-lbl-tax', payload.taxLabel);
+      setSafeTextById('rrc-val-tax', payload.taxAmountFormatted);
     } else if (taxRow && taxRow.classList) {
       taxRow.classList.add('hidden');
     }
 
-    setSafeTextById('rrc-lbl-total-due', isAr ? 'إجمالي المستحق' : 'Total Due');
-    setSafeTextById('rrc-val-total-due', formatReceiptCurrency(model.totalDue, lang));
+    setSafeTextById('rrc-lbl-total-due', isAr ? `${payload.labels.totalDue} (${payload.currencyName})` : payload.labels.totalDue);
+    setSafeTextById('rrc-val-total-due', payload.totalDueFormatted);
 
-    setSafeTextById('rrc-lbl-amount-paid', isAr ? 'المبلغ المدفوع' : 'Amount Paid');
-    setSafeTextById('rrc-val-amount-paid', formatReceiptCurrency(model.paidAmount, lang));
+    setSafeTextById('rrc-lbl-amount-paid', payload.labels.amountPaid);
+    setSafeTextById('rrc-val-amount-paid', payload.paidAmountFormatted);
 
     const priorRow = document.getElementById('rrc-row-prior-paid');
     if (priorRow && priorRow.classList) {
       if (model.priorPaidAmount > 0 && model.statusKey !== 'pending') {
         priorRow.classList.remove('hidden');
         setSafeTextById('rrc-lbl-prior-paid', isAr ? 'دفعات سابقة لنفس الشهر' : 'Prior Payments (Same Billing Month)');
-        setSafeTextById('rrc-val-prior-paid', formatReceiptCurrency(model.priorPaidAmount, lang));
+        setSafeTextById('rrc-val-prior-paid', payload.priorPaidAmountFormatted);
       } else {
         priorRow.classList.add('hidden');
       }
@@ -990,32 +1554,33 @@
     if (remRow && remRow.classList) {
       if (model.statusKey === 'partial' || model.statusKey === 'pending') {
         remRow.classList.remove('hidden');
-        setSafeTextById('rrc-lbl-remaining', isAr ? 'المبلغ المتبقي' : 'Remaining Balance');
-        setSafeTextById('rrc-val-remaining', formatReceiptCurrency(model.remainingBalance, lang));
+        setSafeTextById('rrc-lbl-remaining', payload.labels.remaining);
+        setSafeTextById('rrc-val-remaining', payload.remainingBalanceFormatted);
       } else {
         remRow.classList.add('hidden');
       }
     }
 
+    renderReceiptContractFieldsBlock(card, payload.contractFields, isAr);
+
     const notesWrap = document.getElementById('rrc-notes-wrap');
     if (notesWrap && notesWrap.classList) {
-      if (model.notes) {
+      if (payload.notes) {
         notesWrap.classList.remove('hidden');
-        setSafeTextById('rrc-lbl-notes', isAr ? 'ملاحظات' : 'Notes');
-        setSafeTextById('rrc-val-notes', model.notes);
+        setElementDir(notesWrap, dir);
+        setSafeTextById('rrc-lbl-notes', payload.labels.notes);
+        setElementDir(setSafeTextById('rrc-val-notes', payload.notes), dir);
       } else {
         notesWrap.classList.add('hidden');
       }
     }
 
-    setSafeTextById('rrc-footer-note', isAr
-      ? 'سجل إداري لإيصال الإيجار — لا يغني عن المستندات الضريبية أو العقود الرسمية.'
-      : 'Administrative rental receipt record — does not replace official tax or legal documents.');
+    setSafeTextById('rrc-footer-note', payload.footerNote);
     setSafeTextById('rrc-footer-serial', model.receiptSerial);
 
     const waBtn = document.getElementById('rental-receipt-whatsapp-btn');
     const waNotice = document.getElementById('rental-receipt-wa-notice');
-    const waMessage = buildReceiptWhatsAppMessage(model, lang);
+    const waMessage = payload.text;
 
     if (model.hasValidPhone) {
       const waUrl = buildWhatsAppReceiptUrl(model.tenantPhoneDigits, waMessage);
@@ -1137,10 +1702,12 @@
     const body = typeof document !== 'undefined' ? document.body : null;
     if (body && body.dataset) {
       body.dataset.printTarget = 'rental-receipt';
+      body.dataset.printLang = isAr ? 'ar' : 'en';
     }
     const cleanup = function () {
       if (body && body.dataset && body.dataset.printTarget === 'rental-receipt') {
         delete body.dataset.printTarget;
+        delete body.dataset.printLang;
       }
     };
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -1391,11 +1958,17 @@
     clampMoney2,
     normalizeRentalPaymentMethod,
     localizeRentalType,
+    localizeReceiptRole,
+    localizeReceiptPaymentType,
+    resolveReceiptAccountName,
+    getReceiptCurrencyName,
     normalizeWhatsAppPhone,
     buildWhatsAppReceiptUrl,
     computeReceiptFinancialStatus,
     getReceiptStatusBadgeMeta,
     generateUniqueReceiptSerial,
+    buildLocalizedReceiptPayload,
+    buildReceiptPayloads,
     buildRentalReceiptModel,
     buildReceiptWhatsAppMessage,
     collectMonthlyRentalIncomeRows
@@ -3419,6 +3992,69 @@
         60
       );
       const landlordNameSnap = resolveLandlordDisplayName('en', c, matchedUnit);
+      const landlordNameARSnap = resolveLandlordDisplayName('ar', c, matchedUnit);
+      const propSnapEN = resolveReceiptPropertyDisplayName('en', c, matchedUnit, ctx, null);
+      const propSnapAR = resolveReceiptPropertyDisplayName('ar', c, matchedUnit, ctx, null);
+      const tenantNameENSnap = resolveReceiptTenantDisplayName('en', c, ctx, null, false);
+      const tenantNameARSnap = resolveReceiptTenantDisplayName('ar', c, ctx, null, false);
+      const accountNameENSnap = resolveReceiptAccountName(accountId, '', 'en');
+      const accountNameARSnap = resolveReceiptAccountName(accountId, '', 'ar');
+      const defaultNotesENSnap = isSecurityDeposit
+        ? `Security Deposit - ${tenantNameENSnap || propSnapEN.rawName || ''}`.replace(/\s*-\s*$/, '')
+        : `Rent Payment - ${tenantNameENSnap || propSnapEN.rawName || ''}`.replace(/\s*-\s*$/, '');
+      const defaultNotesARSnap = isSecurityDeposit
+        ? `سداد مبلغ التأمين - ${tenantNameARSnap || propSnapAR.rawName || ''}`.replace(/\s*-\s*$/, '')
+        : `سداد إيجار شهري - ${tenantNameARSnap || propSnapAR.rawName || ''}`.replace(/\s*-\s*$/, '');
+      const notesENSnap = resolveLocalizedNotes({
+        notesEN: (ctx && ctx.notesEN) || defaultNotesENSnap,
+        description: desc
+      }, 'en');
+      const notesARSnap = resolveLocalizedNotes({
+        notesAR: (ctx && ctx.notesAR) || '',
+        description: desc,
+        fallbackSubject: tenantNameARSnap || propSnapAR.rawName
+      }, 'ar') || defaultNotesARSnap;
+      const contractFieldsSnap = extractReceiptContractFields(c);
+      const dualReceiptNumber = receiptSerial || `PI-${date.slice(0, 7).replace('-', '')}-${(receiptId || txId).slice(-4).toUpperCase()}`;
+      const dualReceiptModel = (issueReceipt || isMonthlyRentalIncome)
+        ? buildRentalReceiptModel({
+            contract: c || null,
+            unit: matchedUnit || null,
+            payment: {
+              id: receiptId || txId,
+              receiptSerial: dualReceiptNumber,
+              date,
+              billingPeriod,
+              amount,
+              baseMonthlyRent: isMonthlyRentalIncome ? receiptStatusInfo.baseMonthlyRent : amount,
+              taxRate: isMonthlyRentalIncome ? receiptStatusInfo.taxRate : (shouldCreateTaxTxn ? resolvedTaxRate : 0),
+              taxPaidBy: resolvedTaxPaidBy,
+              totalDue: isMonthlyRentalIncome ? receiptStatusInfo.totalDue : amount,
+              priorPaidAmount: priorPaidInPeriod,
+              paymentMethod,
+              subcategory: finalSubcategory || 'Monthly Rent',
+              paymentKind: isSecurityDeposit ? 'security_deposit' : 'rent',
+              rentalRole: effectiveRole,
+              accountId,
+              accountName: accountNameENSnap,
+              propertyId: (ctx && ctx.propertyId) || '',
+              propertyNameEN: propSnapEN.rawName,
+              propertyNameAR: propSnapAR.rawName,
+              unitCode: propSnapEN.unitCode,
+              rentalType: rentalTypeVal,
+              landlordNameEN: landlordNameSnap,
+              landlordNameAR: landlordNameARSnap,
+              tenantNameEN: tenantNameENSnap,
+              tenantNameAR: tenantNameARSnap,
+              tenantPhone: (ctx && ctx.phone) || (c && c.phone) || '',
+              description: desc,
+              notesEN: notesENSnap,
+              notesAR: notesARSnap,
+              contractFields: contractFieldsSnap
+            }
+          })
+        : null;
+      const dualReceiptPayloads = dualReceiptModel ? dualReceiptModel.receiptPayloads : null;
 
       const entry = {
         id: txId,
@@ -3440,9 +4076,15 @@
         taxAmount: shouldCreateTaxTxn ? calculatedTax : 0,
         ...(isMonthlyRentalIncome ? {
           receiptSerial,
+          receiptPayloads: dualReceiptPayloads,
           receiptMeta: {
             serial: receiptSerial,
             paymentMethod,
+            paymentType: finalSubcategory || 'Monthly Rent',
+            rentalRole: effectiveRole,
+            accountId,
+            accountName: accountNameENSnap,
+            accountNameAR: accountNameARSnap,
             baseMonthlyRent: receiptStatusInfo.baseMonthlyRent,
             taxRate: receiptStatusInfo.taxRate,
             taxPaidBy: receiptStatusInfo.taxPaidBy,
@@ -3452,13 +4094,23 @@
             priorPaidAmount: priorPaidInPeriod,
             remainingBalance: receiptStatusInfo.remainingBalance,
             statusKey: receiptStatusInfo.statusKey,
-            propertyName: (ctx && ctx.property) || '',
-            unitCode: (ctx && ctx.unitCode) || (matchedUnit && matchedUnit.code) || '',
+            propertyName: propSnapEN.rawName,
+            propertyNameEN: propSnapEN.rawName,
+            propertyNameAR: propSnapAR.rawName,
+            unitCode: propSnapEN.unitCode,
             rentalType: rentalTypeVal,
-            tenantName: (ctx && ctx.tenantName) || '',
+            tenantName: tenantNameENSnap,
+            tenantNameEN: tenantNameENSnap,
+            tenantNameAR: tenantNameARSnap,
             tenantPhone: (ctx && ctx.phone) || '',
             landlordName: landlordNameSnap,
-            notes: desc
+            landlordNameEN: landlordNameSnap,
+            landlordNameAR: landlordNameARSnap,
+            notes: desc,
+            notesEN: notesENSnap,
+            notesAR: notesARSnap,
+            ...(contractFieldsSnap ? { contractFields: contractFieldsSnap } : {}),
+            ...(dualReceiptPayloads ? { payloads: dualReceiptPayloads } : {})
           }
         } : {}),
         ...(rentalGroupId ? { rentalGroupId } : {}),
@@ -3504,24 +4156,25 @@
       }
 
       if (issueReceipt) {
-        const receiptNumber = receiptSerial || `PI-${date.slice(0, 7).replace('-', '')}-${receiptId.slice(-4).toUpperCase()}`;
-        const defaultNotesAR = isSecurityDeposit
-          ? `سداد مبلغ التأمين - ${(ctx && (ctx.tenantName || ctx.property)) || ''}`.replace(/\s*-\s*$/, '')
-          : `سداد إيجار - ${(ctx && (ctx.tenantName || ctx.property)) || ''}`.replace(/\s*-\s*$/, '');
+        const receiptNumber = dualReceiptNumber;
         const receiptPayload = {
           id: receiptId,
           receiptNumber,
           propertyId: (ctx && ctx.propertyId) || '',
-          propertyNameEN: (ctx && ctx.property) || 'Rental Property',
-          propertyNameAR: (matchedUnit && (matchedUnit.nameAR || matchedUnit.propertyNameAR)) || (ctx && (ctx.propertyNameAR || ctx.propertyAR)) || (ctx && ctx.property) || 'وحدة عقارية',
-          unitCode: (ctx && ctx.unitCode) || 'RENT',
-          tenantName: (ctx && ctx.tenantName) || 'Tenant',
+          propertyNameEN: propSnapEN.rawName || 'Rental Property',
+          propertyNameAR: propSnapAR.rawName || 'وحدة عقارية',
+          unitCode: propSnapEN.unitCode || 'RENT',
+          tenantName: tenantNameENSnap || 'Tenant',
+          tenantNameEN: tenantNameENSnap || 'Tenant',
+          tenantNameAR: tenantNameARSnap || 'المستأجر',
           tenantPhone: (ctx && ctx.phone) || '',
           tenantEmail: (ctx && ctx.email) || '',
           paymentDate: date,
           billingPeriod: billingPeriod,
           category: finalSubcategory || 'Monthly Rent',
           paymentMethod: paymentMethod || 'Cash',
+          rentalRole: effectiveRole,
+          accountName: accountNameENSnap,
           baseRent: isSecurityDeposit ? 0 : amount,
           utilitiesAmount: 0,
           securityDepositAmount: isSecurityDeposit ? amount : 0,
@@ -3530,10 +4183,15 @@
           totalAmount: amount,
           currency: 'EGP',
           status: receiptStatusInfo && receiptStatusInfo.statusKey === 'partial' ? 'Partial' : 'Paid',
-          notesEN: desc,
-          notesAR: (ctx && ctx.notesAR) || defaultNotesAR,
+          notesEN: notesENSnap,
+          notesAR: notesARSnap,
           bilingual: true,
           languages: ['en', 'ar'],
+          ...(dualReceiptPayloads ? {
+            localizedPayloads: dualReceiptPayloads,
+            payloadEN: dualReceiptPayloads.en,
+            payloadAR: dualReceiptPayloads.ar
+          } : {}),
           accountId: accountId || '',
           paymentMethodId: accountId || '',
           contractId: contractId || null,
@@ -3620,7 +4278,18 @@
             paymentStatus: receiptStatusInfo.statusKey,
             rentalType: rentalTypeVal,
             tenantPhone: (ctx && ctx.phone) || c.phone || '',
-            landlordName: landlordNameSnap
+            landlordName: landlordNameSnap,
+            landlordNameEN: landlordNameSnap,
+            landlordNameAR: landlordNameARSnap,
+            tenantNameEN: tenantNameENSnap,
+            tenantNameAR: tenantNameARSnap,
+            propertyNameEN: propSnapEN.rawName,
+            propertyNameAR: propSnapAR.rawName,
+            accountName: accountNameENSnap,
+            notesEN: notesENSnap,
+            notesAR: notesARSnap,
+            ...(contractFieldsSnap ? { contractFields: contractFieldsSnap } : {}),
+            ...(dualReceiptPayloads ? { receiptPayloads: dualReceiptPayloads } : {})
           } : {}),
           date: date,
           amount: amount,

@@ -282,6 +282,14 @@ export interface PropertyReceipt {
   status: 'Paid' | 'Pending' | 'Overdue' | 'Refunded';
   notesEN: string;
   notesAR: string;
+  rentalRole?: 'landlord' | 'tenant';
+  accountName?: string;
+  localizedPayloads?: {
+    en: Record<string, unknown>;
+    ar: Record<string, unknown>;
+  };
+  payloadEN?: Record<string, unknown>;
+  payloadAR?: Record<string, unknown>;
   customFieldValues: Record<string, string>;
   dispatchHistory: ReceiptDispatchRecord[];
   createdAt: string;

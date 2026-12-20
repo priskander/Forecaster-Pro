@@ -309,6 +309,26 @@ export function normalizePropertyReceipt(
         .filter(item => Boolean(item.fullName || item.nationalId || item.phone))
     : undefined;
 
+  const safePlainObject = (val: unknown): Record<string, unknown> | undefined => {
+    if (!val || typeof val !== 'object' || Array.isArray(val)) return undefined;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      out[k] = v;
+    }
+    return out;
+  };
+  const rawLocalized =
+    src.localizedPayloads && typeof src.localizedPayloads === 'object' && !Array.isArray(src.localizedPayloads)
+      ? (src.localizedPayloads as Record<string, unknown>)
+      : null;
+  const payloadEN = safePlainObject(src.payloadEN ?? rawLocalized?.en);
+  const payloadAR = safePlainObject(src.payloadAR ?? rawLocalized?.ar);
+  const rawRole = safeTrim(src.rentalRole, '').toLowerCase();
+  const rentalRole: PropertyReceipt['rentalRole'] =
+    rawRole === 'landlord' || rawRole === 'tenant' ? rawRole : undefined;
+  const accountName = safeTrim(src.accountName, '');
+
   return {
     id: safeTrim(src.id, `rcp_safe_${fallbackIndex}`) || `rcp_safe_${fallbackIndex}`,
     receiptNumber: safeTrim(src.receiptNumber, `RCP-${fallbackIndex + 1}`) || `RCP-${fallbackIndex + 1}`,
@@ -335,6 +355,11 @@ export function normalizePropertyReceipt(
     status,
     notesEN: safeText(src.notesEN, ''),
     notesAR: safeText(src.notesAR, ''),
+    ...(rentalRole ? { rentalRole } : {}),
+    ...(accountName ? { accountName } : {}),
+    ...(payloadEN && payloadAR ? { localizedPayloads: { en: payloadEN, ar: payloadAR } } : {}),
+    ...(payloadEN ? { payloadEN } : {}),
+    ...(payloadAR ? { payloadAR } : {}),
     customFieldValues,
     dispatchHistory,
     createdAt: safeText(src.createdAt, now),
