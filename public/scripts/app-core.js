@@ -16138,8 +16138,8 @@
       var o = res.cats[c];
       var label = typeof window.getCategoryDisplayLabel === 'function' ? window.getCategoryDisplayLabel(c) : c;
       return '<tr class="border-t border-slate-100 dark:border-slate-700/70"><td class="py-1 pe-2 font-semibold text-slate-700 dark:text-slate-200">' + esc(label) + ' ' + tagHtml(c) + '</td>' +
-        '<td class="py-1 px-2 text-end font-mono" data-privacy-field="money">' + money(o.mtd) + '</td>' +
-        '<td class="py-1 ps-2 text-end font-mono" data-privacy-field="money">' + money(o.forecast) + '</td></tr>';
+        '<td class="py-1 px-2 text-end font-mono" data-privacy-field="money"><span dir="ltr">' + money(o.mtd) + '</span></td>' +
+        '<td class="py-1 ps-2 text-end font-mono" data-privacy-field="money"><span dir="ltr">' + money(o.forecast) + '</span></td></tr>';
     }).join('');
     panel.innerHTML =
       '<div class="p-3 rounded-2xl border border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-900/40 space-y-3">' +
