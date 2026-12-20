@@ -15650,6 +15650,7 @@
   var L = {
     en: {
       flow: 'Income → Essentials / Wants / Savings',
+      arrow: '→',
       income: 'Income',
       essentials: 'Essentials', wants: 'Wants', savings: 'Savings',
       essShort: 'Ess', wantsShort: 'Wants', savShort: 'Save',
@@ -15667,6 +15668,7 @@
     },
     ar: {
       flow: 'الدخل ← الأساسيات / الرغبات / المدخرات',
+      arrow: '←',
       income: 'الدخل',
       essentials: 'الأساسيات', wants: 'الرغبات', savings: 'المدخرات',
       essShort: 'أساسي', wantsShort: 'رغبات', savShort: 'ادخار',
@@ -16025,13 +16027,13 @@
       var varOver = k.variance > 0.005;
       var varTxt = (k.variance > 0 ? '+' : (k.variance < 0 ? '−' : '')) + money(Math.abs(k.variance));
       var row = function (label, value, extra) {
-        return '<div class="flex items-center justify-between gap-2"><span class="text-slate-500 dark:text-slate-400">' + label +
-          '</span><strong data-privacy-field="money" class="font-mono ' + (extra || 'text-slate-800 dark:text-slate-100') + '">' + value + '</strong></div>';
+        return '<div class="flex items-center justify-between gap-2"><span class="min-w-0 text-slate-500 dark:text-slate-400">' + label +
+          '</span><strong dir="ltr" data-privacy-field="money" class="font-mono ' + (extra || 'text-slate-800 dark:text-slate-100') + '">' + value + '</strong></div>';
       };
       var varCls = varOver ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400';
       return '<div class="p-2.5 rounded-xl border ' + (k.overage > 0 ? 'border-rose-300 dark:border-rose-800/80 bg-rose-50/30 dark:bg-rose-950/20' : 'border-slate-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-800') + ' space-y-1 text-[11px]" data-alloc-bucket="' + b + '">' +
-        '<div class="flex items-center justify-between"><span class="text-xs font-extrabold text-slate-800 dark:text-slate-100">' + bucketLabel(b) + '</span>' +
-        '<span class="text-[10px] font-bold text-slate-400">' + Math.round(k.basePct * 100) + '% → ' + (Math.round(k.forecastPct * 1000) / 10) + '%</span></div>' +
+        '<div class="flex items-center justify-between gap-2"><span class="min-w-0 text-xs font-extrabold text-slate-800 dark:text-slate-100">' + bucketLabel(b) + '</span>' +
+        '<span class="text-[10px] font-bold text-slate-400">' + Math.round(k.basePct * 100) + '% ' + t.arrow + ' ' + (Math.round(k.forecastPct * 1000) / 10) + '%</span></div>' +
         row(t.target, money(k.baseTarget)) +
         row(t.fixed, money(k.fixedSum)) +
         row(t.variableLive, money(k.variableMtd) + ' / ' + money(k.variableAllocated)) +
@@ -16045,9 +16047,9 @@
     return '<div class="space-y-2" data-alloc-strip-body="1">' +
       '<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">' +
       '<span class="text-[11px] font-extrabold text-slate-700 dark:text-slate-200">' + t.flow + '</span>' +
-      '<span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">' + t.income + ': <strong data-privacy-field="money" class="font-mono text-slate-800 dark:text-slate-100">' + money(res.income) + '</strong> (' + basis + ') · ' + note + '</span>' +
+      '<span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">' + t.income + ': <strong dir="ltr" data-privacy-field="money" class="font-mono text-slate-800 dark:text-slate-100">' + money(res.income) + '</strong> (' + basis + ') · ' + note + '</span>' +
       '</div>' +
-      '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">' + cards + '</div></div>';
+      '<div class="grid grid-cols-1 lg:grid-cols-3 gap-2">' + cards + '</div></div>';
   }
 
   function renderStrip() {
