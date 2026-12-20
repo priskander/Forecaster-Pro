@@ -1,6 +1,7 @@
 import React from 'react';
 import type { PropertyReceipt, ReceiptTemplateConfig } from '../types/propertyReceipt';
 import {
+  formatReceiptCoverageDetails,
   normalizePropertyReceipt,
   normalizeReceiptTemplate,
   safeFormatMoney,
@@ -11,9 +12,10 @@ import { MaskedValue } from './MaskedValue';
 interface ReceiptPreviewSheetProps {
   receipt?: PropertyReceipt | null;
   template?: ReceiptTemplateConfig | null;
+  lang?: 'both' | 'en' | 'ar';
 }
 
-export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receipt, template }) => {
+export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receipt, template, lang = 'both' }) => {
   if (!receipt || typeof receipt !== 'object') {
     return (
       <div
@@ -41,10 +43,12 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
   );
 
   const lReceiptNo = getLabel('receiptNo', 'Receipt No.', 'رقم الإيصال');
-  const lDate = getLabel('date', 'Payment Date', 'تاريخ السداد');
+  const lDate = getLabel('date', 'Payment / Receipt Date', 'تاريخ السداد / الإصدار');
   const lTenant = getLabel('tenant', 'Received From (Tenant)', 'استلمنا من السيد / المستأجر');
   const lProperty = getLabel('property', 'Property & Unit', 'العقار والوحدة');
-  const lPeriod = getLabel('period', 'Billing Period', 'عن فترة');
+  const lPeriod = getLabel('period', 'Coverage Period / Month', 'الفترة المغطاة / الشهر');
+  const lTerm = getLabel('rentalTerm', 'Rental Term / Billing Mode', 'المدة الإيجارية / نمط السداد');
+  const lCoverage = getLabel('coverage', 'Coverage', 'الفترة المغطاة');
   const lMethod = getLabel('paymentMethod', 'Payment Method', 'طريقة الدفع');
   const lBaseRent = getLabel('baseRent', 'Base Rental Amount', 'قيمة الإيجار الأساسي');
   const lUtilities = getLabel('utilities', 'Utilities & Services', 'المرافق والخدمات');
@@ -52,6 +56,11 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
   const lVat = getLabel('vat', 'Value Added Tax (VAT)', 'ضريبة القيمة المضافة');
   const lTotal = getLabel('total', 'Total Amount Received', 'إجمالي المبلغ المستلم');
   const lSignature = getLabel('signature', 'Authorized Landlord Signature', 'توقيع المالك / المفوض');
+
+  const isArOnly = lang === 'ar';
+  const isEnOnly = lang === 'en';
+  const covEN = formatReceiptCoverageDetails(safeReceipt, 'en');
+  const covAR = formatReceiptCoverageDetails(safeReceipt, 'ar');
 
   const contactSummary = [safeTrim(safeReceipt.tenantPhone), safeTrim(safeReceipt.tenantEmail)]
     .filter(Boolean)
@@ -65,7 +74,9 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
   return (
     <div
       id="printable-receipt-sheet"
-      className="bg-white text-slate-900 border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6"
+      dir={isArOnly ? 'rtl' : 'ltr'}
+      lang={isArOnly ? 'ar' : 'en'}
+      className={`bg-white text-slate-900 border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 ${isArOnly ? 'font-arabic' : ''}`}
     >
       {/* Header Banner */}
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-200 pb-5">
@@ -173,10 +184,16 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
 
         <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-slate-500 font-medium">{lPeriod.en}</span>
-            <span dir="rtl" className="font-arabic text-slate-500">{lPeriod.ar}</span>
+            {!isArOnly && <span className="text-slate-500 font-medium">{lPeriod.en}</span>}
+            {!isEnOnly && <span dir="rtl" className="font-arabic text-slate-500">{lPeriod.ar}</span>}
           </div>
-          <p className="text-sm font-semibold text-slate-900">{safeReceipt.billingPeriod || '—'}</p>
+          {!isArOnly && <p className="text-sm font-semibold text-slate-900">{covEN.periodLabel}</p>}
+          {!isEnOnly && <p dir="rtl" className="font-arabic text-xs font-semibold text-slate-700">{covAR.periodLabel}</p>}
+          <p className="text-[11px] text-slate-600 pt-0.5 border-t border-slate-200/80">
+            {!isArOnly && <span>{lTerm.en}: <strong className="text-slate-800">{covEN.termModeLabel}</strong></span>}
+            {lang === 'both' && <span className="mx-1.5 text-slate-300">|</span>}
+            {!isEnOnly && <span dir="rtl" className="font-arabic">{lTerm.ar}: <strong className="text-slate-800">{covAR.termModeLabel}</strong></span>}
+          </p>
         </div>
 
         <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
@@ -220,6 +237,19 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
+            <tr id="receipt-row-coverage" className="bg-slate-50/80">
+              <td colSpan={3} className="py-2.5 px-4 space-y-1">
+                {!isArOnly && (
+                  <p className="text-[11px] font-semibold text-slate-800">{covEN.coverageLine}</p>
+                )}
+                {!isEnOnly && (
+                  <p dir="rtl" className={`font-arabic text-[11px] font-semibold ${isArOnly ? 'text-slate-800 text-right' : 'text-slate-600 text-right'}`}>
+                    {covAR.coverageLine}
+                  </p>
+                )}
+                <span className="sr-only">{lCoverage.en} / {lCoverage.ar}</span>
+              </td>
+            </tr>
             <tr>
               <td className="py-2.5 px-4 font-medium text-slate-800">{lBaseRent.en}</td>
               <td dir="rtl" className="py-2.5 px-4 text-right font-arabic text-slate-700">{lBaseRent.ar}</td>

@@ -18,7 +18,9 @@ export const DEFAULT_RECEIPT_LABELS: Record<string, BilingualLabel> = {
   date: { en: 'Payment Date', ar: 'تاريخ السداد' },
   tenant: { en: 'Received From (Tenant)', ar: 'استلمنا من السيد / المستأجر' },
   property: { en: 'Property & Unit', ar: 'العقار والوحدة' },
-  period: { en: 'Billing Period', ar: 'عن فترة' },
+  period: { en: 'Coverage Period / Month', ar: 'الفترة المغطاة / الشهر' },
+  rentalTerm: { en: 'Rental Term / Billing Mode', ar: 'المدة الإيجارية / نمط السداد' },
+  coverage: { en: 'Coverage', ar: 'الفترة المغطاة' },
   paymentMethod: { en: 'Payment Method', ar: 'طريقة الدفع' },
   baseRent: { en: 'Base Rental Amount', ar: 'قيمة الإيجار الأساسي' },
   utilities: { en: 'Utilities & Services', ar: 'المرافق والخدمات' },
@@ -79,6 +81,203 @@ export function safeFormatMoney(amount: unknown, currency: unknown = 'EGP'): str
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   })} ${cur}`;
+}
+
+const ARABIC_INDIC_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+const EN_MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const EN_MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const AR_MONTHS_LONG = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+
+export function toArabicDigits(value: unknown): string {
+  return String(value ?? '').replace(/\d/g, d => ARABIC_INDIC_DIGITS[Number(d)] || d);
+}
+
+export function extractCoverageYM(value: unknown): string {
+  const raw = safeTrim(value);
+  if (!raw) return '';
+  const ym = raw.match(/^(\d{4})-(\d{2})/);
+  if (ym) {
+    const m = Number(ym[2]);
+    if (m >= 1 && m <= 12) return `${ym[1]}-${ym[2]}`;
+  }
+  const monthIdx = EN_MONTHS_LONG.findIndex(name => raw.toLowerCase().includes(name.toLowerCase()));
+  const yearMatch = raw.match(/\b(20\d{2}|19\d{2})\b/);
+  if (monthIdx >= 0 && yearMatch) {
+    return `${yearMatch[1]}-${String(monthIdx + 1).padStart(2, '0')}`;
+  }
+  const arIdx = AR_MONTHS_LONG.findIndex(name => raw.includes(name));
+  if (arIdx >= 0) {
+    const asciiRaw = raw.replace(/[٠-٩]/g, ch => String(ARABIC_INDIC_DIGITS.indexOf(ch)));
+    const arYear = asciiRaw.match(/\b(20\d{2}|19\d{2})\b/);
+    if (arYear) return `${arYear[1]}-${String(arIdx + 1).padStart(2, '0')}`;
+  }
+  return '';
+}
+
+export function shiftYearMonth(ym: string, deltaMonths: number): string {
+  const match = safeTrim(ym).match(/^(\d{4})-(\d{2})$/);
+  if (!match) return '';
+  const d = new Date(Number(match[1]), Number(match[2]) - 1 + deltaMonths, 1);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function countInclusiveMonths(startYM: string, endYM: string): number {
+  const s = extractCoverageYM(startYM);
+  const e = extractCoverageYM(endYM) || s;
+  if (!s) return 1;
+  const [sy, sm] = s.split('-').map(Number);
+  const [ey, em] = e.split('-').map(Number);
+  const diff = (ey - sy) * 12 + (em - sm) + 1;
+  return diff >= 1 ? diff : 1;
+}
+
+export function inferCoverageMode(
+  paymentDate: unknown,
+  coverageStart: unknown,
+  explicitMode?: unknown,
+  contractBillingMode?: unknown
+): 'advance' | 'arrears' {
+  const exp = safeTrim(explicitMode).toLowerCase();
+  if (exp === 'advance' || exp === 'arrears') return exp;
+  const startYM = extractCoverageYM(coverageStart);
+  const payYM = extractCoverageYM(paymentDate);
+  if (startYM && payYM) {
+    if (startYM > payYM) return 'advance';
+    if (startYM < payYM) return 'arrears';
+  }
+  const ctr = safeTrim(contractBillingMode).toLowerCase();
+  if (ctr === 'arrears' || ctr === 'advance') return ctr;
+  return 'advance';
+}
+
+export function normalizeRentalTermValue(rawTerm: unknown, monthCount = 1): string {
+  const clean = safeTrim(rawTerm).toLowerCase();
+  if (clean.includes('quarter')) return 'Quarterly';
+  if (clean.includes('semi')) return 'Semi-Annual';
+  if (clean.includes('annual') || clean.includes('year')) return 'Annual';
+  if (clean.includes('month')) return 'Monthly';
+  if (monthCount === 3) return 'Quarterly';
+  if (monthCount === 6) return 'Semi-Annual';
+  if (monthCount === 12) return 'Annual';
+  return safeTrim(rawTerm) || 'Monthly';
+}
+
+export function formatMonthYearBilingual(ym: string, lang: 'en' | 'ar'): string {
+  const clean = extractCoverageYM(ym);
+  if (!clean) return safeTrim(ym) || '—';
+  const [y, m] = clean.split('-').map(Number);
+  if (lang === 'ar') return `${AR_MONTHS_LONG[m - 1]} ${toArabicDigits(y)}`;
+  return `${EN_MONTHS_LONG[m - 1]} ${y}`;
+}
+
+export function formatReceiptDateBilingual(dateStr: unknown, lang: 'en' | 'ar'): string {
+  const raw = safeTrim(dateStr);
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return lang === 'ar' ? toArabicDigits(raw || '—') : (raw || '—');
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (mo < 1 || mo > 12) return raw;
+  if (lang === 'ar') return `${toArabicDigits(d)} ${AR_MONTHS_LONG[mo - 1]} ${toArabicDigits(y)}`;
+  return `${EN_MONTHS_SHORT[mo - 1]} ${d}, ${y}`;
+}
+
+export function formatReceiptCoverageDetails(receipt: Partial<PropertyReceipt> | null | undefined, lang: 'en' | 'ar') {
+  const paymentDate = safeTrim(receipt?.paymentDate);
+  const rawStart = extractCoverageYM(receipt?.coverageStart) || extractCoverageYM(receipt?.billingPeriod) || extractCoverageYM(paymentDate);
+  const rawEnd = extractCoverageYM(receipt?.coverageEnd);
+  const startYM = rawStart || '';
+  const endYM = rawEnd && startYM && rawEnd >= startYM ? rawEnd : startYM;
+  const monthCount = startYM ? countInclusiveMonths(startYM, endYM) : 1;
+  const mode = inferCoverageMode(paymentDate, startYM, receipt?.coverageMode);
+  const term = normalizeRentalTermValue(receipt?.rentalTerm, monthCount);
+  const isAr = lang === 'ar';
+  const isMulti = Boolean(startYM && endYM && endYM > startYM);
+  const isDeposit = safeTrim(receipt?.category).toLowerCase() === 'security deposit';
+
+  const termLabelsEN: Record<string, string> = {
+    Monthly: 'Monthly',
+    Quarterly: 'Quarterly',
+    'Semi-Annual': 'Semi-Annual',
+    Annual: 'Annual'
+  };
+  const termLabelsAR: Record<string, string> = {
+    Monthly: 'شهري',
+    Quarterly: 'ربع سنوي',
+    'Semi-Annual': 'نصف سنوي',
+    Annual: 'سنوي'
+  };
+  const termAdjEN: Record<string, string> = {
+    Monthly: 'monthly',
+    Quarterly: 'quarterly',
+    'Semi-Annual': 'semi-annual',
+    Annual: 'annual'
+  };
+  const termAdjAR: Record<string, string> = {
+    Monthly: 'الشهرية',
+    Quarterly: 'الربع سنوية',
+    'Semi-Annual': 'النصف سنوية',
+    Annual: 'السنوية'
+  };
+
+  const termLabel = isAr ? (termLabelsAR[term] || term) : (termLabelsEN[term] || term);
+  const modeLabel = isAr
+    ? (mode === 'arrears' ? 'سداد متأخر' : 'سداد مقدم')
+    : (mode === 'arrears' ? 'Arrears' : 'Advance');
+  const termModeLabel = `${termLabel} / ${modeLabel}`;
+
+  let periodLabel = safeTrim(receipt?.billingPeriod, '—') || '—';
+  if (startYM) {
+    if (isMulti) {
+      periodLabel = isAr
+        ? `من ${formatMonthYearBilingual(startYM, 'ar')} إلى ${formatMonthYearBilingual(endYM, 'ar')} (${toArabicDigits(startYM)} – ${toArabicDigits(endYM)})`
+        : `${formatMonthYearBilingual(startYM, 'en')} – ${formatMonthYearBilingual(endYM, 'en')} (${startYM} to ${endYM})`;
+    } else {
+      periodLabel = isAr
+        ? `${formatMonthYearBilingual(startYM, 'ar')} — ${toArabicDigits(startYM)}`
+        : `${formatMonthYearBilingual(startYM, 'en')} — ${startYM}`;
+    }
+  }
+
+  const paidDateLabel = formatReceiptDateBilingual(paymentDate, lang);
+  let coverageLine = '';
+  if (isDeposit) {
+    coverageLine = isAr
+      ? `الفترة المغطاة: مبلغ تأمين مسترد وفقاً لعقد الإيجار (سُدد في ${paidDateLabel})`
+      : `Coverage: Security deposit held under lease agreement (paid on ${paidDateLabel})`;
+  } else if (startYM && isMulti) {
+    coverageLine = isAr
+      ? (mode === 'arrears'
+          ? `الفترة المغطاة: مدة إيجارية متعددة الأشهر (${toArabicDigits(monthCount)} أشهر: من ${formatMonthYearBilingual(startYM, 'ar')} إلى ${formatMonthYearBilingual(endYM, 'ar')}) — يغطي فترة إشغال سابقة (سُدد في ${paidDateLabel})`
+          : `الفترة المغطاة: مدة إيجارية متعددة الأشهر (${toArabicDigits(monthCount)} أشهر: من ${formatMonthYearBilingual(startYM, 'ar')} إلى ${formatMonthYearBilingual(endYM, 'ar')}) — سداد مقدم في ${paidDateLabel}`)
+      : (mode === 'arrears'
+          ? `Coverage: Multi-month rental term (${monthCount} months: ${formatMonthYearBilingual(startYM, 'en')} to ${formatMonthYearBilingual(endYM, 'en')}, covers prior occupancy period; paid on ${paidDateLabel})`
+          : `Coverage: Multi-month rental term (${monthCount} months: ${formatMonthYearBilingual(startYM, 'en')} to ${formatMonthYearBilingual(endYM, 'en')}, paid in advance on ${paidDateLabel})`);
+  } else {
+    const targetLabel = startYM ? formatMonthYearBilingual(startYM, lang) : periodLabel;
+    coverageLine = isAr
+      ? (mode === 'arrears'
+          ? `الفترة المغطاة: كامل المدة الإيجارية ${termAdjAR[term] || termLabel} لشهر ${targetLabel} (يغطي فترة إشغال سابقة؛ سُدد في ${paidDateLabel})`
+          : `الفترة المغطاة: كامل المدة الإيجارية ${termAdjAR[term] || termLabel} لشهر ${targetLabel} (سداد مقدم في ${paidDateLabel})`)
+      : (mode === 'arrears'
+          ? `Coverage: Full ${termAdjEN[term] || termLabel.toLowerCase()} rental term for ${targetLabel} (covers prior occupancy period; paid on ${paidDateLabel})`
+          : `Coverage: Full ${termAdjEN[term] || termLabel.toLowerCase()} rental term for ${targetLabel} (paid in advance on ${paidDateLabel})`);
+  }
+
+  return {
+    startYM,
+    endYM,
+    monthCount,
+    mode,
+    term,
+    termLabel,
+    modeLabel,
+    termModeLabel,
+    periodLabel,
+    paidDateLabel,
+    coverageLine
+  };
 }
 
 export function createDefaultReceiptTemplate(
@@ -343,6 +542,12 @@ export function normalizePropertyReceipt(
     ...(coTenants && coTenants.length > 0 ? { coTenants } : {}),
     paymentDate: safeText(src.paymentDate, now.slice(0, 10)),
     billingPeriod: safeText(src.billingPeriod, '—') || '—',
+    ...(extractCoverageYM(src.coverageStart) ? { coverageStart: extractCoverageYM(src.coverageStart) } : {}),
+    ...(extractCoverageYM(src.coverageEnd) ? { coverageEnd: extractCoverageYM(src.coverageEnd) } : {}),
+    ...(safeTrim(src.coverageMode).toLowerCase() === 'advance' || safeTrim(src.coverageMode).toLowerCase() === 'arrears'
+      ? { coverageMode: safeTrim(src.coverageMode).toLowerCase() as 'advance' | 'arrears' }
+      : {}),
+    ...(safeTrim(src.rentalTerm) ? { rentalTerm: safeTrim(src.rentalTerm) } : {}),
     category,
     paymentMethod,
     baseRent,

@@ -544,6 +544,12 @@ html[dir="rtl"] .settings-chevron-collapsed {
     print-color-adjust: exact !important;
   }
 
+  body[data-print-target="rental-receipt"] #rrc-row-coverage,
+  body[data-print-target="receipt"] #receipt-row-coverage {
+    display: table-row !important;
+    visibility: visible !important;
+  }
+
   .contract-clause-block {
     break-inside: avoid;
     page-break-inside: avoid;

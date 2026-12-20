@@ -30,13 +30,18 @@ import { mergeWorkspaceContracts } from '../utils/contractStore';
 import { mergeWorkspaceProperties } from '../utils/propertyStore';
 import { mergeWorkspaceReceipts } from '../utils/receiptStore';
 import {
+  extractCoverageYM,
+  formatReceiptCoverageDetails,
+  inferCoverageMode,
   normalizePropertyReceipt,
   normalizePropertyUnit,
   normalizeReceiptTemplate,
+  normalizeRentalTermValue,
   safeFormatMoney,
   safeNumber,
   safeText,
-  safeTrim
+  safeTrim,
+  shiftYearMonth
 } from '../utils/receiptNormalizer';
 import { maskSensitiveId } from '../utils/storageSecurity';
 import { MaskedValue, usePrivacy } from './MaskedValue';
@@ -164,7 +169,11 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   const [linkedTenantIds, setLinkedTenantIds] = useState<string[]>([]);
   const [coTenants, setCoTenants] = useState<ReceiptCoTenantRef[]>([]);
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
-  const [billingPeriod, setBillingPeriod] = useState('November 2026');
+  const [billingPeriod, setBillingPeriod] = useState(new Date().toISOString().slice(0, 7));
+  const [coverageEnd, setCoverageEnd] = useState('');
+  const [coverageMode, setCoverageMode] = useState<'auto' | 'advance' | 'arrears'>('auto');
+  const [rentalTerm, setRentalTerm] = useState('Monthly');
+  const [previewLang, setPreviewLang] = useState<'both' | 'en' | 'ar'>('both');
   const [category, setCategory] = useState<PropertyReceipt['category']>('Monthly Rent');
   const [paymentMethod, setPaymentMethod] = useState<PropertyReceipt['paymentMethod']>('Bank Transfer');
   const [baseRent, setBaseRent] = useState('0');
@@ -182,8 +191,38 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     baseRent: false,
     securityDepositAmount: false,
     vatRate: false,
-    accountId: false
+    accountId: false,
+    coverage: false
   });
+  const deriveDefaultCoverageYM = (
+    unitId: string,
+    contract: LeaseContractRecord | null,
+    payDateStr: string
+  ): string => {
+    const payYM = extractCoverageYM(payDateStr) || new Date().toISOString().slice(0, 7);
+    const nextPayYM = extractCoverageYM(contract?.nextPaymentDate);
+    const paidMonths = new Set(
+      safeReceipts
+        .filter(r =>
+          (!unitId || r.propertyId === unitId) &&
+          r.status === 'Paid' &&
+          r.category !== 'Security Deposit'
+        )
+        .map(r => extractCoverageYM(r.coverageStart) || extractCoverageYM(r.billingPeriod))
+        .filter(Boolean)
+    );
+    if (nextPayYM && (!paidMonths.has(nextPayYM) || nextPayYM >= payYM)) {
+      return nextPayYM;
+    }
+    if (paidMonths.has(payYM)) {
+      let cursor = shiftYearMonth(payYM, 1) || payYM;
+      for (let i = 0; i < 24 && paidMonths.has(cursor); i++) {
+        cursor = shiftYearMonth(cursor, 1) || cursor;
+      }
+      return cursor;
+    }
+    return payYM;
+  };
   const lastAppliedKeyRef = useRef<{ contractKey: string; paymentKind: 'rent' | 'security_deposit' | 'other' }>({
     contractKey: '',
     paymentKind: 'rent'
@@ -255,7 +294,8 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       baseRent: false,
       securityDepositAmount: false,
       vatRate: false,
-      accountId: contractChanged ? false : manualEditsRef.current.accountId
+      accountId: contractChanged ? false : manualEditsRef.current.accountId,
+      coverage: contractChanged ? false : manualEditsRef.current.coverage
     };
 
     const rentDefault = safeNumber(
@@ -490,8 +530,14 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
         baseRent: false,
         securityDepositAmount: false,
         vatRate: false,
-        accountId: false
+        accountId: false,
+        coverage: false
       };
+      const defaultCovYM = deriveDefaultCoverageYM(unitId, activeCtr, paymentDate);
+      setBillingPeriod(defaultCovYM);
+      setCoverageEnd('');
+      setCoverageMode(activeCtr?.billingMode || 'auto');
+      setRentalTerm(normalizeRentalTermValue(activeCtr?.frequency || 'Monthly'));
       setTenantName(linked.displayName || match?.tenantName || '');
       setTenantPhone(linked.primaryPhone || match?.tenantPhone || '');
       setTenantEmail(linked.primaryEmail || match?.tenantEmail || '');
@@ -528,13 +574,16 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       baseRent: false,
       securityDepositAmount: false,
       vatRate: false,
-      accountId: false
+      accountId: false,
+      coverage: false
     };
     lastAppliedKeyRef.current = {
       contractKey: activeCtr?.id || defaultUnit?.id || '',
       paymentKind: 'rent'
     };
 
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const defaultCovYM = deriveDefaultCoverageYM(defaultUnit?.id || '', activeCtr, todayStr);
     setEditingReceipt(null);
     setSmartPrompt('');
     setPropertyId(defaultUnit?.id || '');
@@ -543,8 +592,11 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     setTenantName(linked.displayName || defaultUnit?.tenantName || '');
     setTenantPhone(linked.primaryPhone || defaultUnit?.tenantPhone || '');
     setTenantEmail(linked.primaryEmail || defaultUnit?.tenantEmail || '');
-    setPaymentDate(new Date().toISOString().slice(0, 10));
-    setBillingPeriod(new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }));
+    setPaymentDate(todayStr);
+    setBillingPeriod(defaultCovYM);
+    setCoverageEnd('');
+    setCoverageMode(activeCtr?.billingMode || 'auto');
+    setRentalTerm(normalizeRentalTermValue(activeCtr?.frequency || 'Monthly'));
     setCategory('Monthly Rent');
     setPaymentMethod('Bank Transfer');
     setBaseRent(String(defaultRent));
@@ -569,7 +621,8 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       baseRent: true,
       securityDepositAmount: true,
       vatRate: true,
-      accountId: true
+      accountId: true,
+      coverage: true
     };
     lastAppliedKeyRef.current = {
       contractKey: activeCtr?.id || safeItem.propertyId || '',
@@ -584,7 +637,10 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     setTenantPhone(safeItem.tenantPhone);
     setTenantEmail(safeItem.tenantEmail);
     setPaymentDate(safeItem.paymentDate);
-    setBillingPeriod(safeItem.billingPeriod);
+    setBillingPeriod(extractCoverageYM(safeItem.coverageStart) || safeItem.billingPeriod);
+    setCoverageEnd(extractCoverageYM(safeItem.coverageEnd) || '');
+    setCoverageMode(safeItem.coverageMode || 'auto');
+    setRentalTerm(normalizeRentalTermValue(safeItem.rentalTerm || activeCtr?.frequency || 'Monthly'));
     setCategory(safeItem.category);
     setPaymentMethod(safeItem.paymentMethod);
     setBaseRent(String(safeNumber(safeItem.baseRent, 0)));
@@ -742,6 +798,16 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
         : Math.round((baseRentVal + utilitiesVal + depositVal + vatAmountVal) * 100) / 100;
       const userScope = { id: user?.id, email: user?.email, isDemo: Boolean(user?.isDemo) };
 
+      const resolvedCovStart = extractCoverageYM(billingPeriod) || extractCoverageYM(paymentDate);
+      const resolvedCovEnd = extractCoverageYM(coverageEnd);
+      const effectiveCovEnd = resolvedCovEnd && resolvedCovStart && resolvedCovEnd >= resolvedCovStart ? resolvedCovEnd : '';
+      const resolvedCovMode = inferCoverageMode(
+        paymentDate,
+        resolvedCovStart || billingPeriod,
+        coverageMode === 'auto' ? undefined : coverageMode,
+        matchedContract?.billingMode
+      );
+      const resolvedTerm = normalizeRentalTermValue(rentalTerm || matchedContract?.frequency || 'Monthly');
       const payload: Partial<PropertyReceipt> = {
         propertyId,
         ...(matchedUnit
@@ -757,7 +823,11 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
         tenantPhone,
         tenantEmail,
         paymentDate,
-        billingPeriod,
+        billingPeriod: resolvedCovStart || billingPeriod,
+        ...(resolvedCovStart ? { coverageStart: resolvedCovStart } : {}),
+        ...(effectiveCovEnd ? { coverageEnd: effectiveCovEnd } : {}),
+        coverageMode: resolvedCovMode,
+        rentalTerm: resolvedTerm,
         category,
         paymentMethod,
         baseRent: baseRentVal,
@@ -846,17 +916,37 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
 
   const dispatchMessageText = useMemo(() => {
     if (!dispatchReceipt) return '';
+    const lang: 'en' | 'ar' = previewLang === 'ar' ? 'ar' : 'en';
+    const cov = formatReceiptCoverageDetails(dispatchReceipt, lang);
+    if (lang === 'ar') {
+      return (
+        `${safeTemplate.landlordNameAR}\n` +
+        `${safeTemplate.headerTitleAR} — #${safeText(dispatchReceipt.receiptNumber)}\n` +
+        `المستأجر: ${safeText(dispatchReceipt.tenantName)}\n` +
+        `العقار / الوحدة: ${safeText(dispatchReceipt.propertyNameAR || dispatchReceipt.propertyNameEN)} (${safeText(dispatchReceipt.unitCode)})\n` +
+        `تاريخ السداد / الإصدار: ${cov.paidDateLabel}\n` +
+        `المدة الإيجارية / نمط السداد: ${cov.termModeLabel}\n` +
+        `الفترة المغطاة / الشهر: ${cov.periodLabel}\n` +
+        `${cov.coverageLine}\n` +
+        `إجمالي المبلغ المستلم: ${safeFormatMoney(dispatchReceipt.totalAmount, dispatchReceipt.currency)}\n` +
+        `الحالة: ${safeText(dispatchReceipt.status, 'Paid')}\n` +
+        (safeTrim(dispatchReceipt.notesAR) ? `ملاحظات: ${safeTrim(dispatchReceipt.notesAR)}` : '')
+      );
+    }
     return (
       `${safeTemplate.landlordNameEN} / ${safeTemplate.landlordNameAR}\n` +
       `${safeTemplate.headerTitleEN} — #${safeText(dispatchReceipt.receiptNumber)}\n` +
       `Tenant: ${safeText(dispatchReceipt.tenantName)}\n` +
       `Unit: ${safeText(dispatchReceipt.propertyNameEN)} (${safeText(dispatchReceipt.unitCode)})\n` +
-      `Period: ${safeText(dispatchReceipt.billingPeriod)}\n` +
+      `Payment Date: ${safeText(dispatchReceipt.paymentDate)}\n` +
+      `Rental Term / Billing Mode: ${cov.termModeLabel}\n` +
+      `Coverage Period: ${cov.periodLabel}\n` +
+      `${cov.coverageLine}\n` +
       `Total Received: ${safeFormatMoney(dispatchReceipt.totalAmount, dispatchReceipt.currency)}\n` +
       `Status: ${safeText(dispatchReceipt.status, 'Paid')}\n` +
       (safeTrim(dispatchReceipt.notesAR) ? `ملاحظات: ${safeTrim(dispatchReceipt.notesAR)}` : '')
     );
-  }, [dispatchReceipt, safeTemplate]);
+  }, [dispatchReceipt, safeTemplate, previewLang]);
 
   const handleRecordExternalDispatch = async () => {
     if (!dispatchReceipt) return;
@@ -1072,53 +1162,71 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                   </p>
                 </div>
 
-                {canDispatch ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handlePrintOrPdf(selectedReceipt, 'Print')}
-                      className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                      <span>Print</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handlePrintOrPdf(selectedReceipt, 'PDF')}
-                      className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Save PDF</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openDispatchModal(selectedReceipt, 'WhatsApp')}
-                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      <span>WhatsApp</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openDispatchModal(selectedReceipt, 'Email')}
-                      className="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Mail className="w-3.5 h-3.5" />
-                      <span>Email</span>
-                    </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-0.5 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px] font-semibold">
+                    {(['both', 'en', 'ar'] as const).map(l => (
+                      <button
+                        key={l}
+                        type="button"
+                        onClick={() => setPreviewLang(l)}
+                        className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
+                          previewLang === l
+                            ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {l === 'both' ? 'EN+AR' : l === 'ar' ? 'عربي' : 'EN'}
+                      </button>
+                    ))}
                   </div>
-                ) : (
-                  <span className="text-[11px] font-mono text-slate-500">
-                    Dispatch requires receipt:dispatch privilege
-                  </span>
-                )}
+                  {canDispatch ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handlePrintOrPdf(selectedReceipt, 'Print')}
+                        className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Print</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePrintOrPdf(selectedReceipt, 'PDF')}
+                        className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Save PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openDispatchModal(selectedReceipt, 'WhatsApp')}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>WhatsApp</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openDispatchModal(selectedReceipt, 'Email')}
+                        className="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Email</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] font-mono text-slate-500">
+                      Dispatch requires receipt:dispatch privilege
+                    </span>
+                  )}
+                </div>
               </div>
 
               <ReceiptErrorBoundary
                 resetKey={selectedReceipt.id}
                 title="Unable to render Bilingual Receipt preview"
               >
-                <ReceiptPreviewSheet receipt={selectedReceipt} template={safeTemplate} />
+                <ReceiptPreviewSheet receipt={selectedReceipt} template={safeTemplate} lang={previewLang} />
               </ReceiptErrorBoundary>
             </>
           ) : (
@@ -1293,12 +1401,16 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Billing Period</label>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Coverage Month</label>
                   <input
                     type="text"
                     required
                     value={billingPeriod}
-                    onChange={e => setBillingPeriod(e.target.value)}
+                    onChange={e => {
+                      manualEditsRef.current.coverage = true;
+                      setBillingPeriod(e.target.value);
+                    }}
+                    placeholder="YYYY-MM"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                   />
                 </div>
@@ -1327,6 +1439,49 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                     <option value="Pending">Pending</option>
                     <option value="Overdue">Overdue</option>
                     <option value="Refunded">Refunded</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Coverage End Month (optional)</label>
+                  <input
+                    type="month"
+                    value={coverageEnd}
+                    onChange={e => {
+                      manualEditsRef.current.coverage = true;
+                      setCoverageEnd(e.target.value);
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Billing Mode</label>
+                  <select
+                    value={coverageMode}
+                    onChange={e => {
+                      manualEditsRef.current.coverage = true;
+                      setCoverageMode(e.target.value as 'auto' | 'advance' | 'arrears');
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  >
+                    <option value="auto">Auto (Infer from dates)</option>
+                    <option value="advance">Advance</option>
+                    <option value="arrears">Arrears</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Rental Term</label>
+                  <select
+                    value={rentalTerm}
+                    onChange={e => setRentalTerm(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  >
+                    <option value="Monthly">Monthly</option>
+                    <option value="Quarterly">Quarterly</option>
+                    <option value="Semi-Annual">Semi-Annual</option>
+                    <option value="Annual">Annual</option>
                   </select>
                 </div>
               </div>

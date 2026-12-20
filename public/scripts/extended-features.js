@@ -915,6 +915,228 @@
     }
   }
 
+  const ARABIC_INDIC_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+  const ENGLISH_MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const ENGLISH_MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function toArabicIndicDigits(value) {
+    return String(value == null ? '' : value).replace(/\d/g, ch => ARABIC_INDIC_DIGITS[Number(ch)] || ch);
+  }
+
+  function extractReceiptCoverageYM(value) {
+    const raw = sanitizeReceiptText(value, 60);
+    if (!raw) return '';
+    const ym = raw.match(/^(\d{4})-(\d{2})/);
+    if (ym) {
+      const m = Number(ym[2]);
+      if (m >= 1 && m <= 12) return `${ym[1]}-${ym[2]}`;
+    }
+    const lower = raw.toLowerCase();
+    const enIdx = ENGLISH_MONTHS_LONG.findIndex(name => lower.includes(name.toLowerCase()));
+    const yMatch = raw.match(/\b(19\d{2}|20\d{2})\b/);
+    if (enIdx >= 0 && yMatch) return `${yMatch[1]}-${String(enIdx + 1).padStart(2, '0')}`;
+    const arIdx = ARABIC_MONTHS_LONG.findIndex(name => raw.includes(name));
+    if (arIdx >= 0) {
+      const ascii = raw.replace(/[٠-٩]/g, ch => String(ARABIC_INDIC_DIGITS.indexOf(ch)));
+      const arY = ascii.match(/\b(19\d{2}|20\d{2})\b/);
+      if (arY) return `${arY[1]}-${String(arIdx + 1).padStart(2, '0')}`;
+    }
+    return '';
+  }
+
+  function shiftReceiptYearMonth(ym, deltaMonths) {
+    const clean = extractReceiptCoverageYM(ym);
+    if (!clean) return '';
+    const parts = clean.split('-');
+    const d = new Date(Number(parts[0]), Number(parts[1]) - 1 + Number(deltaMonths || 0), 1);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+
+  function countReceiptCoverageMonths(startYM, endYM) {
+    const s = extractReceiptCoverageYM(startYM);
+    const e = extractReceiptCoverageYM(endYM) || s;
+    if (!s) return 1;
+    const sp = s.split('-').map(Number);
+    const ep = e.split('-').map(Number);
+    const diff = (ep[0] - sp[0]) * 12 + (ep[1] - sp[1]) + 1;
+    return diff >= 1 ? diff : 1;
+  }
+
+  function normalizeReceiptRentalTerm(rawTerm, monthCount) {
+    const clean = sanitizeReceiptText(rawTerm, 40);
+    const lower = clean.toLowerCase();
+    if (lower.includes('quarter')) return 'Quarterly';
+    if (lower.includes('semi')) return 'Semi-Annual';
+    if (lower.includes('annual') || lower.includes('year')) return 'Annual';
+    if (lower.includes('month')) return 'Monthly';
+    if (monthCount === 3) return 'Quarterly';
+    if (monthCount === 6) return 'Semi-Annual';
+    if (monthCount === 12) return 'Annual';
+    return clean || 'Monthly';
+  }
+
+  function inferReceiptCoverageMode(paymentDate, coverageStart, explicitMode, contractBillingMode) {
+    const exp = sanitizeReceiptText(explicitMode, 20).toLowerCase();
+    if (exp === 'advance' || exp === 'arrears') return exp;
+    const startYM = extractReceiptCoverageYM(coverageStart);
+    const payYM = extractReceiptCoverageYM(paymentDate);
+    if (startYM && payYM) {
+      if (startYM > payYM) return 'advance';
+      if (startYM < payYM) return 'arrears';
+    }
+    const ctr = sanitizeReceiptText(contractBillingMode, 20).toLowerCase();
+    if (ctr === 'arrears' || ctr === 'advance') return ctr;
+    return 'advance';
+  }
+
+  function deriveDefaultCoveragePeriod(contract, paymentDate, excludeTxnId) {
+    const payYM = extractReceiptCoverageYM(paymentDate) || formatLocalDateYMD(rentalToday()).slice(0, 7);
+    if (!contract || typeof contract !== 'object') return payYM;
+    const paidMonths = new Set();
+    if (Array.isArray(contract.paymentHistory)) {
+      contract.paymentHistory.forEach(h => {
+        if (!h || typeof h !== 'object') return;
+        if (excludeTxnId && h.id === excludeTxnId) return;
+        const hType = String(h.type || 'income').toLowerCase();
+        const isDep = h.paymentKind === 'security_deposit' || h.subcategory === 'Security Deposit';
+        if (hType !== 'income' || isDep) return;
+        const sYM = extractReceiptCoverageYM(h.coverageStart || h.billingPeriod || h.date);
+        const eYM = extractReceiptCoverageYM(h.coverageEnd) || sYM;
+        if (!sYM) return;
+        const totalM = Math.min(24, countReceiptCoverageMonths(sYM, eYM));
+        let cur = sYM;
+        for (let i = 0; i < totalM && cur; i++) {
+          paidMonths.add(cur);
+          cur = shiftReceiptYearMonth(cur, 1);
+        }
+      });
+    }
+    const schedYM = extractReceiptCoverageYM(contract.nextPaymentDate);
+    if (schedYM && (!paidMonths.has(schedYM) || schedYM >= payYM)) {
+      return schedYM;
+    }
+    if (paidMonths.has(payYM)) {
+      let cursor = shiftReceiptYearMonth(payYM, 1) || payYM;
+      for (let i = 0; i < 24 && paidMonths.has(cursor); i++) {
+        cursor = shiftReceiptYearMonth(cursor, 1) || cursor;
+      }
+      return cursor;
+    }
+    return payYM;
+  }
+
+  function formatReceiptCoverageMonth(ym, lang) {
+    const safeLang = normalizeReceiptLang(lang);
+    const clean = extractReceiptCoverageYM(ym);
+    if (!clean) return sanitizeReceiptText(ym, 40) || '—';
+    const parts = clean.split('-').map(Number);
+    if (safeLang === 'ar') {
+      return `${ARABIC_MONTHS_LONG[parts[1] - 1]} ${toArabicIndicDigits(parts[0])}`;
+    }
+    return `${ENGLISH_MONTHS_LONG[parts[1] - 1]} ${parts[0]}`;
+  }
+
+  function formatReceiptCoverageDate(dateStr, lang) {
+    const safeLang = normalizeReceiptLang(lang);
+    const raw = sanitizeReceiptText(dateStr, 24);
+    const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return safeLang === 'ar' ? toArabicIndicDigits(raw || '—') : (raw || '—');
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    if (mo < 1 || mo > 12) return raw;
+    if (safeLang === 'ar') {
+      return `${toArabicIndicDigits(d)} ${ARABIC_MONTHS_LONG[mo - 1]} ${toArabicIndicDigits(y)}`;
+    }
+    return `${ENGLISH_MONTHS_SHORT[mo - 1]} ${d}, ${y}`;
+  }
+
+  function formatReceiptCoverageRange(startYM, endYM, lang) {
+    const safeLang = normalizeReceiptLang(lang);
+    const s = extractReceiptCoverageYM(startYM);
+    const e = extractReceiptCoverageYM(endYM);
+    if (!s) return '—';
+    if (e && e > s) {
+      return safeLang === 'ar'
+        ? `من ${formatReceiptCoverageMonth(s, 'ar')} إلى ${formatReceiptCoverageMonth(e, 'ar')} (${toArabicIndicDigits(s)} – ${toArabicIndicDigits(e)})`
+        : `${formatReceiptCoverageMonth(s, 'en')} – ${formatReceiptCoverageMonth(e, 'en')} (${s} to ${e})`;
+    }
+    return safeLang === 'ar'
+      ? `${formatReceiptCoverageMonth(s, 'ar')} — ${toArabicIndicDigits(s)}`
+      : `${formatReceiptCoverageMonth(s, 'en')} — ${s}`;
+  }
+
+  function formatReceiptRentalTermMode(term, mode, lang) {
+    const safeLang = normalizeReceiptLang(lang);
+    const tKey = normalizeReceiptRentalTerm(term, 1);
+    const mKey = mode === 'arrears' ? 'arrears' : 'advance';
+    const termLabelsEN = { Monthly: 'Monthly', Quarterly: 'Quarterly', 'Semi-Annual': 'Semi-Annual', Annual: 'Annual' };
+    const termLabelsAR = { Monthly: 'شهري', Quarterly: 'ربع سنوي', 'Semi-Annual': 'نصف سنوي', Annual: 'سنوي' };
+    const tLabel = safeLang === 'ar' ? (termLabelsAR[tKey] || tKey) : (termLabelsEN[tKey] || tKey);
+    const mLabel = safeLang === 'ar'
+      ? (mKey === 'arrears' ? 'سداد متأخر' : 'سداد مقدم')
+      : (mKey === 'arrears' ? 'Arrears' : 'Advance');
+    return `${tLabel} / ${mLabel}`;
+  }
+
+  function buildReceiptCoverageSummary(opts, lang) {
+    const safeLang = normalizeReceiptLang(lang);
+    const isAr = safeLang === 'ar';
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const startYM = extractReceiptCoverageYM(o.coverageStart || o.billingPeriod || o.paymentDate);
+    const rawEnd = extractReceiptCoverageYM(o.coverageEnd);
+    const endYM = (rawEnd && startYM && rawEnd >= startYM) ? rawEnd : startYM;
+    const monthCount = startYM ? countReceiptCoverageMonths(startYM, endYM) : 1;
+    const mode = inferReceiptCoverageMode(o.paymentDate, startYM, o.coverageMode, o.contractBillingMode);
+    const term = normalizeReceiptRentalTerm(o.rentalTerm, monthCount);
+    const isMulti = Boolean(startYM && endYM && endYM > startYM);
+    const isDeposit = String(o.paymentType || o.paymentKind || '').toLowerCase().includes('deposit');
+    const paidDateLabel = formatReceiptCoverageDate(o.paymentDate, safeLang);
+    const termModeLabel = formatReceiptRentalTermMode(term, mode, safeLang);
+    const modeLabel = isAr ? (mode === 'arrears' ? 'سداد متأخر' : 'سداد مقدم') : (mode === 'arrears' ? 'Arrears' : 'Advance');
+    const periodLabel = formatReceiptCoverageRange(startYM, endYM, safeLang);
+
+    const termAdjEN = { Monthly: 'monthly', Quarterly: 'quarterly', 'Semi-Annual': 'semi-annual', Annual: 'annual' };
+    const termAdjAR = { Monthly: 'الشهرية', Quarterly: 'الربع سنوية', 'Semi-Annual': 'النصف سنوية', Annual: 'السنوية' };
+    let coverageLine = '';
+    if (isDeposit) {
+      coverageLine = isAr
+        ? `الفترة المغطاة: مبلغ تأمين مسترد وفقاً لعقد الإيجار (سُدد في ${paidDateLabel})`
+        : `Coverage: Security deposit held under lease agreement (paid on ${paidDateLabel})`;
+    } else if (startYM && isMulti) {
+      coverageLine = isAr
+        ? (mode === 'arrears'
+            ? `الفترة المغطاة: مدة إيجارية متعددة الأشهر (${toArabicIndicDigits(monthCount)} أشهر: من ${formatReceiptCoverageMonth(startYM, 'ar')} إلى ${formatReceiptCoverageMonth(endYM, 'ar')}) — يغطي فترة إشغال سابقة (سُدد في ${paidDateLabel})`
+            : `الفترة المغطاة: مدة إيجارية متعددة الأشهر (${toArabicIndicDigits(monthCount)} أشهر: من ${formatReceiptCoverageMonth(startYM, 'ar')} إلى ${formatReceiptCoverageMonth(endYM, 'ar')}) — سداد مقدم في ${paidDateLabel}`)
+        : (mode === 'arrears'
+            ? `Coverage: Multi-month rental term (${monthCount} months: ${formatReceiptCoverageMonth(startYM, 'en')} to ${formatReceiptCoverageMonth(endYM, 'en')}, covers prior occupancy period; paid on ${paidDateLabel})`
+            : `Coverage: Multi-month rental term (${monthCount} months: ${formatReceiptCoverageMonth(startYM, 'en')} to ${formatReceiptCoverageMonth(endYM, 'en')}, paid in advance on ${paidDateLabel})`);
+    } else {
+      const targetMonth = formatReceiptCoverageMonth(startYM, safeLang);
+      coverageLine = isAr
+        ? (mode === 'arrears'
+            ? `الفترة المغطاة: كامل المدة الإيجارية ${termAdjAR[term] || term} لشهر ${targetMonth} (يغطي فترة إشغال سابقة؛ سُدد في ${paidDateLabel})`
+            : `الفترة المغطاة: كامل المدة الإيجارية ${termAdjAR[term] || term} لشهر ${targetMonth} (سداد مقدم في ${paidDateLabel})`)
+        : (mode === 'arrears'
+            ? `Coverage: Full ${termAdjEN[term] || term.toLowerCase()} rental term for ${targetMonth} (covers prior occupancy period; paid on ${paidDateLabel})`
+            : `Coverage: Full ${termAdjEN[term] || term.toLowerCase()} rental term for ${targetMonth} (paid in advance on ${paidDateLabel})`);
+    }
+
+    return {
+      coverageStart: startYM,
+      coverageEnd: endYM,
+      coverageMonthCount: monthCount,
+      coverageMode: mode,
+      rentalTerm: term,
+      modeLabel,
+      termModeLabel,
+      periodLabel,
+      paidDateLabel,
+      coverageLine
+    };
+  }
+
   function findMatchedPropertyUnit(contract, paymentOrTxn) {
     const props = typeof window.rpmGetProperties === 'function' ? window.rpmGetProperties() : [];
     if (!Array.isArray(props) || !props.length) return null;
@@ -976,8 +1198,18 @@
     const accountMethodDisplay = (accountName && accountName.toLowerCase() !== methodLabel.toLowerCase())
       ? `${methodLabel} — ${accountName}`
       : methodLabel;
-    const billingMonthLabel = formatReceiptBillingMonth(model.billingPeriod, model.paymentDate, safeLang);
-    const paymentDateLabel = formatReceiptDate(model.paymentDate, safeLang);
+    const coverage = buildReceiptCoverageSummary({
+      paymentDate: model.paymentDate,
+      billingPeriod: model.billingPeriod,
+      coverageStart: model.coverageStart || model.billingPeriod,
+      coverageEnd: model.coverageEnd || '',
+      coverageMode: model.coverageMode || '',
+      rentalTerm: model.rentalTerm || (model.contract && model.contract.frequency) || 'Monthly',
+      contractBillingMode: model.contract && model.contract.billingMode,
+      paymentType: paymentTypeRaw
+    }, safeLang);
+    const billingMonthLabel = coverage.periodLabel;
+    const paymentDateLabel = coverage.paidDateLabel;
     const currencyLabel = isAr ? 'ج.م' : 'EGP';
     const currencyName = getReceiptCurrencyName(safeLang);
 
@@ -1025,8 +1257,11 @@
           tenantPhone: 'هاتف المستأجر',
           property: 'العقار / الوحدة',
           rentalType: 'النوع',
-          billingMonth: 'شهر الاستحقاق',
-          paymentDate: 'تاريخ الإصدار / السداد',
+          billingMonth: 'الفترة المغطاة / الشهر',
+          coveragePeriod: 'الفترة المغطاة / الشهر',
+          rentalTerm: 'المدة الإيجارية / نمط السداد',
+          coverage: 'الفترة المغطاة',
+          paymentDate: 'تاريخ السداد / الإصدار',
           account: 'الحساب',
           method: 'طريقة السداد',
           currency: 'العملة',
@@ -1050,8 +1285,11 @@
           tenantPhone: 'Tenant Phone',
           property: 'Property / Unit',
           rentalType: 'Type',
-          billingMonth: 'Billing Month',
-          paymentDate: 'Issue / Payment Date',
+          billingMonth: 'Coverage Period / Month',
+          coveragePeriod: 'Coverage Period / Month',
+          rentalTerm: 'Rental Term / Billing Mode',
+          coverage: 'Coverage',
+          paymentDate: 'Payment / Receipt Date',
           account: 'Account',
           method: 'Payment Method',
           currency: 'Currency',
@@ -1076,8 +1314,10 @@
           `المؤجر: ${sanitizeWhatsAppLine(landlordName, 100)}`,
           `المستأجر: ${sanitizeWhatsAppLine(tenantName, 100)}`,
           `العقار / الوحدة: ${sanitizeWhatsAppLine(propertyName, 120)} (${sanitizeWhatsAppLine(rentalTypeLabel, 60)})`,
-          `شهر الاستحقاق: ${sanitizeWhatsAppLine(billingMonthLabel, 40)}`,
-          `تاريخ الإصدار / السداد: ${sanitizeWhatsAppLine(paymentDateLabel, 40)}`,
+          `تاريخ السداد / الإصدار: ${sanitizeWhatsAppLine(paymentDateLabel, 40)}`,
+          `المدة الإيجارية / نمط السداد: ${sanitizeWhatsAppLine(coverage.termModeLabel, 60)}`,
+          `الفترة المغطاة / الشهر: ${sanitizeWhatsAppLine(billingMonthLabel, 80)}`,
+          sanitizeWhatsAppLine(coverage.coverageLine, 180),
           `الحساب / طريقة السداد: ${sanitizeWhatsAppLine(accountMethodDisplay, 90)}`,
           `العملة: ${currencyName} (${currencyLabel})`,
           `${baseItemLabel}: ${baseMonthlyRentFormatted}`
@@ -1091,8 +1331,10 @@
           `Landlord: ${sanitizeWhatsAppLine(landlordName, 100)}`,
           `Tenant: ${sanitizeWhatsAppLine(tenantName, 100)}`,
           `Property / Unit: ${sanitizeWhatsAppLine(propertyName, 120)} (${sanitizeWhatsAppLine(rentalTypeLabel, 60)})`,
-          `Billing Month: ${sanitizeWhatsAppLine(billingMonthLabel, 40)}`,
-          `Issue / Payment Date: ${sanitizeWhatsAppLine(paymentDateLabel, 40)}`,
+          `Payment / Receipt Date: ${sanitizeWhatsAppLine(paymentDateLabel, 40)}`,
+          `Rental Term / Billing Mode: ${sanitizeWhatsAppLine(coverage.termModeLabel, 60)}`,
+          `Coverage Period / Month: ${sanitizeWhatsAppLine(billingMonthLabel, 80)}`,
+          sanitizeWhatsAppLine(coverage.coverageLine, 180),
           `Account / Payment Method: ${sanitizeWhatsAppLine(accountMethodDisplay, 90)}`,
           `Currency: ${currencyName} (${currencyLabel})`,
           `${baseItemLabel}: ${baseMonthlyRentFormatted}`
@@ -1155,7 +1397,16 @@
       paymentMethod: sanitizeReceiptText(model.paymentMethod || '', 50),
       paymentMethodLabel: methodLabel,
       accountMethodDisplay,
-      billingPeriod: sanitizeReceiptText(model.billingPeriod || '', 16),
+      billingPeriod: sanitizeReceiptText(coverage.coverageStart || model.billingPeriod || '', 16),
+      coverageStart: coverage.coverageStart,
+      coverageEnd: coverage.coverageEnd,
+      coverageMonthCount: coverage.coverageMonthCount,
+      coverageMode: coverage.coverageMode,
+      coverageModeLabel: coverage.modeLabel,
+      rentalTerm: coverage.rentalTerm,
+      rentalTermModeLabel: coverage.termModeLabel,
+      coveragePeriodLabel: coverage.periodLabel,
+      coverageLine: coverage.coverageLine,
       billingMonthLabel,
       paymentDate: sanitizeReceiptText(model.paymentDate || '', 20),
       paymentDateLabel,
@@ -1204,10 +1455,30 @@
 
     const isPendingPlaceholder = Boolean(src.isPendingPlaceholder);
     const paymentDate = sanitizeReceiptText(payment.date || (txn && txn.date) || new Date().toISOString().slice(0, 10), 20);
-    const billingPeriod = sanitizeReceiptText(payment.billingPeriod || (txn && txn.billingPeriod) || paymentDate.slice(0, 7), 12);
     const meta = (payment.receiptMeta && typeof payment.receiptMeta === 'object')
       ? payment.receiptMeta
       : ((txn && txn.receiptMeta && typeof txn.receiptMeta === 'object') ? txn.receiptMeta : {});
+    const rawCoverageStart = extractReceiptCoverageYM(
+      payment.coverageStart || meta.coverageStart || (txn && txn.coverageStart) || payment.billingPeriod || (txn && txn.billingPeriod) || meta.billingPeriod || ''
+    );
+    const billingPeriod = sanitizeReceiptText(
+      rawCoverageStart || payment.billingPeriod || (txn && txn.billingPeriod) || (isPendingPlaceholder ? deriveDefaultCoveragePeriod(contract, paymentDate, '') : paymentDate.slice(0, 7)),
+      16
+    );
+    const coverageStart = extractReceiptCoverageYM(rawCoverageStart || billingPeriod);
+    const rawCoverageEnd = extractReceiptCoverageYM(payment.coverageEnd || meta.coverageEnd || (txn && txn.coverageEnd) || '');
+    const coverageEnd = (rawCoverageEnd && coverageStart && rawCoverageEnd >= coverageStart) ? rawCoverageEnd : coverageStart;
+    const coverageMonthCount = coverageStart ? countReceiptCoverageMonths(coverageStart, coverageEnd) : 1;
+    const coverageMode = inferReceiptCoverageMode(
+      paymentDate,
+      coverageStart,
+      payment.coverageMode || meta.coverageMode || (txn && txn.coverageMode) || '',
+      contract && contract.billingMode
+    );
+    const rentalTerm = normalizeReceiptRentalTerm(
+      payment.rentalTerm || meta.rentalTerm || (txn && txn.rentalTerm) || (contract && contract.frequency) || 'Monthly',
+      coverageMonthCount
+    );
 
     const existingSerial = sanitizeReceiptText(
       payment.receiptSerial || (txn && txn.receiptSerial) || meta.serial || payment.receiptNumber || '',
@@ -1302,6 +1573,11 @@
       isPendingPlaceholder,
       paymentDate,
       billingPeriod,
+      coverageStart,
+      coverageEnd,
+      coverageMonthCount,
+      coverageMode,
+      rentalTerm,
       paymentMethod,
       paymentType,
       rentalRole,
@@ -1343,7 +1619,7 @@
       : ((meta.payloads && typeof meta.payloads === 'object')
         ? meta.payloads
         : ((payment.localizedPayloads && typeof payment.localizedPayloads === 'object') ? payment.localizedPayloads : null));
-    model.receiptPayloads = (storedPayloads && storedPayloads.en && storedPayloads.ar)
+    model.receiptPayloads = (storedPayloads && storedPayloads.en && storedPayloads.ar && storedPayloads.en.coverageLine && storedPayloads.ar.coverageLine)
       ? storedPayloads
       : buildReceiptPayloads(model);
     return model;
@@ -1509,9 +1785,23 @@
       dir
     );
 
-    setSafeTextById('rrc-lbl-billing-month', isAr ? 'شهر الاستحقاق وتاريخ السداد' : 'Billing Month & Payment Date');
-    setElementDir(setSafeTextById('rrc-val-billing-month', payload.billingMonthLabel), dir);
-    setSafeTextById('rrc-val-payment-date', payload.paymentDateLabel);
+    setSafeTextById('rrc-lbl-billing-month', payload.labels.coveragePeriod);
+    setElementDir(setSafeTextById('rrc-val-billing-month', payload.coveragePeriodLabel || payload.billingMonthLabel), dir);
+    setElementDir(setSafeTextById('rrc-val-payment-date', `${payload.labels.paymentDate}: ${payload.paymentDateLabel}`), dir);
+    let rentalTermEl = document.getElementById('rrc-val-rental-term');
+    if (!rentalTermEl && typeof document.createElement === 'function') {
+      const payDateEl = document.getElementById('rrc-val-payment-date');
+      if (payDateEl && payDateEl.parentNode && typeof payDateEl.parentNode.appendChild === 'function') {
+        rentalTermEl = document.createElement('p');
+        rentalTermEl.id = 'rrc-val-rental-term';
+        rentalTermEl.className = 'text-[11px] font-semibold text-slate-700';
+        payDateEl.parentNode.appendChild(rentalTermEl);
+      }
+    }
+    if (rentalTermEl) {
+      rentalTermEl.textContent = `${payload.labels.rentalTerm}: ${payload.rentalTermModeLabel}`;
+      setElementDir(rentalTermEl, dir);
+    }
 
     setSafeTextById('rrc-lbl-method', isAr ? 'الحساب / طريقة السداد' : 'Account / Payment Method');
     setElementDir(setSafeTextById('rrc-val-method', payload.accountMethodDisplay), dir);
@@ -1522,6 +1812,31 @@
 
     setSafeTextById('rrc-th-item', isAr ? 'البند' : 'Description');
     setSafeTextById('rrc-th-amount', isAr ? 'المبلغ (ج.م)' : 'Amount (EGP)');
+
+    let covRow = document.getElementById('rrc-row-coverage');
+    if (!covRow && typeof document.createElement === 'function') {
+      const baseLbl = document.getElementById('rrc-lbl-base-rent');
+      const baseRow = baseLbl && baseLbl.parentNode ? baseLbl.parentNode : null;
+      const tbody = baseRow && baseRow.parentNode ? baseRow.parentNode : null;
+      if (tbody && typeof tbody.insertBefore === 'function') {
+        covRow = document.createElement('tr');
+        covRow.id = 'rrc-row-coverage';
+        covRow.className = 'bg-slate-50';
+        const td = document.createElement('td');
+        td.id = 'rrc-val-coverage';
+        td.setAttribute('colspan', '2');
+        td.className = 'py-2.5 px-3.5 text-[11px] font-semibold text-slate-800';
+        covRow.appendChild(td);
+        tbody.insertBefore(covRow, baseRow);
+      }
+    }
+    if (covRow) {
+      if (covRow.classList && typeof covRow.classList.remove === 'function') covRow.classList.remove('hidden');
+      if (covRow.style) covRow.style.display = '';
+      setElementDir(covRow, dir);
+      setElementDir(setSafeTextById('rrc-val-coverage', payload.coverageLine), dir);
+    }
+
     setSafeTextById('rrc-lbl-base-rent', payload.baseItemLabel);
     setSafeTextById('rrc-val-base-rent', payload.baseMonthlyRentFormatted);
 
@@ -1699,6 +2014,13 @@
   window.triggerRentalReceiptPrint = function (mode) {
     if (!_activeRentalReceiptModel) return;
     renderRentalReceiptModal();
+    const covRow = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+      ? document.getElementById('rrc-row-coverage')
+      : null;
+    if (covRow) {
+      if (covRow.classList && typeof covRow.classList.remove === 'function') covRow.classList.remove('hidden');
+      if (covRow.style) covRow.style.display = 'table-row';
+    }
     const isAr = _activeRentalReceiptLang === 'ar';
     const body = typeof document !== 'undefined' ? document.body : null;
     if (body && body.dataset) {
@@ -1918,7 +2240,7 @@
         </td>
         <td class="py-3 px-2 align-top">
           <div class="font-semibold text-slate-800 dark:text-slate-200">${rentalEscape(methodLabel)}</div>
-          <div class="text-[10px] text-slate-400 mt-0.5">${rentalEscape(formatReceiptBillingMonth(r.billingPeriod, r.paymentDate, 'en'))}</div>
+          <div class="text-[10px] text-slate-400 mt-0.5">${rentalEscape(formatReceiptCoverageRange(r.coverageStart || r.billingPeriod, r.coverageEnd || '', uiLang))} · ${rentalEscape(formatReceiptRentalTermMode(r.rentalTerm || 'Monthly', r.coverageMode || 'advance', uiLang))}</div>
         </td>
         <td class="py-3 px-2 align-top">
           <div data-privacy-field="money" class="font-black text-emerald-700 dark:text-emerald-400">${rentalEscape(formatReceiptCurrency(r.paidAmount, 'en'))}</div>
@@ -1982,7 +2304,13 @@
     buildReceiptPayloads,
     buildRentalReceiptModel,
     buildReceiptWhatsAppMessage,
-    collectMonthlyRentalIncomeRows
+    collectMonthlyRentalIncomeRows,
+    toArabicIndicDigits,
+    deriveDefaultCoveragePeriod,
+    inferReceiptCoverageMode,
+    formatReceiptCoverageRange,
+    formatReceiptRentalTermMode,
+    buildReceiptCoverageSummary
   };
 
   let _rentalPaySubmitting = false;
@@ -2935,6 +3263,7 @@
   let _rentalPayTaxRateUserTouched = false;
   let _rentalPayAccountUserTouched = false;
   let _rentalPayNextDueUserTouched = false;
+  let _rentalPayCoverageUserTouched = false;
   let _rentalPayLastDateValue = '';
   let _rentalPayLastContractKey = '';
   let _rentalPayLastPaymentKind = '';
@@ -3408,6 +3737,17 @@
           dateChanged: true,
           resetTouchedOnDateChange: true
         });
+        if (!_rentalPayCoverageUserTouched) {
+          const covStartEl = document.getElementById('rental-pay-coverage-start');
+          if (covStartEl) {
+            const ctx = _rentalPayContext;
+            const c = (ctx && ctx.contractId && Array.isArray(rentalContracts)) ? rentalContracts.find(x => x && x.id === ctx.contractId) : null;
+            covStartEl.value = deriveDefaultCoveragePeriod(c, nextDateVal, '');
+          }
+        }
+        if (typeof window.updateRentalPayCoveragePreview === 'function') {
+          window.updateRentalPayCoveragePreview();
+        }
       };
       dateEl.addEventListener('change', handleDateUpdate);
       dateEl.addEventListener('input', handleDateUpdate);
@@ -3421,7 +3761,43 @@
       nextDueEl.addEventListener('input', handleNextDueEdit);
       nextDueEl.addEventListener('change', handleNextDueEdit);
     }
+    ['rental-pay-coverage-start', 'rental-pay-coverage-end', 'rental-pay-coverage-mode'].forEach(function (cid) {
+      const el = document.getElementById(cid);
+      if (el && typeof el.addEventListener === 'function' && (!el.dataset || el.dataset.payStateBound !== '1')) {
+        if (el.dataset) el.dataset.payStateBound = '1';
+        const onCovEdit = function () {
+          _rentalPayCoverageUserTouched = true;
+          if (typeof window.updateRentalPayCoveragePreview === 'function') window.updateRentalPayCoveragePreview();
+        };
+        el.addEventListener('input', onCovEdit);
+        el.addEventListener('change', onCovEdit);
+      }
+    });
   }
+
+  window.updateRentalPayCoveragePreview = function () {
+    const hintEl = document.getElementById('rental-pay-coverage-hint');
+    if (!hintEl) return;
+    const ctx = _rentalPayContext;
+    const c = (ctx && ctx.contractId && Array.isArray(rentalContracts)) ? rentalContracts.find(x => x && x.id === ctx.contractId) : null;
+    const payDate = String(document.getElementById('rental-pay-date')?.value || formatLocalDateYMD(rentalToday())).trim();
+    const startVal = String(document.getElementById('rental-pay-coverage-start')?.value || '').trim();
+    const endVal = String(document.getElementById('rental-pay-coverage-end')?.value || '').trim();
+    const modeVal = String(document.getElementById('rental-pay-coverage-mode')?.value || 'auto').trim();
+    const subcat = String(document.getElementById('rental-pay-subcategory')?.value || 'Monthly Rent').trim();
+    const lang = getRentalLang() === 'ar' ? 'ar' : 'en';
+    const cov = buildReceiptCoverageSummary({
+      paymentDate: payDate,
+      coverageStart: startVal || deriveDefaultCoveragePeriod(c, payDate, ''),
+      coverageEnd: endVal,
+      coverageMode: modeVal === 'auto' ? '' : modeVal,
+      contractBillingMode: c && c.billingMode,
+      rentalTerm: (c && c.frequency) || 'Monthly',
+      paymentType: subcat
+    }, lang);
+    hintEl.textContent = cov.coverageLine;
+    setElementDir(hintEl, lang === 'ar' ? 'rtl' : 'ltr');
+  };
 
   window.onRentalPayAmountInput = function () {
     _rentalPayAmountUserTouched = true;
@@ -3756,8 +4132,9 @@
     if (receiptHintEl && receiptHintEl.classList) {
       if (currentType === 'income' && !isDeposit && ctx) {
         const payDate = document.getElementById('rental-pay-date')?.value || new Date().toISOString().slice(0, 10);
-        const period = String(payDate).slice(0, 7);
         const contractObj = ctx.contractId ? rentalContracts.find(x => x && x.id === ctx.contractId) : null;
+        const covStartEl = document.getElementById('rental-pay-coverage-start');
+        const period = extractReceiptCoverageYM(covStartEl && covStartEl.value) || deriveDefaultCoveragePeriod(contractObj, payDate, '');
         const priorPaid = computePriorPaidInBillingMonth(contractObj, period, '');
         const statusInfo = computeReceiptFinancialStatus({
           baseMonthlyRent: ctx.rentAmount || baseRentAmount,
@@ -3953,6 +4330,7 @@
       _rentalPayAccountUserTouched = false;
       _rentalPayMethodUserTouched = false;
       _rentalPayNextDueUserTouched = false;
+      _rentalPayCoverageUserTouched = false;
 
       const radio = document.querySelector(`input[name="rental-pay-type"][value="${defaultType}"]`);
       if (radio) radio.checked = true;
@@ -3978,7 +4356,16 @@
       document.getElementById('rental-pay-date').value = today;
       _rentalPayLastDateValue = today;
 
-      const monthName = new Date().toLocaleDateString('default', { month: 'short', year: 'numeric' });
+      const defaultCovStart = deriveDefaultCoveragePeriod(c, today, '');
+      const covStartEl = document.getElementById('rental-pay-coverage-start');
+      const covEndEl = document.getElementById('rental-pay-coverage-end');
+      const covModeEl = document.getElementById('rental-pay-coverage-mode');
+      if (covStartEl) covStartEl.value = defaultCovStart;
+      if (covEndEl) covEndEl.value = '';
+      if (covModeEl) covModeEl.value = (c && (c.billingMode === 'advance' || c.billingMode === 'arrears')) ? c.billingMode : 'auto';
+      if (typeof window.updateRentalPayCoveragePreview === 'function') window.updateRentalPayCoveragePreview();
+
+      const monthName = formatReceiptCoverageMonth(defaultCovStart, 'en');
       document.getElementById('rental-pay-desc').value = activeKind === 'security_deposit'
         ? `Security Deposit - ${_rentalPayContext.tenantName || _rentalPayContext.property} (${monthName})`
         : `Rental Settlement - ${_rentalPayContext.tenantName || _rentalPayContext.property} (${monthName})`;
@@ -4233,7 +4620,15 @@
       const receiptId = issueReceipt ? rentalUid('rcp') : '';
       const txId = issueReceipt ? `tx_${receiptId}` : rentalUid('tx_rent');
       const rentalGroupId = shouldCreateTaxTxn ? rentalUid('rntg') : '';
-      const billingPeriod = String(date || '').slice(0, 7);
+      const rawCovStart = extractReceiptCoverageYM(document.getElementById('rental-pay-coverage-start')?.value || '');
+      const rawCovEnd = extractReceiptCoverageYM(document.getElementById('rental-pay-coverage-end')?.value || '');
+      const rawCovMode = String(document.getElementById('rental-pay-coverage-mode')?.value || 'auto').trim();
+      const coverageStart = rawCovStart || deriveDefaultCoveragePeriod(c, date, txId);
+      const coverageEnd = (rawCovEnd && coverageStart && rawCovEnd >= coverageStart) ? rawCovEnd : coverageStart;
+      const coverageMonthCount = countReceiptCoverageMonths(coverageStart, coverageEnd);
+      const coverageMode = inferReceiptCoverageMode(date, coverageStart, rawCovMode === 'auto' ? '' : rawCovMode, c && c.billingMode);
+      const rentalTerm = normalizeReceiptRentalTerm((c && c.frequency) || 'Monthly', coverageMonthCount);
+      const billingPeriod = coverageStart;
 
       const isMonthlyRentalIncome = classified.type === 'income' && !isSecurityDeposit;
       const baseMonthlyRent = isMonthlyRentalIncome
@@ -4292,6 +4687,10 @@
               receiptSerial: dualReceiptNumber,
               date,
               billingPeriod,
+              coverageStart,
+              coverageEnd,
+              coverageMode,
+              rentalTerm,
               amount,
               baseMonthlyRent: isMonthlyRentalIncome ? receiptStatusInfo.baseMonthlyRent : amount,
               taxRate: isMonthlyRentalIncome ? receiptStatusInfo.taxRate : (shouldCreateTaxTxn ? resolvedTaxRate : 0),
@@ -4337,6 +4736,10 @@
         paymentMethod: paymentMethod,
         contractId: contractId || null,
         billingPeriod: billingPeriod,
+        coverageStart,
+        coverageEnd,
+        coverageMode,
+        rentalTerm,
         rentalRole: effectiveRole,
         taxRate: resolvedTaxRate,
         taxPaidBy: resolvedTaxPaidBy,
@@ -4346,6 +4749,10 @@
           receiptPayloads: dualReceiptPayloads,
           receiptMeta: {
             serial: receiptSerial,
+            coverageStart,
+            coverageEnd,
+            coverageMode,
+            rentalTerm,
             paymentMethod,
             paymentType: finalSubcategory || 'Monthly Rent',
             rentalRole: effectiveRole,
@@ -4438,6 +4845,10 @@
           tenantEmail: (ctx && ctx.email) || '',
           paymentDate: date,
           billingPeriod: billingPeriod,
+          coverageStart,
+          coverageEnd,
+          coverageMode,
+          rentalTerm,
           category: finalSubcategory || 'Monthly Rent',
           paymentMethod: paymentMethod || 'Cash',
           rentalRole: effectiveRole,
@@ -4568,6 +4979,10 @@
           paymentMethod: paymentMethod,
           description: desc,
           billingPeriod: billingPeriod,
+          coverageStart,
+          coverageEnd,
+          coverageMode,
+          rentalTerm,
           rentalRole: effectiveRole,
           taxRate: resolvedTaxRate,
           taxPaidBy: resolvedTaxPaidBy,
@@ -4741,7 +5156,7 @@
       mainTxn.paymentMethodId = nextAcc;
       mainTxn.description = nextDesc;
       mainTxn.subcategory = nextSubcat;
-      mainTxn.billingPeriod = String(nextDate).slice(0, 7);
+      mainTxn.billingPeriod = mainTxn.coverageStart || mainTxn.billingPeriod || String(nextDate).slice(0, 7);
       mainTxn.taxRate = nextTaxRate;
       mainTxn.taxPaidBy = nextTaxPaidBy;
       mainTxn.taxAmount = shouldHaveTaxTxn ? newTaxAmount : 0;
@@ -4760,7 +5175,7 @@
       paymentMethodId: nextAcc,
       description: nextDesc,
       subcategory: nextSubcat,
-      billingPeriod: String(nextDate).slice(0, 7),
+      billingPeriod: histItem.coverageStart || histItem.billingPeriod || String(nextDate).slice(0, 7),
       taxRate: nextTaxRate,
       taxPaidBy: nextTaxPaidBy,
       taxAmount: shouldHaveTaxTxn ? newTaxAmount : 0,
@@ -4861,7 +5276,7 @@
           h.paymentMethodId = txn.paymentMethodId || txn.accountId || '';
           h.description = txn.description || h.description;
           h.subcategory = txn.subcategory || h.subcategory;
-          h.billingPeriod = String(txn.date || '').slice(0, 7);
+          h.billingPeriod = txn.coverageStart || h.coverageStart || txn.billingPeriod || h.billingPeriod || String(txn.date || '').slice(0, 7);
 
           // Recalculate companion rental tax transaction if contract/payment has taxRate
           const taxRate = rentalClampTaxRate(txn.taxRate !== undefined ? txn.taxRate : (h.taxRate !== undefined ? h.taxRate : c.taxRate));

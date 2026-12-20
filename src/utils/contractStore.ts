@@ -244,6 +244,10 @@ export function normalizeStoredLeaseContract(
   if (VALID_PAYMENT_FREQUENCIES.has(rawFreq)) {
     normalized.frequency = rawFreq;
   }
+  const rawBillingMode = sanitizeField((base as any).billingMode ?? scrubbed.billingMode, 20).toLowerCase();
+  if (rawBillingMode === 'advance' || rawBillingMode === 'arrears') {
+    normalized.billingMode = rawBillingMode;
+  }
   const rawNextPay = sanitizeField(base.nextPaymentDate ?? scrubbed.nextPaymentDate, 20);
   if (rawNextPay) {
     normalized.nextPaymentDate = rawNextPay;

@@ -142,6 +142,10 @@ export interface PropertyReceiptRecord {
   tenantEmail: string;
   paymentDate: string;
   billingPeriod: string;
+  coverageStart?: string;
+  coverageEnd?: string;
+  coverageMode?: 'advance' | 'arrears';
+  rentalTerm?: string;
   category: 'Monthly Rent' | 'Security Deposit' | 'Utilities Settlement' | 'Maintenance Fee' | 'Contract Renewal';
   paymentMethod: 'Bank Transfer' | 'Instapay' | 'Cash' | 'Cheque' | 'Card';
   baseRent: number;
@@ -1168,6 +1172,10 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         ...(receiptCoTenants && receiptCoTenants.length > 0 ? { coTenants: receiptCoTenants } : {}),
         paymentDate: sanitizeSafeText(body.paymentDate || now.slice(0, 10), 20),
         billingPeriod: sanitizeSafeText(body.billingPeriod || now.slice(0, 7), 60),
+        ...(sanitizeSafeText(body.coverageStart, 10) ? { coverageStart: sanitizeSafeText(body.coverageStart, 10) } : {}),
+        ...(sanitizeSafeText(body.coverageEnd, 10) ? { coverageEnd: sanitizeSafeText(body.coverageEnd, 10) } : {}),
+        ...(body.coverageMode === 'advance' || body.coverageMode === 'arrears' ? { coverageMode: body.coverageMode } : {}),
+        ...(sanitizeSafeText(body.rentalTerm, 40) ? { rentalTerm: sanitizeSafeText(body.rentalTerm, 40) } : {}),
         category: ['Monthly Rent', 'Security Deposit', 'Utilities Settlement', 'Maintenance Fee', 'Contract Renewal'].includes(body.category)
           ? body.category
           : 'Monthly Rent',
@@ -1269,6 +1277,11 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       }
       if (body.paymentDate !== undefined) existing.paymentDate = sanitizeSafeText(body.paymentDate, 20);
       if (body.billingPeriod !== undefined) existing.billingPeriod = sanitizeSafeText(body.billingPeriod, 60);
+      if (body.coverageStart !== undefined) existing.coverageStart = sanitizeSafeText(body.coverageStart, 10) || undefined;
+      if (body.coverageEnd !== undefined) existing.coverageEnd = sanitizeSafeText(body.coverageEnd, 10) || undefined;
+      if (body.coverageMode === 'advance' || body.coverageMode === 'arrears') existing.coverageMode = body.coverageMode;
+      else if (body.coverageMode === null || body.coverageMode === '') delete existing.coverageMode;
+      if (body.rentalTerm !== undefined) existing.rentalTerm = sanitizeSafeText(body.rentalTerm, 40) || undefined;
       if (['Monthly Rent', 'Security Deposit', 'Utilities Settlement', 'Maintenance Fee', 'Contract Renewal'].includes(body.category)) {
         existing.category = body.category;
       }

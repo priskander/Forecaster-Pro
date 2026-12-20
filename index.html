@@ -2969,9 +2969,28 @@
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Payment Date</label>
-            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="rental-pay-date" onchange="window.updateRentalPaymentTaxPreview?.()" required type="date"/>
+            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="rental-pay-date" onchange="window.updateRentalPaymentTaxPreview?.(); window.updateRentalPayCoveragePreview?.()" required type="date"/>
           </div>
         </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" for="rental-pay-coverage-start">Coverage Month</label>
+            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="rental-pay-coverage-start" onchange="window.updateRentalPaymentTaxPreview?.(); window.updateRentalPayCoveragePreview?.()" type="month"/>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" for="rental-pay-coverage-end">End Month (optional)</label>
+            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="rental-pay-coverage-end" onchange="window.updateRentalPayCoveragePreview?.()" type="month"/>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" for="rental-pay-coverage-mode">Billing Mode</label>
+            <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="rental-pay-coverage-mode" onchange="window.updateRentalPayCoveragePreview?.()">
+              <option value="auto">Auto</option>
+              <option value="advance">Advance</option>
+              <option value="arrears">Arrears</option>
+            </select>
+          </div>
+        </div>
+        <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400" id="rental-pay-coverage-hint"></p>
         <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs" id="rental-pay-tax-preview-wrap">
           <div class="flex flex-col">
             <span class="font-bold text-slate-600 dark:text-slate-300">Auto-Calculated Tax</span>
@@ -3580,8 +3599,9 @@
             <p id="rrc-val-rental-type" class="text-[11px] font-semibold text-slate-600">—</p>
           </div>
           <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
-            <p id="rrc-lbl-billing-month" class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Billing Month &amp; Payment Date</p>
+            <p id="rrc-lbl-billing-month" class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Coverage Period / Month</p>
             <p id="rrc-val-billing-month" class="text-sm font-bold text-slate-900">—</p>
+            <p id="rrc-val-rental-term" class="text-[11px] font-semibold text-slate-700">—</p>
             <p id="rrc-val-payment-date" class="text-[11px] font-mono text-slate-600 tabular-nums">—</p>
           </div>
           <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
@@ -3601,6 +3621,9 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-200">
+              <tr id="rrc-row-coverage" class="bg-slate-50">
+                <td id="rrc-val-coverage" colspan="2" class="py-2.5 px-3.5 text-[11px] font-semibold text-slate-800">Coverage: —</td>
+              </tr>
               <tr>
                 <td id="rrc-lbl-base-rent" class="py-2.5 px-3.5 font-semibold text-slate-700">Base Monthly Rent</td>
                 <td id="rrc-val-base-rent" class="py-2.5 px-3.5 text-end font-mono font-bold text-slate-900 tabular-nums">—</td>

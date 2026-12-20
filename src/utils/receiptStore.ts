@@ -73,6 +73,12 @@ export function normalizeStoredPropertyReceipt(
     scrubbed.receiptNumber || scrubbed.receiptSerial || generateReceiptNumber(fallbackIndex),
     60
   );
+  const paymentDateVal = sanitizeField(scrubbed.paymentDate || scrubbed.date || now.slice(0, 10), 20);
+  const coverageStartVal = sanitizeField(scrubbed.coverageStart || scrubbed.coverageStartPeriod || '', 10);
+  const coverageEndVal = sanitizeField(scrubbed.coverageEnd || scrubbed.coverageEndPeriod || '', 10);
+  const rawCovMode = sanitizeField(scrubbed.coverageMode || scrubbed.billingMode || '', 20).toLowerCase();
+  const coverageModeVal = rawCovMode === 'advance' || rawCovMode === 'arrears' ? rawCovMode : undefined;
+  const rentalTermVal = sanitizeField(scrubbed.rentalTerm || scrubbed.billingTerm || '', 40);
   const normalized = normalizePropertyReceipt(
     {
       ...scrubbed,
@@ -81,8 +87,12 @@ export function normalizeStoredPropertyReceipt(
       propertyNameEN: scrubbed.propertyNameEN ?? scrubbed.propertyName ?? 'Property Unit',
       propertyNameAR: scrubbed.propertyNameAR ?? '',
       unitCode: scrubbed.unitCode ?? '—',
-      paymentDate: scrubbed.paymentDate || scrubbed.date || now.slice(0, 10),
-      billingPeriod: scrubbed.billingPeriod || (scrubbed.paymentDate || scrubbed.date || now).slice(0, 7),
+      paymentDate: paymentDateVal,
+      billingPeriod: scrubbed.billingPeriod || coverageStartVal || paymentDateVal.slice(0, 7),
+      ...(coverageStartVal ? { coverageStart: coverageStartVal } : {}),
+      ...(coverageEndVal ? { coverageEnd: coverageEndVal } : {}),
+      ...(coverageModeVal ? { coverageMode: coverageModeVal } : {}),
+      ...(rentalTermVal ? { rentalTerm: rentalTermVal } : {}),
       createdAt: scrubbed.createdAt || now,
       updatedAt: scrubbed.updatedAt || now
     },

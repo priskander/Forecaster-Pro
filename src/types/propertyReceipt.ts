@@ -234,6 +234,7 @@ export interface LeaseContractRecord {
   taxPaidBy?: 'landlord' | 'tenant';
   contractRole?: 'landlord' | 'tenant' | '';
   frequency?: 'Monthly' | 'Quarterly' | 'Semi-Annual' | 'Annual';
+  billingMode?: 'advance' | 'arrears';
   nextPaymentDate?: string;
   alertDays?: number;
   documentLink?: string;
@@ -270,6 +271,10 @@ export interface PropertyReceipt {
   coTenants?: ReceiptCoTenantRef[];
   paymentDate: string;
   billingPeriod: string;
+  coverageStart?: string;
+  coverageEnd?: string;
+  coverageMode?: 'advance' | 'arrears';
+  rentalTerm?: 'Monthly' | 'Quarterly' | 'Semi-Annual' | 'Annual' | string;
   category: 'Monthly Rent' | 'Security Deposit' | 'Utilities Settlement' | 'Maintenance Fee' | 'Contract Renewal';
   paymentMethod: 'Bank Transfer' | 'Instapay' | 'Cash' | 'Cheque' | 'Card';
   baseRent: number;
