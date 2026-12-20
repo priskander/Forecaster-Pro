@@ -16,6 +16,7 @@ import {
 import { propertyApi } from '../services/propertyApi';
 import type {
   DispatchChannel,
+  LandlordProfile,
   LeaseContractRecord,
   PropertyReceipt,
   PropertyUnit,
@@ -24,7 +25,11 @@ import type {
   TenantProfile,
   UserSession
 } from '../types/propertyReceipt';
-import { mergeWorkspaceTenants } from '../utils/personalIdStore';
+import {
+  hydrateLandlordWithPersonalId,
+  mergeWorkspaceTenants,
+  syncTemplateWithLandlord
+} from '../utils/personalIdStore';
 import { canWriteWorkspaceRecords, hasPrivilege, isReadOnlyViewerSession } from '../utils/privileges';
 import { mergeWorkspaceContracts } from '../utils/contractStore';
 import { mergeWorkspaceProperties } from '../utils/propertyStore';
@@ -51,6 +56,7 @@ import { ReceiptPreviewSheet } from './ReceiptPreviewSheet';
 interface ReceiptWorkspaceProps {
   token: string;
   user: UserSession;
+  landlord?: LandlordProfile;
   properties: PropertyUnit[];
   contracts?: LeaseContractRecord[];
   tenants?: TenantProfile[];
@@ -89,6 +95,7 @@ function buildSanitizedMailtoUrl(email: string, subject: string, body: string): 
 export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   token,
   user,
+  landlord,
   properties,
   contracts = [],
   tenants = [],
@@ -139,7 +146,19 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
         .map((r, idx) => normalizePropertyReceipt(r, idx)),
     [receipts, user?.id, user?.email, user?.isDemo, refreshTick]
   );
-  const safeTemplate = useMemo(() => normalizeReceiptTemplate(template), [template]);
+  const hydratedLandlord = useMemo(
+    () => hydrateLandlordWithPersonalId(landlord, user?.id, user?.email, user?.isDemo),
+    [landlord, user?.id, user?.email, user?.isDemo, refreshTick]
+  );
+  const safeTemplate = useMemo(
+    () =>
+      syncTemplateWithLandlord(
+        normalizeReceiptTemplate(template, hydratedLandlord),
+        hydratedLandlord,
+        user?.name || user?.email
+      ),
+    [template, hydratedLandlord, user?.name, user?.email]
+  );
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | PropertyReceipt['status']>('ALL');

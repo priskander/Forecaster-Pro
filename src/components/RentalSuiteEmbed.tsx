@@ -61,7 +61,8 @@ import {
   hydrateLandlordWithPersonalId,
   mergeWorkspaceTenants,
   resolveLandlordRegistrationStatus,
-  savePersonalRentalIdentity
+  savePersonalRentalIdentity,
+  syncTemplateWithLandlord
 } from '../utils/personalIdStore';
 import { mergeWorkspaceProperties } from '../utils/propertyStore';
 import {
@@ -235,6 +236,7 @@ function RentalSuiteEmbedInner() {
           userScope?.email ?? user?.email,
           userScope?.isDemo ?? Boolean(user?.isDemo)
         );
+        norm.template = syncTemplateWithLandlord(norm.template, norm.landlord, user?.name || user?.email);
         norm.tenants = mergeWorkspaceTenants(
           norm.tenants,
           userScope?.id ?? user?.id,
@@ -290,6 +292,7 @@ function RentalSuiteEmbedInner() {
           setUser(demoUser);
           const demoWs = normalizePropertyWorkspace(getDemoMemoryWorkspace());
           demoWs.landlord = hydrateLandlordWithPersonalId(demoWs.landlord, demoUser.id, demoUser.email, true);
+          demoWs.template = syncTemplateWithLandlord(demoWs.template, demoWs.landlord, demoUser.name);
           demoWs.tenants = mergeWorkspaceTenants(demoWs.tenants, demoUser.id, demoUser.email, true);
           demoWs.properties = mergeWorkspaceProperties(demoWs.properties, demoUser.id, demoUser.email, true);
           demoWs.contracts = mergeWorkspaceContracts(demoWs.contracts, demoUser.id, demoUser.email, true);
@@ -448,6 +451,7 @@ function RentalSuiteEmbedInner() {
         const demoUser = createSyntheticDemoSession();
         const demoWs = normalizePropertyWorkspace(getDemoMemoryWorkspace());
         demoWs.landlord = hydrateLandlordWithPersonalId(demoWs.landlord, demoUser.id, demoUser.email, true);
+        demoWs.template = syncTemplateWithLandlord(demoWs.template, demoWs.landlord, demoUser.name);
         demoWs.tenants = mergeWorkspaceTenants(demoWs.tenants, demoUser.id, demoUser.email, true);
         demoWs.properties = mergeWorkspaceProperties(demoWs.properties, demoUser.id, demoUser.email, true);
         demoWs.contracts = mergeWorkspaceContracts(demoWs.contracts, demoUser.id, demoUser.email, true);
@@ -457,8 +461,16 @@ function RentalSuiteEmbedInner() {
         const curUser = userRef.current;
         setWorkspace(prev => {
           if (!prev) return prev;
+          const nextLandlord = hydrateLandlordWithPersonalId(
+            prev.landlord,
+            curUser?.id,
+            curUser?.email,
+            Boolean(curUser?.isDemo)
+          );
           return {
             ...prev,
+            landlord: nextLandlord,
+            template: syncTemplateWithLandlord(prev.template, nextLandlord, curUser?.name || curUser?.email),
             properties: mergeWorkspaceProperties(prev.properties || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo)),
             tenants: mergeWorkspaceTenants(prev.tenants || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo)),
             contracts: mergeWorkspaceContracts(prev.contracts || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo)),
@@ -654,7 +666,16 @@ function RentalSuiteEmbedInner() {
       ...nextLandlord,
       status: resolveLandlordRegistrationStatus(nextLandlord)
     };
-    setWorkspace(prev => (prev ? { ...prev, landlord: normalized } : prev));
+    setWorkspace(prev =>
+      prev
+        ? {
+            ...prev,
+            landlord: normalized,
+            template: syncTemplateWithLandlord(prev.template, normalized, user?.name || user?.email)
+          }
+        : prev
+    );
+    dispatchReceiptWorkspaceRefresh();
   };
 
   const handleTenantAdded = (tenant: TenantProfile) => {
@@ -1009,6 +1030,7 @@ function RentalSuiteEmbedInner() {
             <ReceiptWorkspace
               token={token}
               user={user}
+              landlord={workspace.landlord}
               properties={workspace.properties || []}
               contracts={workspace.contracts || []}
               tenants={workspace.tenants || []}

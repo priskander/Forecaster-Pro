@@ -744,38 +744,57 @@
     }
   }
 
-  function resolveLandlordDisplayName(lang, contract, unit) {
-    const safeLang = normalizeReceiptLang(lang);
-    const cSnap = contract && contract.landlordSnapshot && typeof contract.landlordSnapshot === 'object'
-      ? contract.landlordSnapshot
-      : null;
-    const fromContract = contract && (safeLang === 'ar'
-      ? ((cSnap && cSnap.nameAR) || contract.landlordNameAR || contract.landlordName)
-      : (contract.landlordNameEN || contract.landlordName || (cSnap && cSnap.nameAR)));
-    if (sanitizeReceiptText(fromContract, 120)) return sanitizeReceiptText(fromContract, 120);
-    const fromUnit = unit && (safeLang === 'ar' ? (unit.landlordNameAR || unit.landlordName) : (unit.landlordNameEN || unit.landlordName));
-    if (sanitizeReceiptText(fromUnit, 120)) return sanitizeReceiptText(fromUnit, 120);
+  const PLACEHOLDER_LANDLORD_NAMES = new Set([
+    'property owner',
+    'landlord',
+    'owner',
+    'مالك',
+    'المالك',
+    'المؤجر',
+    'مالك العقار',
+    'المالك / المؤجر',
+    'المالك/المؤجر',
+    'مالك / مؤجر',
+    'المالك / مهاجر',
+    'مالك / مهاجر',
+    'المالك/مهاجر',
+    'مالك/مهاجر'
+  ]);
 
-    try {
-      const idStoreKey = rentalIsDemo() ? 'pro_demo_personal_rental_id_v1' : 'pro_personal_rental_id_v1';
-      const storeObj = rentalIsDemo()
-        ? (typeof sessionStorage !== 'undefined' ? sessionStorage : null)
-        : (typeof localStorage !== 'undefined' ? localStorage : null);
-      const idData = readStorageJsonSafe(storeObj, idStoreKey);
-      if (idData && typeof idData === 'object') {
-        const scopedKeys = Object.keys(idData).filter(k => !BLOCKED_RENTAL_PROTO_KEYS.has(k));
-        const directName = safeLang === 'ar' ? (idData.nameAR || idData.nameEN) : (idData.nameEN || idData.nameAR);
-        if (sanitizeReceiptText(directName, 120)) return sanitizeReceiptText(directName, 120);
-        for (let i = 0; i < scopedKeys.length; i++) {
-          const entry = idData[scopedKeys[i]];
-          if (entry && typeof entry === 'object') {
-            const scopedName = safeLang === 'ar' ? (entry.nameAR || entry.nameEN) : (entry.nameEN || entry.nameAR);
-            if (sanitizeReceiptText(scopedName, 120)) return sanitizeReceiptText(scopedName, 120);
-          }
-        }
-      }
-    } catch (_) {}
+  function isPlaceholderLandlordName(val) {
+    const clean = sanitizeReceiptText(val, 140).replace(/\s+/g, ' ').toLowerCase();
+    if (!clean) return true;
+    return PLACEHOLDER_LANDLORD_NAMES.has(clean);
+  }
 
+  function readLandlordNameAR(rec) {
+    if (!rec || typeof rec !== 'object') return '';
+    return sanitizeReceiptText(
+      rec.nameAR || rec.nameAr || rec.fullNameAR || rec.fullNameAr || rec.ownerNameAR || rec.ownerNameAr || rec.fullName || '',
+      140
+    );
+  }
+
+  function readLandlordNameEN(rec) {
+    if (!rec || typeof rec !== 'object') return '';
+    return sanitizeReceiptText(
+      rec.nameEN || rec.nameEn || rec.fullNameEN || rec.fullNameEn || rec.ownerNameEN || rec.ownerNameEn || '',
+      120
+    );
+  }
+
+  function isLandlordRoleEntry(rec) {
+    if (!rec || typeof rec !== 'object') return false;
+    if (rec.isLandlord === true || rec.isOwner === true) return true;
+    const tokens = [rec.role, rec.partyType, rec.type, rec.entityType, rec.kind, rec.accountRole];
+    for (let i = 0; i < tokens.length; i++) {
+      const clean = sanitizeReceiptText(tokens[i], 40).toLowerCase();
+      if (clean === 'landlord' || clean === 'owner') return true;
+    }
+    return false;
+  }
+
+  function getMainAccountFallbackName() {
     try {
       const authUser = window.ForecasterAuth && typeof window.ForecasterAuth.getUser === 'function'
         ? window.ForecasterAuth.getUser()
@@ -783,7 +802,6 @@
       const authName = authUser && (authUser.fullName || authUser.name || authUser.displayName || authUser.businessName || authUser.username);
       if (sanitizeReceiptText(authName, 120)) return sanitizeReceiptText(authName, 120);
     } catch (_) {}
-
     try {
       if (typeof localStorage !== 'undefined') {
         const prof = readStorageJsonSafe(localStorage, 'forecaster_profile_user') || readStorageJsonSafe(localStorage, 'forecaster_auth_user');
@@ -791,6 +809,177 @@
         if (sanitizeReceiptText(profName, 120)) return sanitizeReceiptText(profName, 120);
       }
     } catch (_) {}
+    return '';
+  }
+
+  function readSavedLandlordIdentityRecord() {
+    const isDemo = rentalIsDemo();
+    const candidates = [];
+    const scopeKeys = [];
+    const pushScope = (val) => {
+      const clean = sanitizeReceiptText(val, 120);
+      if (clean && scopeKeys.indexOf(clean) === -1 && !BLOCKED_RENTAL_PROTO_KEYS.has(clean)) {
+        scopeKeys.push(clean);
+      }
+    };
+    const pushCandidate = (raw) => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+      const nameAR = readLandlordNameAR(raw);
+      const nameEN = readLandlordNameEN(raw);
+      const nationalId = sanitizeReceiptText(raw.nationalId || raw.idNumber || '', 30);
+      const addressAR = sanitizeReceiptText(raw.addressAR || '', 240);
+      const instapayPhone = sanitizeReceiptText(raw.instapayPhone || '', 40);
+      const updatedAt = sanitizeReceiptText(raw.updatedAt || '', 40);
+      const hasDetails = Boolean(nationalId || addressAR || instapayPhone || sanitizeReceiptText(raw.idIssuePlace || '', 100));
+      const hasName = !isPlaceholderLandlordName(nameAR) || !isPlaceholderLandlordName(nameEN);
+      if (hasDetails || hasName) {
+        candidates.push({ nameAR, nameEN, nationalId, hasDetails, updatedAt, ts: Date.parse(updatedAt || '') || 0 });
+      }
+    };
+
+    try {
+      if (!isDemo) {
+        const authUser = window.ForecasterAuth && typeof window.ForecasterAuth.getUser === 'function'
+          ? window.ForecasterAuth.getUser()
+          : null;
+        if (authUser && typeof authUser === 'object') {
+          pushScope(authUser.id);
+          if (authUser.email) pushScope(String(authUser.email).toLowerCase());
+          if (authUser.personalRentalId && typeof authUser.personalRentalId === 'object') {
+            pushCandidate(authUser.personalRentalId);
+          }
+        }
+        if (typeof localStorage !== 'undefined') {
+          ['forecaster_auth_user', 'forecaster_profile_user'].forEach((k) => {
+            const u = readStorageJsonSafe(localStorage, k);
+            if (!u || typeof u !== 'object') return;
+            pushScope(u.id);
+            if (u.email) pushScope(String(u.email).toLowerCase());
+            if (u.personalRentalId && typeof u.personalRentalId === 'object') {
+              pushCandidate(u.personalRentalId);
+            }
+          });
+        }
+      }
+      pushScope('default');
+
+      const storeObj = isDemo
+        ? (typeof sessionStorage !== 'undefined' ? sessionStorage : null)
+        : (typeof localStorage !== 'undefined' ? localStorage : null);
+
+      // 1. Personal Rental ID store
+      const idStoreKey = isDemo ? 'pro_demo_personal_rental_id_v1' : 'pro_personal_rental_id_v1';
+      const idData = readStorageJsonSafe(storeObj, idStoreKey);
+      if (idData && typeof idData === 'object') {
+        if (isDemo) {
+          pushCandidate(idData);
+        } else {
+          for (let i = 0; i < scopeKeys.length; i++) {
+            const sk = scopeKeys[i];
+            if (Object.prototype.hasOwnProperty.call(idData, sk)) {
+              pushCandidate(idData[sk]);
+            }
+          }
+          if (idData.nationalId !== undefined || idData.nameAR !== undefined || idData.nameAr !== undefined || idData.fullNameAr !== undefined) {
+            pushCandidate(idData);
+          }
+          if (!candidates.length) {
+            const allKeys = Object.keys(idData).filter(k => !BLOCKED_RENTAL_PROTO_KEYS.has(k));
+            for (let i = 0; i < allKeys.length; i++) {
+              pushCandidate(idData[allKeys[i]]);
+            }
+          }
+        }
+      }
+
+      // 2. Registered Tenants store (landlord/owner-tagged records, both pending & active)
+      const tenStoreKey = isDemo ? 'pro_demo_registered_tenants_v1' : 'pro_registered_tenants_v1';
+      const tenData = readStorageJsonSafe(storeObj, tenStoreKey);
+      const scanItems = (items) => {
+        if (!Array.isArray(items)) return;
+        for (let i = 0; i < items.length; i++) {
+          if (isLandlordRoleEntry(items[i])) pushCandidate(items[i]);
+        }
+      };
+      if (Array.isArray(tenData)) {
+        scanItems(tenData);
+      } else if (tenData && typeof tenData === 'object') {
+        if (isDemo) {
+          scanItems(tenData.items);
+        } else {
+          const seenBuckets = new Set();
+          for (let i = 0; i < scopeKeys.length; i++) {
+            const sk = scopeKeys[i];
+            const bucket = Object.prototype.hasOwnProperty.call(tenData, sk) ? tenData[sk] : null;
+            if (bucket && typeof bucket === 'object') {
+              seenBuckets.add(sk);
+              scanItems(Array.isArray(bucket) ? bucket : bucket.items);
+            }
+          }
+          if (!candidates.length) {
+            Object.keys(tenData).filter(k => !BLOCKED_RENTAL_PROTO_KEYS.has(k) && !seenBuckets.has(k)).forEach((k) => {
+              const bucket = tenData[k];
+              if (bucket && typeof bucket === 'object') {
+                scanItems(Array.isArray(bucket) ? bucket : bucket.items);
+              }
+            });
+          }
+        }
+      }
+    } catch (_) {}
+
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => {
+      const aNid = a.nationalId ? 1 : 0;
+      const bNid = b.nationalId ? 1 : 0;
+      if (aNid !== bNid) return bNid - aNid;
+      const aDet = a.hasDetails ? 1 : 0;
+      const bDet = b.hasDetails ? 1 : 0;
+      if (aDet !== bDet) return bDet - aDet;
+      if (a.ts !== b.ts) return b.ts - a.ts;
+      const aNames = (!isPlaceholderLandlordName(a.nameAR) ? 1 : 0) + (!isPlaceholderLandlordName(a.nameEN) ? 1 : 0);
+      const bNames = (!isPlaceholderLandlordName(b.nameAR) ? 1 : 0) + (!isPlaceholderLandlordName(b.nameEN) ? 1 : 0);
+      return bNames - aNames;
+    });
+    return candidates[0];
+  }
+
+  function resolveLandlordDisplayName(lang, contract, unit) {
+    const safeLang = normalizeReceiptLang(lang);
+    const saved = readSavedLandlordIdentityRecord();
+    const isTenantRoleContract = Boolean(
+      contract && rentalNormalizeContractRole(contract.contractRole) === 'tenant'
+    );
+    const cSnap = contract && contract.landlordSnapshot && typeof contract.landlordSnapshot === 'object'
+      ? contract.landlordSnapshot
+      : null;
+    const rawFromContract = contract && (safeLang === 'ar'
+      ? (readLandlordNameAR(cSnap) || contract.landlordNameAR || contract.landlordNameAr || contract.landlordName)
+      : (contract.landlordNameEN || contract.landlordNameEn || contract.landlordName || readLandlordNameAR(cSnap)));
+    const fromContract = !isPlaceholderLandlordName(rawFromContract) ? sanitizeReceiptText(rawFromContract, 120) : '';
+    const rawFromUnit = unit && (safeLang === 'ar'
+      ? (unit.landlordNameAR || unit.landlordNameAr || unit.landlordName)
+      : (unit.landlordNameEN || unit.landlordNameEn || unit.landlordName));
+    const fromUnit = !isPlaceholderLandlordName(rawFromUnit) ? sanitizeReceiptText(rawFromUnit, 120) : '';
+
+    const savedAR = saved && !isPlaceholderLandlordName(saved.nameAR) ? saved.nameAR : '';
+    const savedEN = saved && !isPlaceholderLandlordName(saved.nameEN) ? saved.nameEN : '';
+    const fromSaved = safeLang === 'ar' ? (savedAR || savedEN) : (savedEN || savedAR);
+
+    if (isTenantRoleContract) {
+      if (fromContract) return fromContract;
+      if (fromUnit) return fromUnit;
+      if (fromSaved) return fromSaved;
+    } else {
+      if (fromSaved) return fromSaved;
+      if (fromContract) return fromContract;
+      if (fromUnit) return fromUnit;
+    }
+
+    if (!saved) {
+      const accountFallback = getMainAccountFallbackName();
+      if (accountFallback) return accountFallback;
+    }
 
     return safeLang === 'ar' ? 'المؤجر' : 'Landlord';
   }
@@ -1180,9 +1369,21 @@
     const paymentTypeLabel = localizeReceiptPaymentType(paymentTypeRaw, safeLang);
     const isDeposit = paymentTypeRaw.toLowerCase().includes('deposit') || paymentTypeRaw === 'security_deposit';
 
-    const landlordName = isAr
-      ? sanitizeReceiptText(model.landlordNameAR || resolveLandlordDisplayName('ar', model.contract, model.unit), 120)
-      : sanitizeReceiptText(model.landlordNameEN || resolveLandlordDisplayName('en', model.contract, model.unit), 120);
+    const resolvedLandlord = resolveLandlordDisplayName(safeLang, model.contract, model.unit);
+    const modelLandlordRaw = isAr ? model.landlordNameAR : model.landlordNameEN;
+    const savedLandlordRecord = readSavedLandlordIdentityRecord();
+    const accountNameForCmp = getMainAccountFallbackName().toLowerCase();
+    const isModelStaleAccountName = Boolean(
+      savedLandlordRecord &&
+      accountNameForCmp &&
+      sanitizeReceiptText(modelLandlordRaw, 120).toLowerCase() === accountNameForCmp
+    );
+    const landlordName =
+      resolvedLandlord && !isPlaceholderLandlordName(resolvedLandlord)
+        ? resolvedLandlord
+        : (!isPlaceholderLandlordName(modelLandlordRaw) && !isModelStaleAccountName
+            ? sanitizeReceiptText(modelLandlordRaw, 120)
+            : resolvedLandlord);
     const tenantName = isAr
       ? sanitizeReceiptText(model.tenantNameAR || model.tenantName || 'المستأجر', 120)
       : sanitizeReceiptText(model.tenantNameEN || model.tenantName || 'Tenant', 120);
@@ -1542,8 +1743,24 @@
       payment.subcategory || meta.paymentType || (txn && txn.subcategory) || payment.category || payment.paymentKind || 'Monthly Rent',
       60
     );
-    const landlordNameEN = sanitizeReceiptText(meta.landlordNameEN || payment.landlordNameEN || resolveLandlordDisplayName('en', contract, unit), 120);
-    const landlordNameAR = sanitizeReceiptText(meta.landlordNameAR || payment.landlordNameAR || resolveLandlordDisplayName('ar', contract, unit), 120);
+    const resolvedLandlordEN = resolveLandlordDisplayName('en', contract, unit);
+    const resolvedLandlordAR = resolveLandlordDisplayName('ar', contract, unit);
+    const rawMetaLandlordEN = sanitizeReceiptText(meta.landlordNameEN || payment.landlordNameEN || '', 120);
+    const rawMetaLandlordAR = sanitizeReceiptText(meta.landlordNameAR || payment.landlordNameAR || '', 120);
+    const savedLandlordCheck = readSavedLandlordIdentityRecord();
+    const acctNameCmp = getMainAccountFallbackName().toLowerCase();
+    const landlordNameEN =
+      !isPlaceholderLandlordName(resolvedLandlordEN)
+        ? resolvedLandlordEN
+        : (!isPlaceholderLandlordName(rawMetaLandlordEN) && !(savedLandlordCheck && acctNameCmp && rawMetaLandlordEN.toLowerCase() === acctNameCmp)
+            ? rawMetaLandlordEN
+            : resolvedLandlordEN);
+    const landlordNameAR =
+      !isPlaceholderLandlordName(resolvedLandlordAR)
+        ? resolvedLandlordAR
+        : (!isPlaceholderLandlordName(rawMetaLandlordAR) && !(savedLandlordCheck && acctNameCmp && rawMetaLandlordAR.toLowerCase() === acctNameCmp)
+            ? rawMetaLandlordAR
+            : resolvedLandlordAR);
     const tenantNameEN = resolveReceiptTenantDisplayName('en', contract, payment, meta, isPendingPlaceholder);
     const tenantNameAR = resolveReceiptTenantDisplayName('ar', contract, payment, meta, isPendingPlaceholder);
     const rawPhone = sanitizeReceiptText(
@@ -1619,7 +1836,15 @@
       : ((meta.payloads && typeof meta.payloads === 'object')
         ? meta.payloads
         : ((payment.localizedPayloads && typeof payment.localizedPayloads === 'object') ? payment.localizedPayloads : null));
-    model.receiptPayloads = (storedPayloads && storedPayloads.en && storedPayloads.ar && storedPayloads.en.coverageLine && storedPayloads.ar.coverageLine)
+    model.receiptPayloads = (
+      storedPayloads &&
+      storedPayloads.en &&
+      storedPayloads.ar &&
+      storedPayloads.en.coverageLine &&
+      storedPayloads.ar.coverageLine &&
+      storedPayloads.en.landlordName === landlordNameEN &&
+      storedPayloads.ar.landlordName === landlordNameAR
+    )
       ? storedPayloads
       : buildReceiptPayloads(model);
     return model;

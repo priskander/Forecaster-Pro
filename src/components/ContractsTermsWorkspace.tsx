@@ -222,7 +222,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
 
   const hydratedLandlord = useMemo(
     () => hydrateLandlordWithPersonalId(landlord, user?.id, user?.email, user?.isDemo),
-    [landlord, user?.id, user?.email, user?.isDemo]
+    [landlord, user?.id, user?.email, user?.isDemo, refreshTick]
   );
 
   // Auto-filled snapshot fields (editable)
