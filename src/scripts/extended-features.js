@@ -751,18 +751,31 @@
     'مالك',
     'المالك',
     'المؤجر',
+    'مؤجر',
+    'مهاجر',
+    'المهاجر',
     'مالك العقار',
     'المالك / المؤجر',
     'المالك/المؤجر',
+    'مالك / المؤجر',
     'مالك / مؤجر',
+    'المالك / مؤجر',
     'المالك / مهاجر',
     'مالك / مهاجر',
     'المالك/مهاجر',
     'مالك/مهاجر'
   ]);
 
+  function normalizeLandlordCompareText(val, maxLen) {
+    return sanitizeReceiptText(val, maxLen || 140)
+      .replace(/\s*\/\s*/g, ' / ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
+
   function isPlaceholderLandlordName(val) {
-    const clean = sanitizeReceiptText(val, 140).replace(/\s+/g, ' ').toLowerCase();
+    const clean = normalizeLandlordCompareText(val, 140);
     if (!clean) return true;
     return PLACEHOLDER_LANDLORD_NAMES.has(clean);
   }
@@ -770,7 +783,7 @@
   function readLandlordNameAR(rec) {
     if (!rec || typeof rec !== 'object') return '';
     return sanitizeReceiptText(
-      rec.nameAR || rec.nameAr || rec.fullNameAR || rec.fullNameAr || rec.ownerNameAR || rec.ownerNameAr || rec.fullName || '',
+      rec.nameAR || rec.nameAr || rec.fullNameAR || rec.fullNameAr || rec.ownerNameAR || rec.ownerNameAr || rec.fullName || rec.name || '',
       140
     );
   }
@@ -783,13 +796,30 @@
     );
   }
 
+  const LANDLORD_ROLE_VALUES = new Set([
+    'landlord',
+    'owner',
+    'landlord / owner',
+    'owner / landlord',
+    'both',
+    'first_party',
+    'first party',
+    'مالك',
+    'المالك',
+    'مؤجر',
+    'المؤجر'
+  ]);
+
   function isLandlordRoleEntry(rec) {
     if (!rec || typeof rec !== 'object') return false;
     if (rec.isLandlord === true || rec.isOwner === true) return true;
     const tokens = [rec.role, rec.partyType, rec.type, rec.entityType, rec.kind, rec.accountRole];
     for (let i = 0; i < tokens.length; i++) {
-      const clean = sanitizeReceiptText(tokens[i], 40).toLowerCase();
-      if (clean === 'landlord' || clean === 'owner') return true;
+      const clean = normalizeLandlordCompareText(tokens[i], 40);
+      if (!clean) continue;
+      if (LANDLORD_ROLE_VALUES.has(clean)) return true;
+      const parts = clean.split(/[\s,/|+-]+/).filter(Boolean);
+      if (parts.indexOf('landlord') !== -1 || parts.indexOf('owner') !== -1) return true;
     }
     return false;
   }
@@ -816,6 +846,7 @@
     const isDemo = rentalIsDemo();
     const candidates = [];
     const scopeKeys = [];
+    const acctLower = normalizeLandlordCompareText(getMainAccountFallbackName(), 120);
     const pushScope = (val) => {
       const clean = sanitizeReceiptText(val, 120);
       if (clean && scopeKeys.indexOf(clean) === -1 && !BLOCKED_RENTAL_PROTO_KEYS.has(clean)) {
@@ -833,7 +864,15 @@
       const hasDetails = Boolean(nationalId || addressAR || instapayPhone || sanitizeReceiptText(raw.idIssuePlace || '', 100));
       const hasName = !isPlaceholderLandlordName(nameAR) || !isPlaceholderLandlordName(nameEN);
       if (hasDetails || hasName) {
-        candidates.push({ nameAR, nameEN, nationalId, hasDetails, updatedAt, ts: Date.parse(updatedAt || '') || 0 });
+        const arNorm = normalizeLandlordCompareText(nameAR, 140);
+        const enNorm = normalizeLandlordCompareText(nameEN, 120);
+        const isAccountOnlyStub = Boolean(
+          acctLower &&
+          !hasDetails &&
+          (!arNorm || isPlaceholderLandlordName(arNorm) || arNorm === acctLower) &&
+          (!enNorm || isPlaceholderLandlordName(enNorm) || enNorm === acctLower)
+        );
+        candidates.push({ nameAR, nameEN, nationalId, hasDetails, isAccountOnlyStub, updatedAt, ts: Date.parse(updatedAt || '') || 0 });
       }
     };
 
@@ -867,32 +906,41 @@
         ? (typeof sessionStorage !== 'undefined' ? sessionStorage : null)
         : (typeof localStorage !== 'undefined' ? localStorage : null);
 
-      // 1. Personal Rental ID store
+      // 1. Personal Rental ID store (scan all scope entries without stopping on a username-only stub)
       const idStoreKey = isDemo ? 'pro_demo_personal_rental_id_v1' : 'pro_personal_rental_id_v1';
       const idData = readStorageJsonSafe(storeObj, idStoreKey);
       if (idData && typeof idData === 'object') {
         if (isDemo) {
           pushCandidate(idData);
         } else {
+          const seenIdKeys = new Set();
           for (let i = 0; i < scopeKeys.length; i++) {
             const sk = scopeKeys[i];
             if (Object.prototype.hasOwnProperty.call(idData, sk)) {
+              seenIdKeys.add(sk);
               pushCandidate(idData[sk]);
             }
           }
-          if (idData.nationalId !== undefined || idData.nameAR !== undefined || idData.nameAr !== undefined || idData.fullNameAr !== undefined) {
+          if (
+            idData.nationalId !== undefined ||
+            idData.nameAR !== undefined ||
+            idData.nameAr !== undefined ||
+            idData.fullNameAR !== undefined ||
+            idData.fullNameAr !== undefined ||
+            idData.fullName !== undefined ||
+            idData.nameEN !== undefined ||
+            idData.nameEn !== undefined
+          ) {
             pushCandidate(idData);
           }
-          if (!candidates.length) {
-            const allKeys = Object.keys(idData).filter(k => !BLOCKED_RENTAL_PROTO_KEYS.has(k));
-            for (let i = 0; i < allKeys.length; i++) {
-              pushCandidate(idData[allKeys[i]]);
-            }
+          const allKeys = Object.keys(idData).filter(k => !BLOCKED_RENTAL_PROTO_KEYS.has(k) && !seenIdKeys.has(k));
+          for (let i = 0; i < allKeys.length; i++) {
+            pushCandidate(idData[allKeys[i]]);
           }
         }
       }
 
-      // 2. Registered Tenants store (landlord/owner-tagged records, both pending & active)
+      // 2. Registered Tenants store (landlord/owner-tagged records, both pending & active, regardless of case/whitespace)
       const tenStoreKey = isDemo ? 'pro_demo_registered_tenants_v1' : 'pro_registered_tenants_v1';
       const tenData = readStorageJsonSafe(storeObj, tenStoreKey);
       const scanItems = (items) => {
@@ -916,14 +964,22 @@
               scanItems(Array.isArray(bucket) ? bucket : bucket.items);
             }
           }
-          if (!candidates.length) {
-            Object.keys(tenData).filter(k => !BLOCKED_RENTAL_PROTO_KEYS.has(k) && !seenBuckets.has(k)).forEach((k) => {
-              const bucket = tenData[k];
-              if (bucket && typeof bucket === 'object') {
-                scanItems(Array.isArray(bucket) ? bucket : bucket.items);
-              }
-            });
-          }
+          Object.keys(tenData).filter(k => !BLOCKED_RENTAL_PROTO_KEYS.has(k) && !seenBuckets.has(k)).forEach((k) => {
+            const bucket = tenData[k];
+            if (bucket && typeof bucket === 'object') {
+              scanItems(Array.isArray(bucket) ? bucket : bucket.items);
+            }
+          });
+        }
+      }
+
+      // 3. Legacy / synced rental tenants store (non-demo only)
+      if (!isDemo && storeObj) {
+        const legacyTenData = readStorageJsonSafe(storeObj, 'pro_rental_tenants_v1');
+        if (Array.isArray(legacyTenData)) {
+          scanItems(legacyTenData);
+        } else if (legacyTenData && typeof legacyTenData === 'object') {
+          scanItems(legacyTenData.items);
         }
       }
     } catch (_) {}
@@ -936,6 +992,9 @@
       const aDet = a.hasDetails ? 1 : 0;
       const bDet = b.hasDetails ? 1 : 0;
       if (aDet !== bDet) return bDet - aDet;
+      const aStub = a.isAccountOnlyStub ? 1 : 0;
+      const bStub = b.isAccountOnlyStub ? 1 : 0;
+      if (aStub !== bStub) return aStub - bStub;
       if (a.ts !== b.ts) return b.ts - a.ts;
       const aNames = (!isPlaceholderLandlordName(a.nameAR) ? 1 : 0) + (!isPlaceholderLandlordName(a.nameEN) ? 1 : 0);
       const bNames = (!isPlaceholderLandlordName(b.nameAR) ? 1 : 0) + (!isPlaceholderLandlordName(b.nameEN) ? 1 : 0);

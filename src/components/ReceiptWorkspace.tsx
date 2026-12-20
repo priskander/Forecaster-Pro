@@ -147,8 +147,16 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     [receipts, user?.id, user?.email, user?.isDemo, refreshTick]
   );
   const hydratedLandlord = useMemo(
-    () => hydrateLandlordWithPersonalId(landlord, user?.id, user?.email, user?.isDemo),
-    [landlord, user?.id, user?.email, user?.isDemo, refreshTick]
+    () =>
+      hydrateLandlordWithPersonalId(
+        landlord,
+        user?.id,
+        user?.email,
+        user?.isDemo,
+        user?.name || user?.email,
+        mergedTenants
+      ),
+    [landlord, user?.id, user?.email, user?.isDemo, user?.name, mergedTenants, refreshTick]
   );
   const safeTemplate = useMemo(
     () =>

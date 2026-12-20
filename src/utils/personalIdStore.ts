@@ -152,18 +152,31 @@ const PLACEHOLDER_LANDLORD_NAMES = new Set([
   'مالك',
   'المالك',
   'المؤجر',
+  'مؤجر',
+  'مهاجر',
+  'المهاجر',
   'مالك العقار',
   'المالك / المؤجر',
   'المالك/المؤجر',
+  'مالك / المؤجر',
   'مالك / مؤجر',
+  'المالك / مؤجر',
   'المالك / مهاجر',
   'مالك / مهاجر',
   'المالك/مهاجر',
   'مالك/مهاجر'
 ]);
 
+function normalizeComparableText(val: unknown, maxLen = 140): string {
+  return sanitizeField(val, maxLen)
+    .replace(/\s*\/\s*/g, ' / ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 export function isPlaceholderLandlordName(val: unknown): boolean {
-  const clean = sanitizeField(val, 140).replace(/\s+/g, ' ').toLowerCase();
+  const clean = normalizeComparableText(val, 140);
   if (!clean) return true;
   return PLACEHOLDER_LANDLORD_NAMES.has(clean);
 }
@@ -177,6 +190,7 @@ function readLandlordNameARFromRaw(raw: Record<string, any>): string {
     sanitizeField(raw.ownerNameAR, 140) ||
     sanitizeField(raw.ownerNameAr, 140) ||
     sanitizeField(raw.fullName, 140) ||
+    sanitizeField(raw.name, 140) ||
     ''
   );
 }
@@ -193,14 +207,31 @@ function readLandlordNameENFromRaw(raw: Record<string, any>): string {
   );
 }
 
+const LANDLORD_ROLE_VALUES = new Set([
+  'landlord',
+  'owner',
+  'landlord / owner',
+  'owner / landlord',
+  'both',
+  'first_party',
+  'first party',
+  'مالك',
+  'المالك',
+  'مؤجر',
+  'المؤجر'
+]);
+
 function isLandlordRoleRecord(raw: unknown): boolean {
   if (!raw || typeof raw !== 'object') return false;
   const rec = raw as Record<string, any>;
   if (rec.isLandlord === true || rec.isOwner === true) return true;
   const roleTokens = [rec.role, rec.partyType, rec.type, rec.entityType, rec.kind, rec.accountRole];
   for (const token of roleTokens) {
-    const clean = sanitizeField(token, 40).toLowerCase();
-    if (clean === 'landlord' || clean === 'owner') return true;
+    const clean = normalizeComparableText(token, 40);
+    if (!clean) continue;
+    if (LANDLORD_ROLE_VALUES.has(clean)) return true;
+    const parts = clean.split(/[\s,/|+-]+/).filter(Boolean);
+    if (parts.some(p => p === 'landlord' || p === 'owner')) return true;
   }
   return false;
 }
@@ -208,7 +239,8 @@ function isLandlordRoleRecord(raw: unknown): boolean {
 export function normalizePersonalIdentity(raw: Partial<PersonalRentalIdentity> | null | undefined): PersonalRentalIdentity {
   const src = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
   const nationalId = sanitizeField(src.nationalId ?? src.idNumber, 30);
-  const explicitStatus = src.status === 'pending' && !nationalId ? 'pending' : normalizeRegistrationStatus(src.status, Boolean(nationalId));
+  const rawStatus = sanitizeField(src.status, 30).toLowerCase();
+  const explicitStatus = rawStatus === 'pending' && !nationalId ? 'pending' : normalizeRegistrationStatus(src.status, Boolean(nationalId));
   return {
     nameAR: readLandlordNameARFromRaw(src),
     nameEN: readLandlordNameENFromRaw(src),
@@ -245,9 +277,21 @@ function hasAnyLandlordIdentitySignal(identity: PersonalRentalIdentity | null | 
   );
 }
 
-function pickBestPersonalIdentity(candidates: PersonalRentalIdentity[]): PersonalRentalIdentity | null {
+function pickBestPersonalIdentity(
+  candidates: PersonalRentalIdentity[],
+  accountFallbackName?: string
+): PersonalRentalIdentity | null {
   const valid = candidates.filter(hasAnyLandlordIdentitySignal);
   if (valid.length === 0) return candidates[0] || null;
+  const acctLower = normalizeComparableText(accountFallbackName, 120);
+  const isAccountOnlyStub = (id: PersonalRentalIdentity) => {
+    if (!acctLower || hasPersonalIdDetails(id)) return false;
+    const ar = normalizeComparableText(id.nameAR, 140);
+    const en = normalizeComparableText(id.nameEN, 120);
+    const arOk = !ar || isPlaceholderLandlordName(ar) || ar === acctLower;
+    const enOk = !en || isPlaceholderLandlordName(en) || en === acctLower;
+    return arOk && enOk;
+  };
   return valid.sort((a, b) => {
     const aNid = sanitizeField(a.nationalId) ? 1 : 0;
     const bNid = sanitizeField(b.nationalId) ? 1 : 0;
@@ -255,6 +299,9 @@ function pickBestPersonalIdentity(candidates: PersonalRentalIdentity[]): Persona
     const aDetails = hasPersonalIdDetails(a) ? 1 : 0;
     const bDetails = hasPersonalIdDetails(b) ? 1 : 0;
     if (aDetails !== bDetails) return bDetails - aDetails;
+    const aStub = isAccountOnlyStub(a) ? 1 : 0;
+    const bStub = isAccountOnlyStub(b) ? 1 : 0;
+    if (aStub !== bStub) return aStub - bStub;
     const aTime = Date.parse(a.updatedAt || '') || 0;
     const bTime = Date.parse(b.updatedAt || '') || 0;
     if (aTime !== bTime) return bTime - aTime;
@@ -295,9 +342,9 @@ function readCandidateScopeKeys(userId?: string, email?: string, demoMode = fals
 function readLandlordRecordsFromTenantStore(
   userId?: string,
   email?: string,
-  demoMode = false
+  demoMode = false,
+  extraTenantRecords?: unknown[]
 ): PersonalRentalIdentity[] {
-  if (typeof window === 'undefined') return [];
   const out: PersonalRentalIdentity[] = [];
   const pushItems = (items: unknown) => {
     if (!Array.isArray(items)) return;
@@ -307,40 +354,49 @@ function readLandlordRecordsFromTenantStore(
       }
     }
   };
+  pushItems(extraTenantRecords);
+  if (typeof window === 'undefined') return out;
   try {
     if (demoMode) {
       const rawDemo = window.sessionStorage.getItem(DEMO_REGISTERED_TENANTS_KEY);
-      if (!rawDemo) return [];
-      const parsedDemo = JSON.parse(rawDemo);
-      if (Array.isArray(parsedDemo)) {
-        pushItems(parsedDemo);
-      } else if (parsedDemo && typeof parsedDemo === 'object') {
-        pushItems((parsedDemo as any).items);
+      if (rawDemo) {
+        const parsedDemo = JSON.parse(rawDemo);
+        if (Array.isArray(parsedDemo)) {
+          pushItems(parsedDemo);
+        } else if (parsedDemo && typeof parsedDemo === 'object') {
+          pushItems((parsedDemo as any).items);
+        }
       }
       return out;
     }
     const rawMap = window.localStorage.getItem(REGISTERED_TENANTS_STORAGE_KEY);
-    if (!rawMap) return [];
-    const parsedMap = JSON.parse(rawMap);
-    if (Array.isArray(parsedMap)) {
-      pushItems(parsedMap);
-      return out;
-    }
-    if (parsedMap && typeof parsedMap === 'object') {
-      const scopeKeys = readCandidateScopeKeys(userId, email, false);
-      const checked = new Set<string>();
-      for (const k of scopeKeys) {
-        const bucket = (parsedMap as Record<string, any>)[k];
-        if (bucket && typeof bucket === 'object') {
-          checked.add(k);
-          pushItems(Array.isArray(bucket) ? bucket : bucket.items);
+    if (rawMap) {
+      const parsedMap = JSON.parse(rawMap);
+      if (Array.isArray(parsedMap)) {
+        pushItems(parsedMap);
+      } else if (parsedMap && typeof parsedMap === 'object') {
+        const scopeKeys = readCandidateScopeKeys(userId, email, false);
+        const checked = new Set<string>();
+        for (const k of scopeKeys) {
+          const bucket = (parsedMap as Record<string, any>)[k];
+          if (bucket && typeof bucket === 'object') {
+            checked.add(k);
+            pushItems(Array.isArray(bucket) ? bucket : bucket.items);
+          }
         }
-      }
-      if (out.length === 0) {
         for (const [k, bucket] of Object.entries(parsedMap as Record<string, any>)) {
           if (checked.has(k) || !bucket || typeof bucket !== 'object') continue;
           pushItems(Array.isArray(bucket) ? bucket : bucket.items);
         }
+      }
+    }
+    const rawLegacy = window.localStorage.getItem('pro_rental_tenants_v1');
+    if (rawLegacy) {
+      const parsedLegacy = JSON.parse(rawLegacy);
+      if (Array.isArray(parsedLegacy)) {
+        pushItems(parsedLegacy);
+      } else if (parsedLegacy && typeof parsedLegacy === 'object') {
+        pushItems((parsedLegacy as any).items);
       }
     }
   } catch {
@@ -349,8 +405,17 @@ function readLandlordRecordsFromTenantStore(
   return out;
 }
 
-export function loadPersonalRentalIdentity(userId?: string, email?: string, isDemo?: boolean): PersonalRentalIdentity | null {
-  if (typeof window === 'undefined') return null;
+export function loadPersonalRentalIdentity(
+  userId?: string,
+  email?: string,
+  isDemo?: boolean,
+  extraTenantRecords?: unknown[],
+  accountFallbackName?: string
+): PersonalRentalIdentity | null {
+  if (typeof window === 'undefined') {
+    const extra = readLandlordRecordsFromTenantStore(userId, email, Boolean(isDemo), extraTenantRecords);
+    return pickBestPersonalIdentity(extra, accountFallbackName);
+  }
   const demoMode = isClientDemoSession(isDemo);
   const candidates: PersonalRentalIdentity[] = [];
 
@@ -360,8 +425,8 @@ export function loadPersonalRentalIdentity(userId?: string, email?: string, isDe
       if (demoRaw) {
         candidates.push(normalizePersonalIdentity(JSON.parse(demoRaw)));
       }
-      candidates.push(...readLandlordRecordsFromTenantStore(userId, email, true));
-      return pickBestPersonalIdentity(candidates);
+      candidates.push(...readLandlordRecordsFromTenantStore(userId, email, true, extraTenantRecords));
+      return pickBestPersonalIdentity(candidates, accountFallbackName);
     }
 
     const rawMap = window.localStorage.getItem(PERSONAL_ID_STORAGE_KEY);
@@ -369,20 +434,30 @@ export function loadPersonalRentalIdentity(userId?: string, email?: string, isDe
       const parsed = JSON.parse(rawMap);
       if (parsed && typeof parsed === 'object') {
         const scopeKeys = readCandidateScopeKeys(userId, email, false);
+        const seenScope = new Set<string>();
         for (const k of scopeKeys) {
           const entry = (parsed as Record<string, any>)[k];
           if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+            seenScope.add(k);
             candidates.push(normalizePersonalIdentity(entry));
           }
         }
-        if ((parsed as Record<string, any>).nationalId !== undefined || (parsed as Record<string, any>).nameAR !== undefined || (parsed as Record<string, any>).nameAr !== undefined) {
+        if (
+          (parsed as Record<string, any>).nationalId !== undefined ||
+          (parsed as Record<string, any>).nameAR !== undefined ||
+          (parsed as Record<string, any>).nameAr !== undefined ||
+          (parsed as Record<string, any>).fullNameAR !== undefined ||
+          (parsed as Record<string, any>).fullNameAr !== undefined ||
+          (parsed as Record<string, any>).fullName !== undefined ||
+          (parsed as Record<string, any>).nameEN !== undefined ||
+          (parsed as Record<string, any>).nameEn !== undefined
+        ) {
           candidates.push(normalizePersonalIdentity(parsed));
         }
-        if (!candidates.some(hasAnyLandlordIdentitySignal)) {
-          for (const entry of Object.values(parsed as Record<string, any>)) {
-            if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
-              candidates.push(normalizePersonalIdentity(entry));
-            }
+        for (const [k, entry] of Object.entries(parsed as Record<string, any>)) {
+          if (seenScope.has(k)) continue;
+          if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+            candidates.push(normalizePersonalIdentity(entry));
           }
         }
       }
@@ -398,13 +473,13 @@ export function loadPersonalRentalIdentity(userId?: string, email?: string, isDe
       }
     }
 
-    // Also include landlord/owner-tagged entries saved inside pro_registered_tenants_v1 (both pending & active)
-    candidates.push(...readLandlordRecordsFromTenantStore(userId, email, false));
+    // Also include landlord/owner-tagged entries saved inside pro_registered_tenants_v1, pro_rental_tenants_v1, and caller-provided tenants (both pending & active)
+    candidates.push(...readLandlordRecordsFromTenantStore(userId, email, false, extraTenantRecords));
   } catch {
     // ignore storage/parse failures
   }
 
-  return pickBestPersonalIdentity(candidates);
+  return pickBestPersonalIdentity(candidates, accountFallbackName);
 }
 
 export function savePersonalRentalIdentity(
@@ -469,7 +544,9 @@ export function hydrateLandlordWithPersonalId(
   landlord: Partial<LandlordProfile> | null | undefined,
   userId?: string,
   email?: string,
-  isDemo?: boolean
+  isDemo?: boolean,
+  accountFallbackName?: string,
+  tenantRecords?: unknown[]
 ): LandlordProfile {
   const base: LandlordProfile = {
     nameEN: sanitizeField(landlord?.nameEN, 120) || 'Property Owner',
@@ -485,27 +562,33 @@ export function hydrateLandlordWithPersonalId(
     status: resolveLandlordRegistrationStatus(landlord)
   };
 
-  const personal = loadPersonalRentalIdentity(userId, email, isDemo);
+  const personal = loadPersonalRentalIdentity(userId, email, isDemo, tenantRecords, accountFallbackName);
   if (!personal) return base;
 
-  const baseHasPlaceholderAR = isPlaceholderLandlordName(base.nameAR);
-  const baseHasPlaceholderEN = isPlaceholderLandlordName(base.nameEN);
+  const cleanAccount = normalizeComparableText(accountFallbackName, 120);
+  const baseMatchesAccountEN = Boolean(cleanAccount && normalizeComparableText(base.nameEN, 120) === cleanAccount);
+  const baseMatchesAccountAR = Boolean(cleanAccount && normalizeComparableText(base.nameAR, 140) === cleanAccount);
+  const baseHasPlaceholderAR = isPlaceholderLandlordName(base.nameAR) || baseMatchesAccountAR;
+  const baseHasPlaceholderEN = isPlaceholderLandlordName(base.nameEN) || baseMatchesAccountEN;
   const personalHasId = hasPersonalIdDetails(personal);
   const personalNameAR = !isPlaceholderLandlordName(personal.nameAR) ? personal.nameAR : '';
   const personalNameEN = !isPlaceholderLandlordName(personal.nameEN) ? personal.nameEN : '';
+  const hasSavedPersonalSignal = Boolean(personalHasId || personalNameAR || personalNameEN);
   const personalNewer = Boolean(personal.updatedAt && (Date.parse(personal.updatedAt) || 0) > 0 && !base.nationalId);
-  const preferPersonal = personalHasId && (!base.nationalId || baseHasPlaceholderAR || baseHasPlaceholderEN || personalNewer);
+  const preferPersonal = Boolean(
+    hasSavedPersonalSignal && (!base.nationalId || baseHasPlaceholderAR || baseHasPlaceholderEN || personalNewer)
+  );
 
   const merged: LandlordProfile = {
     ...base,
     nameEN:
       (personalNameEN && (baseHasPlaceholderEN || preferPersonal))
         ? personalNameEN
-        : (!baseHasPlaceholderEN ? base.nameEN : (personalNameEN || personalNameAR || base.nameEN)),
+        : (!baseHasPlaceholderEN && !preferPersonal ? base.nameEN : (personalNameEN || personalNameAR || base.nameEN)),
     nameAR:
       (personalNameAR && (baseHasPlaceholderAR || preferPersonal))
         ? personalNameAR
-        : (!baseHasPlaceholderAR ? base.nameAR : (personalNameAR || personalNameEN || base.nameAR)),
+        : (!baseHasPlaceholderAR && !preferPersonal ? base.nameAR : (personalNameAR || personalNameEN || base.nameAR)),
     nationalId: base.nationalId || personal.nationalId,
     nationalityAR: base.nationalityAR || personal.nationalityAR,
     religionAR: base.religionAR || personal.religionAR,
@@ -524,25 +607,31 @@ export function syncTemplateWithLandlord<T extends { landlordNameEN?: string; la
   landlord: Partial<LandlordProfile> | null | undefined,
   accountFallbackName?: string
 ): T {
-  const cleanAccount = sanitizeField(accountFallbackName, 120);
+  const cleanAccount = normalizeComparableText(accountFallbackName, 120);
   const landlordRawAR = landlord ? readLandlordNameARFromRaw(landlord as Record<string, any>) : '';
   const landlordRawEN = landlord ? readLandlordNameENFromRaw(landlord as Record<string, any>) : '';
+  const validLandlordAR = !isPlaceholderLandlordName(landlordRawAR) ? landlordRawAR : '';
+  const landlordENIsAccount = Boolean(
+    cleanAccount && normalizeComparableText(landlordRawEN, 120) === cleanAccount
+  );
   const hasLandlordRecord = Boolean(
     landlord && (
       sanitizeField(landlord.nationalId) ||
       sanitizeField(landlord.addressAR) ||
       sanitizeField(landlord.instapayPhone) ||
-      !isPlaceholderLandlordName(landlordRawAR) ||
-      !isPlaceholderLandlordName(landlordRawEN)
+      validLandlordAR ||
+      (!isPlaceholderLandlordName(landlordRawEN) && !landlordENIsAccount)
     )
   );
-  const validLandlordAR = !isPlaceholderLandlordName(landlordRawAR) ? landlordRawAR : '';
-  const validLandlordEN = !isPlaceholderLandlordName(landlordRawEN) ? landlordRawEN : '';
+  const validLandlordEN =
+    !isPlaceholderLandlordName(landlordRawEN) && (!hasLandlordRecord || !landlordENIsAccount)
+      ? landlordRawEN
+      : '';
   const tplAR = sanitizeField(template?.landlordNameAR, 140);
   const tplEN = sanitizeField(template?.landlordNameEN, 120);
   const validTplAR = !isPlaceholderLandlordName(tplAR) ? tplAR : '';
   const validTplEN =
-    !isPlaceholderLandlordName(tplEN) && (!hasLandlordRecord || tplEN.toLowerCase() !== cleanAccount.toLowerCase())
+    !isPlaceholderLandlordName(tplEN) && (!hasLandlordRecord || normalizeComparableText(tplEN, 120) !== cleanAccount)
       ? tplEN
       : '';
 
@@ -550,13 +639,13 @@ export function syncTemplateWithLandlord<T extends { landlordNameEN?: string; la
     validLandlordAR ||
     validTplAR ||
     validLandlordEN ||
-    (!hasLandlordRecord && cleanAccount ? cleanAccount : '') ||
+    (!hasLandlordRecord && cleanAccount ? sanitizeField(accountFallbackName, 120) : '') ||
     'المؤجر';
   const nextEN =
     validLandlordEN ||
     validTplEN ||
     validLandlordAR ||
-    (!hasLandlordRecord && cleanAccount ? cleanAccount : '') ||
+    (!hasLandlordRecord && cleanAccount ? sanitizeField(accountFallbackName, 120) : '') ||
     'Property Owner';
 
   return {
@@ -571,18 +660,49 @@ export function normalizeTenantProfile(
   raw: Partial<TenantProfile> | null | undefined,
   fallbackIdx = 0
 ): TenantProfile {
-  const src = raw && typeof raw === 'object' ? raw : {};
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
   const now = new Date().toISOString();
+  const extraMeta: Record<string, unknown> = {};
+  for (const key of [
+    'role',
+    'partyType',
+    'type',
+    'entityType',
+    'kind',
+    'accountRole',
+    'isLandlord',
+    'isOwner',
+    'nameAR',
+    'nameAr',
+    'nameEN',
+    'nameEn',
+    'fullNameAR',
+    'fullNameAr',
+    'fullNameEN',
+    'fullNameEn',
+    'ownerNameAR',
+    'ownerNameAr',
+    'ownerNameEN',
+    'ownerNameEn',
+    'instapayPhone',
+    'contactPhone',
+    'contactEmail'
+  ]) {
+    if (src[key] !== undefined && src[key] !== null && src[key] !== '') {
+      extraMeta[key] = src[key];
+    }
+  }
   const normalized: TenantProfile = {
+    ...(extraMeta as Partial<TenantProfile>),
     id: sanitizeField(src.id, 80) || `ten_local_${Date.now()}_${fallbackIdx}`,
-    fullName: sanitizeField(src.fullName, 140),
-    nationalId: sanitizeField(src.nationalId, 30),
+    fullName: sanitizeField(src.fullName || src.name || src.nameAR || src.nameAr || src.nameEN || src.nameEn, 140),
+    nationalId: sanitizeField(src.nationalId ?? src.idNumber, 30),
     idIssuePlace: sanitizeField(src.idIssuePlace, 100),
     nationalityAR: sanitizeField(src.nationalityAR || 'مصري الجنسية', 60) || 'مصري الجنسية',
     religionAR: sanitizeField(src.religionAR, 60),
     addressAR: sanitizeField(src.addressAR, 240),
-    phone: sanitizeField(src.phone, 40),
-    email: sanitizeField(src.email, 120),
+    phone: sanitizeField(src.phone ?? src.contactPhone ?? src.instapayPhone, 40),
+    email: sanitizeField(src.email ?? src.contactEmail, 120),
     updatedAt: sanitizeField(src.updatedAt, 40) || now
   };
   normalized.status = resolveTenantRegistrationStatus({ ...normalized, status: src.status });
@@ -808,6 +928,8 @@ if (typeof window !== 'undefined') {
     hydrateRegisteredTenantsFromBackup,
     mergeWorkspaceTenants,
     loadLocalTenants,
+    loadPersonalRentalIdentity,
+    hydrateLandlordWithPersonalId,
     getCurrentUserScopeKey
   };
 }

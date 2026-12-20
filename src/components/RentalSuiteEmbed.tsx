@@ -223,44 +223,34 @@ function RentalSuiteEmbedInner() {
   );
 
   const loadWorkspace = useCallback(
-    async (activeToken: string, userScope?: { id?: string; email?: string; isDemo?: boolean }) => {
+    async (activeToken: string, userScope?: { id?: string; email?: string; name?: string; isDemo?: boolean }) => {
       if (!activeToken) return;
       setLoadingWorkspace(true);
       setWorkspaceLoadError('');
       try {
-        const res = await propertyApi.fetchWorkspace(activeToken, userScope);
+        const scopeId = userScope?.id ?? user?.id;
+        const scopeEmail = userScope?.email ?? user?.email;
+        const scopeDemo = userScope?.isDemo ?? Boolean(user?.isDemo);
+        const accountName = userScope?.name ?? user?.name ?? user?.email;
+        const res = await propertyApi.fetchWorkspace(activeToken, {
+          id: scopeId,
+          email: scopeEmail,
+          isDemo: scopeDemo
+        });
         const norm = normalizePropertyWorkspace(res.workspace);
+        norm.tenants = mergeWorkspaceTenants(norm.tenants, scopeId, scopeEmail, scopeDemo);
         norm.landlord = hydrateLandlordWithPersonalId(
           norm.landlord,
-          userScope?.id ?? user?.id,
-          userScope?.email ?? user?.email,
-          userScope?.isDemo ?? Boolean(user?.isDemo)
+          scopeId,
+          scopeEmail,
+          scopeDemo,
+          accountName,
+          norm.tenants
         );
-        norm.template = syncTemplateWithLandlord(norm.template, norm.landlord, user?.name || user?.email);
-        norm.tenants = mergeWorkspaceTenants(
-          norm.tenants,
-          userScope?.id ?? user?.id,
-          userScope?.email ?? user?.email,
-          userScope?.isDemo ?? Boolean(user?.isDemo)
-        );
-        norm.properties = mergeWorkspaceProperties(
-          norm.properties,
-          userScope?.id ?? user?.id,
-          userScope?.email ?? user?.email,
-          userScope?.isDemo ?? Boolean(user?.isDemo)
-        );
-        norm.contracts = mergeWorkspaceContracts(
-          norm.contracts,
-          userScope?.id ?? user?.id,
-          userScope?.email ?? user?.email,
-          userScope?.isDemo ?? Boolean(user?.isDemo)
-        );
-        norm.receipts = mergeWorkspaceReceipts(
-          norm.receipts,
-          userScope?.id ?? user?.id,
-          userScope?.email ?? user?.email,
-          userScope?.isDemo ?? Boolean(user?.isDemo)
-        );
+        norm.template = syncTemplateWithLandlord(norm.template, norm.landlord, accountName);
+        norm.properties = mergeWorkspaceProperties(norm.properties, scopeId, scopeEmail, scopeDemo);
+        norm.contracts = mergeWorkspaceContracts(norm.contracts, scopeId, scopeEmail, scopeDemo);
+        norm.receipts = mergeWorkspaceReceipts(norm.receipts, scopeId, scopeEmail, scopeDemo);
         setWorkspace(norm);
         auditLogger.flushOfflineQueue().catch(() => {});
       } catch (err: any) {
@@ -271,7 +261,7 @@ function RentalSuiteEmbedInner() {
         setLoadingWorkspace(false);
       }
     },
-    [auditLogger, notify, user?.email, user?.id, user?.isDemo]
+    [auditLogger, notify, user?.email, user?.id, user?.isDemo, user?.name]
   );
 
   const resolveSessionAndWorkspace = useCallback(async () => {
@@ -291,9 +281,16 @@ function RentalSuiteEmbedInner() {
           setToken(DEMO_MEMORY_TOKEN);
           setUser(demoUser);
           const demoWs = normalizePropertyWorkspace(getDemoMemoryWorkspace());
-          demoWs.landlord = hydrateLandlordWithPersonalId(demoWs.landlord, demoUser.id, demoUser.email, true);
-          demoWs.template = syncTemplateWithLandlord(demoWs.template, demoWs.landlord, demoUser.name);
           demoWs.tenants = mergeWorkspaceTenants(demoWs.tenants, demoUser.id, demoUser.email, true);
+          demoWs.landlord = hydrateLandlordWithPersonalId(
+            demoWs.landlord,
+            demoUser.id,
+            demoUser.email,
+            true,
+            demoUser.name,
+            demoWs.tenants
+          );
+          demoWs.template = syncTemplateWithLandlord(demoWs.template, demoWs.landlord, demoUser.name);
           demoWs.properties = mergeWorkspaceProperties(demoWs.properties, demoUser.id, demoUser.email, true);
           demoWs.contracts = mergeWorkspaceContracts(demoWs.contracts, demoUser.id, demoUser.email, true);
           demoWs.receipts = mergeWorkspaceReceipts(demoWs.receipts, demoUser.id, demoUser.email, true);
@@ -338,6 +335,7 @@ function RentalSuiteEmbedInner() {
           await loadWorkspace(activeTok, {
             id: resolvedUser.id,
             email: resolvedUser.email,
+            name: resolvedUser.name,
             isDemo: Boolean(resolvedUser.isDemo)
           });
           return;
@@ -354,6 +352,7 @@ function RentalSuiteEmbedInner() {
             await loadWorkspace(fallbackTok, {
               id: res.user.id,
               email: res.user.email,
+              name: res.user.name,
               isDemo: Boolean(res.user.isDemo)
             });
             return;
@@ -450,9 +449,16 @@ function RentalSuiteEmbedInner() {
       if (typeof window !== 'undefined' && window.__forecasterClientDemoMode === true) {
         const demoUser = createSyntheticDemoSession();
         const demoWs = normalizePropertyWorkspace(getDemoMemoryWorkspace());
-        demoWs.landlord = hydrateLandlordWithPersonalId(demoWs.landlord, demoUser.id, demoUser.email, true);
-        demoWs.template = syncTemplateWithLandlord(demoWs.template, demoWs.landlord, demoUser.name);
         demoWs.tenants = mergeWorkspaceTenants(demoWs.tenants, demoUser.id, demoUser.email, true);
+        demoWs.landlord = hydrateLandlordWithPersonalId(
+          demoWs.landlord,
+          demoUser.id,
+          demoUser.email,
+          true,
+          demoUser.name,
+          demoWs.tenants
+        );
+        demoWs.template = syncTemplateWithLandlord(demoWs.template, demoWs.landlord, demoUser.name);
         demoWs.properties = mergeWorkspaceProperties(demoWs.properties, demoUser.id, demoUser.email, true);
         demoWs.contracts = mergeWorkspaceContracts(demoWs.contracts, demoUser.id, demoUser.email, true);
         demoWs.receipts = mergeWorkspaceReceipts(demoWs.receipts, demoUser.id, demoUser.email, true);
@@ -461,18 +467,22 @@ function RentalSuiteEmbedInner() {
         const curUser = userRef.current;
         setWorkspace(prev => {
           if (!prev) return prev;
+          const nextTenants = mergeWorkspaceTenants(prev.tenants || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo));
+          const accountName = curUser?.name || curUser?.email;
           const nextLandlord = hydrateLandlordWithPersonalId(
             prev.landlord,
             curUser?.id,
             curUser?.email,
-            Boolean(curUser?.isDemo)
+            Boolean(curUser?.isDemo),
+            accountName,
+            nextTenants
           );
           return {
             ...prev,
             landlord: nextLandlord,
-            template: syncTemplateWithLandlord(prev.template, nextLandlord, curUser?.name || curUser?.email),
+            template: syncTemplateWithLandlord(prev.template, nextLandlord, accountName),
             properties: mergeWorkspaceProperties(prev.properties || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo)),
-            tenants: mergeWorkspaceTenants(prev.tenants || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo)),
+            tenants: nextTenants,
             contracts: mergeWorkspaceContracts(prev.contracts || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo)),
             receipts: mergeWorkspaceReceipts(prev.receipts || [], curUser?.id, curUser?.email, Boolean(curUser?.isDemo))
           };
@@ -481,6 +491,7 @@ function RentalSuiteEmbedInner() {
           void loadWorkspaceRef.current(tokenRef.current, curUser ? {
             id: curUser.id,
             email: curUser.email,
+            name: curUser.name,
             isDemo: Boolean(curUser.isDemo)
           } : undefined);
         } else {
