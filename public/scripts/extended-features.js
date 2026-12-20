@@ -2011,47 +2011,318 @@
     return true;
   };
 
-  window.triggerRentalReceiptPrint = function (mode) {
-    if (!_activeRentalReceiptModel) return;
-    renderRentalReceiptModal();
-    const covRow = typeof document !== 'undefined' && typeof document.getElementById === 'function'
-      ? document.getElementById('rrc-row-coverage')
+  function waitForReceiptCaptureFrames() {
+    const waitFonts = (typeof document !== 'undefined' && document.fonts && document.fonts.ready)
+      ? Promise.resolve(document.fonts.ready).catch(function () {})
+      : Promise.resolve();
+    return waitFonts.then(function () {
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        return new Promise(function (resolve) {
+          window.requestAnimationFrame(function () {
+            window.requestAnimationFrame(resolve);
+          });
+        });
+      }
+      return new Promise(function (resolve) { setTimeout(resolve, 32); });
+    });
+  }
+
+  function validateReceiptCaptureElement(el, label) {
+    if (!el) {
+      console.error('[Receipt PDF Capture] Aborted: missing element #' + label);
+      return { ok: false, reason: 'missing' };
+    }
+    if (el.isConnected === false) {
+      console.error('[Receipt PDF Capture] Aborted: detached element #' + label);
+      return { ok: false, reason: 'detached' };
+    }
+    const style = (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function')
+      ? window.getComputedStyle(el)
       : null;
+    const rect = (typeof el.getBoundingClientRect === 'function')
+      ? el.getBoundingClientRect()
+      : { width: el.offsetWidth || 0, height: el.offsetHeight || 0 };
+    const isHidden = (el.classList && typeof el.classList.contains === 'function' && el.classList.contains('hidden')) ||
+      (style && (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0));
+    const hasZeroSize = !rect || rect.width <= 0 || rect.height <= 0;
+    if (isHidden || hasZeroSize) {
+      console.error('[Receipt PDF Capture] Aborted: #' + label + ' is ' + (isHidden ? 'hidden' : '0x0'), {
+        width: rect ? rect.width : 0,
+        height: rect ? rect.height : 0,
+        display: style ? style.display : undefined,
+        visibility: style ? style.visibility : undefined,
+        opacity: style ? style.opacity : undefined
+      });
+      return { ok: false, reason: isHidden ? 'hidden' : 'zero-size' };
+    }
+    return { ok: true, width: rect.width, height: rect.height };
+  }
+
+  function sanitizeReceiptImagesForCapture(rootEl) {
+    const restoreEntries = [];
+    const restore = function () {
+      restoreEntries.forEach(function (entry) {
+        if (entry.el && entry.el.style) {
+          entry.el.style.visibility = entry.visibility;
+        }
+      });
+    };
+    if (!rootEl || typeof rootEl.querySelectorAll !== 'function') {
+      return Promise.resolve(restore);
+    }
+    const imgs = Array.prototype.slice.call(rootEl.querySelectorAll('img'));
+    if (!imgs.length) return Promise.resolve(restore);
+
+    const tasks = imgs.map(function (img) {
+      const waitLoad = (!img.complete)
+        ? new Promise(function (resolve) {
+            let done = false;
+            const finish = function () {
+              if (done) return;
+              done = true;
+              img.removeEventListener('load', finish);
+              img.removeEventListener('error', finish);
+              resolve();
+            };
+            img.addEventListener('load', finish);
+            img.addEventListener('error', finish);
+            setTimeout(finish, 2000);
+          })
+        : Promise.resolve();
+
+      return waitLoad.then(function () {
+        if (!img.complete || img.naturalWidth === 0) {
+          console.warn('[Receipt PDF Capture] Hiding unloaded image during capture:', img.getAttribute('src') || '(no src)');
+          restoreEntries.push({ el: img, visibility: img.style ? img.style.visibility : '' });
+          if (img.style) img.style.visibility = 'hidden';
+          return;
+        }
+        try {
+          if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+            const probe = document.createElement('canvas');
+            probe.width = 1;
+            probe.height = 1;
+            const ctx = probe.getContext && probe.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(img, 0, 0, 1, 1);
+              probe.toDataURL('image/png');
+            }
+          }
+        } catch (err) {
+          console.warn('[Receipt PDF Capture] Tainted cross-origin image skipped safely:', img.getAttribute('src') || '(no src)', err && err.name);
+          restoreEntries.push({ el: img, visibility: img.style ? img.style.visibility : '' });
+          if (img.style) img.style.visibility = 'hidden';
+        }
+      });
+    });
+
+    return Promise.all(tasks).then(function () { return restore; });
+  }
+
+  window.triggerRentalReceiptPrint = async function (mode) {
+    const isAr = _activeRentalReceiptLang === 'ar';
+    if (!_activeRentalReceiptModel) {
+      console.error('[Receipt PDF Capture] Aborted: no active rental receipt model.');
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(
+          isAr ? 'لا يوجد إيصال نشط لتصديره كملف PDF.' : 'No active receipt loaded to export.',
+          'error'
+        );
+      }
+      return false;
+    }
+
+    renderRentalReceiptModal();
+
+    const doc = typeof document !== 'undefined' ? document : null;
+    const body = doc ? doc.body : null;
+    const backdrop = doc && typeof doc.getElementById === 'function'
+      ? doc.getElementById('rental-receipt-modal-backdrop')
+      : null;
+    const card = doc && typeof doc.getElementById === 'function'
+      ? doc.getElementById('printable-rental-receipt-card')
+      : null;
+
+    if (!card) {
+      console.error('[Receipt PDF Capture] Aborted: #printable-rental-receipt-card not found in DOM.');
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(
+          isAr ? 'تعذر تصدير PDF: عنصر الإيصال غير موجود.' : 'Unable to export PDF: receipt element is missing.',
+          'error'
+        );
+      }
+      return false;
+    }
+
+    const dir = isAr ? 'rtl' : 'ltr';
+    const langCode = isAr ? 'ar' : 'en';
+    const prevBackdropHidden = Boolean(backdrop && backdrop.classList && backdrop.classList.contains('hidden'));
+    const prevBackdropStyle = backdrop && backdrop.style ? {
+      display: backdrop.style.display,
+      visibility: backdrop.style.visibility,
+      opacity: backdrop.style.opacity
+    } : null;
+    const prevCardStyle = card.style ? {
+      backgroundColor: card.style.backgroundColor,
+      color: card.style.color,
+      visibility: card.style.visibility,
+      opacity: card.style.opacity,
+      display: card.style.display
+    } : null;
+    const covRow = doc && typeof doc.getElementById === 'function'
+      ? doc.getElementById('rrc-row-coverage')
+      : null;
+    const prevCovStyle = covRow && covRow.style ? {
+      display: covRow.style.display,
+      visibility: covRow.style.visibility,
+      backgroundColor: covRow.style.backgroundColor,
+      color: covRow.style.color
+    } : null;
+
+    if (backdrop) {
+      if (backdrop.classList && typeof backdrop.classList.remove === 'function') backdrop.classList.remove('hidden');
+      if (backdrop.style) {
+        backdrop.style.display = 'flex';
+        backdrop.style.visibility = 'visible';
+        backdrop.style.opacity = '1';
+      }
+    }
+
+    if (typeof card.setAttribute === 'function') {
+      card.setAttribute('dir', dir);
+      card.setAttribute('lang', langCode);
+    }
+    if (card.style) {
+      card.style.display = 'block';
+      card.style.backgroundColor = '#ffffff';
+      card.style.color = '#0f172a';
+      card.style.visibility = 'visible';
+      card.style.opacity = '1';
+    }
+
     if (covRow) {
       if (covRow.classList && typeof covRow.classList.remove === 'function') covRow.classList.remove('hidden');
-      if (covRow.style) covRow.style.display = 'table-row';
+      if (typeof covRow.setAttribute === 'function') {
+        covRow.setAttribute('dir', dir);
+        covRow.setAttribute('lang', langCode);
+      }
+      if (covRow.style) {
+        covRow.style.display = 'table-row';
+        covRow.style.visibility = 'visible';
+        covRow.style.backgroundColor = '#f8fafc';
+        covRow.style.color = '#0f172a';
+      }
     }
-    const isAr = _activeRentalReceiptLang === 'ar';
-    const body = typeof document !== 'undefined' ? document.body : null;
+
     if (body && body.dataset) {
       body.dataset.printTarget = 'rental-receipt';
-      body.dataset.printLang = isAr ? 'ar' : 'en';
+      body.dataset.printLang = langCode;
     }
+
+    let cleaned = false;
+    let restoreImages = function () {};
+    let fallbackTimer = null;
     const cleanup = function () {
+      if (cleaned) return;
+      cleaned = true;
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      try { restoreImages(); } catch (_) {}
       if (body && body.dataset && body.dataset.printTarget === 'rental-receipt') {
         delete body.dataset.printTarget;
         delete body.dataset.printLang;
       }
+      if (card.style && prevCardStyle) {
+        card.style.backgroundColor = prevCardStyle.backgroundColor;
+        card.style.color = prevCardStyle.color;
+        card.style.visibility = prevCardStyle.visibility;
+        card.style.opacity = prevCardStyle.opacity;
+        card.style.display = prevCardStyle.display;
+      }
+      if (covRow && covRow.style && prevCovStyle) {
+        covRow.style.display = prevCovStyle.display;
+        covRow.style.visibility = prevCovStyle.visibility;
+        covRow.style.backgroundColor = prevCovStyle.backgroundColor;
+        covRow.style.color = prevCovStyle.color;
+      }
+      if (backdrop && prevBackdropStyle) {
+        if (prevBackdropHidden && backdrop.classList && typeof backdrop.classList.add === 'function') {
+          backdrop.classList.add('hidden');
+        }
+        if (backdrop.style) {
+          backdrop.style.display = prevBackdropStyle.display;
+          backdrop.style.visibility = prevBackdropStyle.visibility;
+          backdrop.style.opacity = prevBackdropStyle.opacity;
+        }
+      }
     };
-    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      const onAfterPrint = function () {
-        cleanup();
-        window.removeEventListener('afterprint', onAfterPrint);
-      };
-      window.addEventListener('afterprint', onAfterPrint);
-    }
-    if (mode === 'pdf' && typeof window.triggerToast === 'function') {
-      window.triggerToast(
-        isAr ? 'اختر "حفظ كـ PDF" من نافذة الطباعة لحفظ الإيصال.' : 'Select "Save as PDF" as the destination in the print dialog.',
-        'info'
-      );
-    }
+
     try {
+      restoreImages = await sanitizeReceiptImagesForCapture(card);
+      await waitForReceiptCaptureFrames();
+
+      const cardCheck = validateReceiptCaptureElement(card, 'printable-rental-receipt-card');
+      if (!cardCheck.ok) {
+        cleanup();
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast(
+            isAr
+              ? 'تعذر تصدير PDF: عنصر الإيصال مخفي أو بدون أبعاد صالحة.'
+              : 'Unable to export PDF: receipt capture element is hidden or 0x0.',
+            'error'
+          );
+        }
+        return false;
+      }
+
+      if (covRow) {
+        const covCheck = validateReceiptCaptureElement(covRow, 'rrc-row-coverage');
+        if (!covCheck.ok) {
+          cleanup();
+          if (typeof window.triggerToast === 'function') {
+            window.triggerToast(
+              isAr
+                ? 'تعذر تصدير PDF: صف فترة التغطية غير ظاهر أو بدون أبعاد صالحة.'
+                : 'Unable to export PDF: receipt coverage-period row is hidden or 0x0.',
+              'error'
+            );
+          }
+          return false;
+        }
+      }
+
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        const onAfterPrint = function () {
+          cleanup();
+          window.removeEventListener('afterprint', onAfterPrint);
+        };
+        window.addEventListener('afterprint', onAfterPrint);
+      }
+
+      if (mode === 'pdf' && typeof window.triggerToast === 'function') {
+        window.triggerToast(
+          isAr ? 'اختر "حفظ كـ PDF" من نافذة الطباعة لحفظ الإيصال.' : 'Select "Save as PDF" as the destination in the print dialog.',
+          'info'
+        );
+      }
+
+      fallbackTimer = setTimeout(cleanup, 30000);
       if (typeof window !== 'undefined' && typeof window.print === 'function') {
         window.print();
       }
-    } finally {
-      setTimeout(cleanup, 1200);
+      return true;
+    } catch (err) {
+      console.error('[Receipt PDF Capture] Unexpected capture error:', err);
+      cleanup();
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(
+          isAr ? 'فشل تصدير الإيصال كملف PDF.' : 'Failed to export receipt PDF.',
+          'error'
+        );
+      }
+      return false;
     }
   };
 

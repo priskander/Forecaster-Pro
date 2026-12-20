@@ -886,22 +886,212 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       onNotify('error', 'Missing "receipt:dispatch" privilege.');
       return;
     }
+
+    const waitForCaptureFrames = async () => {
+      try {
+        if (document.fonts && document.fonts.ready) {
+          await document.fonts.ready;
+        }
+      } catch {
+        // Ignore font readiness rejections and continue to rAF frames.
+      }
+      await new Promise<void>(resolve => {
+        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+      });
+    };
+
+    const validateCaptureNode = (el: HTMLElement | null, label: string) => {
+      if (!el) {
+        console.error(`[Receipt PDF Capture] Aborted: missing element #${label}`);
+        return { ok: false, reason: 'missing' as const };
+      }
+      if (!el.isConnected) {
+        console.error(`[Receipt PDF Capture] Aborted: detached element #${label}`);
+        return { ok: false, reason: 'detached' as const };
+      }
+      const style = window.getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      const hidden =
+        el.classList.contains('hidden') ||
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        Number(style.opacity) === 0;
+      const zeroSize = rect.width <= 0 || rect.height <= 0;
+      if (hidden || zeroSize) {
+        console.error(`[Receipt PDF Capture] Aborted: #${label} is ${hidden ? 'hidden' : '0x0'}`, {
+          width: rect.width,
+          height: rect.height,
+          display: style.display,
+          visibility: style.visibility,
+          opacity: style.opacity
+        });
+        return { ok: false, reason: hidden ? ('hidden' as const) : ('zero-size' as const) };
+      }
+      return { ok: true as const };
+    };
+
+    const sanitizeImagesForCapture = async (root: HTMLElement) => {
+      const hiddenImgs: Array<{ el: HTMLImageElement; prevVisibility: string }> = [];
+      const imgs = Array.from(root.querySelectorAll('img'));
+      await Promise.all(
+        imgs.map(async img => {
+          if (!img.complete) {
+            await new Promise<void>(resolve => {
+              const done = () => {
+                img.removeEventListener('load', done);
+                img.removeEventListener('error', done);
+                resolve();
+              };
+              img.addEventListener('load', done);
+              img.addEventListener('error', done);
+              window.setTimeout(done, 2000);
+            });
+          }
+          if (!img.complete || img.naturalWidth === 0) {
+            console.warn('[Receipt PDF Capture] Hiding unloaded image during capture:', img.getAttribute('src') || '(no src)');
+            hiddenImgs.push({ el: img, prevVisibility: img.style.visibility });
+            img.style.visibility = 'hidden';
+            return;
+          }
+          try {
+            const probe = document.createElement('canvas');
+            probe.width = 1;
+            probe.height = 1;
+            const ctx = probe.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(img, 0, 0, 1, 1);
+              probe.toDataURL('image/png');
+            }
+          } catch (imgErr: any) {
+            console.warn('[Receipt PDF Capture] Tainted cross-origin image skipped safely:', img.getAttribute('src') || '(no src)', imgErr?.name);
+            hiddenImgs.push({ el: img, prevVisibility: img.style.visibility });
+            img.style.visibility = 'hidden';
+          }
+        })
+      );
+      return () => {
+        hiddenImgs.forEach(({ el, prevVisibility }) => {
+          el.style.visibility = prevVisibility;
+        });
+      };
+    };
+
+    const preSheet = document.getElementById('printable-receipt-sheet');
+    if (!validateCaptureNode(preSheet, 'printable-receipt-sheet').ok) {
+      onNotify('error', `Unable to export ${channel}: receipt preview element is missing, hidden, or 0x0.`);
+      return;
+    }
+
+    let cleanupPrint: (() => void) | null = null;
     try {
       const userScope = { id: user?.id, email: user?.email, isDemo: Boolean(user?.isDemo) };
       const res = await propertyApi.dispatchReceipt(token, receipt.id, channel, receipt.tenantName, userScope);
       onReceiptUpdated(res.receipt);
-      document.body.dataset.printTarget = 'receipt';
-      const cleanupPrint = () => {
-        delete document.body.dataset.printTarget;
-        window.removeEventListener('afterprint', cleanupPrint);
+
+      const sheet = document.getElementById('printable-receipt-sheet');
+      if (!sheet) {
+        console.error('[Receipt PDF Capture] Aborted: #printable-receipt-sheet unmounted before capture.');
+        onNotify('error', `Unable to export ${channel}: receipt element is not mounted.`);
+        return;
+      }
+
+      const covRow = document.getElementById('receipt-row-coverage');
+      const isArOnly = previewLang === 'ar';
+      const dir = isArOnly ? 'rtl' : 'ltr';
+      const langCode = isArOnly ? 'ar' : 'en';
+
+      const prevSheetStyles = {
+        backgroundColor: sheet.style.backgroundColor,
+        color: sheet.style.color,
+        visibility: sheet.style.visibility,
+        opacity: sheet.style.opacity,
+        dir: sheet.getAttribute('dir'),
+        lang: sheet.getAttribute('lang')
       };
-      window.addEventListener('afterprint', cleanupPrint);
-      window.print();
-      window.setTimeout(() => {
+      const prevCovStyles = covRow
+        ? {
+            display: covRow.style.display,
+            visibility: covRow.style.visibility,
+            backgroundColor: covRow.style.backgroundColor,
+            color: covRow.style.color
+          }
+        : null;
+
+      sheet.setAttribute('dir', dir);
+      sheet.setAttribute('lang', langCode);
+      sheet.style.backgroundColor = '#ffffff';
+      sheet.style.color = '#0f172a';
+      sheet.style.visibility = 'visible';
+      sheet.style.opacity = '1';
+
+      if (covRow) {
+        covRow.classList.remove('hidden');
+        covRow.style.display = 'table-row';
+        covRow.style.visibility = 'visible';
+        covRow.style.backgroundColor = '#f8fafc';
+        covRow.style.color = '#0f172a';
+      }
+
+      document.body.dataset.printTarget = 'receipt';
+      document.body.dataset.printLang = langCode;
+
+      let cleaned = false;
+      let restoreImages = () => {};
+      let fallbackTimer: number | null = null;
+      cleanupPrint = () => {
+        if (cleaned) return;
+        cleaned = true;
+        if (fallbackTimer !== null) {
+          window.clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
+        restoreImages();
+        delete document.body.dataset.printTarget;
+        delete document.body.dataset.printLang;
+        sheet.style.backgroundColor = prevSheetStyles.backgroundColor;
+        sheet.style.color = prevSheetStyles.color;
+        sheet.style.visibility = prevSheetStyles.visibility;
+        sheet.style.opacity = prevSheetStyles.opacity;
+        if (prevSheetStyles.dir !== null) sheet.setAttribute('dir', prevSheetStyles.dir);
+        else sheet.removeAttribute('dir');
+        if (prevSheetStyles.lang !== null) sheet.setAttribute('lang', prevSheetStyles.lang);
+        else sheet.removeAttribute('lang');
+        if (covRow && prevCovStyles) {
+          covRow.style.display = prevCovStyles.display;
+          covRow.style.visibility = prevCovStyles.visibility;
+          covRow.style.backgroundColor = prevCovStyles.backgroundColor;
+          covRow.style.color = prevCovStyles.color;
+        }
+      };
+
+      restoreImages = await sanitizeImagesForCapture(sheet);
+      await waitForCaptureFrames();
+
+      if (!validateCaptureNode(sheet, 'printable-receipt-sheet').ok) {
         cleanupPrint();
-      }, 1500);
+        onNotify('error', `Unable to export ${channel}: receipt capture element is hidden or 0x0.`);
+        return;
+      }
+      if (covRow && !validateCaptureNode(covRow, 'receipt-row-coverage').ok) {
+        cleanupPrint();
+        onNotify('error', `Unable to export ${channel}: receipt coverage-period row is hidden or 0x0.`);
+        return;
+      }
+
+      const onAfterPrint = () => {
+        cleanupPrint?.();
+        window.removeEventListener('afterprint', onAfterPrint);
+      };
+      window.addEventListener('afterprint', onAfterPrint);
+      fallbackTimer = window.setTimeout(() => {
+        window.removeEventListener('afterprint', onAfterPrint);
+        cleanupPrint?.();
+      }, 30000);
+
+      window.print();
       onNotify('success', `${channel} dispatch recorded for ${receipt.receiptNumber}.`);
     } catch (err: any) {
+      cleanupPrint?.();
       onNotify('error', err?.message || `Failed to log ${channel} dispatch.`);
     }
   };
