@@ -5295,21 +5295,16 @@
   window.getHistoricalExpenseForecast = window.getHistoricalFinancialForecast;
 
   window.getActiveAllocationsMonth = function() {
-    const selected = window.allocationsSelectedMonth || localStorage.getItem('pro_allocations_month') || 'auto';
-    if (selected !== 'auto') return selected;
-
-    const monthSet = new Set();
-    (window.transactions || []).forEach(t => {
-      if (t.date && t.date.length >= 7) monthSet.add(t.date.slice(0, 7));
-    });
-    const sorted = Array.from(monthSet).sort().reverse();
-    return sorted[0] || new Date().toISOString().slice(0, 7);
+    // Allocation/forecast view is strictly live (current calendar month).
+    // Period inspection (previous / next months) lives in the Reports tab only.
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   };
 
   window.setAllocationsMonth = function(val) {
-    window.allocationsSelectedMonth = val;
-    safePersistLocalKey('pro_allocations_month', val);
-    window.renderAllViews();
+    // Legacy entry point: period switching now belongs to Reports.
+    if (typeof window.setReportsPeriod === 'function') window.setReportsPeriod(val);
+    else window.renderAllViews();
   };
 
   window.populateAllocationsMonthFilter = function() {
@@ -5823,6 +5818,12 @@
       ? totalRegisteredIncome 
       : (window.budgetLimits.income > 0 ? window.budgetLimits.income : (totalAllRegisteredIncome > 0 ? totalAllRegisteredIncome : window.budgetLimits.expense));
 
+    let liveAlloc = null;
+    try {
+      liveAlloc = (window.ForecasterAllocation && typeof window.ForecasterAllocation.compute === 'function')
+        ? window.ForecasterAllocation.compute({}) : null;
+    } catch (e) { console.warn('liveAlloc error:', e?.name || 'WARN'); }
+
     const expenseEntriesToRender = Object.entries(window.expenseAllocationBlueprint || {});
     const extraExpenseCats = new Set([
       ...Object.keys(expenseByCategory),
@@ -5863,6 +5864,13 @@
         forecastSource = `${data.pct}%`;
       }
 
+      // Live Fixed/Variable + 50/30/20 blended forecast overrides the legacy per-category forecast
+      const liveCat = liveAlloc && liveAlloc.cats ? liveAlloc.cats[name] : null;
+      if (liveCat) {
+        forecasted = liveCat.forecast;
+        forecastSource = window.ForecasterAllocation.sourceLabel(liveCat, liveAlloc.buckets[liveCat.bucket]);
+      }
+
       totalForecastedExpense += forecasted;
       const registered = expenseByCategory[name] || 0;
       const pct = forecasted > 0
@@ -5893,6 +5901,7 @@
               <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${data.color}"></span>
               <span class="text-xs leading-none select-none shrink-0">${window.getCategoryIcon ? window.getCategoryIcon(name) : '🏷️'}</span>
               <span class="font-bold text-slate-800 dark:text-slate-200 truncate">${window.escapeHtml(displayExpName)}</span>
+              ${window.ForecasterAllocation ? window.ForecasterAllocation.tagHtml(name) : ''}
               <span class="text-[10px] text-slate-400 shrink-0 font-medium" title="${forecastSource}">(${forecastSource})</span>
             </div>
             <span class="text-[11px] font-bold ${isOver ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'} font-mono shrink-0">
@@ -12594,7 +12603,7 @@
 
     const incActualsMap = {};
     const expActualsMap = {};
-    (window.transactions || []).forEach(t => {
+    (window.__insightsScopedTxns || window.transactions || []).forEach(t => {
       const cat = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (t.category || 'Others');
       const amt = parseFloat(t.amount || 0);
       if (t.type === 'income') incActualsMap[cat] = (incActualsMap[cat] || 0) + amt;
@@ -13083,7 +13092,9 @@
     const container = document.getElementById('insight-report-content');
     if (!container) return;
 
-    const txns = Array.isArray(window.transactions) ? window.transactions : [];
+    const txns = (typeof window.getReportsScopedTransactions === 'function')
+      ? window.getReportsScopedTransactions()
+      : (Array.isArray(window.transactions) ? window.transactions : []);
     const expenseTxns = txns.filter(t => t.type === 'expense');
     const incomeTxns = txns.filter(t => t.type === 'income');
     const totalSpent = expenseTxns.reduce((sum, t) => sum + parseFloat(t.amount || 0), 0);
@@ -13092,7 +13103,9 @@
     const activeId = window.activeInsightId || 'spending';
 
     if (activeId === 'insights') {
-      const data = window.computeFinancialInsightsData();
+      const data = (typeof window.computeInsightsForReportsPeriod === 'function')
+        ? window.computeInsightsForReportsPeriod()
+        : window.computeFinancialInsightsData();
       const alertCount = data.alerts.length;
       container.innerHTML = `
         <div class="space-y-5 font-medium animate-in fade-in duration-200">
@@ -15584,4 +15597,606 @@
   });
   // Initialise early so canStageBinary() is ready before the first attach.
   openDb();
+})();
+
+
+/* ============================================================================
+ * MONTHLY ALLOCATION & FORECASTING — Fixed/Variable + 50/30/20 + historical/live blend
+ * Additive block. Live-only allocation view; period inspection lives in Reports.
+ *  - Category classification (costType: fixed|variable, bucket: essentials|wants|savings)
+ *    with auto-backfill of unmapped categories (persisted only via existing customCategories).
+ *  - Per-bucket forecast target = income x (3-month historical spend share | strict 50/30/20).
+ *  - Fixed expenses are locked at their scheduled amount; the rest of the bucket is spread across
+ *    variable categories weighted by their 3-month average spend (equal split without history).
+ * ========================================================================== */
+(function () {
+  'use strict';
+  if (window.ForecasterAllocation) return;
+
+  var BUCKETS = ['essentials', 'wants', 'savings'];
+  var BASE_PCT = { essentials: 0.5, wants: 0.3, savings: 0.2 };
+  var COMPLETED_STATUSES = { completed: 1, closed: 1, cancelled: 1, canceled: 1, paid: 1 };
+
+  // Defaults for every built-in expense category (keys are lower-case).
+  var DEFAULTS = {
+    'rent': ['fixed', 'essentials'],
+    'groceries': ['variable', 'essentials'],
+    'utilities': ['variable', 'essentials'],
+    'medical': ['variable', 'essentials'],
+    'transportation': ['variable', 'essentials'],
+    'education': ['variable', 'essentials'],
+    'halan installment': ['fixed', 'essentials'],
+    'fawry installment': ['fixed', 'essentials'],
+    'valu installment': ['fixed', 'essentials'],
+    'bank / credit card installment': ['fixed', 'essentials'],
+    'other installments': ['fixed', 'essentials'],
+    'bank & transfer fees': ['variable', 'essentials'],
+    'tobacco': ['variable', 'wants'],
+    'pet supplies': ['variable', 'wants'],
+    'entertainment': ['variable', 'wants'],
+    'subscriptions': ['fixed', 'wants'],
+    'fast food / work meals': ['variable', 'wants'],
+    'others': ['variable', 'wants'],
+    'god savings': ['variable', 'savings'],
+    'savings / investments': ['variable', 'savings']
+  };
+
+  // Keyword inference for custom / unmapped names (English + Arabic).
+  var SAVINGS_RE = /(saving|emergency|invest|pension|retire|ادخار|مدخر|طوارئ|استثمار|معاش)/i;
+  var ESSENTIAL_RE = /(rent|housing|mortgage|electric|water|gas bill|utilit|internet|grocer|supermarket|transport|fuel|petrol|gasoline|uber|taxi|\bbus\b|metro|medic|pharmac|doctor|hospital|clinic|health|insurance|loan|installment|debt|credit card|tuition|school|إيجار|سكن|كهرباء|مياه|غاز|إنترنت|بقالة|سوبر|مواصلات|بنزين|وقود|صيدلية|دواء|علاج|طبيب|مستشفى|تأمين|قسط|أقساط|دين|قرض|مصروفات مدرسية)/i;
+  var WANTS_RE = /(dining|restaurant|cafe|coffee|entertain|shopping|cloth|fashion|subscription|netflix|game|travel|vacation|gift|hobby|beauty|salon|ترفيه|مطعم|كافيه|قهوة|تسوق|ملابس|اشتراك|سفر|هدايا)/i;
+  var FIXED_RE = /(rent|mortgage|installment|loan|subscription|insurance|tuition|internet|إيجار|قسط|أقساط|قرض|اشتراك|تأمين)/i;
+
+  var L = {
+    en: {
+      flow: 'Income → Essentials / Wants / Savings',
+      income: 'Income',
+      essentials: 'Essentials', wants: 'Wants', savings: 'Savings',
+      essShort: 'Ess', wantsShort: 'Wants', savShort: 'Save',
+      target: '50/30/20 Target', fixed: 'Fixed', variableLive: 'Variable (Live)',
+      histForecast: 'Historical Forecast', variance: 'Variance', overage: 'Overage',
+      fixedTag: 'Fixed', variableTag: 'Variable',
+      over: 'over', under: 'under',
+      overageNote: 'Fixed exceeds bucket target — variable set to 0',
+      basisActual: 'actual', basisRegistered: 'registered', basisProjected: 'projected', basisManual: 'manual', basisNone: 'no income',
+      noHistory: 'No history — pure 50/30/20', history: function (n) { return 'Blended with ' + n + ' completed month' + (n === 1 ? '' : 's'); },
+      locked: 'Locked', alloc: 'Alloc', overCap: 'Over cap',
+      period: 'Period:', allTime: 'All Recorded Time', current: 'Current Month', next: 'Next Month (Projected)',
+      repLive: 'Live', repActual: 'Actual', repProjected: 'Projected', repTitle: 'Allocation & Forecast',
+      category: 'Category', actual: 'Actual', forecast: 'Forecast'
+    },
+    ar: {
+      flow: 'الدخل ← الأساسيات / الرغبات / المدخرات',
+      income: 'الدخل',
+      essentials: 'الأساسيات', wants: 'الرغبات', savings: 'المدخرات',
+      essShort: 'أساسي', wantsShort: 'رغبات', savShort: 'ادخار',
+      target: 'هدف 50/30/20', fixed: 'ثابت', variableLive: 'متغير (مباشر)',
+      histForecast: 'التوقع التاريخي', variance: 'التباين', overage: 'التجاوز',
+      fixedTag: 'ثابت', variableTag: 'متغير',
+      over: 'زيادة', under: 'أقل',
+      overageNote: 'المصروفات الثابتة تتجاوز هدف الفئة — تم ضبط المتغير على 0',
+      basisActual: 'فعلي', basisRegistered: 'مسجّل', basisProjected: 'متوقع', basisManual: 'يدوي', basisNone: 'لا دخل',
+      noHistory: 'لا يوجد سجل — 50/30/20 فقط', history: function (n) { return 'مدمج مع ' + n + ' من الأشهر المكتملة'; },
+      locked: 'مقفل', alloc: 'مخصص', overCap: 'فوق الحد',
+      period: 'الفترة:', allTime: 'كل الفترات المسجلة', current: 'الشهر الحالي', next: 'الشهر القادم (متوقع)',
+      repLive: 'مباشر', repActual: 'فعلي', repProjected: 'متوقع', repTitle: 'التخصيص والتوقع',
+      category: 'الفئة', actual: 'الفعلي', forecast: 'التوقع'
+    }
+  };
+
+  var STATE = { lastBackfill: { count: 0, names: [] } };
+
+  function lang() {
+    try { return typeof window.getAppLanguageSafe === 'function' ? window.getAppLanguageSafe() : 'en'; } catch (_) { return 'en'; }
+  }
+  function T() { return L[lang() === 'ar' ? 'ar' : 'en']; }
+
+  function r2(n) {
+    n = Number(n);
+    if (!isFinite(n)) return 0;
+    return (n < 0 ? -1 : 1) * Math.round((Math.abs(n) + 1e-9) * 100) / 100;
+  }
+  function money(n) {
+    return 'EGP ' + Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function esc(s) {
+    return typeof window.escapeHtml === 'function' ? window.escapeHtml(String(s)) : String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  /* ---------- month helpers (local calendar, never UTC) ---------- */
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function ymOfDate(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1); }
+  function liveMonth(now) { return ymOfDate(now instanceof Date ? now : new Date()); }
+  function isYM(s) { return typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s); }
+  function ymOf(dateStr) {
+    return (typeof dateStr === 'string' && /^\d{4}-(0[1-9]|1[0-2])/.test(dateStr)) ? dateStr.slice(0, 7) : null;
+  }
+  function shiftMonth(ym, delta) {
+    var p = ym.split('-');
+    var d = new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1 + delta, 1);
+    return ymOfDate(d);
+  }
+  function daysInMonth(ym) {
+    var p = ym.split('-');
+    return new Date(parseInt(p[0], 10), parseInt(p[1], 10), 0).getDate();
+  }
+
+  /* ---------- classification ---------- */
+  function validCost(v) { return v === 'fixed' || v === 'variable'; }
+  function validBucket(v) { return BUCKETS.indexOf(v) >= 0; }
+
+  function inferClass(name) {
+    var key = String(name == null ? '' : name).trim().toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(DEFAULTS, key)) {
+      return { costType: DEFAULTS[key][0], bucket: DEFAULTS[key][1], source: 'default' };
+    }
+    var bucket = null;
+    if (SAVINGS_RE.test(key)) bucket = 'savings';
+    else if (ESSENTIAL_RE.test(key)) bucket = 'essentials';
+    else if (WANTS_RE.test(key)) bucket = 'wants';
+    if (bucket) return { costType: FIXED_RE.test(key) ? 'fixed' : 'variable', bucket: bucket, source: 'inferred' };
+    return { costType: 'variable', bucket: 'wants', source: 'fallback' };
+  }
+
+  function findCustomExpense(name) {
+    var key = String(name == null ? '' : name).trim().toLowerCase();
+    var list = Array.isArray(window.customCategories) ? window.customCategories : [];
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      if (c && c.name && String(c.name).trim().toLowerCase() === key && (!c.type || c.type === 'expense')) return c;
+    }
+    return null;
+  }
+
+  function classify(name) {
+    var inf = inferClass(name);
+    var sources = [findCustomExpense(name), (window.expenseAllocationBlueprint || {})[name]];
+    var costType = null, bucket = null;
+    sources.forEach(function (s) {
+      if (!s || typeof s !== 'object') return;
+      if (!costType && validCost(s.costType)) costType = s.costType;
+      if (!bucket && validBucket(s.bucket)) bucket = s.bucket;
+    });
+    return { costType: costType || inf.costType, bucket: bucket || inf.bucket };
+  }
+
+  // Auto-backfill: stamps costType/bucket onto every unmapped expense category.
+  function backfill() {
+    var names = [];
+    var customChanged = false;
+    var bp = window.expenseAllocationBlueprint || {};
+    Object.keys(bp).forEach(function (name) {
+      var e = bp[name];
+      if (!e || typeof e !== 'object') return;
+      var inf = inferClass(name), did = false;
+      if (!validCost(e.costType)) { e.costType = inf.costType; did = true; }
+      if (!validBucket(e.bucket)) { e.bucket = inf.bucket; did = true; }
+      if (did) names.push(name);
+    });
+    (Array.isArray(window.customCategories) ? window.customCategories : []).forEach(function (c) {
+      if (!c || !c.name || (c.type && c.type !== 'expense')) return;
+      var inf = inferClass(c.name), did = false;
+      if (!validCost(c.costType)) { c.costType = inf.costType; did = true; }
+      if (!validBucket(c.bucket)) { c.bucket = inf.bucket; did = true; }
+      if (did) { names.push(c.name); customChanged = true; }
+    });
+    if (customChanged && typeof window.saveCustomCategories === 'function') {
+      try { window.saveCustomCategories(); } catch (_) {}
+    }
+    STATE.lastBackfill = { count: names.length, names: names };
+    return STATE.lastBackfill;
+  }
+
+  /* ---------- forecast engine ---------- */
+  function allocCat(t) {
+    return typeof window.getAllocationCategoryForTxn === 'function'
+      ? window.getAllocationCategoryForTxn(t)
+      : ((t && t.category) || 'Others');
+  }
+
+  function compute(opts) {
+    opts = opts || {};
+    var now = opts.now instanceof Date ? opts.now : new Date();
+    var live = liveMonth(now);
+    var month = isYM(opts.month) ? opts.month : live;
+    backfill();
+
+    var txns = Array.isArray(window.transactions) ? window.transactions : [];
+    var spend = {};        // category -> { month -> amount }
+    var incomeBy = {};     // month -> amount
+    var catSet = {};
+    txns.forEach(function (t) {
+      if (!t) return;
+      var m = ymOf(t.date);
+      var amt = parseFloat(t.amount) || 0;
+      if (!m || !(amt > 0)) return;
+      if (t.type === 'expense') {
+        var c = allocCat(t);
+        if (!spend[c]) spend[c] = {};
+        spend[c][m] = (spend[c][m] || 0) + amt;
+        catSet[c] = 1;
+      } else if (t.type === 'income') {
+        incomeBy[m] = (incomeBy[m] || 0) + amt;
+      }
+    });
+
+    // Category universe: blueprint + custom expense categories + anything actually spent on.
+    Object.keys(window.expenseAllocationBlueprint || {}).forEach(function (n) { catSet[n] = 1; });
+    (Array.isArray(window.customCategories) ? window.customCategories : []).forEach(function (c) {
+      if (c && c.name && (!c.type || c.type === 'expense')) catSet[c.name] = 1;
+    });
+    var catNames = Object.keys(catSet).sort();
+    var cls = {};
+    catNames.forEach(function (n) { cls[n] = classify(n); });
+
+    // History window: the 3 calendar months before min(month, live); only months with spend count.
+    var cutoff = month < live ? month : live;
+    var histWindow = [1, 2, 3].map(function (i) { return shiftMonth(cutoff, -i); });   // nearest first
+    function monthTotal(m) {
+      var s = 0;
+      catNames.forEach(function (c) { s += (spend[c] && spend[c][m]) || 0; });
+      return s;
+    }
+    var histMonths = histWindow.filter(function (m) { return monthTotal(m) > 0; }).sort();
+    var hasHistory = histMonths.length > 0;
+
+    var histShares = { essentials: 0, wants: 0, savings: 0 };
+    if (hasHistory) {
+      histMonths.forEach(function (m) {
+        var tot = monthTotal(m);
+        BUCKETS.forEach(function (b) {
+          var bs = 0;
+          catNames.forEach(function (c) { if (cls[c].bucket === b) bs += (spend[c] && spend[c][m]) || 0; });
+          histShares[b] += (bs / tot) / histMonths.length;
+        });
+      });
+    }
+    var histAvg = {};
+    catNames.forEach(function (c) {
+      var s = 0;
+      histMonths.forEach(function (m) { s += (spend[c] && spend[c][m]) || 0; });
+      histAvg[c] = hasHistory ? s / histMonths.length : 0;
+    });
+
+    // Income basis
+    var registeredIncome = r2(incomeBy[month] || 0);
+    var incMonths = histWindow.filter(function (m) { return (incomeBy[m] || 0) > 0; });
+    var histIncomeAvg = incMonths.length ? incMonths.reduce(function (a, m) { return a + incomeBy[m]; }, 0) / incMonths.length : 0;
+    var income, incomeBasis;
+    var manual = false;
+    try { manual = localStorage.getItem('pro_allocations_mode') === 'manual'; } catch (_) {}
+    if (month >= live && manual) {
+      income = Math.max(0, parseFloat((window.budgetLimits || {}).income) || 0);
+      incomeBasis = 'manual';
+    } else if (month < live) {
+      income = registeredIncome;
+      incomeBasis = income > 0 ? 'actual' : 'none';
+    } else {
+      income = Math.max(registeredIncome, histIncomeAvg);
+      incomeBasis = income <= 0 ? 'none' : (registeredIncome >= histIncomeAvg ? 'registered' : 'projected');
+    }
+    income = r2(income);
+
+    // Elapsed fraction of the month (live blend)
+    var f = month < live ? 1 : (month > live ? 0 : Math.min(1, now.getDate() / daysInMonth(live)));
+
+    function mtdOf(c) { return (spend[c] && spend[c][month]) || 0; }
+
+    // Scheduled fixed amount: active installment plans -> else last observed monthly charge; never below actual.
+    function scheduledFixed(c) {
+      var plans = (Array.isArray(window.installmentPlans) ? window.installmentPlans : []).filter(function (p) {
+        if (!p || p.providerCategoryId !== c) return false;
+        if (p.status && COMPLETED_STATUSES[String(p.status).toLowerCase()]) return false;
+        if (!((parseFloat(p.remainingAmount) || 0) > 0)) return false;
+        var sm = ymOf(p.startDate);
+        return !sm || sm <= month;
+      });
+      if (plans.length) {
+        return plans.reduce(function (a, p) {
+          var mon = parseFloat(p.monthlyAmount) || 0, rem = parseFloat(p.remainingAmount) || 0;
+          return a + (mon > 0 ? Math.min(mon, rem) : rem);
+        }, 0);
+      }
+      for (var i = 0; i < histWindow.length; i++) {
+        var v = spend[c] && spend[c][histWindow[i]];
+        if (v > 0) return v;
+      }
+      return 0;
+    }
+
+    var cats = {};
+    var buckets = {};
+    BUCKETS.forEach(function (b) {
+      var forecastPct = hasHistory ? histShares[b] : BASE_PCT[b];
+      var baseTarget = r2(income * BASE_PCT[b]);
+      var forecastTarget = r2(income * forecastPct);
+      var fixedNames = [], varNames = [];
+      var fixedSum = 0;
+      catNames.forEach(function (c) {
+        if (cls[c].bucket !== b) return;
+        var mtd = mtdOf(c);
+        var o = { name: c, bucket: b, costType: cls[c].costType, mtd: r2(mtd), histAvg: r2(histAvg[c]), fixed: 0, allocation: 0, forecast: 0, projected: 0 };
+        if (o.costType === 'fixed') {
+          o.fixed = r2(Math.max(scheduledFixed(c), mtd));
+          fixedSum += o.fixed;
+          fixedNames.push(c);
+        } else {
+          varNames.push(c);
+        }
+        cats[c] = o;
+      });
+      fixedSum = r2(fixedSum);
+
+      var overage = fixedSum > forecastTarget ? r2(fixedSum - forecastTarget) : 0;
+      var remaining = overage > 0 ? 0 : r2(Math.max(0, forecastTarget - fixedSum));
+
+      // Spread remainingBucket across variable categories by 3-month average spend (equal split w/o history)
+      var weights = varNames.map(function (c) { return histAvg[c]; });
+      var sumW = weights.reduce(function (a, w) { return a + w; }, 0);
+      var allocs = varNames.map(function (c, i) {
+        if (remaining <= 0) return 0;
+        return r2(remaining * (sumW > 0 ? weights[i] / sumW : 1 / varNames.length));
+      });
+      if (varNames.length && remaining > 0) {
+        var diff = r2(remaining - allocs.reduce(function (a, v) { return a + v; }, 0));
+        if (diff !== 0) {
+          var idx = 0;
+          allocs.forEach(function (v, i) { if (v > allocs[idx]) idx = i; });   // largest; ties -> first alphabetical
+          allocs[idx] = r2(Math.max(0, allocs[idx] + diff));
+        }
+      }
+      var variableAllocated = r2(allocs.reduce(function (a, v) { return a + v; }, 0));
+      varNames.forEach(function (c, i) { cats[c].allocation = allocs[i]; });
+
+      var mtd = 0, fixedMtd = 0, variableMtd = 0, projected = 0;
+      fixedNames.forEach(function (c) {
+        var o = cats[c];
+        o.forecast = o.fixed;
+        o.projected = r2(Math.max(o.fixed, o.mtd));
+        mtd += o.mtd; fixedMtd += o.mtd; projected += o.projected;
+      });
+      varNames.forEach(function (c) {
+        var o = cats[c];
+        o.forecast = o.allocation;
+        o.projected = r2(o.histAvg > 0 ? o.mtd + o.histAvg * (1 - f) : o.mtd);
+        mtd += o.mtd; variableMtd += o.mtd; projected += o.projected;
+      });
+      projected = r2(projected);
+
+      buckets[b] = {
+        key: b,
+        basePct: BASE_PCT[b],
+        histShare: r2(histShares[b] * 10000) / 10000,
+        forecastPct: forecastPct,
+        baseTarget: baseTarget,
+        forecastTarget: forecastTarget,
+        fixedSum: fixedSum,
+        remaining: remaining,
+        variableAllocated: variableAllocated,
+        unallocated: varNames.length ? 0 : remaining,
+        overage: overage,
+        mtd: r2(mtd), fixedMtd: r2(fixedMtd), variableMtd: r2(variableMtd),
+        projected: projected,
+        variance: r2(projected - forecastTarget),
+        fixedCats: fixedNames, variableCats: varNames
+      };
+    });
+
+    return {
+      month: month, live: live, isLive: month === live, isPast: month < live, isFuture: month > live,
+      income: income, incomeBasis: incomeBasis, registeredIncome: registeredIncome,
+      hasHistory: hasHistory, histMonths: histMonths, elapsed: f,
+      histShares: histShares, buckets: buckets, cats: cats,
+      backfill: STATE.lastBackfill
+    };
+  }
+
+  /* ---------- presentation (bilingual) ---------- */
+  function bucketLabel(b) { var t = T(); return t[b]; }
+  function bucketShort(b) { var t = T(); return b === 'essentials' ? t.essShort : (b === 'wants' ? t.wantsShort : t.savShort); }
+
+  function tagHtml(name) {
+    try {
+      var c = classify(name), t = T();
+      var fixed = c.costType === 'fixed';
+      var cls = fixed
+        ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300'
+        : 'bg-slate-100 text-slate-500 dark:bg-slate-700/60 dark:text-slate-300';
+      return '<span class="shrink-0 px-1 py-px rounded text-[8px] font-bold leading-tight whitespace-nowrap ' + cls + '" data-alloc-tag="' + c.costType + '|' + c.bucket + '">' +
+        (fixed ? t.fixedTag : t.variableTag) + ' · ' + bucketShort(c.bucket) + '</span>';
+    } catch (_) { return ''; }
+  }
+
+  function sourceLabel(cat, bucket) {
+    var t = T();
+    if (!cat) return '';
+    if (cat.costType === 'fixed') return t.locked;
+    return bucket && bucket.overage > 0 ? t.overCap : t.alloc;
+  }
+
+  function stripHtml(res) {
+    var t = T();
+    var basis = { actual: t.basisActual, registered: t.basisRegistered, projected: t.basisProjected, manual: t.basisManual, none: t.basisNone }[res.incomeBasis] || '';
+    var note = res.hasHistory ? t.history(res.histMonths.length) : t.noHistory;
+    var cards = BUCKETS.map(function (b) {
+      var k = res.buckets[b];
+      var varOver = k.variance > 0.005;
+      var varTxt = (k.variance > 0 ? '+' : (k.variance < 0 ? '−' : '')) + money(Math.abs(k.variance));
+      var row = function (label, value, extra) {
+        return '<div class="flex items-center justify-between gap-2"><span class="text-slate-500 dark:text-slate-400">' + label +
+          '</span><strong data-privacy-field="money" class="font-mono ' + (extra || 'text-slate-800 dark:text-slate-100') + '">' + value + '</strong></div>';
+      };
+      var varCls = varOver ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400';
+      return '<div class="p-2.5 rounded-xl border ' + (k.overage > 0 ? 'border-rose-300 dark:border-rose-800/80 bg-rose-50/30 dark:bg-rose-950/20' : 'border-slate-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-800') + ' space-y-1 text-[11px]" data-alloc-bucket="' + b + '">' +
+        '<div class="flex items-center justify-between"><span class="text-xs font-extrabold text-slate-800 dark:text-slate-100">' + bucketLabel(b) + '</span>' +
+        '<span class="text-[10px] font-bold text-slate-400">' + Math.round(k.basePct * 100) + '% → ' + (Math.round(k.forecastPct * 1000) / 10) + '%</span></div>' +
+        row(t.target, money(k.baseTarget)) +
+        row(t.fixed, money(k.fixedSum)) +
+        row(t.variableLive, money(k.variableMtd) + ' / ' + money(k.variableAllocated)) +
+        row(t.histForecast, money(k.forecastTarget)) +
+        (k.overage > 0
+          ? row(t.overage, '+' + money(k.overage), 'text-rose-600 dark:text-rose-400') +
+            '<div class="text-[10px] font-bold text-rose-600 dark:text-rose-400">⚠ ' + t.overageNote + '</div>'
+          : row(t.variance + ' (' + (varOver ? t.over : t.under) + ')', varTxt, varCls)) +
+        '</div>';
+    }).join('');
+    return '<div class="space-y-2" data-alloc-strip-body="1">' +
+      '<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">' +
+      '<span class="text-[11px] font-extrabold text-slate-700 dark:text-slate-200">' + t.flow + '</span>' +
+      '<span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">' + t.income + ': <strong data-privacy-field="money" class="font-mono text-slate-800 dark:text-slate-100">' + money(res.income) + '</strong> (' + basis + ') · ' + note + '</span>' +
+      '</div>' +
+      '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">' + cards + '</div></div>';
+  }
+
+  function renderStrip() {
+    var el = document.getElementById('alloc-summary-strip');
+    if (!el) return null;
+    var res = compute({});
+    el.innerHTML = stripHtml(res);
+    return res;
+  }
+
+  /* ---------- Reports period (the only place period switching lives) ---------- */
+  var REPORTS_KEY = 'pro_reports_period';
+
+  function normalizePeriod(v) {
+    var live = liveMonth();
+    if (v === 'all' || v === 'current' || v === 'next') return v;
+    if (v === 'auto') return 'current';
+    if (isYM(v)) {
+      if (v === live) return 'current';
+      if (v === shiftMonth(live, 1)) return 'next';
+      return v;
+    }
+    return 'all';
+  }
+  function getReportsPeriod() {
+    var v = window.reportsSelectedPeriod;
+    if (v == null) { try { v = localStorage.getItem(REPORTS_KEY); } catch (_) {} }
+    return normalizePeriod(v);
+  }
+  function periodMonth(p) {
+    var live = liveMonth();
+    if (p === 'current') return live;
+    if (p === 'next') return shiftMonth(live, 1);
+    return isYM(p) ? p : null;
+  }
+  function getReportsScopedTransactions() {
+    var all = Array.isArray(window.transactions) ? window.transactions : [];
+    var p = getReportsPeriod();
+    if (p === 'all') return all;
+    var m = periodMonth(p);
+    return all.filter(function (t) { return t && String(t.date || '').slice(0, 7) === m; });
+  }
+  function setReportsPeriod(val) {
+    var p = normalizePeriod(val);
+    window.reportsSelectedPeriod = p;
+    try { localStorage.setItem(REPORTS_KEY, p); } catch (_) {}
+    if (typeof window.renderInteractiveReportsDashboard === 'function') window.renderInteractiveReportsDashboard();
+  }
+
+  function populateReportsPeriodSelect() {
+    var sel = document.getElementById('reports-period-select');
+    var lbl = document.getElementById('reports-period-label');
+    var t = T();
+    if (lbl) lbl.textContent = t.period;
+    if (!sel) return;
+    var live = liveMonth();
+    var set = {};
+    (Array.isArray(window.transactions) ? window.transactions : []).forEach(function (x) {
+      var m = x && ymOf(x.date);
+      if (m && m < live) set[m] = 1;
+    });
+    var fmt = function (m) { return typeof window.formatMonthLabel === 'function' ? window.formatMonthLabel(m) : m; };
+    var cur = getReportsPeriod();
+    var opt = function (v, label) { return '<option value="' + v + '"' + (cur === v ? ' selected' : '') + '>' + esc(label) + '</option>'; };
+    var html = opt('all', t.allTime) + opt('current', t.current + ' (' + fmt(live) + ')');
+    Object.keys(set).sort().reverse().forEach(function (m) { html += opt(m, fmt(m)); });
+    html += opt('next', t.next + ' (' + fmt(shiftMonth(live, 1)) + ')');
+    if (cur !== 'all' && cur !== 'current' && cur !== 'next' && !set[cur]) html += opt(cur, fmt(cur));
+    if (sel.innerHTML !== html) sel.innerHTML = html;
+    sel.value = cur;
+  }
+
+  function renderReportsAllocationPanel() {
+    var panel = document.getElementById('reports-allocation-panel');
+    if (!panel) return;
+    var p = getReportsPeriod();
+    var m = periodMonth(p);
+    if (!m) { panel.classList.add('hidden'); panel.innerHTML = ''; return; }
+    var t = T();
+    var res = compute({ month: m });
+    var tag = res.isLive ? t.repLive : (res.isFuture ? t.repProjected : t.repActual);
+    var fmt = typeof window.formatMonthLabel === 'function' ? window.formatMonthLabel(m) : m;
+    var rows = Object.keys(res.cats).sort(function (a, b) {
+      return (res.cats[b].mtd + res.cats[b].forecast) - (res.cats[a].mtd + res.cats[a].forecast);
+    }).filter(function (c) { return res.cats[c].mtd > 0 || res.cats[c].forecast > 0; }).map(function (c) {
+      var o = res.cats[c];
+      var label = typeof window.getCategoryDisplayLabel === 'function' ? window.getCategoryDisplayLabel(c) : c;
+      return '<tr class="border-t border-slate-100 dark:border-slate-700/70"><td class="py-1 pe-2 font-semibold text-slate-700 dark:text-slate-200">' + esc(label) + ' ' + tagHtml(c) + '</td>' +
+        '<td class="py-1 px-2 text-end font-mono" data-privacy-field="money">' + money(o.mtd) + '</td>' +
+        '<td class="py-1 ps-2 text-end font-mono" data-privacy-field="money">' + money(o.forecast) + '</td></tr>';
+    }).join('');
+    panel.innerHTML =
+      '<div class="p-3 rounded-2xl border border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-900/40 space-y-3">' +
+      '<div class="flex items-center justify-between"><h5 class="text-xs font-extrabold text-slate-800 dark:text-slate-100">' + t.repTitle + ' — ' + esc(fmt) + '</h5>' +
+      '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300">' + tag + '</span></div>' +
+      stripHtml(res) +
+      (rows ? '<div class="overflow-x-auto"><table class="w-full text-[11px]"><thead><tr class="text-slate-400"><th class="text-start font-bold pb-1">' + t.category + '</th><th class="text-end font-bold px-2 pb-1">' + t.actual + '</th><th class="text-end font-bold ps-2 pb-1">' + t.forecast + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '') +
+      '</div>';
+    panel.classList.remove('hidden');
+  }
+
+  // Insights (Reports) honour the Reports period; every other caller keeps all-time behaviour.
+  function computeInsightsForReportsPeriod() {
+    var scoped = getReportsScopedTransactions();
+    window.__insightsScopedTxns = scoped;
+    try { return window.computeFinancialInsightsData(); }
+    finally { window.__insightsScopedTxns = null; }
+  }
+
+  /* ---------- wire-up (wrappers; originals untouched) ---------- */
+  var origBlueprint = window.renderDashboardBlueprintItems;
+  if (typeof origBlueprint === 'function') {
+    window.renderDashboardBlueprintItems = function () {
+      var out = origBlueprint.apply(this, arguments);
+      try { renderStrip(); } catch (e) { console.warn('[ForecasterAllocation] strip error:', e && e.name || 'WARN'); }
+      return out;
+    };
+  }
+  var origReports = window.renderInteractiveReportsDashboard;
+  if (typeof origReports === 'function') {
+    window.renderInteractiveReportsDashboard = function () {
+      var out;
+      try { out = origReports.apply(this, arguments); }
+      finally {
+        try { populateReportsPeriodSelect(); renderReportsAllocationPanel(); } catch (e) { console.warn('[ForecasterAllocation] reports error:', e && e.name || 'WARN'); }
+      }
+      return out;
+    };
+  }
+
+  window.getReportsPeriod = getReportsPeriod;
+  window.setReportsPeriod = setReportsPeriod;
+  window.getReportsScopedTransactions = getReportsScopedTransactions;
+  window.computeInsightsForReportsPeriod = computeInsightsForReportsPeriod;
+
+  window.ForecasterAllocation = {
+    compute: compute,
+    classify: classify,
+    backfill: backfill,
+    tagHtml: tagHtml,
+    sourceLabel: sourceLabel,
+    stripHtml: stripHtml,
+    renderStrip: renderStrip,
+    getLiveMonth: liveMonth,
+    shiftMonth: shiftMonth,
+    getReportsPeriod: getReportsPeriod,
+    getReportsScopedTransactions: getReportsScopedTransactions,
+    BASE_PCT: BASE_PCT
+  };
+
+  try { backfill(); } catch (_) {}
 })();
