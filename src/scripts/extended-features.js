@@ -311,6 +311,7 @@
   let _activeRentalReceiptModel = null;
   let _activeRentalReceiptLang = 'en';
   let _rentalPayMethodUserTouched = false;
+  let _rentalPayLastMethod = '';
   let _rentalIncomeRowsCache = [];
 
   function normalizeReceiptLang(lang, fallbackLang) {
@@ -1736,9 +1737,19 @@
     _rentalPayMethodUserTouched = true;
     const sel = document.getElementById('rental-pay-method');
     const customWrap = document.getElementById('rental-pay-method-custom-wrap');
-    if (!sel || !customWrap) return;
-    const isCustom = String(sel.value || '') === 'Custom';
-    if (customWrap.classList) customWrap.classList.toggle('hidden', !isCustom);
+    if (!sel) return;
+    const nextMethod = String(sel.value || '');
+    const isCustom = nextMethod === 'Custom';
+    if (customWrap && customWrap.classList) customWrap.classList.toggle('hidden', !isCustom);
+    const didMethodChange = nextMethod !== _rentalPayLastMethod;
+    _rentalPayLastMethod = nextMethod;
+    if (didMethodChange) {
+      populateRentalPayAccountSelect('', {
+        methodOverride: nextMethod,
+        allowAutoSwitch: true,
+        methodChanged: true
+      });
+    }
   };
 
   window.onRentalPayAccountChange = function () {
@@ -3089,15 +3100,141 @@
     return deduped;
   }
 
-  function populateRentalPayAccountSelect(preferredAccountId) {
+  function getRentalMethodAccountScore(acc, rawMethod) {
+    if (!acc || typeof acc !== 'object') return 0;
+    const rawNorm = normalizeRentalAccountText(rawMethod || '');
+    if (!rawNorm || rawNorm === 'custom' || rawNorm === 'other' || rawNorm === 'pending') return 0;
+    const methodKey = normalizeRentalAccountText(normalizeRentalPaymentMethod(rawMethod || ''));
+    if (!methodKey || methodKey === 'custom' || methodKey === 'other' || methodKey === 'pending') return 0;
+
+    const accType = normalizeRentalAccountText(acc.type || acc.accountType || acc.kind || acc.category);
+    const accSubtype = normalizeRentalAccountText(acc.accountSubtype || acc.subtype);
+    const hay = normalizeRentalAccountText([
+      acc.type, acc.accountType, acc.kind, acc.category,
+      acc.accountSubtype, acc.subtype, acc.provider, acc.bank,
+      acc.network, acc.label, acc.name, acc.nickname
+    ].filter(Boolean).join(' '));
+
+    const isWalletType = accType === 'wallet' || accType === 'digital_wallet' || accType === 'mobile_wallet' || accType === 'ewallet' || accType === 'e-wallet';
+    const isBankType = accType === 'bank_account' || accType === 'bank' || accType === 'checking' || accType === 'savings' || accType === 'current';
+    const isCardOrLiabilityType = accType === 'card' || accType === 'credit' || accType === 'credit_card' || accType === 'debit' || accType === 'debit_card' || accType === 'liability' || acc.isLiability === true;
+    const isCashType = accType === 'cash' || accType === 'cash_wallet' || accSubtype === 'cash';
+    const isInstaPay = Boolean(
+      acc.instapayLinked === true ||
+      (typeof window !== 'undefined' && typeof window.isInstaPayLinkedAccount === 'function' && window.isInstaPayLinkedAccount(acc)) ||
+      /\binstapay\b|\bipn\b/.test(hay)
+    );
+
+    if (methodKey === 'cash') {
+      if (isCashType) return 3;
+      if (!isWalletType && !isBankType && !isCardOrLiabilityType && /\bcash\b|\bpetty\b/.test(hay) && !/\bvodafone\b|\borange\b|\betisalat\b|\bwe\s*pay\b|\binstapay\b|\bfawry\b/.test(hay)) {
+        return 2;
+      }
+      return 0;
+    }
+
+    if (methodKey === 'instapay') {
+      if (isInstaPay) return 3;
+      if (isBankType || isWalletType) return 2;
+      return 0;
+    }
+
+    if (methodKey === 'bank transfer' || methodKey === 'bank_transfer') {
+      if (isBankType) return 3;
+      if (isWalletType || isInstaPay) return 2;
+      return 0;
+    }
+
+    if (methodKey === 'fawry') {
+      if (/\bfawry\b/.test(hay)) return 3;
+      if (isWalletType || isCashType || isBankType) return 2;
+      return 0;
+    }
+
+    if (methodKey === 'card') {
+      if (isCardOrLiabilityType) return 3;
+      if (/\bcredit\b|\bdebit\b|\bcard\b|\bvisa\b|\bmastercard\b|\bliability\b/.test(accSubtype + ' ' + hay) && !isCashType) {
+        return 2;
+      }
+      return 0;
+    }
+
+    return 0;
+  }
+
+  function getRentalContractLinkedAccountMeta(contextOverride) {
+    const ctx = (contextOverride && typeof contextOverride === 'object') ? contextOverride : (_rentalPayContext || {});
+    const contract = ctx.contractId && Array.isArray(rentalContracts)
+      ? rentalContracts.find(x => x && x.id === ctx.contractId)
+      : null;
+    const activeContractId = normalizeRentalAccountText(ctx.contractId || (contract && contract.id) || '');
+    const linkedAccountId = normalizeRentalAccountText(ctx.accountId || (contract && (contract.accountId || contract.linkedAccountId || contract.defaultAccountId || contract.paymentMethodId)) || '');
+    const allowedIds = new Set();
+    const addAllowed = (arr) => {
+      if (!Array.isArray(arr)) return;
+      arr.forEach(item => {
+        const key = normalizeRentalAccountText(item);
+        if (key) allowedIds.add(key);
+      });
+    };
+    addAllowed(ctx.accountIds || ctx.allowedAccountIds || ctx.paymentAccountIds);
+    if (contract) addAllowed(contract.accountIds || contract.allowedAccountIds || contract.paymentAccountIds);
+    return { activeContractId, linkedAccountId, allowedIds };
+  }
+
+  function filterAndSortRentalAccountsForMethod(relevantAccounts, rawMethod, contextOverride, manualKeepId) {
+    if (!Array.isArray(relevantAccounts) || relevantAccounts.length === 0) return [];
+    const rawNorm = normalizeRentalAccountText(rawMethod || '');
+    if (!rawNorm || rawNorm === 'custom' || rawNorm === 'other' || rawNorm === 'pending') return relevantAccounts.slice();
+    const methodNorm = normalizeRentalAccountText(normalizeRentalPaymentMethod(rawMethod || ''));
+    const filterActive = Boolean(methodNorm && methodNorm !== 'custom' && methodNorm !== 'other' && methodNorm !== 'pending');
+    if (!filterActive) return relevantAccounts.slice();
+
+    const meta = getRentalContractLinkedAccountMeta(contextOverride);
+    const keepNorm = normalizeRentalAccountText(manualKeepId || '');
+
+    const annotated = relevantAccounts.map((acc, idx) => {
+      const accId = normalizeRentalAccountText(acc && acc.id);
+      const isExplicitLinked = Boolean(meta.linkedAccountId && accId === meta.linkedAccountId);
+      const isContractScoped = Boolean(meta.activeContractId && normalizeRentalAccountText(acc && acc.contractId) === meta.activeContractId);
+      const isAllowedListed = Boolean(accId && meta.allowedIds.has(accId));
+      const isContractLinked = isExplicitLinked || isContractScoped || isAllowedListed;
+      const isManualKeep = Boolean(keepNorm && accId === keepNorm);
+      const methodScore = getRentalMethodAccountScore(acc, methodNorm);
+      const linkedPriority = (isExplicitLinked ? 4 : 0) + (isContractScoped ? 2 : 0) + (isAllowedListed ? 1 : 0);
+      return { acc, idx, isContractLinked, isManualKeep, methodScore, linkedPriority };
+    });
+
+    const hasAnyMatch = annotated.some(item => item.methodScore > 0);
+    if (!hasAnyMatch) return relevantAccounts.slice();
+
+    return annotated
+      .filter(item => item.methodScore > 0 || item.isContractLinked || item.isManualKeep)
+      .sort((a, b) => (b.methodScore - a.methodScore) || (b.linkedPriority - a.linkedPriority) || (a.idx - b.idx))
+      .map(item => item.acc);
+  }
+
+  function populateRentalPayAccountSelect(preferredAccountId, options) {
     const accEl = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
       ? document.getElementById('rental-pay-account')
       : null;
     if (!accEl) return [];
-    if (typeof document !== 'undefined' && document.activeElement === accEl && !preferredAccountId) return [];
+    const opts = (options && typeof options === 'object') ? options : {};
+    const methodChanged = Boolean(opts.methodChanged);
+    const allowAutoSwitch = Boolean(opts.allowAutoSwitch);
+    if (typeof document !== 'undefined' && document.activeElement === accEl && !preferredAccountId && !methodChanged) return [];
 
-    const accounts = getRelevantRentalPaymentAccounts();
+    const methodEl = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+      ? document.getElementById('rental-pay-method')
+      : null;
+    const activeMethod = opts.methodOverride !== undefined
+      ? String(opts.methodOverride || '')
+      : (methodEl ? String(methodEl.value || '') : '');
+
+    const relevantAccounts = getRelevantRentalPaymentAccounts();
     const prevVal = accEl.value || '';
+    const manualKeepId = (_rentalPayAccountUserTouched && !methodChanged) ? prevVal : '';
+    const accounts = filterAndSortRentalAccountsForMethod(relevantAccounts, activeMethod, _rentalPayContext, manualKeepId);
     const iconFn = (typeof window !== 'undefined' && typeof window.accountIcon === 'function')
       ? window.accountIcon
       : () => '';
@@ -3117,8 +3254,21 @@
     }
 
     const pref = String(preferredAccountId || '').trim();
+    const prevAccountObj = prevVal ? accounts.find(a => a.id === prevVal) : null;
+    const prevMatchesMethod = Boolean(prevAccountObj && getRentalMethodAccountScore(prevAccountObj, activeMethod) > 0);
+    const hasMethodMatch = accounts.some(a => getRentalMethodAccountScore(a, activeMethod) > 0);
+
     if (pref && accounts.some(a => a.id === pref)) {
       accEl.value = pref;
+    } else if (methodChanged && hasMethodMatch) {
+      if (prevMatchesMethod) {
+        accEl.value = prevVal;
+      } else {
+        accEl.value = accounts[0].id;
+        _rentalPayAccountUserTouched = false;
+      }
+    } else if (allowAutoSwitch && !pref && !_rentalPayAccountUserTouched && accounts.length > 0) {
+      accEl.value = accounts[0].id;
     } else if (prevVal && accounts.some(a => a.id === prevVal)) {
       accEl.value = prevVal;
     } else if (accounts.length > 0) {
@@ -3732,11 +3882,6 @@
           : 'Advances the contract schedule automatically when left blank.';
       }
 
-      populateRentalPayAccountSelect(linkedAccountId);
-      const payAccountEl = document.getElementById('rental-pay-account');
-      if (linkedAccountId) {
-        applyRentalPayAccountDefault(linkedAccountId);
-      }
       const payMethodEl = document.getElementById('rental-pay-method');
       const payCustomWrap = document.getElementById('rental-pay-method-custom-wrap');
       const payCustomInput = document.getElementById('rental-pay-method-custom');
@@ -3744,6 +3889,14 @@
       if (payCustomWrap && payCustomWrap.classList) payCustomWrap.classList.add('hidden');
       if (payMethodEl && !payMethodEl.value) {
         payMethodEl.value = 'Cash';
+      }
+      _rentalPayLastMethod = payMethodEl ? String(payMethodEl.value || '') : '';
+      populateRentalPayAccountSelect(linkedAccountId, {
+        methodOverride: _rentalPayLastMethod,
+        allowAutoSwitch: !linkedAccountId
+      });
+      if (linkedAccountId) {
+        applyRentalPayAccountDefault(linkedAccountId);
       }
       _rentalPayLastContractKey = nextContractKey;
       _rentalPayLastPaymentKind = activeKind;
