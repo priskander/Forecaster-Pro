@@ -4,6 +4,12 @@
  * Browser-safe publishable key integration + Public Mobile Checklist Gate
  * ============================================================================
  */
+// Calendar date (YYYY-MM-DD) in the device's local time zone. toISOString() reports the UTC day.
+function fpLocalDateKey(date) {
+  const d = date || new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 (function () {
   'use strict';
 
@@ -3104,7 +3110,7 @@
       if (!Array.isArray(window.transactions)) window.transactions = [];
       const txn = {
         id: 'tx_restock_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-        date: new Date().toISOString().slice(0, 10),
+        date: fpLocalDateKey(),
         category,
         subcategory,
         icon: category === 'Medical' ? '💊' : (category === 'Spare Parts' ? '🔧' : '🛒'),

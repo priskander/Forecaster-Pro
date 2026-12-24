@@ -2888,6 +2888,9 @@ async function runTests() {
     triggerToast: () => {},
     ForecasterI18n: { getLang: () => 'en' }
   };
+  // Local persistence (and therefore backup export) requires a signed-in session
+  hoStore.set('forecaster_auth_user', JSON.stringify({ id: 'ho_owner' }));
+  hoStore.set('forecaster_auth_token', 'ho_token');
   hoSandbox.window = hoSandbox;
   hoSandbox.globalThis = hoSandbox;
   vm.runInNewContext(appCoreCode, hoSandbox);

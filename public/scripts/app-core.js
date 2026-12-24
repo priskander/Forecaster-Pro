@@ -4,6 +4,12 @@
  * Enterprise-grade state, calculations, transaction audit, stock & pharmacy
  * ============================================================================
  */
+// Calendar date (YYYY-MM-DD) in the device's local time zone. toISOString() reports the UTC day.
+function fpLocalDateKey(date) {
+  const d = date || new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 (function() {
   'use strict';
 
@@ -286,7 +292,8 @@
     "Savings / Investments": { pct: 6, color: "#0ea5e9" },
     "Fast Food / Work Meals": { pct: 4, color: "#f97316" },
     "Electronics": { pct: 5, color: "#0284c7" },
-    "Bank & Transfer Fees": { pct: 0, color: "#ef4444" }
+    "Bank & Transfer Fees": { pct: 0, color: "#ef4444" },
+    "Transfers Out / Settlements": { pct: 0, color: "#6366f1" }
   };
 
   const DEFAULT_MASTER_STOCK = [
@@ -895,12 +902,19 @@
   };
 
   window.isPendingTransaction = function(t) {
-    return Boolean(t && String(t.status || '').toLowerCase() === 'pending');
+    if (!t || typeof t !== 'object') return false;
+    const s = String(t.status || '').toLowerCase();
+    return s === 'pending' || s === 'pending_confirmation';
   };
 
   window.isSettledTransaction = function(t) {
     if (!t || typeof t !== 'object') return false;
-    return String(t.status || 'confirmed').toLowerCase() !== 'pending';
+    const s = String(t.status || 'confirmed').toLowerCase();
+    return s !== 'pending' && s !== 'pending_confirmation';
+  };
+
+  window.isLedgerAccountedTransaction = function(t) {
+    return window.isSettledTransaction(t) && !t.isHandoffClearing;
   };
 
   window.isCreditCardAccount = function(accOrId) {
@@ -999,7 +1013,7 @@
 
     txns.forEach(t => {
       if (!t || typeof t !== 'object') return;
-      if (t.status !== 'pending' && t.status !== 'confirmed') {
+      if (t.status !== 'pending' && t.status !== 'pending_confirmation' && t.status !== 'confirmed') {
         t.status = 'confirmed';
         txnsChanged = true;
       }
@@ -1033,7 +1047,7 @@
     const accId = String(t.paymentMethodId || t.accountId || '').trim();
     t.accountId = accId;
     t.paymentMethodId = accId;
-    if (t.status !== 'pending' && t.status !== 'confirmed') {
+    if (t.status !== 'pending' && t.status !== 'pending_confirmation' && t.status !== 'confirmed') {
       t.status = 'confirmed';
     }
     return t;
@@ -1602,7 +1616,7 @@
   };
 
   window.logAutomaticExpense = function(name, totalCost, category, accountId = '', subcategory = '', batchId = null) {
-    const today = new Date().toISOString().split('T')[0];
+    const today = fpLocalDateKey();
     const icon = window.getCategoryIcon ? window.getCategoryIcon(category) : '🏷️';
     let targetAccountId = accountId;
     if (!targetAccountId && Array.isArray(window.accounts) && window.accounts.length > 0) {
@@ -1910,6 +1924,7 @@
     "Bank / Credit Card Installment": "🏦",
     "Other Installments": "📆",
     "Bank & Transfer Fees": "💸",
+    "Transfers Out / Settlements": "🤝",
     "Delivery & Shipping Fees": "🚚",
     "Fees & Taxes": "🧾",
     "Rental / Property Taxes": "🏛️",
@@ -1954,6 +1969,7 @@
     "Savings / Investments": ["Emergency Reserve", "Stocks & Index Funds", "Gold & Metals", "Retirement Pool"],
     "Fast Food / Work Meals": ["Work Lunches", "Takeaway & Delivery", "Coffee & Drinks"],
     "Bank & Transfer Fees": ["InstaPay Fee", "Wire / ACH Fee", "ATM / Card Fee", "Wallet Transfer Fee"],
+    "Transfers Out / Settlements": ["External User", "Workspace Member", "Other Workspace", "Pending Handoff", "Settlement"],
     "Delivery & Shipping Fees": ["Delivery Fee", "Shipping Fee", "Service Fee", "Order Tax"],
     "Fees & Taxes": ["Delivery & Shipping Fees", "Service Fee", "Order Tax / VAT", "Platform Fee"],
     "Rental / Property Taxes": ["Rental Tax", "Property Tax", "VAT on Rent", "Withholding Tax"],
@@ -2048,6 +2064,7 @@
         'Savings / Investments': 'مدخرات واستثمارات',
         'Fast Food / Work Meals': 'وجبات سريعة',
         'Bank & Transfer Fees': 'رسوم بنكية وتحويلات',
+        'Transfers Out / Settlements': 'تحويلات صادرة / تسويات',
         'Delivery & Shipping Fees': 'رسوم التوصيل والشحن',
         'Fees & Taxes': 'رسوم وضرائب',
         'Others': 'أخرى',
@@ -2092,6 +2109,13 @@
       if (cleanSub === 'Contract Renewal') {
         return lang === 'ar' ? 'تجديد العقد' : 'Contract Renewal';
       }
+    }
+    if (!cleanCat || cleanCat === 'Transfers Out / Settlements') {
+      if (cleanSub === 'External User') return lang === 'ar' ? 'مستخدم خارجي' : 'External User';
+      if (cleanSub === 'Workspace Member') return lang === 'ar' ? 'عضو مساحة عمل' : 'Workspace Member';
+      if (cleanSub === 'Other Workspace') return lang === 'ar' ? 'مساحة عمل أخرى' : 'Other Workspace';
+      if (cleanSub === 'Pending Handoff') return lang === 'ar' ? 'تسليم معلق' : 'Pending Handoff';
+      if (cleanSub === 'Settlement') return lang === 'ar' ? 'تسوية' : 'Settlement';
     }
     return cleanSub;
   };
@@ -2451,7 +2475,7 @@
       "Groceries", "Utilities", "Rent", "Entertainment", "God Savings",
       "Tobacco", "Pet Supplies", "Medical", "Transportation", "Subscriptions",
       "Education", "Electronics", "Savings / Investments", "Fast Food / Work Meals",
-      "Bank & Transfer Fees", "Others"
+      "Bank & Transfer Fees", "Transfers Out / Settlements", "Others"
     ];
   };
 
@@ -2616,6 +2640,9 @@
     }
     if (typeof window.toggleUnifiedInstallmentFields === 'function') {
       window.toggleUnifiedInstallmentFields();
+    }
+    if (typeof window.onTransferToChange === 'function') {
+      window.onTransferToChange('form');
     }
   };
 
@@ -3114,7 +3141,7 @@
 
     const mainAccountId = safeInput.accountId || safeInput.paymentMethodId || '';
     const txDate = safeInput.date || window.toLocalIsoDate(new Date());
-    const explicitStatus = (safeInput.status === 'pending' || safeInput.status === 'confirmed') ? safeInput.status : '';
+    const explicitStatus = (safeInput.status === 'pending' || safeInput.status === 'pending_confirmation' || safeInput.status === 'confirmed') ? safeInput.status : '';
     const isDirectCcPurchase = !explicitStatus &&
       (safeInput.type || 'expense') === 'expense' &&
       safeInput.purchaseMode !== 'installment' &&
@@ -3262,7 +3289,7 @@
 
     return window.recordExpenseWithOptionalInstaPayFee({
       id: orderInput.id,
-      date: orderInput.date || new Date().toISOString().split('T')[0],
+      date: orderInput.date || fpLocalDateKey(),
       category: category,
       subcategory: orderInput.subcategory || '',
       icon: orderInput.icon || (window.getCategoryIcon ? window.getCategoryIcon(category) : '🏷️'),
@@ -3286,7 +3313,480 @@
     });
   };
 
+  window.getOrCreateClearingAccount = function(recipientName, meta = {}) {
+    const cleanName = window.sanitizeSensitiveMetadataText
+      ? window.sanitizeSensitiveMetadataText(String(recipientName || '').trim(), 100)
+      : String(recipientName || '').trim();
+    if (!cleanName) return null;
+    if (!Array.isArray(window.accounts)) window.accounts = [];
+    const clearingKey = `clearing:${cleanName}`;
+    const normKey = clearingKey.toLowerCase();
+    const normName = cleanName.toLowerCase();
+
+    let existing = window.accounts.find(a => a && (
+      String(a.id || '').toLowerCase() === normKey ||
+      (a.type === 'clearing' && (
+        String(a.clearingKey || '').toLowerCase() === normKey ||
+        String(a.label || '').trim().toLowerCase() === normName
+      ))
+    ));
+
+    if (existing) {
+      if (meta.recipientRef && !existing.recipientRef) existing.recipientRef = String(meta.recipientRef).trim();
+      if (meta.recipientType && !existing.recipientType) existing.recipientType = meta.recipientType;
+      return existing;
+    }
+
+    const clearingAcc = {
+      id: clearingKey,
+      type: 'clearing',
+      label: cleanName,
+      clearingKey: clearingKey,
+      recipientType: meta.recipientType || 'member',
+      recipientRef: meta.recipientRef ? String(meta.recipientRef).trim() : '',
+      initialBalance: 0,
+      pciCompliant: true,
+      pciStandard: 'PCI-DSS-v4.0',
+      createdAt: new Date().toISOString()
+    };
+    window.accounts.push(clearingAcc);
+    if (!meta.skipSave && typeof window.saveAccountsDatabase === 'function') {
+      window.saveAccountsDatabase();
+    }
+    return clearingAcc;
+  };
+
+  window.onExternalRecipientTypeChange = function(scope) {
+    const prefix = scope === 'modal' ? 'modal-transfer-ext' : 'form-transfer-ext';
+    const typeEl = document.getElementById(`${prefix}-type`);
+    const modeEl = document.getElementById(`${prefix}-mode`);
+    if (!typeEl || !modeEl) return;
+    if (modeEl.dataset.userSelected === '1') return;
+    modeEl.value = typeEl.value === 'external' ? 'outflow' : 'clearing';
+  };
+
+  window.onTransferToChange = function(scope) {
+    const isModal = scope === 'modal';
+    const toEl = document.getElementById(isModal ? 'modal-transfer-to' : 'form-transfer-to');
+    const extWrap = document.getElementById(isModal ? 'modal-transfer-external-fields' : 'form-transfer-external-fields');
+    const nameEl = document.getElementById(isModal ? 'modal-transfer-ext-name' : 'form-transfer-ext-name');
+    const activeType = isModal
+      ? (document.querySelector('input[name="entry-type"]:checked')?.value || 'expense')
+      : (document.getElementById('form-txn-type')?.value || 'expense');
+    const isExt = Boolean(activeType === 'transfer' && toEl && toEl.value === 'external_handoff');
+    if (extWrap) extWrap.classList.toggle('hidden', !isExt);
+    if (nameEl) nameEl.required = isExt;
+    if (isExt && typeof window.onExternalRecipientTypeChange === 'function') {
+      window.onExternalRecipientTypeChange(isModal ? 'modal' : 'form');
+    }
+  };
+
+  window.recordExternalHandoffTransfer = function(transferData) {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
+      }
+      return null;
+    }
+
+    const fromId = String(transferData.fromId || transferData.fromAccountId || '').trim();
+    const amount = parseFloat(transferData.amount) || 0;
+    const fee = Math.max(0, parseFloat(transferData.fee) || 0);
+    const method = transferData.method || 'Instapay (EBC / Meeza)';
+    const date = transferData.date || window.toLocalIsoDate(new Date());
+    const rawRecipType = String(transferData.recipientType || 'external').toLowerCase();
+    const recipientType = ['member', 'workspace', 'external'].includes(rawRecipType) ? rawRecipType : 'external';
+    const recipientName = window.sanitizeSensitiveMetadataText(String(transferData.recipientName || '').trim(), 100);
+    const recipientRef = window.sanitizeSensitiveMetadataText(String(transferData.recipientRef || '').trim(), 120);
+    const rawMode = String(transferData.settlementMode || (recipientType === 'external' ? 'outflow' : 'clearing')).toLowerCase();
+    const settlementMode = (rawMode === 'outflow') ? 'outflow' : 'clearing';
+
+    if (!fromId) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Please select an Origin account.', 'error');
+      return null;
+    }
+    if (!recipientName) {
+      const isAr = window.getAppLanguageSafe() === 'ar';
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(isAr ? 'يرجى إدخال اسم المستلم.' : 'Please enter a Recipient Name / Label.', 'error');
+      }
+      return null;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a valid transfer amount greater than zero.', 'error');
+      return null;
+    }
+
+    const fromAcc = (window.accounts || []).find(a => a && a.id === fromId);
+    const fromLabel = fromAcc ? fromAcc.label : fromId;
+    const cleanNotes = window.sanitizeSensitiveMetadataText((transferData.notes || '').trim(), 260);
+    const subcatByType = recipientType === 'member'
+      ? 'Workspace Member'
+      : (recipientType === 'workspace' ? 'Other Workspace' : 'External User');
+
+    if (settlementMode === 'outflow') {
+      const handoff = {
+        recipientType,
+        recipientName,
+        recipientRef,
+        settlementMode: 'outflow',
+        status: 'settled'
+      };
+      const descText = cleanNotes || `Transfer to ${recipientName}${recipientRef ? ` (${recipientRef})` : ''}`;
+      const expRes = window.recordExpenseWithOptionalInstaPayFee({
+        date,
+        category: 'Transfers Out / Settlements',
+        subcategory: subcatByType,
+        icon: window.getCategoryIcon ? window.getCategoryIcon('Transfers Out / Settlements') : '🤝',
+        amount: Number(amount.toFixed(2)),
+        description: descText,
+        type: 'expense',
+        status: 'confirmed',
+        confirmed: true,
+        purchaseMode: 'direct',
+        accountId: fromId,
+        paymentMethodId: fromId,
+        transferMethod: method,
+        handoff
+      }, fee);
+      if (!expRes) return null;
+      return {
+        mode: 'outflow',
+        handoff,
+        mainTxn: expRes.mainTxn,
+        feeTxn: expRes.feeTxn || null,
+        transferEntry: null
+      };
+    }
+
+    // Case B: Pending Handoff (Clearing Account)
+    const clearingAcc = window.getOrCreateClearingAccount(recipientName, {
+      recipientType,
+      recipientRef,
+      skipSave: true
+    });
+    if (!clearingAcc) return null;
+
+    const transferId = 'tr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    const handoffTxnId = 'tx_ho_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    const groupId = fee > 0 ? ('ipg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)) : undefined;
+    const descText = cleanNotes || `Pending Handoff ➜ ${recipientName}${recipientRef ? ` (${recipientRef})` : ''}`;
+
+    const handoffMeta = {
+      recipientType,
+      recipientName,
+      recipientRef,
+      settlementMode: 'clearing',
+      clearingAccountId: clearingAcc.id,
+      status: 'pending_confirmation'
+    };
+
+    if (!Array.isArray(window.transactions)) window.transactions = [];
+    const handoffTxn = window.normalizeTransactionPaymentAccount({
+      id: handoffTxnId,
+      date,
+      category: 'Transfers Out / Settlements',
+      subcategory: 'Pending Handoff',
+      icon: '🤝',
+      amount: Number(amount.toFixed(2)),
+      description: descText,
+      type: 'expense',
+      status: 'pending_confirmation',
+      confirmed: false,
+      isHandoffClearing: true,
+      purchaseMode: 'direct',
+      accountId: fromId,
+      paymentMethodId: fromId,
+      clearingAccountId: clearingAcc.id,
+      linkedTransferId: transferId,
+      transferMethod: method,
+      ...(groupId ? { transferGroupId: groupId } : {}),
+      ...(fee > 0 ? { instaPayFeeAmount: Number(fee.toFixed(2)) } : {}),
+      handoff: handoffMeta
+    });
+
+    let feeTxn = null;
+    if (fee > 0) {
+      feeTxn = window.normalizeTransactionPaymentAccount({
+        id: 'tx_fee_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        date,
+        category: 'Bank & Transfer Fees',
+        subcategory: 'InstaPay Fee',
+        icon: window.getCategoryIcon ? window.getCategoryIcon('Bank & Transfer Fees') : '💸',
+        amount: Number(fee.toFixed(2)),
+        description: window.sanitizeSensitiveMetadataText(`InstaPay Fee — Handoff (${fromLabel} ➜ ${recipientName})`, 260),
+        type: 'expense',
+        status: 'confirmed',
+        purchaseMode: 'direct',
+        accountId: fromId,
+        paymentMethodId: fromId,
+        transferGroupId: groupId,
+        linkedTransferId: transferId,
+        linkedMainTxnId: handoffTxnId,
+        isInstaPayFee: true
+      });
+    }
+
+    const transferEntry = {
+      id: transferId,
+      date,
+      fromId,
+      fromAccountId: fromId,
+      toId: clearingAcc.id,
+      toAccountId: clearingAcc.id,
+      fromLabel,
+      toLabel: `Clearing: ${clearingAcc.label}`,
+      amount: Number(amount.toFixed(2)),
+      fee: Number(fee.toFixed(2)),
+      method,
+      notes: descText,
+      ...(groupId ? { transferGroupId: groupId } : {}),
+      ...(feeTxn ? { linkedFeeTxnId: feeTxn.id } : {}),
+      linkedHandoffTxnId: handoffTxnId,
+      handoff: { ...handoffMeta },
+      createdAt: new Date().toISOString()
+    };
+
+    window._lastAddedTxnId = handoffTxn.id;
+    window.transactions.push(handoffTxn);
+    if (feeTxn) window.transactions.push(feeTxn);
+    window.saveTransactionsDatabase();
+
+    if (!Array.isArray(window.accountTransfers)) window.accountTransfers = [];
+    window.accountTransfers.unshift(transferEntry);
+    window.saveAccountsDatabase();
+
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+      window.ForecasterSupabase.upsertTransaction(handoffTxn);
+      if (feeTxn) window.ForecasterSupabase.upsertTransaction(feeTxn);
+    }
+
+    return {
+      mode: 'clearing',
+      handoff: handoffMeta,
+      clearingAccount: clearingAcc,
+      handoffTxn,
+      mainTxn: handoffTxn,
+      transferEntry,
+      feeTxn
+    };
+  };
+
+  window.acceptPendingHandoff = function(txId, targetAccountId) {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Read-only access: Viewer role cannot accept handoffs.', 'error');
+      }
+      return null;
+    }
+    const txn = (window.transactions || []).find(t => t && t.id === txId);
+    if (!txn) return null;
+
+    const cleanTargetId = String(targetAccountId || '').trim();
+    const targetAcc = (window.accounts || []).find(a => a && a.id === cleanTargetId && a.type !== 'clearing');
+    if (!cleanTargetId || !targetAcc) {
+      if (typeof window.triggerToast === 'function') {
+        const isAr = window.getAppLanguageSafe() === 'ar';
+        window.triggerToast(isAr ? 'يرجى اختيار حساب خاص صالح.' : 'Please select a valid private target account.', 'error');
+      }
+      return null;
+    }
+
+    if (!txn.handoff || typeof txn.handoff !== 'object') {
+      txn.handoff = {
+        recipientType: 'member',
+        recipientName: targetAcc.label || 'Member',
+        recipientRef: '',
+        settlementMode: 'clearing',
+        status: 'pending_confirmation'
+      };
+    }
+
+    const acceptedAt = new Date().toISOString();
+    txn.handoff.status = 'accepted';
+    txn.handoff.acceptedAccountId = cleanTargetId;
+    txn.handoff.acceptedAccountLabel = targetAcc.label || cleanTargetId;
+    txn.handoff.acceptedAt = acceptedAt;
+    txn.status = 'confirmed';
+    txn.confirmed = true;
+    txn.confirmedAt = acceptedAt;
+    txn.accountId = cleanTargetId;
+    txn.paymentMethodId = cleanTargetId;
+    delete txn.snoozedUntil;
+
+    const clearingAccId = txn.clearingAccountId || txn.handoff.clearingAccountId || '';
+    const linkedTr = txn.linkedTransferId && Array.isArray(window.accountTransfers)
+      ? window.accountTransfers.find(tr => tr && tr.id === txn.linkedTransferId)
+      : null;
+
+    if (linkedTr && clearingAccId) {
+      const alreadySettled = (window.accountTransfers || []).some(
+        tr => tr && tr.isClearingSettlement && tr.linkedHandoffTxnId === txn.id
+      );
+      if (!alreadySettled) {
+        const clearingAcc = (window.accounts || []).find(a => a && a.id === clearingAccId);
+        const settleId = 'tr_settle_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        const settleTransfer = {
+          id: settleId,
+          date: window.toLocalIsoDate(new Date()),
+          fromId: clearingAccId,
+          fromAccountId: clearingAccId,
+          toId: cleanTargetId,
+          toAccountId: cleanTargetId,
+          fromLabel: clearingAcc ? `Clearing: ${clearingAcc.label}` : clearingAccId,
+          toLabel: targetAcc.label || cleanTargetId,
+          amount: Number((parseFloat(txn.amount) || 0).toFixed(2)),
+          fee: 0,
+          method: 'Clearing Settlement',
+          notes: `Accepted Handoff — ${txn.handoff.recipientName || txn.description || txn.id}`,
+          isClearingSettlement: true,
+          linkedHandoffTxnId: txn.id,
+          createdAt: acceptedAt
+        };
+        if (!Array.isArray(window.accountTransfers)) window.accountTransfers = [];
+        window.accountTransfers.unshift(settleTransfer);
+      }
+      txn.isHandoffClearing = true;
+      if (linkedTr.handoff && typeof linkedTr.handoff === 'object') {
+        linkedTr.handoff.status = 'accepted';
+        linkedTr.handoff.acceptedAccountId = cleanTargetId;
+      }
+      window.saveAccountsDatabase();
+    } else {
+      // Isolated workspace / offline recipient: credit target account directly as settled inflow
+      txn.type = 'income';
+      delete txn.isHandoffClearing;
+    }
+
+    window.saveTransactionsDatabase();
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+      window.ForecasterSupabase.upsertTransaction(txn);
+    }
+    return txn;
+  };
+
+  window.openAcceptHandoffModal = function(txId) {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot accept handoffs.', 'error');
+      return;
+    }
+    const txn = (window.transactions || []).find(t => t && t.id === txId);
+    if (!txn) return;
+
+    const customModalEl = document.getElementById('custom-modal');
+    if (customModalEl) {
+      customModalEl.classList.remove('hidden');
+      if (customModalEl.style) customModalEl.style.display = 'flex';
+    }
+    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'pay-installment-modal', 'medical-dispense-modal', 'medical-reconcile-modal', 'medical-family-modal', 'medical-documents-modal'].forEach(mid => {
+      const mEl = document.getElementById(mid);
+      if (mEl) mEl.classList.add('hidden');
+    });
+
+    const modal = document.getElementById('accept-handoff-modal');
+    if (!modal) return;
+    modal.classList.remove('hidden');
+
+    if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+    if (typeof window.applyHandoffI18n === 'function') window.applyHandoffI18n();
+
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const txIdEl = document.getElementById('accept-handoff-tx-id');
+    const summaryEl = document.getElementById('accept-handoff-summary');
+    const accEl = document.getElementById('accept-handoff-account');
+    if (txIdEl) txIdEl.value = txn.id;
+    if (summaryEl) {
+      const h = txn.handoff || {};
+      const amt = (parseFloat(txn.amount) || 0).toFixed(2);
+      const refHtml = h.recipientRef ? `<div class="text-slate-500 dark:text-slate-400">${isAr ? 'المرجع:' : 'Ref:'} ${window.escapeHtml(h.recipientRef)}</div>` : '';
+      summaryEl.innerHTML = `
+        <div class="font-extrabold text-slate-900 dark:text-white">${window.escapeHtml(h.recipientName || txn.description || 'Pending Handoff')}</div>
+        <div class="font-bold text-indigo-600 dark:text-indigo-400">${isAr ? 'المبلغ:' : 'Amount:'} EGP ${amt}</div>
+        ${refHtml}
+      `;
+    }
+    if (accEl) {
+      const privAccs = (window.accounts || []).filter(a => a && a.type !== 'clearing');
+      if (privAccs.length > 0 && (!accEl.value || !privAccs.some(a => a.id === accEl.value))) {
+        accEl.value = privAccs[0].id;
+      }
+    }
+  };
+
+  window.handleAcceptHandoffSubmit = function(e) {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    const txId = document.getElementById('accept-handoff-tx-id')?.value || '';
+    const targetAccountId = document.getElementById('accept-handoff-account')?.value || '';
+    const res = window.acceptPendingHandoff(txId, targetAccountId);
+    if (!res) return;
+    window.closeModal();
+    if (typeof window.triggerToast === 'function') {
+      const isAr = window.getAppLanguageSafe() === 'ar';
+      window.triggerToast(
+        isAr ? 'تم قبول التحويل وتعيين الحساب بنجاح!' : 'Handoff accepted and assigned to account!',
+        'success'
+      );
+    }
+    if (typeof window.renderAllViews === 'function') window.renderAllViews();
+  };
+
+  window.applyHandoffI18n = function() {
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const setT = (id, ar, en) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = isAr ? ar : en;
+    };
+    setT('lbl-form-transfer-to', 'إلى حساب / جهة', 'To Account');
+    setT('lbl-modal-transfer-to', 'إلى حساب / جهة', 'To Account');
+    setT('lbl-form-ext-type', 'نوع المستلم', 'Recipient Type');
+    setT('lbl-modal-ext-type', 'نوع المستلم', 'Recipient Type');
+    setT('lbl-form-ext-name', 'اسم المستلم', 'Recipient Name');
+    setT('lbl-modal-ext-name', 'اسم المستلم', 'Recipient Name');
+    setT('lbl-form-ext-mode', 'وضع التسوية', 'Settlement Mode');
+    setT('lbl-modal-ext-mode', 'وضع التسوية', 'Settlement Mode');
+    setT('accept-handoff-modal-badge', 'تسليم معلق', 'Pending Handoff');
+    setT('accept-handoff-modal-title', 'قبول وتعيين حساب', 'Accept & Assign Account');
+    setT('lbl-accept-handoff-account', 'الحساب الخاص المستلم', 'Target Private Account');
+    setT('btn-accept-handoff-cancel', 'إلغاء', 'Cancel');
+    setT('btn-accept-handoff-submit', 'قبول وتعيين حساب', 'Accept & Assign Account');
+
+    ['form-transfer-ext-ref', 'modal-transfer-ext-ref'].forEach((inpId) => {
+      const inp = document.getElementById(inpId);
+      if (inp) inp.placeholder = isAr ? 'هاتف أو @instapay أو مرجع اختياري...' : 'Phone, @instapay, or reference...';
+    });
+    ['form-transfer-ext-name', 'modal-transfer-ext-name'].forEach((inpId) => {
+      const inp = document.getElementById(inpId);
+      if (inp) inp.placeholder = isAr ? 'مثال: أحمد - مساحة عمل ب أو الزوجة' : 'e.g., Ahmed - Workspace B or Wife';
+    });
+    ['lbl-form-ext-ref', 'lbl-modal-ext-ref'].forEach((lblId) => {
+      const lbl = document.getElementById(lblId);
+      if (lbl) {
+        lbl.innerHTML = isAr
+          ? 'المعرف / الهاتف / عنوان الدفع <span class="font-normal text-[10px] text-slate-400">(اختياري)</span>'
+          : 'Recipient Alias / Phone / IPA <span class="font-normal text-[10px] text-slate-400">(Optional)</span>';
+      }
+    });
+    ['form-transfer-ext-type', 'modal-transfer-ext-type'].forEach((selId) => {
+      const sel = document.getElementById(selId);
+      if (sel && sel.options.length >= 3) {
+        sel.options[0].textContent = isAr ? 'عضو مساحة عمل' : 'Member';
+        sel.options[1].textContent = isAr ? 'مساحة عمل أخرى' : 'Other Workspace';
+        sel.options[2].textContent = isAr ? 'مستخدم خارجي' : 'External User';
+      }
+    });
+    ['form-transfer-ext-mode', 'modal-transfer-ext-mode'].forEach((selId) => {
+      const sel = document.getElementById(selId);
+      if (sel && sel.options.length >= 2) {
+        sel.options[0].textContent = isAr ? 'تسليم معلق (حساب تسوية)' : 'Pending Handoff (Clearing Account)';
+        sel.options[1].textContent = isAr ? 'تسجيل كصرف / تدفق خارجي' : 'Record as Outflow / Expense';
+      }
+    });
+  };
+
   window.recordTransferWithOptionalInstaPayFee = function(transferData) {
+    if (transferData && (transferData.toId === 'external_handoff' || transferData.isExternalHandoff)) {
+      return window.recordExternalHandoffTransfer(transferData);
+    }
     if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
       if (typeof window.triggerToast === 'function') {
         window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
@@ -3299,7 +3799,7 @@
     const amount = parseFloat(transferData.amount) || 0;
     const fee = Math.max(0, parseFloat(transferData.fee) || 0);
     const method = transferData.method || 'Instapay (EBC / Meeza)';
-    const date = transferData.date || new Date().toISOString().split('T')[0];
+    const date = transferData.date || fpLocalDateKey();
 
     if (!fromId || !toId) {
       if (typeof window.triggerToast === 'function') window.triggerToast('Please select both Origin and Destination accounts.', 'error');
@@ -3351,7 +3851,9 @@
       id: transferId,
       date: date,
       fromId: fromId,
+      fromAccountId: fromId,
       toId: toId,
+      toAccountId: toId,
       fromLabel: fromLabel,
       toLabel: toLabel,
       amount: Number(amount.toFixed(2)),
@@ -3371,7 +3873,7 @@
   };
 
   window.advanceIsoMonth = function(dateStr, monthsToAdd = 1) {
-    return window.addLocalMonths ? window.addLocalMonths(dateStr, monthsToAdd) : new Date().toISOString().slice(0, 10);
+    return window.addLocalMonths ? window.addLocalMonths(dateStr, monthsToAdd) : fpLocalDateKey();
   };
 
   window.computeInstallmentMath = function(principal, downPayment, tenure, feeVal, feeMode, remainingOverride) {
@@ -4514,6 +5016,13 @@
       const isInstaPayActive = window.isInstaPayTransferActive(fromId, method);
       const fee = window.resolveSubmittedInstaPayFee(feeWrapEl, feeInputEl, amount, isInstaPayActive);
 
+      const extPayload = (toId === 'external_handoff') ? {
+        recipientType: document.getElementById('form-transfer-ext-type')?.value || 'member',
+        recipientName: document.getElementById('form-transfer-ext-name')?.value || '',
+        recipientRef: document.getElementById('form-transfer-ext-ref')?.value || '',
+        settlementMode: document.getElementById('form-transfer-ext-mode')?.value || 'clearing'
+      } : {};
+
       const res = window.recordTransferWithOptionalInstaPayFee({
         date,
         fromId,
@@ -4521,17 +5030,37 @@
         method,
         amount,
         fee,
-        notes: desc
+        notes: desc,
+        ...extPayload
       });
       if (!res) return;
 
       if (typeof window.triggerToast === 'function') {
+        const isAr = window.getAppLanguageSafe() === 'ar';
         const feeNote = res.feeTxn ? ` + EGP ${res.feeTxn.amount.toFixed(2)} InstaPay fee split to Bank & Transfer Fees` : '';
-        window.triggerToast(`Transfer of EGP ${amount.toFixed(2)}${feeNote} recorded successfully!`, 'success');
+        if (res.mode === 'outflow') {
+          window.triggerToast(
+            isAr
+              ? `تم تسجيل تحويل خارجي كمصروف بقيمة ${amount.toFixed(2)} ج.م`
+              : `External outflow of EGP ${amount.toFixed(2)}${feeNote} recorded!`,
+            'success'
+          );
+        } else if (res.mode === 'clearing') {
+          window.triggerToast(
+            isAr
+              ? `تم تسجيل تسليم معلق في حساب التسوية بقيمة ${amount.toFixed(2)} ج.م`
+              : `Pending handoff of EGP ${amount.toFixed(2)}${feeNote} logged to Clearing account!`,
+            'info'
+          );
+        } else {
+          window.triggerToast(`Transfer of EGP ${amount.toFixed(2)}${feeNote} recorded successfully!`, 'success');
+        }
       }
 
       e.target.reset();
       if (feeInputEl) delete feeInputEl.dataset.userEdited;
+      const extModeEl = document.getElementById('form-transfer-ext-mode');
+      if (extModeEl) delete extModeEl.dataset.userSelected;
       const useIpCb = document.getElementById('form-txn-use-instapay');
       if (useIpCb) delete useIpCb.dataset.userToggled;
       const expFeeEl = document.getElementById('form-txn-instapay-fee');
@@ -5029,7 +5558,7 @@
     const alertMethod = document.getElementById('sparepart-alert-method')?.value || 'loose';
     const sku = document.getElementById('sparepart-sku')?.value.trim() || '';
     const lifespan = parseFloat(document.getElementById('sparepart-lifespan')?.value) || 0;
-    const prodDate = document.getElementById('sparepart-prod-date')?.value || new Date().toISOString().split('T')[0];
+    const prodDate = document.getElementById('sparepart-prod-date')?.value || fpLocalDateKey();
     const expDate = document.getElementById('sparepart-exp-date')?.value || '';
     const isNew = document.querySelector('input[name="sparepart-origin"]:checked')?.value === 'new';
     const accountId = document.getElementById('sparepart-account')?.value;
@@ -5107,7 +5636,7 @@
       modal.classList.add('hidden');
       if (modal.style) modal.style.display = 'none';
     }
-    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'pay-installment-modal', 'medical-dispense-modal', 'medical-reconcile-modal', 'medical-family-modal', 'medical-documents-modal'].forEach(id => {
+    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'pay-installment-modal', 'accept-handoff-modal', 'medical-dispense-modal', 'medical-reconcile-modal', 'medical-family-modal', 'medical-documents-modal'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('hidden');
     });
@@ -5567,6 +6096,14 @@
         linkedTransferIdsToDelete.add(String(targetTxn.linkedTransferId));
       }
 
+      if (targetTxn.handoff && Array.isArray(window.accountTransfers)) {
+        window.accountTransfers.forEach(tr => {
+          if (tr && tr.linkedHandoffTxnId === targetTxn.id && tr.id) {
+            linkedTransferIdsToDelete.add(String(tr.id));
+          }
+        });
+      }
+
       if (targetTxn.orderGroupId && !targetTxn.isOrderFee) {
         (window.transactions || []).forEach(t => {
           if (t && (t.orderGroupId === targetTxn.orderGroupId || t.linkedMainTxnId === targetTxn.id)) {
@@ -5729,7 +6266,7 @@
     }
 
     item.quantity -= amount;
-    const today = new Date().toISOString().split('T')[0];
+    const today = fpLocalDateKey();
     item.consumptionLogs.push({ date: today, amount: amount, type: 'consumed' });
     safePersistLocalKey('pro_stock', JSON.stringify(window.stockData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
@@ -5752,7 +6289,7 @@
     }
 
     med.quantity -= amount;
-    const today = new Date().toISOString().split('T')[0];
+    const today = fpLocalDateKey();
     med.consumptionLogs.push({ date: today, amount: amount, type: 'consumed' });
     safePersistLocalKey('pro_pharmacy', JSON.stringify(window.pharmacyData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
@@ -6186,10 +6723,10 @@
     const mostRecent = window.getActiveAllocationsMonth();
     const targetExcludeMonth = (excludeMonth && excludeMonth !== 'all') ? excludeMonth : mostRecent;
 
-    // Detect all recorded monthly periods (settled entries only)
+    // Detect all recorded monthly periods (settled & ledger-accounted entries only)
     const allMonthsSet = new Set();
     (window.transactions || []).forEach(t => {
-      if (!t || !window.isSettledTransaction(t)) return;
+      if (!t || !window.isLedgerAccountedTransaction(t)) return;
       if (t.date && t.date.length >= 7) allMonthsSet.add(t.date.slice(0, 7));
     });
     (window.accountTransfers || []).forEach(tr => {
@@ -6206,7 +6743,7 @@
     const incMonthsSet = new Set();
 
     (window.transactions || []).forEach(t => {
-      if (!t || !window.isSettledTransaction(t)) return;
+      if (!t || !window.isLedgerAccountedTransaction(t)) return;
       if (!t.date || t.date.length < 7) return;
       const m = t.date.slice(0, 7);
       if (hasPriorHistorical && m >= targetExcludeMonth) return; // Exclude recent/target month
@@ -6426,7 +6963,7 @@
 
   window.getAllocationsScopedData = function() {
     const activeMonth = window.getActiveAllocationsMonth();
-    let scopedTxns = (window.transactions || []).filter(t => t && window.isSettledTransaction(t));
+    let scopedTxns = (window.transactions || []).filter(t => t && window.isLedgerAccountedTransaction(t));
     let scopedTransfers = window.accountTransfers || [];
 
     if (activeMonth !== 'all') {
@@ -6461,7 +6998,7 @@
         const total = (parseFloat(med.quantity) || 1) * (parseFloat(med.price) || 0);
         const autoTxn = window.normalizeTransactionPaymentAccount({
           id: 'exp_auto_' + Date.now() + Math.random().toString(36).substr(2, 4),
-          date: med.prodDate || new Date().toISOString().split('T')[0],
+          date: med.prodDate || fpLocalDateKey(),
           category: 'Medical',
           subcategory: 'Prescription Drugs',
           icon: window.getCategoryIcon ? window.getCategoryIcon('Medical') : '💊',
@@ -6535,7 +7072,7 @@
       const allocData = (typeof window.getAllocationsScopedData === 'function')
         ? window.getAllocationsScopedData()
         : {};
-      const activeMonth = allocData.activeMonth || (typeof window.getActiveAllocationsMonth === 'function' ? window.getActiveAllocationsMonth() : new Date().toISOString().slice(0, 7));
+      const activeMonth = allocData.activeMonth || (typeof window.getActiveAllocationsMonth === 'function' ? window.getActiveAllocationsMonth() : fpLocalDateKey().slice(0, 7));
       const scopedTxns = Array.isArray(allocData.scopedTxns) ? allocData.scopedTxns : (window.transactions || []);
       const scopedTransfers = Array.isArray(allocData.scopedTransfers) ? allocData.scopedTransfers : (window.accountTransfers || []);
 
@@ -6667,7 +7204,7 @@
     let totalExpenses = 0;
 
     (window.transactions || []).forEach(t => {
-      if (!t || !window.isSettledTransaction(t)) return;
+      if (!t || !window.isLedgerAccountedTransaction(t)) return;
       if (t.type === 'income') totalIncome += parseFloat(t.amount);
       if (t.type === 'expense') totalExpenses += parseFloat(t.amount);
     });
@@ -6747,7 +7284,7 @@
       const allocData = (typeof window.getAllocationsScopedData === 'function')
         ? window.getAllocationsScopedData()
         : {};
-      const activeMonth = allocData.activeMonth || (typeof window.getActiveAllocationsMonth === 'function' ? window.getActiveAllocationsMonth() : new Date().toISOString().slice(0, 7));
+      const activeMonth = allocData.activeMonth || (typeof window.getActiveAllocationsMonth === 'function' ? window.getActiveAllocationsMonth() : fpLocalDateKey().slice(0, 7));
       const scopedTxns = Array.isArray(allocData.scopedTxns) ? allocData.scopedTxns : (window.transactions || []);
       const scopedTransfers = Array.isArray(allocData.scopedTransfers) ? allocData.scopedTransfers : (window.accountTransfers || []);
 
@@ -6764,7 +7301,7 @@
     const prevMonthIncome = {};
     if (prevMonthStr) {
       (window.transactions || []).forEach(t => {
-        if (!t || !window.isSettledTransaction(t)) return;
+        if (!t || !window.isLedgerAccountedTransaction(t)) return;
         if ((t.date || '').startsWith(prevMonthStr)) {
           const cat = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (t.category || 'Others');
           const amt = parseFloat(t.amount) || 0;
@@ -6902,7 +7439,7 @@
     const hasHistoricalExpenses = histFinForecast && histFinForecast.expNumMonths > 0 && histFinForecast.totalExpenseForecast > 0;
 
     const totalAllRegisteredIncome = (window.transactions || [])
-      .filter(t => t && window.isSettledTransaction(t) && t.type === 'income')
+      .filter(t => t && window.isLedgerAccountedTransaction(t) && t.type === 'income')
       .reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0);
     const incomeBaseForExpenseForecast = totalRegisteredIncome > 0 
       ? totalRegisteredIncome 
@@ -7130,7 +7667,7 @@
       if (!expContainer && !incContainer) return;
 
       const allocData = (typeof window.getAllocationsScopedData === 'function') ? window.getAllocationsScopedData() : {};
-      const activeMonth = allocData.activeMonth || (typeof window.getActiveAllocationsMonth === 'function' ? window.getActiveAllocationsMonth() : new Date().toISOString().slice(0, 7));
+      const activeMonth = allocData.activeMonth || (typeof window.getActiveAllocationsMonth === 'function' ? window.getActiveAllocationsMonth() : fpLocalDateKey().slice(0, 7));
       const scopedTxns = Array.isArray(allocData.scopedTxns) ? allocData.scopedTxns : (window.transactions || []);
 
       // Update Footprint Month Badge
@@ -7281,9 +7818,12 @@
       isTransfer: false,
       amount: parseFloat(t.amount) || 0
     }));
+    const handoffTxnIds = new Set(standardRecords.filter(t => t && t.handoff).map(t => t.id));
 
-    // Transfer records normalized
-    const transferRecords = (window.accountTransfers || []).map(tr => ({
+    // Transfer records normalized (skip clearing legs already represented by their handoff transaction)
+    const transferRecords = (window.accountTransfers || [])
+      .filter(tr => tr && !(tr.linkedHandoffTxnId && handoffTxnIds.has(tr.linkedHandoffTxnId)))
+      .map(tr => ({
       id: tr.id,
       isTransfer: true,
       date: tr.date || (tr.createdAt ? tr.createdAt.slice(0, 10) : ''),
@@ -7325,12 +7865,14 @@
         const dispCat = (!r.isTransfer && window.getCategoryDisplayLabel) ? window.getCategoryDisplayLabel(r.category).toLowerCase() : '';
         const dispSub = (!r.isTransfer && window.getSubcategoryDisplayLabel) ? window.getSubcategoryDisplayLabel(r.subcategory, r.category).toLowerCase() : '';
         const provMeta = (!r.isTransfer && r.installmentMeta && r.installmentMeta.provider) ? String(r.installmentMeta.provider).toLowerCase() : '';
+        const handoffRecip = (!r.isTransfer && r.handoff) ? `${r.handoff.recipientName || ''} ${r.handoff.recipientRef || ''}`.toLowerCase() : '';
         return (r.description || '').toLowerCase().includes(searchVal) ||
           (r.category || '').toLowerCase().includes(searchVal) ||
           (r.subcategory || '').toLowerCase().includes(searchVal) ||
           dispCat.includes(searchVal) ||
           dispSub.includes(searchVal) ||
           provMeta.includes(searchVal) ||
+          handoffRecip.includes(searchVal) ||
           (r.notes || '').toLowerCase().includes(searchVal) ||
           (!r.isTransfer && window.extractOrderingChannel(r).toLowerCase().includes(searchVal)) ||
           (r.isTransfer && (
@@ -7404,8 +7946,22 @@
         const isOverdue = isPending && overdueTxnIds.has(r.id);
         const ccOverEntry = overdueCcMap.get(r.id);
         const ccWarnEntry = approachingCcMap.get(r.id);
+        const handoff = (r.handoff && typeof r.handoff === 'object') ? r.handoff : null;
         let statusBadgeHtml = '';
-        if (isPending) {
+        if (handoff) {
+          const hoStatus = String(handoff.status || (isPending ? 'pending_confirmation' : 'settled')).toLowerCase();
+          const hoTargetLbl = handoff.recipientType === 'member'
+            ? (isAr ? 'عضو' : 'Member')
+            : (handoff.recipientType === 'workspace' ? (isAr ? 'مساحة عمل' : 'Workspace') : (isAr ? 'خارجي' : 'External'));
+          const hoTargetTag = `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 ml-1">${hoTargetLbl}: ${window.escapeHtml(handoff.recipientName || '')}</span>`;
+          if (hoStatus === 'accepted') {
+            statusBadgeHtml = `${hoTargetTag}<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800 ml-1">${isAr ? 'تم القبول' : 'Accepted'}</span>`;
+          } else if (hoStatus === 'settled') {
+            statusBadgeHtml = `${hoTargetTag}<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 ml-1">${isAr ? 'تمت التسوية' : 'Settled'}</span>`;
+          } else {
+            statusBadgeHtml = `${hoTargetTag}<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800 ml-1">${isAr ? 'بانتظار التأكيد' : 'Pending Handoff'}</span>`;
+          }
+        } else if (isPending) {
           if (isOverdue) {
             const ovLbl = ccOverEntry
               ? (isAr ? `متأخر ${ccOverEntry.overdueBy}ي` : `Overdue ${ccOverEntry.overdueBy}d`)
@@ -7422,9 +7978,11 @@
         const instProviderTag = (r.installmentMeta && r.installmentMeta.provider)
           ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-semibold bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 border border-blue-200/60 dark:border-blue-800 ml-1">${window.escapeHtml(r.installmentMeta.provider)}</span>`
           : '';
-        const pendingActionsHtml = (isPending && canEdit)
-          ? `<button type="button" onclick="window.confirmPendingTransaction('${safeRowId}') && window.renderAllViews()" class="p-1 hover:text-emerald-600 transition" title="${isAr ? 'تأكيد الآن' : 'Confirm Now'}">✅</button><button type="button" onclick="window.snoozePendingTransaction('${safeRowId}', 1)" class="p-1 hover:text-amber-600 transition" title="${isAr ? 'تأجيل التنبيه' : 'Snooze Reminder'}">⏰</button>`
-          : '';
+        const pendingActionsHtml = (handoff && isPending && canEdit)
+          ? `<button type="button" onclick="window.openAcceptHandoffModal('${safeRowId}')" class="px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold border border-indigo-200 dark:border-indigo-800 transition" title="${isAr ? 'قبول وتعيين حساب' : 'Accept & Assign Account'}">${isAr ? 'قبول وتعيين حساب' : 'Accept & Assign Account'}</button>`
+          : ((isPending && canEdit)
+            ? `<button type="button" onclick="window.confirmPendingTransaction('${safeRowId}') && window.renderAllViews()" class="p-1 hover:text-emerald-600 transition" title="${isAr ? 'تأكيد الآن' : 'Confirm Now'}">✅</button><button type="button" onclick="window.snoozePendingTransaction('${safeRowId}', 1)" class="p-1 hover:text-amber-600 transition" title="${isAr ? 'تأجيل التنبيه' : 'Snooze Reminder'}">⏰</button>`
+            : '');
 
         tbody.innerHTML += `
           <tr class="hover:bg-slate-50 dark:hover:bg-slate-800 transition border-b border-slate-100 dark:border-slate-800 font-medium ${isPending ? 'bg-amber-50/20 dark:bg-amber-950/10' : ''}">
@@ -7466,7 +8024,9 @@
       recentDashboardList.innerHTML = '';
       const allTxns = [
         ...window.transactions,
-        ...(window.accountTransfers || []).map(tr => ({
+        ...(window.accountTransfers || [])
+          .filter(tr => tr && !(tr.linkedHandoffTxnId && handoffTxnIds.has(tr.linkedHandoffTxnId)))
+          .map(tr => ({
           id: tr.id,
           date: tr.date || (tr.createdAt ? tr.createdAt.slice(0, 10) : ''),
           type: 'transfer',
@@ -7780,7 +8340,7 @@
     part.quantity = Number(part.quantity || 0) - consumeQty;
     if (!Array.isArray(part.consumptionLogs)) part.consumptionLogs = [];
     part.consumptionLogs.push({
-      date: new Date().toISOString().split('T')[0],
+      date: fpLocalDateKey(),
       amount: consumeQty,
       type: 'consumed_manual'
     });
@@ -7818,11 +8378,11 @@
       const batch = matchedBatches[i];
       if (batch.quantity >= deficit) {
         batch.quantity -= deficit;
-        batch.consumptionLogs.push({ date: new Date().toISOString().split('T')[0], amount: deficit, type: 'consumed' });
+        batch.consumptionLogs.push({ date: fpLocalDateKey(), amount: deficit, type: 'consumed' });
         deficit = 0;
       } else {
         deficit -= batch.quantity;
-        batch.consumptionLogs.push({ date: new Date().toISOString().split('T')[0], amount: batch.quantity, type: 'consumed' });
+        batch.consumptionLogs.push({ date: fpLocalDateKey(), amount: batch.quantity, type: 'consumed' });
         batch.quantity = 0;
       }
       modifiedBatches.push(batch);
@@ -7905,7 +8465,7 @@
     }
 
     let deficit = window.roundStock6(doseQty);
-    const today = new Date().toISOString().split('T')[0];
+    const today = fpLocalDateKey();
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const modifiedBatches = [];
 
@@ -8460,11 +9020,11 @@
       if (bQty >= deficit) {
         batch.quantity = window.roundStock6(bQty - deficit);
         batch.currentStock = batch.quantity;
-        batch.consumptionLogs.push({ date: new Date().toISOString().split('T')[0], amount: deficit, type: 'consumed' });
+        batch.consumptionLogs.push({ date: fpLocalDateKey(), amount: deficit, type: 'consumed' });
         deficit = 0;
       } else {
         deficit = window.roundStock6(deficit - bQty);
-        batch.consumptionLogs.push({ date: new Date().toISOString().split('T')[0], amount: bQty, type: 'consumed' });
+        batch.consumptionLogs.push({ date: fpLocalDateKey(), amount: bQty, type: 'consumed' });
         batch.quantity = 0;
         batch.currentStock = 0;
       }
@@ -9377,7 +9937,7 @@
   window.normalizeMedicalVisitRecord = function(rawVisit = {}, fallbackCase = {}) {
     const v = rawVisit && typeof rawVisit === 'object' ? rawVisit : {};
     const visitId = String(v.visitId || v.id || ('medvis_' + Date.now() + '_' + Math.floor(Math.random() * 10000))).trim();
-    const visitDate = String(v.visitDate || v.date || fallbackCase.date || new Date().toISOString().split('T')[0]).trim();
+    const visitDate = String(v.visitDate || v.date || fallbackCase.date || fpLocalDateKey()).trim();
     const validFacilities = new Set(MEDICAL_FACILITY_TYPES.map(f => f.value));
     const rawFacility = v.facilityType === 'hospital' ? 'hospital_outpatient' : v.facilityType;
     const facilityType = validFacilities.has(rawFacility) ? rawFacility : 'clinic';
@@ -9693,7 +10253,7 @@
     const newId = cleanTxId || ('tx_med_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7));
     const newTx = window.normalizeTransactionPaymentAccount({
       id: newId,
-      date: date || new Date().toISOString().split('T')[0],
+      date: date || fpLocalDateKey(),
       category: 'Medical',
       subcategory: subcategory || 'Doctor Consultation',
       icon,
@@ -10913,7 +11473,7 @@
     const visitDomId = 'medvisit-block-' + Date.now() + '-' + Math.floor(Math.random() * 10000);
     const v = prefill && typeof prefill === 'object' ? prefill : {};
     const visitIdx = builder.querySelectorAll('.medcase-visit-block').length + 1;
-    const today = new Date().toISOString().split('T')[0];
+    const today = fpLocalDateKey();
     const billing = window.computeBillingNetAndCovered(v.billing);
 
     const card = document.createElement('div');
@@ -11661,7 +12221,7 @@
       if (hit) patientId = hit.id;
     }
 
-    const fallbackDate = String(payload?.date || '').trim() || new Date().toISOString().split('T')[0];
+    const fallbackDate = String(payload?.date || '').trim() || fpLocalDateKey();
     const status = ['active', 'ongoing', 'resolved'].includes(payload?.status) ? payload.status : 'active';
     const notes = String(payload?.notes || '').trim();
     if (!title || !patientName) {
@@ -12034,7 +12594,7 @@
     document.querySelectorAll('#medcase-visits-builder .medcase-visit-block').forEach((vCard, vIdx) => {
       const visitDomId = vCard.id;
       const visitId = _getDomMeta(vCard, 'visitId') || ('medvis_' + Date.now() + '_' + vIdx);
-      const visitDate = vCard.querySelector('.medvisit-date')?.value || new Date().toISOString().split('T')[0];
+      const visitDate = vCard.querySelector('.medvisit-date')?.value || fpLocalDateKey();
       const visitTime = vCard.querySelector('.medvisit-time')?.value || '';
       const facilityType = vCard.querySelector('.medvisit-facility')?.value || 'clinic';
       const specialty = vCard.querySelector('.medvisit-specialty')?.value || '';
@@ -12166,7 +12726,7 @@
       title,
       patientId,
       patientName,
-      date: visits[0]?.visitDate || new Date().toISOString().split('T')[0],
+      date: visits[0]?.visitDate || fpLocalDateKey(),
       status,
       notes,
       visits
@@ -13744,7 +14304,7 @@
     const incActualsMap = {};
     const expActualsMap = {};
     (window.__insightsScopedTxns || window.transactions || []).forEach(t => {
-      if (!t || !window.isSettledTransaction(t)) return;
+      if (!t || !window.isLedgerAccountedTransaction(t)) return;
       const cat = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (t.category || 'Others');
       const amt = parseFloat(t.amount || 0);
       if (t.type === 'income') incActualsMap[cat] = (incActualsMap[cat] || 0) + amt;
@@ -13960,7 +14520,7 @@
   window.getSubcategoryBreakdownForCategory = function(rawCategory) {
     const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(rawCategory) : rawCategory;
     const txns = (window.transactions || []).filter(t => {
-      if (!t || !window.isSettledTransaction(t)) return false;
+      if (!t || !window.isLedgerAccountedTransaction(t)) return false;
       const cat = window.cleanCategoryLabel ? window.cleanCategoryLabel(t.category) : t.category;
       return cat.toLowerCase() === cleanCat.toLowerCase() && t.type === 'expense';
     });
@@ -14000,7 +14560,7 @@
     Object.keys(window.incomeAllocationBlueprint).forEach(k => incomeSourcesMap[k] = 0);
 
     (window.transactions || []).forEach(t => {
-      if (!t || !window.isSettledTransaction(t)) return;
+      if (!t || !window.isLedgerAccountedTransaction(t)) return;
       const clean = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (window.cleanCategoryLabel ? window.cleanCategoryLabel(t.category) : t.category);
       if (t.type === 'expense') {
         expenseCategoriesMap[clean] = (expenseCategoriesMap[clean] || 0) + parseFloat(t.amount || 0);
@@ -14015,7 +14575,7 @@
     ])];
     const actualSpentData = labels.map(lbl => expenseCategoriesMap[lbl] || 0);
     const totalAllIncome = (window.transactions || [])
-      .filter(t => t && window.isSettledTransaction(t) && t.type === 'income')
+      .filter(t => t && window.isLedgerAccountedTransaction(t) && t.type === 'income')
       .reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0);
     const incomeBaseForLimits = totalAllIncome > 0 ? totalAllIncome : (window.budgetLimits.income || window.budgetLimits.expense || 3500);
     const limitsData = labels.map(lbl => incomeBaseForLimits * ((window.expenseAllocationBlueprint[lbl]?.pct || 0) / 100));
@@ -14775,7 +15335,7 @@
 
       const sheet = XLSX.utils.json_to_sheet(dataRows);
       XLSX.utils.book_append_sheet(wb, sheet, `${activeId} Report`);
-      XLSX.writeFile(wb, `Forecaster_Pro_Report_${activeId}_${new Date().toISOString().split('T')[0]}.xlsx`);
+      XLSX.writeFile(wb, `Forecaster_Pro_Report_${activeId}_${fpLocalDateKey()}.xlsx`);
       window.triggerToast("Active report spreadsheet downloaded successfully!", "success");
     } catch (err) {
       console.error('[Spreadsheet Export Error]', err?.name || 'EXPORT_ERROR');
@@ -14838,7 +15398,7 @@
         });
       }
 
-      doc.save(`Forecaster_Pro_${activeId}_${new Date().toISOString().split('T')[0]}.pdf`);
+      doc.save(`Forecaster_Pro_${activeId}_${fpLocalDateKey()}.pdf`);
       window.triggerToast("Dynamic PDF report compiled and saved!", "success");
     } catch (err) {
       console.error('[PDF Export Error]', err?.name || 'PDF_ERROR');
@@ -14860,7 +15420,7 @@
       const medSheet = XLSX.utils.json_to_sheet(window.pharmacyData);
       XLSX.utils.book_append_sheet(wb, medSheet, "Pharmacy");
 
-      XLSX.writeFile(wb, `Forecaster_Pro_Full_Spreadsheet_${new Date().toISOString().split('T')[0]}.xlsx`);
+      XLSX.writeFile(wb, `Forecaster_Pro_Full_Spreadsheet_${fpLocalDateKey()}.xlsx`);
       window.triggerToast("Full spreadsheet downloaded!", "success");
     } catch (err) {
       console.error('[Full Excel Export Error]', err?.name || 'EXPORT_ERROR');
@@ -14889,7 +15449,7 @@
         styles: { fontSize: 8 }
       });
 
-      doc.save(`Forecaster_Pro_Status_Digest_${new Date().toISOString().split('T')[0]}.pdf`);
+      doc.save(`Forecaster_Pro_Status_Digest_${fpLocalDateKey()}.pdf`);
       window.triggerToast("PDF status digest downloaded!", "success");
     } catch (err) {
       console.error('[PDF Digest Error]', err?.name || 'PDF_ERROR');
@@ -15184,7 +15744,7 @@
       const downloadAnchor = document.createElement('a');
       const vId = (window.ForecasterCloudSync?.getVaultId?.() || 'shared-main-vault');
       const modTag = (moduleFilter || 'all').toLowerCase();
-      const filename = `forecaster_backup_${vId}_${modTag}_${new Date().toISOString().slice(0, 10)}.json`;
+      const filename = `forecaster_backup_${vId}_${modTag}_${fpLocalDateKey()}.json`;
       downloadAnchor.href = url;
       downloadAnchor.download = filename;
       document.body.appendChild(downloadAnchor);
@@ -15538,7 +16098,7 @@
       const blob = new Blob([jsonStr], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const downloadAnchor = document.createElement('a');
-      const filename = `payment_accounts_backup_${new Date().toISOString().slice(0, 10)}.json`;
+      const filename = `payment_accounts_backup_${fpLocalDateKey()}.json`;
       downloadAnchor.href = url;
       downloadAnchor.download = filename;
       document.body.appendChild(downloadAnchor);
@@ -15690,6 +16250,10 @@
     if (feeEl) delete feeEl.dataset.userEdited;
     const trFeeEl = document.getElementById('input-transfer-instapay-fee');
     if (trFeeEl) delete trFeeEl.dataset.userEdited;
+    const extModeEl = document.getElementById('modal-transfer-ext-mode');
+    if (extModeEl) delete extModeEl.dataset.userSelected;
+    const modalExtWrap = document.getElementById('modal-transfer-external-fields');
+    if (modalExtWrap) modalExtWrap.classList.add('hidden');
     const cb = document.getElementById('input-use-instapay');
     if (cb) delete cb.dataset.userToggled;
     ['input-inst-remaining', 'input-inst-monthly'].forEach(id => {
@@ -15723,10 +16287,12 @@
       if (descInput) descInput.required = false;
       if (typeof window.populateAccountBankAndProviderOptions === 'function') window.populateAccountBankAndProviderOptions();
       if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+      if (typeof window.onTransferToChange === 'function') window.onTransferToChange('modal');
     } else if (selectEl) {
       if (catWrap) catWrap.classList.remove('hidden');
       if (accWrap) accWrap.classList.remove('hidden');
       if (transferFields) transferFields.classList.add('hidden');
+      if (typeof window.onTransferToChange === 'function') window.onTransferToChange('modal');
       if (descInput) descInput.required = true;
       selectEl.innerHTML = '';
 
@@ -15800,6 +16366,12 @@
         amount,
         window.isInstaPayTransferActive(fromId, method)
       );
+      const extPayload = (toId === 'external_handoff') ? {
+        recipientType: document.getElementById('modal-transfer-ext-type')?.value || 'member',
+        recipientName: document.getElementById('modal-transfer-ext-name')?.value || '',
+        recipientRef: document.getElementById('modal-transfer-ext-ref')?.value || '',
+        settlementMode: document.getElementById('modal-transfer-ext-mode')?.value || 'clearing'
+      } : {};
       const res = window.recordTransferWithOptionalInstaPayFee({
         date,
         fromId,
@@ -15807,12 +16379,30 @@
         method,
         amount,
         fee,
-        notes: description
+        notes: description,
+        ...extPayload
       });
       if (!res) return;
       window.closeAddTransactionModal();
+      const isAr = window.getAppLanguageSafe() === 'ar';
       const feeNote = res.feeTxn ? ` + EGP ${res.feeTxn.amount.toFixed(2)} InstaPay fee split to Bank & Transfer Fees` : '';
-      window.triggerToast(`Transfer of EGP ${amount.toFixed(2)}${feeNote} posted to audit ledger!`, 'success');
+      if (res.mode === 'outflow') {
+        window.triggerToast(
+          isAr
+            ? `تم تسجيل تحويل خارجي كمصروف بقيمة ${amount.toFixed(2)} ج.م`
+            : `External outflow of EGP ${amount.toFixed(2)}${feeNote} posted to audit ledger!`,
+          'success'
+        );
+      } else if (res.mode === 'clearing') {
+        window.triggerToast(
+          isAr
+            ? `تم تسجيل تسليم معلق في حساب التسوية بقيمة ${amount.toFixed(2)} ج.م`
+            : `Pending handoff of EGP ${amount.toFixed(2)}${feeNote} posted to Clearing account!`,
+          'info'
+        );
+      } else {
+        window.triggerToast(`Transfer of EGP ${amount.toFixed(2)}${feeNote} posted to audit ledger!`, 'success');
+      }
       window.renderAllViews();
       return;
     }
@@ -15976,6 +16566,7 @@
     window.applyPropertyRoleToBudgetBlueprints();
     window.setFormType('expense');
     if (typeof window.applyPurchaseFlowI18n === 'function') window.applyPurchaseFlowI18n();
+    if (typeof window.applyHandoffI18n === 'function') window.applyHandoffI18n();
     window.populateCategoryFilters();
     window.selectInsight('spending');
     window.switchView('dashboard');
@@ -15990,6 +16581,7 @@
       window.addEventListener('forecaster:lang-changed', function () {
         window.refreshRentCategoryForPropertyRole();
         if (typeof window.applyPurchaseFlowI18n === 'function') window.applyPurchaseFlowI18n();
+        if (typeof window.applyHandoffI18n === 'function') window.applyHandoffI18n();
         if (typeof window.renderPendingDueBanner === 'function') window.renderPendingDueBanner();
         if (typeof window.renderConsolidatedTableRegistry === 'function') window.renderConsolidatedTableRegistry();
         if (typeof window.renderInstallmentPlansLedger === 'function') window.renderInstallmentPlansLedger();
@@ -17058,7 +17650,7 @@
     var catSet = {};
     txns.forEach(function (t) {
       if (!t) return;
-      if (typeof window.isSettledTransaction === 'function' && !window.isSettledTransaction(t)) return;
+      if (typeof window.isLedgerAccountedTransaction === 'function' ? !window.isLedgerAccountedTransaction(t) : (typeof window.isSettledTransaction === 'function' && !window.isSettledTransaction(t))) return;
       var m = ymOf(t.date);
       var amt = parseFloat(t.amount) || 0;
       if (!m || !(amt > 0)) return;
@@ -17335,7 +17927,7 @@
   }
   function getReportsScopedTransactions() {
     var all = (Array.isArray(window.transactions) ? window.transactions : []).filter(function (t) {
-      return !t || typeof window.isSettledTransaction !== 'function' || window.isSettledTransaction(t);
+      return !t || (typeof window.isLedgerAccountedTransaction === 'function' ? window.isLedgerAccountedTransaction(t) : (typeof window.isSettledTransaction !== 'function' || window.isSettledTransaction(t)));
     });
     var p = getReportsPeriod();
     if (p === 'all') return all;
@@ -17358,7 +17950,7 @@
     var live = liveMonth();
     var set = {};
     (Array.isArray(window.transactions) ? window.transactions : []).forEach(function (x) {
-      if (x && typeof window.isSettledTransaction === 'function' && !window.isSettledTransaction(x)) return;
+      if (x && (typeof window.isLedgerAccountedTransaction === 'function' ? !window.isLedgerAccountedTransaction(x) : (typeof window.isSettledTransaction === 'function' && !window.isSettledTransaction(x)))) return;
       var m = x && ymOf(x.date);
       if (m && m < live) set[m] = 1;
     });

@@ -1,3 +1,4 @@
+import { toLocalDateKey } from '../utils/localDate';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -195,8 +196,8 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   const [tenantEmail, setTenantEmail] = useState('');
   const [linkedTenantIds, setLinkedTenantIds] = useState<string[]>([]);
   const [coTenants, setCoTenants] = useState<ReceiptCoTenantRef[]>([]);
-  const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
-  const [billingPeriod, setBillingPeriod] = useState(new Date().toISOString().slice(0, 7));
+  const [paymentDate, setPaymentDate] = useState(toLocalDateKey());
+  const [billingPeriod, setBillingPeriod] = useState(toLocalDateKey().slice(0, 7));
   const [coverageEnd, setCoverageEnd] = useState('');
   const [coverageMode, setCoverageMode] = useState<'auto' | 'advance' | 'arrears'>('auto');
   const [rentalTerm, setRentalTerm] = useState('Monthly');
@@ -226,7 +227,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     contract: LeaseContractRecord | null,
     payDateStr: string
   ): string => {
-    const payYM = extractCoverageYM(payDateStr) || new Date().toISOString().slice(0, 7);
+    const payYM = extractCoverageYM(payDateStr) || toLocalDateKey().slice(0, 7);
     const nextPayYM = extractCoverageYM(contract?.nextPaymentDate);
     const paidMonths = new Set(
       safeReceipts
@@ -609,7 +610,7 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
       paymentKind: 'rent'
     };
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = toLocalDateKey();
     const defaultCovYM = deriveDefaultCoverageYM(defaultUnit?.id || '', activeCtr, todayStr);
     setEditingReceipt(null);
     setSmartPrompt('');

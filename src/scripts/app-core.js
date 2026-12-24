@@ -4,6 +4,12 @@
  * Enterprise-grade state, calculations, transaction audit, stock & pharmacy
  * ============================================================================
  */
+// Calendar date (YYYY-MM-DD) in the device's local time zone. toISOString() reports the UTC day.
+function fpLocalDateKey(date) {
+  const d = date || new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 (function() {
   'use strict';
 
@@ -1610,7 +1616,7 @@
   };
 
   window.logAutomaticExpense = function(name, totalCost, category, accountId = '', subcategory = '', batchId = null) {
-    const today = new Date().toISOString().split('T')[0];
+    const today = fpLocalDateKey();
     const icon = window.getCategoryIcon ? window.getCategoryIcon(category) : '🏷️';
     let targetAccountId = accountId;
     if (!targetAccountId && Array.isArray(window.accounts) && window.accounts.length > 0) {
@@ -3283,7 +3289,7 @@
 
     return window.recordExpenseWithOptionalInstaPayFee({
       id: orderInput.id,
-      date: orderInput.date || new Date().toISOString().split('T')[0],
+      date: orderInput.date || fpLocalDateKey(),
       category: category,
       subcategory: orderInput.subcategory || '',
       icon: orderInput.icon || (window.getCategoryIcon ? window.getCategoryIcon(category) : '🏷️'),
@@ -3793,7 +3799,7 @@
     const amount = parseFloat(transferData.amount) || 0;
     const fee = Math.max(0, parseFloat(transferData.fee) || 0);
     const method = transferData.method || 'Instapay (EBC / Meeza)';
-    const date = transferData.date || new Date().toISOString().split('T')[0];
+    const date = transferData.date || fpLocalDateKey();
 
     if (!fromId || !toId) {
       if (typeof window.triggerToast === 'function') window.triggerToast('Please select both Origin and Destination accounts.', 'error');
@@ -3867,7 +3873,7 @@
   };
 
   window.advanceIsoMonth = function(dateStr, monthsToAdd = 1) {
-    return window.addLocalMonths ? window.addLocalMonths(dateStr, monthsToAdd) : new Date().toISOString().slice(0, 10);
+    return window.addLocalMonths ? window.addLocalMonths(dateStr, monthsToAdd) : fpLocalDateKey();
   };
 
   window.computeInstallmentMath = function(principal, downPayment, tenure, feeVal, feeMode, remainingOverride) {
@@ -5552,7 +5558,7 @@
     const alertMethod = document.getElementById('sparepart-alert-method')?.value || 'loose';
     const sku = document.getElementById('sparepart-sku')?.value.trim() || '';
     const lifespan = parseFloat(document.getElementById('sparepart-lifespan')?.value) || 0;
-    const prodDate = document.getElementById('sparepart-prod-date')?.value || new Date().toISOString().split('T')[0];
+    const prodDate = document.getElementById('sparepart-prod-date')?.value || fpLocalDateKey();
     const expDate = document.getElementById('sparepart-exp-date')?.value || '';
     const isNew = document.querySelector('input[name="sparepart-origin"]:checked')?.value === 'new';
     const accountId = document.getElementById('sparepart-account')?.value;
@@ -6260,7 +6266,7 @@
     }
 
     item.quantity -= amount;
-    const today = new Date().toISOString().split('T')[0];
+    const today = fpLocalDateKey();
     item.consumptionLogs.push({ date: today, amount: amount, type: 'consumed' });
     safePersistLocalKey('pro_stock', JSON.stringify(window.stockData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
@@ -6283,7 +6289,7 @@
     }
 
     med.quantity -= amount;
-    const today = new Date().toISOString().split('T')[0];
+    const today = fpLocalDateKey();
     med.consumptionLogs.push({ date: today, amount: amount, type: 'consumed' });
     safePersistLocalKey('pro_pharmacy', JSON.stringify(window.pharmacyData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
@@ -6992,7 +6998,7 @@
         const total = (parseFloat(med.quantity) || 1) * (parseFloat(med.price) || 0);
         const autoTxn = window.normalizeTransactionPaymentAccount({
           id: 'exp_auto_' + Date.now() + Math.random().toString(36).substr(2, 4),
-          date: med.prodDate || new Date().toISOString().split('T')[0],
+          date: med.prodDate || fpLocalDateKey(),
           category: 'Medical',
           subcategory: 'Prescription Drugs',
           icon: window.getCategoryIcon ? window.getCategoryIcon('Medical') : '💊',
@@ -7066,7 +7072,7 @@
       const allocData = (typeof window.getAllocationsScopedData === 'function')
         ? window.getAllocationsScopedData()
         : {};
-      const activeMonth = allocData.activeMonth || (typeof window.getActiveAllocationsMonth === 'function' ? window.getActiveAllocationsMonth() : new Date().toISOString().slice(0, 7));
+      const activeMonth = allocData.activeMonth || (typeof window.getActiveAllocationsMonth === 'function' ? window.getActiveAllocationsMonth() : fpLocalDateKey().slice(0, 7));
       const scopedTxns = Array.isArray(allocData.scopedTxns) ? allocData.scopedTxns : (window.transactions || []);
       const scopedTransfers = Array.isArray(allocData.scopedTransfers) ? allocData.scopedTransfers : (window.accountTransfers || []);
 
@@ -7278,7 +7284,7 @@
       const allocData = (typeof window.getAllocationsScopedData === 'function')
         ? window.getAllocationsScopedData()
         : {};
-      const activeMonth = allocData.activeMonth || (typeof window.getActiveAllocationsMonth === 'function' ? window.getActiveAllocationsMonth() : new Date().toISOString().slice(0, 7));
+      const activeMonth = allocData.activeMonth || (typeof window.getActiveAllocationsMonth === 'function' ? window.getActiveAllocationsMonth() : fpLocalDateKey().slice(0, 7));
       const scopedTxns = Array.isArray(allocData.scopedTxns) ? allocData.scopedTxns : (window.transactions || []);
       const scopedTransfers = Array.isArray(allocData.scopedTransfers) ? allocData.scopedTransfers : (window.accountTransfers || []);
 
@@ -7661,7 +7667,7 @@
       if (!expContainer && !incContainer) return;
 
       const allocData = (typeof window.getAllocationsScopedData === 'function') ? window.getAllocationsScopedData() : {};
-      const activeMonth = allocData.activeMonth || (typeof window.getActiveAllocationsMonth === 'function' ? window.getActiveAllocationsMonth() : new Date().toISOString().slice(0, 7));
+      const activeMonth = allocData.activeMonth || (typeof window.getActiveAllocationsMonth === 'function' ? window.getActiveAllocationsMonth() : fpLocalDateKey().slice(0, 7));
       const scopedTxns = Array.isArray(allocData.scopedTxns) ? allocData.scopedTxns : (window.transactions || []);
 
       // Update Footprint Month Badge
@@ -8334,7 +8340,7 @@
     part.quantity = Number(part.quantity || 0) - consumeQty;
     if (!Array.isArray(part.consumptionLogs)) part.consumptionLogs = [];
     part.consumptionLogs.push({
-      date: new Date().toISOString().split('T')[0],
+      date: fpLocalDateKey(),
       amount: consumeQty,
       type: 'consumed_manual'
     });
@@ -8372,11 +8378,11 @@
       const batch = matchedBatches[i];
       if (batch.quantity >= deficit) {
         batch.quantity -= deficit;
-        batch.consumptionLogs.push({ date: new Date().toISOString().split('T')[0], amount: deficit, type: 'consumed' });
+        batch.consumptionLogs.push({ date: fpLocalDateKey(), amount: deficit, type: 'consumed' });
         deficit = 0;
       } else {
         deficit -= batch.quantity;
-        batch.consumptionLogs.push({ date: new Date().toISOString().split('T')[0], amount: batch.quantity, type: 'consumed' });
+        batch.consumptionLogs.push({ date: fpLocalDateKey(), amount: batch.quantity, type: 'consumed' });
         batch.quantity = 0;
       }
       modifiedBatches.push(batch);
@@ -8459,7 +8465,7 @@
     }
 
     let deficit = window.roundStock6(doseQty);
-    const today = new Date().toISOString().split('T')[0];
+    const today = fpLocalDateKey();
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const modifiedBatches = [];
 
@@ -9014,11 +9020,11 @@
       if (bQty >= deficit) {
         batch.quantity = window.roundStock6(bQty - deficit);
         batch.currentStock = batch.quantity;
-        batch.consumptionLogs.push({ date: new Date().toISOString().split('T')[0], amount: deficit, type: 'consumed' });
+        batch.consumptionLogs.push({ date: fpLocalDateKey(), amount: deficit, type: 'consumed' });
         deficit = 0;
       } else {
         deficit = window.roundStock6(deficit - bQty);
-        batch.consumptionLogs.push({ date: new Date().toISOString().split('T')[0], amount: bQty, type: 'consumed' });
+        batch.consumptionLogs.push({ date: fpLocalDateKey(), amount: bQty, type: 'consumed' });
         batch.quantity = 0;
         batch.currentStock = 0;
       }
@@ -9931,7 +9937,7 @@
   window.normalizeMedicalVisitRecord = function(rawVisit = {}, fallbackCase = {}) {
     const v = rawVisit && typeof rawVisit === 'object' ? rawVisit : {};
     const visitId = String(v.visitId || v.id || ('medvis_' + Date.now() + '_' + Math.floor(Math.random() * 10000))).trim();
-    const visitDate = String(v.visitDate || v.date || fallbackCase.date || new Date().toISOString().split('T')[0]).trim();
+    const visitDate = String(v.visitDate || v.date || fallbackCase.date || fpLocalDateKey()).trim();
     const validFacilities = new Set(MEDICAL_FACILITY_TYPES.map(f => f.value));
     const rawFacility = v.facilityType === 'hospital' ? 'hospital_outpatient' : v.facilityType;
     const facilityType = validFacilities.has(rawFacility) ? rawFacility : 'clinic';
@@ -10247,7 +10253,7 @@
     const newId = cleanTxId || ('tx_med_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7));
     const newTx = window.normalizeTransactionPaymentAccount({
       id: newId,
-      date: date || new Date().toISOString().split('T')[0],
+      date: date || fpLocalDateKey(),
       category: 'Medical',
       subcategory: subcategory || 'Doctor Consultation',
       icon,
@@ -11467,7 +11473,7 @@
     const visitDomId = 'medvisit-block-' + Date.now() + '-' + Math.floor(Math.random() * 10000);
     const v = prefill && typeof prefill === 'object' ? prefill : {};
     const visitIdx = builder.querySelectorAll('.medcase-visit-block').length + 1;
-    const today = new Date().toISOString().split('T')[0];
+    const today = fpLocalDateKey();
     const billing = window.computeBillingNetAndCovered(v.billing);
 
     const card = document.createElement('div');
@@ -12215,7 +12221,7 @@
       if (hit) patientId = hit.id;
     }
 
-    const fallbackDate = String(payload?.date || '').trim() || new Date().toISOString().split('T')[0];
+    const fallbackDate = String(payload?.date || '').trim() || fpLocalDateKey();
     const status = ['active', 'ongoing', 'resolved'].includes(payload?.status) ? payload.status : 'active';
     const notes = String(payload?.notes || '').trim();
     if (!title || !patientName) {
@@ -12588,7 +12594,7 @@
     document.querySelectorAll('#medcase-visits-builder .medcase-visit-block').forEach((vCard, vIdx) => {
       const visitDomId = vCard.id;
       const visitId = _getDomMeta(vCard, 'visitId') || ('medvis_' + Date.now() + '_' + vIdx);
-      const visitDate = vCard.querySelector('.medvisit-date')?.value || new Date().toISOString().split('T')[0];
+      const visitDate = vCard.querySelector('.medvisit-date')?.value || fpLocalDateKey();
       const visitTime = vCard.querySelector('.medvisit-time')?.value || '';
       const facilityType = vCard.querySelector('.medvisit-facility')?.value || 'clinic';
       const specialty = vCard.querySelector('.medvisit-specialty')?.value || '';
@@ -12720,7 +12726,7 @@
       title,
       patientId,
       patientName,
-      date: visits[0]?.visitDate || new Date().toISOString().split('T')[0],
+      date: visits[0]?.visitDate || fpLocalDateKey(),
       status,
       notes,
       visits
@@ -15329,7 +15335,7 @@
 
       const sheet = XLSX.utils.json_to_sheet(dataRows);
       XLSX.utils.book_append_sheet(wb, sheet, `${activeId} Report`);
-      XLSX.writeFile(wb, `Forecaster_Pro_Report_${activeId}_${new Date().toISOString().split('T')[0]}.xlsx`);
+      XLSX.writeFile(wb, `Forecaster_Pro_Report_${activeId}_${fpLocalDateKey()}.xlsx`);
       window.triggerToast("Active report spreadsheet downloaded successfully!", "success");
     } catch (err) {
       console.error('[Spreadsheet Export Error]', err?.name || 'EXPORT_ERROR');
@@ -15392,7 +15398,7 @@
         });
       }
 
-      doc.save(`Forecaster_Pro_${activeId}_${new Date().toISOString().split('T')[0]}.pdf`);
+      doc.save(`Forecaster_Pro_${activeId}_${fpLocalDateKey()}.pdf`);
       window.triggerToast("Dynamic PDF report compiled and saved!", "success");
     } catch (err) {
       console.error('[PDF Export Error]', err?.name || 'PDF_ERROR');
@@ -15414,7 +15420,7 @@
       const medSheet = XLSX.utils.json_to_sheet(window.pharmacyData);
       XLSX.utils.book_append_sheet(wb, medSheet, "Pharmacy");
 
-      XLSX.writeFile(wb, `Forecaster_Pro_Full_Spreadsheet_${new Date().toISOString().split('T')[0]}.xlsx`);
+      XLSX.writeFile(wb, `Forecaster_Pro_Full_Spreadsheet_${fpLocalDateKey()}.xlsx`);
       window.triggerToast("Full spreadsheet downloaded!", "success");
     } catch (err) {
       console.error('[Full Excel Export Error]', err?.name || 'EXPORT_ERROR');
@@ -15443,7 +15449,7 @@
         styles: { fontSize: 8 }
       });
 
-      doc.save(`Forecaster_Pro_Status_Digest_${new Date().toISOString().split('T')[0]}.pdf`);
+      doc.save(`Forecaster_Pro_Status_Digest_${fpLocalDateKey()}.pdf`);
       window.triggerToast("PDF status digest downloaded!", "success");
     } catch (err) {
       console.error('[PDF Digest Error]', err?.name || 'PDF_ERROR');
@@ -15738,7 +15744,7 @@
       const downloadAnchor = document.createElement('a');
       const vId = (window.ForecasterCloudSync?.getVaultId?.() || 'shared-main-vault');
       const modTag = (moduleFilter || 'all').toLowerCase();
-      const filename = `forecaster_backup_${vId}_${modTag}_${new Date().toISOString().slice(0, 10)}.json`;
+      const filename = `forecaster_backup_${vId}_${modTag}_${fpLocalDateKey()}.json`;
       downloadAnchor.href = url;
       downloadAnchor.download = filename;
       document.body.appendChild(downloadAnchor);
@@ -16092,7 +16098,7 @@
       const blob = new Blob([jsonStr], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const downloadAnchor = document.createElement('a');
-      const filename = `payment_accounts_backup_${new Date().toISOString().slice(0, 10)}.json`;
+      const filename = `payment_accounts_backup_${fpLocalDateKey()}.json`;
       downloadAnchor.href = url;
       downloadAnchor.download = filename;
       document.body.appendChild(downloadAnchor);
