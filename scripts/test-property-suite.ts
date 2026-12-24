@@ -1165,6 +1165,20 @@ async function main() {
     let currentCanDelete = true;
     let currentIsDemo = false;
 
+    let selectedRentalPayType: 'income' | 'expense' = 'income';
+    const rentalPayTypeRadios = {
+      income: {
+        value: 'income',
+        get checked() { return selectedRentalPayType === 'income'; },
+        set checked(v: boolean) { if (v) selectedRentalPayType = 'income'; }
+      },
+      expense: {
+        value: 'expense',
+        get checked() { return selectedRentalPayType === 'expense'; },
+        set checked(v: boolean) { if (v) selectedRentalPayType = 'expense'; }
+      }
+    };
+
     const extSandbox: any = {
       console,
       Math,
@@ -1233,7 +1247,11 @@ async function main() {
         readyState: 'complete',
         getElementById: (id: string) => makeExtEl(id),
         querySelector: (sel: string) => {
-          if (sel.includes('rental-pay-type')) return { value: 'income', checked: true };
+          if (sel.includes('rental-pay-type')) {
+            if (sel.includes('[value="expense"]')) return rentalPayTypeRadios.expense;
+            if (sel.includes('[value="income"]')) return rentalPayTypeRadios.income;
+            return rentalPayTypeRadios[selectedRentalPayType];
+          }
           return null;
         },
         querySelectorAll: () => [],
