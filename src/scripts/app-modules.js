@@ -581,7 +581,7 @@
       days.push(d);
     }
     const isSettled = t => (typeof window.isSettledTransaction === 'function') ? window.isSettledTransaction(t) : (!t || String(t.status || '').toLowerCase() !== 'pending');
-    const dayKey = d => (typeof window.toLocalIsoDate === 'function') ? window.toLocalIsoDate(d) : d.toISOString().split('T')[0];
+    const dayKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const dayLabel = d => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
     const dailyExpense = days.map(d => {

@@ -4,6 +4,12 @@
  * Rental Management, Vehicle Fleet, Spare Parts, Popovers, Profile & Properties
  * ============================================================================
  */
+// Calendar date (YYYY-MM-DD) in the device's local time zone. toISOString() reports the UTC day.
+function fpLocalDateKey(date) {
+  const d = date || new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 
 /* ----------------------------------------------------------------------------
  * 1. RENTAL LEASE MANAGEMENT SYSTEM & TENANT WEBHOOKS
@@ -44,16 +50,22 @@
     return d;
   }
 
+  // Whole calendar days between two dates, unaffected by 23h or 25h DST days.
+  function rentalCalendarDays(from, to) {
+    const utc = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+    return Math.round((utc(to) - utc(from)) / 86400000);
+  }
+
   function rentalDateInput(value) {
     const d = rentalDate(value);
     if (!d) return '';
-    return d.toISOString().slice(0, 10);
+    return fpLocalDateKey(d);
   }
 
   function rentalDaysUntil(value) {
     const d = rentalDate(value);
     if (!d) return null;
-    return Math.ceil((d - rentalToday()) / 86400000);
+    return rentalCalendarDays(rentalToday(), d);
   }
 
   function rentalFormatDate(value) {
@@ -1714,7 +1726,7 @@
     const unit = src.unit || findMatchedPropertyUnit(contract, payment);
 
     const isPendingPlaceholder = Boolean(src.isPendingPlaceholder);
-    const paymentDate = sanitizeReceiptText(payment.date || (txn && txn.date) || new Date().toISOString().slice(0, 10), 20);
+    const paymentDate = sanitizeReceiptText(payment.date || (txn && txn.date) || fpLocalDateKey(), 20);
     const meta = (payment.receiptMeta && typeof payment.receiptMeta === 'object')
       ? payment.receiptMeta
       : ((txn && txn.receiptMeta && typeof txn.receiptMeta === 'object') ? txn.receiptMeta : {});
@@ -2783,7 +2795,7 @@
     }
 
     // 3. Active landlord leases with zero payments recorded for the current month -> Pending row
-    const currentMonth = new Date().toISOString().slice(0, 7);
+    const currentMonth = fpLocalDateKey().slice(0, 7);
     if (Array.isArray(rentalContracts)) {
       rentalContracts.forEach(c => {
         if (!c || typeof c !== 'object') return;
@@ -2907,7 +2919,7 @@
     if (matched) {
       return window.openRentalReceiptPreviewModal(matched);
     }
-    const today = new Date().toISOString().slice(0, 10);
+    const today = fpLocalDateKey();
     return window.openRentalReceiptPreviewModal(buildRentalReceiptModel({
       contract: c,
       isPendingPlaceholder: true,
@@ -3411,7 +3423,7 @@
     const end = rentalDate(document.getElementById('rental-end-date')?.value);
     const box = document.getElementById('rental-duration-preview');
     if (!box || !start || !end || end < start) { if (box) box.classList.add('hidden'); return; }
-    const days = Math.ceil((end - start) / 86400000) + 1;
+    const days = rentalCalendarDays(start, end) + 1;
     const months = (days / 30.4375).toFixed(1);
     box.textContent = `Lease duration: ${days} day${days === 1 ? '' : 's'} (~${months} months)`;
     box.classList.remove('hidden');
@@ -3803,7 +3815,9 @@
     if (!rentalDate(newEnd) || rentalDate(newEnd) <= rentalDate(c.endDate)) { if (typeof window.triggerToast === 'function') window.triggerToast('New lease end date must be after current end date.', 'error'); return; }
     const newRent = prompt('Enter the renewed rent amount (EGP):', String(c.rentAmount || 0));
     if (newRent === null || Number.isNaN(parseFloat(newRent))) return;
-    const nextStart = rentalDateInput(new Date(rentalDate(c.endDate).getTime() + 86400000));
+    const dayAfterEnd = rentalDate(c.endDate);
+    dayAfterEnd.setDate(dayAfterEnd.getDate() + 1);
+    const nextStart = rentalDateInput(dayAfterEnd);
     const renewedRent = parseFloat(newRent) || 0;
     if (rentalIsContributorOnly()) {
       void submitRentalChangeRequest({
@@ -4770,7 +4784,7 @@
     const receiptHintEl = document.getElementById('rental-pay-receipt-status-hint');
     if (receiptHintEl && receiptHintEl.classList) {
       if (currentType === 'income' && !isDeposit && ctx) {
-        const payDate = document.getElementById('rental-pay-date')?.value || new Date().toISOString().slice(0, 10);
+        const payDate = document.getElementById('rental-pay-date')?.value || fpLocalDateKey();
         const contractObj = ctx.contractId ? rentalContracts.find(x => x && x.id === ctx.contractId) : null;
         const covStartEl = document.getElementById('rental-pay-coverage-start');
         const period = extractReceiptCoverageYM(covStartEl && covStartEl.value) || deriveDefaultCoveragePeriod(contractObj, payDate, '');
@@ -5707,7 +5721,7 @@
     if (nextAmount === null || nextAmount <= 0) return null;
 
     const roundedAmt = Math.round(nextAmount * 100) / 100;
-    const nextDate = safeUpd.date || histItem.date || new Date().toISOString().split('T')[0];
+    const nextDate = safeUpd.date || histItem.date || fpLocalDateKey();
     const nextAcc = safeUpd.accountId !== undefined ? String(safeUpd.accountId || '') : (histItem.paymentMethodId || histItem.accountId || '');
     const nextDesc = safeUpd.description !== undefined ? rentalSanitizeText(safeUpd.description, 260) : (histItem.description || '');
     const nextSubcat = safeUpd.subcategory || histItem.subcategory || 'Monthly Rent';
@@ -6522,7 +6536,7 @@
   };
 
   async function runRentalAutomation(force) {
-    const todayKey = new Date().toISOString().slice(0,10);
+    const todayKey = fpLocalDateKey();
     let changed = false;
     for (const c of rentalContracts) {
       if (c.status === 'Terminated') continue;
@@ -7059,7 +7073,7 @@
         const v = vget(f.vehicleId);
         window.transactions.unshift({
           id: fuelTxnId,
-          date: f.dateTime ? f.dateTime.slice(0, 10) : new Date().toISOString().slice(0, 10),
+          date: f.dateTime ? f.dateTime.slice(0, 10) : fpLocalDateKey(),
           category: 'Transportation',
           subcategory: 'Fuel & Petrol',
           icon: '🚗',
@@ -7237,7 +7251,7 @@
   const parts=()=>Array.isArray(window.stockData)?window.stockData.filter(p=>p&&!p.isHidden&&(p.itemType===PART||p.itemType==='residential-spare-part')):[];
   const pget=id=>Array.isArray(window.stockData)?window.stockData.find(p=>p.id===id):null;
   const nowInput=()=>{const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,16)};
-  const today=()=>new Date().toISOString().slice(0,10);
+  const today=()=>fpLocalDateKey();
 
   function populateVehicles(){
     ['vehicle-fuel-vehicle','vehicle-maint-vehicle'].forEach(id=>{
@@ -7668,7 +7682,7 @@
           const vTitle = v ? `${v.make} ${v.model} (${v.plate})` : 'Fleet Vehicle';
           window.transactions.unshift({
             id: expectedTxnId,
-            date: m.date || new Date().toISOString().slice(0, 10),
+            date: m.date || fpLocalDateKey(),
             category: 'Transportation',
             subcategory: 'Vehicle Maintenance',
             icon: '🚗',
@@ -7822,7 +7836,7 @@
         p.quantity=Number(p.quantity||0)+Number(d.quantity||0);
         if(Array.isArray(p.consumptionLogs)){
           p.consumptionLogs.push({
-            date: new Date().toISOString().slice(0,10),
+            date: fpLocalDateKey(),
             amount: d.quantity,
             type: 'restored',
             reason: `Restored: Deleted maintenance record for vehicle ${m.vehicleId}`

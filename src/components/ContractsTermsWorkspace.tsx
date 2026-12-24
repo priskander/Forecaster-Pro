@@ -1,3 +1,4 @@
+import { toLocalDateKey } from '../utils/localDate';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
@@ -96,7 +97,7 @@ function addOneYearMinusOneDay(startDateStr: string): string {
   if (Number.isNaN(base.getTime())) return '';
   base.setFullYear(base.getFullYear() + 1);
   base.setDate(base.getDate() - 1);
-  return base.toISOString().slice(0, 10);
+  return toLocalDateKey(base);
 }
 
 function currencyToArabicWord(currency: string): string {
@@ -209,13 +210,13 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     Array.isArray(cd.coTenantSnapshots) ? cd.coTenantSnapshots : []
   );
   const [contractStatus, setContractStatus] = useState<LeaseContractRecord['status']>(cd.contractStatus || 'Active');
-  const [contractDate, setContractDate] = useState<string>(() => cd.contractDate || new Date().toISOString().slice(0, 10));
-  const [contractDay, setContractDay] = useState<string>(() => cd.contractDay || getArabicWeekday(cd.contractDate || new Date().toISOString().slice(0, 10)));
+  const [contractDate, setContractDate] = useState<string>(() => cd.contractDate || toLocalDateKey());
+  const [contractDay, setContractDay] = useState<string>(() => cd.contractDay || getArabicWeekday(cd.contractDate || toLocalDateKey()));
   const [contractTime, setContractTime] = useState<string>(cd.contractTime || '');
   const [notaryOffice, setNotaryOffice] = useState<string>(cd.notaryOffice || '');
   const [notaryOfficial, setNotaryOfficial] = useState<string>(cd.notaryOfficial || '');
-  const [startDate, setStartDate] = useState<string>(() => cd.startDate || new Date().toISOString().slice(0, 10));
-  const [endDate, setEndDate] = useState<string>(() => cd.endDate || addOneYearMinusOneDay(cd.startDate || new Date().toISOString().slice(0, 10)));
+  const [startDate, setStartDate] = useState<string>(() => cd.startDate || toLocalDateKey());
+  const [endDate, setEndDate] = useState<string>(() => cd.endDate || addOneYearMinusOneDay(cd.startDate || toLocalDateKey()));
   const [leaseDuration, setLeaseDuration] = useState<string>(cd.leaseDuration || 'سنة واحدة');
   const [terminationNoticePeriod, setTerminationNoticePeriod] = useState<string>(cd.terminationNoticePeriod || contractTemplate.terminationNoticePeriod || 'شهر');
   const [lateGracePeriod, setLateGracePeriod] = useState<string>(cd.lateGracePeriod || contractTemplate.lateGracePeriod || 'أسبوع');
@@ -772,7 +773,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
   };
 
   const openNewContractBuilder = (seedProperty?: PropertyUnit | null) => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = toLocalDateKey();
     const oneYearEnd = addOneYearMinusOneDay(today);
     setEditingContract(null);
     setContractDraftEdits(true);
@@ -1463,7 +1464,7 @@ export const ContractsTermsWorkspace: React.FC<ContractsTermsWorkspaceProps> = (
     const dep = Number(p?.defaultSecurityDeposit ?? rent);
     const curr = p?.currency || 'EGP';
     const currWord = currencyToArabicWord(curr);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = toLocalDateKey();
     const end = addOneYearMinusOneDay(today);
     return {
       id: 'preview_live',

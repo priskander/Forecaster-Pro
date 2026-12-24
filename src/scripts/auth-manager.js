@@ -6,6 +6,12 @@
  * Automated Email Dispatching, and Mandatory First-Login Password Changes.
  * ============================================================================
  */
+// Calendar date (YYYY-MM-DD) in the device's local time zone. toISOString() reports the UTC day.
+function fpLocalDateKey(date) {
+  const d = date || new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 (function() {
   'use strict';
 
@@ -3242,7 +3248,7 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `forecaster_system_export_${new Date().toISOString().slice(0, 10)}.json`;
+        a.download = `forecaster_system_export_${fpLocalDateKey()}.json`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -3810,7 +3816,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `forecaster_audit_logs_${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `forecaster_audit_logs_${fpLocalDateKey()}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();

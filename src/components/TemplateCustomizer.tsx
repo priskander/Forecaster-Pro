@@ -1,3 +1,4 @@
+import { toLocalDateKey } from '../utils/localDate';
 import React, { useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { propertyApi } from '../services/propertyApi';
@@ -31,7 +32,7 @@ const FALLBACK_PREVIEW_RECEIPT: PropertyReceipt = {
   tenantName: 'Sample Tenant',
   tenantPhone: '+000-000-0001',
   tenantEmail: 'tenant@demo.invalid',
-  paymentDate: new Date().toISOString().slice(0, 10),
+  paymentDate: toLocalDateKey(),
   billingPeriod: 'November 2026',
   category: 'Monthly Rent',
   paymentMethod: 'Instapay',

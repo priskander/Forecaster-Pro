@@ -177,6 +177,12 @@
           if (typeof window.applyPurchaseFlowI18n === 'function') {
             try { window.applyPurchaseFlowI18n(); } catch (_) {}
           }
+          if (typeof window.applyHandoffI18n === 'function') {
+            try { window.applyHandoffI18n(); } catch (_) {}
+          }
+          if (typeof window.populateAccountSelects === 'function') {
+            try { window.populateAccountSelects(); } catch (_) {}
+          }
           if (typeof window.renderPendingDueBanner === 'function') {
             try { window.renderPendingDueBanner(); } catch (_) {}
           }
@@ -350,6 +356,12 @@
       }
       if (typeof window !== 'undefined' && typeof window.applyPurchaseFlowI18n === 'function') {
         try { window.applyPurchaseFlowI18n(); } catch (_) {}
+      }
+      if (typeof window !== 'undefined' && typeof window.applyHandoffI18n === 'function') {
+        try { window.applyHandoffI18n(); } catch (_) {}
+      }
+      if (typeof window !== 'undefined' && typeof window.populateAccountSelects === 'function') {
+        try { window.populateAccountSelects(); } catch (_) {}
       }
       if (typeof ForecasterPrivacy !== 'undefined' && typeof ForecasterPrivacy.syncHeaderButton === 'function') {
         try { ForecasterPrivacy.syncHeaderButton(); } catch (_) {}
