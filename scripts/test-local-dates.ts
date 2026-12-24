@@ -1,9 +1,9 @@
-/** Regression tests for calendar dates in Africa/Cairo (UTC+2 / UTC+3). */
-process.env.TZ = 'Africa/Cairo';
+/** Regression tests for calendar dates. Defaults to Africa/Cairo (UTC+2 / UTC+3); set TZ to override. */
+process.env.TZ = process.env.TZ || 'Africa/Cairo';
 import assert from 'assert/strict';
 import fs from 'fs';
 import vm from 'vm';
-import { toLocalDateKey } from '../src/utils/localDate';
+import { addMonthsClamped, toLocalDateKey } from '../src/utils/localDate';
 
 // 00:30 on 1 July in Cairo is still 30 June in UTC
 const NOW = new Date(2026, 6, 1, 0, 30).getTime();
@@ -26,6 +26,32 @@ sb.transactions = [];
 
 assert.equal(toLocalDateKey(new Date(NOW)), '2026-07-01');
 
+// Month-end clamping: run both the TS helper and the copy rent payments use in extended-features.js
+const extSource = fs.readFileSync('src/scripts/extended-features.js', 'utf-8');
+const pick = (name: string) => {
+  const found = new RegExp(`^( *)function ${name}\\([\\s\\S]*?\\r?\\n\\1\\}`, 'm').exec(extSource);
+  assert.ok(found, `${name} not found in extended-features.js`);
+  return found[0];
+};
+const rent = vm.runInNewContext(
+  ['fpLocalDateKey', 'rentalDate', 'rentalToday', 'rentalDateInput', 'addMonthsClamped', 'advanceDateByFrequency']
+    .map(pick).join('\n') + '\n({ advanceDateByFrequency })'
+);
+for (const [from, months, frequency, expected] of [
+  ['2026-01-31', 1, 'Monthly', '2026-02-28'],
+  ['2024-01-31', 1, 'Monthly', '2024-02-29'],
+  ['2026-03-31', 1, 'Monthly', '2026-04-30'],
+  ['2026-08-31', 1, 'Monthly', '2026-09-30'],
+  ['2026-01-31', 3, 'Quarterly', '2026-04-30'],
+  ['2026-08-31', 6, 'Semi-Annual', '2027-02-28'],
+  ['2024-02-29', 12, 'Annual', '2025-02-28'],
+  ['2026-12-31', 1, 'Monthly', '2027-01-31'],
+  ['2026-04-01', 3, 'Quarterly', '2026-07-01']
+] as const) {
+  assert.equal(addMonthsClamped(from, months), expected, `helper ${from} +${months}`);
+  assert.equal(rent.advanceDateByFrequency(from, frequency), expected, `rent ${from} ${frequency}`);
+}
+
 // Default "today" on an automatic expense
 sb.logAutomaticExpense('Milk', 10, 'Groceries', 'a');
 assert.equal(sb.transactions.at(-1).date, '2026-07-01');
@@ -38,4 +64,4 @@ for (const date of ['2026-04-01', '2026-04-24', '2026-10-30', '2026-12-31']) {
 }
 
 assert.equal(sb.addLocalMonths('2026-04-01', 3), '2026-07-01');
-console.log('All Cairo local date tests passed');
+console.log(`All local date tests passed (TZ=${process.env.TZ})`);

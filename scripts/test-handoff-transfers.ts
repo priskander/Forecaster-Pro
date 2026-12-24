@@ -146,10 +146,12 @@ async function main() {
         });
         return { status: r.status, body: await r.json() as any };
       };
+      // Random per run, for a throwaway user on the isolated local test server.
+      const throwaway = `Aa1!${crypto.randomUUID()}`;
       const reg = await post('/api/auth/register', {
         name: 'Handoff Tester',
         email: `handoff_${Date.now()}@test.local`,
-        password: `Test_${crypto.randomBytes(8).toString('hex')}_Aa1!`
+        password: throwaway
       });
       const restored = await post('/api/backup/restore',
         { vaultId: reg.body.user.vaultId, backupData, mode: 'replace' }, reg.body.token);

@@ -3224,15 +3224,23 @@ function fpLocalDateKey(date) {
     }
   }
 
+  // Same logic as addMonthsClamped in utils/localDate.ts (classic scripts cannot import it).
+  function addMonthsClamped(dateStr, months) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+    if (!match) return '';
+    const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+    const totalMonths = month - 1 + months;
+    const targetYear = year + Math.floor(totalMonths / 12);
+    const targetMonth = ((totalMonths % 12) + 12) % 12;
+    const daysInTarget = new Date(targetYear, targetMonth + 1, 0).getDate();
+    return fpLocalDateKey(new Date(targetYear, targetMonth, Math.min(day, daysInTarget)));
+  }
+
   function advanceDateByFrequency(baseDateStr, frequency) {
-    const base = baseDateStr ? rentalDate(baseDateStr) : rentalToday();
-    const d = base && !Number.isNaN(base.getTime()) ? new Date(base.getTime()) : rentalToday();
+    const base = (baseDateStr ? rentalDate(baseDateStr) : null) || rentalToday();
     const freq = String(frequency || 'Monthly').toLowerCase();
-    if (freq === 'quarterly') d.setMonth(d.getMonth() + 3);
-    else if (freq === 'semi-annual') d.setMonth(d.getMonth() + 6);
-    else if (freq === 'annual') d.setFullYear(d.getFullYear() + 1);
-    else d.setMonth(d.getMonth() + 1);
-    return rentalDateInput(d);
+    const months = freq === 'quarterly' ? 3 : freq === 'semi-annual' ? 6 : freq === 'annual' ? 12 : 1;
+    return addMonthsClamped(rentalDateInput(base), months);
   }
 
   function upsertRentalTransactionInLedger(entry) {
