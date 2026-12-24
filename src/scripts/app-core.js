@@ -285,11 +285,7 @@
     "Education": { pct: 5, color: "#eab308" },
     "Savings / Investments": { pct: 6, color: "#0ea5e9" },
     "Fast Food / Work Meals": { pct: 4, color: "#f97316" },
-    "Halan Installment": { pct: 0, color: "#0ea5e9" },
-    "Fawry Installment": { pct: 0, color: "#f59e0b" },
-    "ValU Installment": { pct: 0, color: "#6366f1" },
-    "Bank / Credit Card Installment": { pct: 0, color: "#14b8a6" },
-    "Other Installments": { pct: 0, color: "#64748b" },
+    "Electronics": { pct: 5, color: "#0284c7" },
     "Bank & Transfer Fees": { pct: 0, color: "#ef4444" }
   };
 
@@ -608,6 +604,9 @@
       if (typeof window.normalizeAllMedicalCases === 'function') {
         window.normalizeAllMedicalCases();
       }
+      if (typeof window.migrateLegacyInstallmentAndPendingRecords === 'function') {
+        window.migrateLegacyInstallmentAndPendingRecords({ inMemoryOnly: true });
+      }
       if (typeof window.recalculateAllInstallmentPlans === 'function') {
         window.recalculateAllInstallmentPlans({ silent: true });
       }
@@ -835,11 +834,198 @@
       window.installmentPlans = [];
     }
 
-    // Normalize paymentMethodId & accountId on all loaded transactions and recalculate installment balances
+    // Normalize paymentMethodId, accountId, status & migrate legacy installment categories
     window.transactions = (window.transactions || []).map(t => window.normalizeTransactionPaymentAccount ? window.normalizeTransactionPaymentAccount(t) : t);
+    if (typeof window.migrateLegacyInstallmentAndPendingRecords === 'function') {
+      window.migrateLegacyInstallmentAndPendingRecords({ inMemoryOnly: !hasActiveClientSession() });
+    }
     if (typeof window.recalculateAllInstallmentPlans === 'function') {
       window.recalculateAllInstallmentPlans({ silent: true });
     }
+  };
+
+  window.CC_WARNING_DAYS = 5;
+  window.CC_THRESHOLD_DAYS = 55;
+
+  window.toLocalIsoDate = function(dateInput) {
+    try {
+      const d = (dateInput instanceof Date) ? dateInput : (dateInput ? new Date(dateInput) : new Date());
+      if (Number.isNaN(d.getTime())) {
+        const now = new Date();
+        return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      }
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    } catch (_) {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    }
+  };
+
+  window.parseLocalIsoDate = function(isoStr) {
+    const m = String(isoStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) {
+      const now = new Date();
+      return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    }
+    return new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10));
+  };
+
+  window.addLocalDays = function(isoStr, days) {
+    const d = window.parseLocalIsoDate(isoStr);
+    d.setDate(d.getDate() + (parseInt(days, 10) || 0));
+    return window.toLocalIsoDate(d);
+  };
+
+  window.addLocalMonths = function(isoStr, monthsToAdd) {
+    const base = window.parseLocalIsoDate(isoStr);
+    const day = base.getDate();
+    const mDelta = parseInt(monthsToAdd, 10) || 0;
+    const target = new Date(base.getFullYear(), base.getMonth() + mDelta, 1);
+    const maxDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+    target.setDate(Math.min(day, maxDay));
+    return window.toLocalIsoDate(target);
+  };
+
+  window.diffLocalDays = function(fromIso, toIso) {
+    const a = window.parseLocalIsoDate(fromIso);
+    const b = window.parseLocalIsoDate(toIso);
+    const utcA = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
+    const utcB = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
+    return Math.round((utcB - utcA) / 86400000);
+  };
+
+  window.isPendingTransaction = function(t) {
+    return Boolean(t && String(t.status || '').toLowerCase() === 'pending');
+  };
+
+  window.isSettledTransaction = function(t) {
+    if (!t || typeof t !== 'object') return false;
+    return String(t.status || 'confirmed').toLowerCase() !== 'pending';
+  };
+
+  window.isCreditCardAccount = function(accOrId) {
+    if (!accOrId) return false;
+    let acc = null;
+    if (typeof accOrId === 'string') {
+      acc = (window.accounts || []).find(a => a && a.id === accOrId) || null;
+    } else if (typeof accOrId === 'object') {
+      acc = accOrId;
+    }
+    if (!acc) return false;
+    if (String(acc.type || '').toLowerCase() === 'credit') return true;
+    const typeLower = String(acc.type || '').toLowerCase();
+    const text = [acc.mode, acc.accountSubtype, acc.kind, acc.label].filter(Boolean).join(' ');
+    if (typeLower === 'card' && /\bcredit\b/i.test(text)) return true;
+    return false;
+  };
+
+  window.isInstallmentEligibleAccount = function(accOrId) {
+    if (!accOrId) return true;
+    let acc = null;
+    if (typeof accOrId === 'string') {
+      acc = (window.accounts || []).find(a => a && a.id === accOrId) || null;
+    } else if (typeof accOrId === 'object') {
+      acc = accOrId;
+    }
+    if (!acc) return true;
+    return String(acc.type || '').toLowerCase() !== 'cash';
+  };
+
+  window.INSTALLMENT_PROVIDER_MIGRATION_MAP = {
+    'Halan Installment': 'Halan / MNT-Halan',
+    'Fawry Installment': 'Fawry',
+    'ValU Installment': 'ValU',
+    'Bank / Credit Card Installment': 'Card Installment',
+    'Other Installments': 'Custom'
+  };
+
+  window.inferFallbackExpenseCategory = function(descOrTitle, extraText) {
+    const hay = `${String(descOrTitle || '')} ${String(extraText || '')}`.toLowerCase();
+    if (!hay.trim()) return 'Others';
+    if (/(grocery|groceries|supermarket|carrefour|food|kitchen|بقالة|سوبر)/.test(hay)) return 'Groceries';
+    if (/(phone|iphone|samsung|laptop|macbook|pc|monitor|tv|tablet|ipad|camera|console|ps5|playstation|electronics|appliance|fridge|washer|ac |air cond|هاتف|موبايل|لابتوب|إلكترونيات|شاشة|أجهزة)/.test(hay)) return 'Electronics';
+    if (/(clinic|hospital|medical|pharmacy|doctor|medicine|dental|صحة|طبي|صيدلية|علاج|أسنان)/.test(hay)) return 'Medical';
+    if (/(car|fuel|petrol|uber|careem|transport|tire|service|maintenance|سيارة|بنزين|مواصلات|صيانة)/.test(hay)) return 'Transportation';
+    if (/(electric|water|gas|internet|wifi|utility|utilities|كهرباء|مياه|غاز|إنترنت|فواتير)/.test(hay)) return 'Utilities';
+    if (/(tuition|school|university|course|education|books|مدرسة|جامعة|تعليم|كتب)/.test(hay)) return 'Education';
+    if (/(rent|lease|إيجار)/.test(hay)) return 'Rent';
+    if (/(travel|trip|cinema|entertainment|dining|restaurant|سفر|ترفيه|مطعم)/.test(hay)) return 'Entertainment';
+    if (/(subscription|netflix|spotify|gym|اشتراك)/.test(hay)) return 'Subscriptions';
+    return 'Others';
+  };
+
+  window.migrateLegacyInstallmentAndPendingRecords = function(opts = {}) {
+    const inMemoryOnly = Boolean(opts.inMemoryOnly || (typeof window.isDemoUser === 'function' && window.isDemoUser()));
+    const txns = Array.isArray(window.transactions) ? window.transactions : [];
+    const plans = Array.isArray(window.installmentPlans) ? window.installmentPlans : [];
+    const map = window.INSTALLMENT_PROVIDER_MIGRATION_MAP || {};
+    const planById = {};
+    plans.forEach(p => { if (p && p.id) planById[p.id] = p; });
+
+    let txnsChanged = false;
+    let plansChanged = false;
+
+    const findMappedProvider = (rawCat) => {
+      const clean = window.cleanCategoryLabel ? window.cleanCategoryLabel(rawCat) : String(rawCat || '').trim();
+      for (const [k, prov] of Object.entries(map)) {
+        if (k.toLowerCase() === clean.toLowerCase()) return { legacyKey: k, provider: prov };
+      }
+      return null;
+    };
+
+    plans.forEach(p => {
+      if (!p || typeof p !== 'object') return;
+      const legacyMatch = findMappedProvider(p.providerCategoryId || p.category);
+      if (legacyMatch) {
+        if (!p.provider) { p.provider = legacyMatch.provider; plansChanged = true; }
+        if (!p.legacyProviderCategoryId) { p.legacyProviderCategoryId = legacyMatch.legacyKey; plansChanged = true; }
+        if (!p.category || findMappedProvider(p.category)) {
+          p.category = window.inferFallbackExpenseCategory(p.title, p.notes);
+          plansChanged = true;
+        }
+        if (p.providerCategoryId !== p.category) {
+          p.providerCategoryId = p.category;
+          plansChanged = true;
+        }
+      } else if (!p.category && p.providerCategoryId) {
+        p.category = window.cleanCategoryLabel ? window.cleanCategoryLabel(p.providerCategoryId) : p.providerCategoryId;
+        plansChanged = true;
+      }
+      if (!p.provider && p.legacyProviderCategoryId && map[p.legacyProviderCategoryId]) {
+        p.provider = map[p.legacyProviderCategoryId];
+        plansChanged = true;
+      }
+    });
+
+    txns.forEach(t => {
+      if (!t || typeof t !== 'object') return;
+      if (t.status !== 'pending' && t.status !== 'confirmed') {
+        t.status = 'confirmed';
+        txnsChanged = true;
+      }
+      const legacyMatch = findMappedProvider(t.category);
+      if (legacyMatch) {
+        const linkedPlan = t.installmentPlanId ? planById[t.installmentPlanId] : null;
+        const fallbackCat = (linkedPlan && linkedPlan.category)
+          ? linkedPlan.category
+          : window.inferFallbackExpenseCategory(t.description, t.notes);
+        t.installmentMeta = {
+          ...(t.installmentMeta && typeof t.installmentMeta === 'object' ? t.installmentMeta : {}),
+          provider: (t.installmentMeta && t.installmentMeta.provider) || (linkedPlan && linkedPlan.provider) || legacyMatch.provider,
+          legacyCategory: legacyMatch.legacyKey
+        };
+        t.purchaseMode = t.purchaseMode || 'installment';
+        t.category = fallbackCat;
+        t.icon = window.getCategoryIcon ? window.getCategoryIcon(fallbackCat) : '🏷️';
+        txnsChanged = true;
+      }
+    });
+
+    if (!inMemoryOnly && typeof hasActiveClientSession === 'function' && hasActiveClientSession()) {
+      if (txnsChanged) safePersistLocalKey('pro_transactions', JSON.stringify(txns));
+      if (plansChanged) safePersistLocalKey('pro_installment_plans_v1', JSON.stringify(plans));
+    }
+    return { txnsChanged, plansChanged };
   };
 
   window.normalizeTransactionPaymentAccount = function(t) {
@@ -847,6 +1033,9 @@
     const accId = String(t.paymentMethodId || t.accountId || '').trim();
     t.accountId = accId;
     t.paymentMethodId = accId;
+    if (t.status !== 'pending' && t.status !== 'confirmed') {
+      t.status = 'confirmed';
+    }
     return t;
   };
 
@@ -1467,7 +1656,11 @@
   window.applyPropertyRoleToBudgetBlueprints = function() {
     const role = window.getPropertyRole();
     delete window.incomeAllocationBlueprint['Rent'];
-    window.expenseAllocationBlueprint['Rent'] = RENT_EXPENSE_ALLOCATION;
+    if (role === 'landlord') {
+      delete window.expenseAllocationBlueprint['Rent'];
+    } else {
+      window.expenseAllocationBlueprint['Rent'] = RENT_EXPENSE_ALLOCATION;
+    }
     if (role === 'landlord' || role === 'both') {
       window.incomeAllocationBlueprint['Rental Income'] = RENT_INCOME_ALLOCATION;
     } else {
@@ -1708,6 +1901,7 @@
     "Transportation": "🚗",
     "Subscriptions": "📱",
     "Education": "📚",
+    "Electronics": "💻",
     "Savings / Investments": "💰",
     "Fast Food / Work Meals": "🍔",
     "Halan Installment": "💳",
@@ -1729,17 +1923,18 @@
     "General": "🏷️"
   };
 
-  window.INSTALLMENT_CATEGORIES = [
+  window.DEPRECATED_INSTALLMENT_CATEGORIES = [
     "Halan Installment",
     "Fawry Installment",
     "ValU Installment",
     "Bank / Credit Card Installment",
     "Other Installments"
   ];
+  window.INSTALLMENT_CATEGORIES = window.DEPRECATED_INSTALLMENT_CATEGORIES;
 
   window.isInstallmentCategory = function(categoryName) {
     const clean = window.cleanCategoryLabel ? window.cleanCategoryLabel(categoryName) : String(categoryName || '').trim();
-    return (window.INSTALLMENT_CATEGORIES || []).some(c => c.toLowerCase() === clean.toLowerCase());
+    return (window.DEPRECATED_INSTALLMENT_CATEGORIES || []).some(c => c.toLowerCase() === clean.toLowerCase());
   };
 
   const DEFAULT_CATEGORY_SUBCATEGORIES = {
@@ -1755,13 +1950,9 @@
     "Transportation": ["Vehicle Maintenance", "Fuel & Petrol", "Vehicle Repairs & Wash", "Public Transit / Metro", "Ride Hailing (Uber/Careem)", "Parking & Tolls"],
     "Subscriptions": ["Software / SaaS", "Cloud Storage", "Gym & Fitness", "News & Subscriptions"],
     "Education": ["Tuition Fees", "Books & Study Supplies", "Courses & Certifications"],
+    "Electronics": ["Smartphones & Tablets", "Laptops & PCs", "Home Appliances", "Accessories & Audio"],
     "Savings / Investments": ["Emergency Reserve", "Stocks & Index Funds", "Gold & Metals", "Retirement Pool"],
     "Fast Food / Work Meals": ["Work Lunches", "Takeaway & Delivery", "Coffee & Drinks"],
-    "Halan Installment": ["Monthly Installment", "Down Payment", "Early Settlement", "Admin Fee"],
-    "Fawry Installment": ["Monthly Installment", "Down Payment", "Taqseet Fee"],
-    "ValU Installment": ["Monthly Installment", "Down Payment", "Early Settlement"],
-    "Bank / Credit Card Installment": ["Credit Card EPP", "Personal Loan Installment", "Auto Loan Installment"],
-    "Other Installments": ["Monthly Installment", "Down Payment", "BNPL Plan"],
     "Bank & Transfer Fees": ["InstaPay Fee", "Wire / ACH Fee", "ATM / Card Fee", "Wallet Transfer Fee"],
     "Delivery & Shipping Fees": ["Delivery Fee", "Shipping Fee", "Service Fee", "Order Tax"],
     "Fees & Taxes": ["Delivery & Shipping Fees", "Service Fee", "Order Tax / VAT", "Platform Fee"],
@@ -1840,6 +2031,33 @@
     }
     if (clean === 'Rental Income' && lang === 'ar') {
       return 'دخل الإيجار';
+    }
+    if (lang === 'ar') {
+      const arMap = {
+        'Groceries': 'بقالة ومشتريات',
+        'Utilities': 'المرافق والفواتير',
+        'Entertainment': 'ترفيه',
+        'God Savings': 'صدقات وتبرعات',
+        'Tobacco': 'تبغ',
+        'Pet Supplies': 'مستلزمات الحيوانات',
+        'Medical': 'صحة وعلاج',
+        'Transportation': 'مواصلات ومركبات',
+        'Subscriptions': 'اشتراكات',
+        'Education': 'تعليم',
+        'Electronics': 'إلكترونيات وأجهزة',
+        'Savings / Investments': 'مدخرات واستثمارات',
+        'Fast Food / Work Meals': 'وجبات سريعة',
+        'Bank & Transfer Fees': 'رسوم بنكية وتحويلات',
+        'Delivery & Shipping Fees': 'رسوم التوصيل والشحن',
+        'Fees & Taxes': 'رسوم وضرائب',
+        'Others': 'أخرى',
+        'Salary': 'الراتب',
+        'Freelance': 'عمل حر',
+        'Investments': 'استثمارات',
+        'Gifts': 'هدايا',
+        'Spare Parts': 'قطع غيار'
+      };
+      if (arMap[clean]) return arMap[clean];
     }
     return clean;
   };
@@ -2232,10 +2450,8 @@
     return [
       "Groceries", "Utilities", "Rent", "Entertainment", "God Savings",
       "Tobacco", "Pet Supplies", "Medical", "Transportation", "Subscriptions",
-      "Education", "Savings / Investments", "Fast Food / Work Meals",
-      "Halan Installment", "Fawry Installment", "ValU Installment",
-      "Bank / Credit Card Installment", "Other Installments", "Bank & Transfer Fees",
-      "Others"
+      "Education", "Electronics", "Savings / Investments", "Fast Food / Work Meals",
+      "Bank & Transfer Fees", "Others"
     ];
   };
 
@@ -2384,6 +2600,13 @@
 
     const orderWrap = document.getElementById('form-txn-order-wrap');
     if (orderWrap) orderWrap.classList.toggle('hidden', type !== 'expense');
+    const purchaseModeWrap = document.getElementById('form-txn-purchase-mode-wrap');
+    if (purchaseModeWrap) purchaseModeWrap.classList.toggle('hidden', type !== 'expense');
+    if (type !== 'expense' && typeof window.setUnifiedPurchaseMode === 'function') {
+      window.setUnifiedPurchaseMode('direct', { silent: true });
+    } else if (type === 'expense' && typeof window.syncUnifiedPurchaseAccountState === 'function') {
+      window.syncUnifiedPurchaseAccountState();
+    }
 
     if (typeof window.toggleExpenseInstaPayFeeVisibility === 'function') {
       window.toggleExpenseInstaPayFeeVisibility();
@@ -2458,7 +2681,12 @@
     const cb = document.getElementById('form-txn-use-instapay');
     const cbLabel = document.getElementById('form-txn-use-instapay-label');
     const feeEl = document.getElementById('form-txn-instapay-fee');
-    const amountEl = document.getElementById('form-txn-amount');
+    const modeInput = document.getElementById('form-txn-purchase-mode');
+    const instAction = document.getElementById('form-txn-inst-mode')?.value || 'new';
+    const isNewInst = (modeInput?.value === 'installment' && instAction === 'new');
+    const amountEl = isNewInst
+      ? (document.getElementById('form-txn-inst-downpayment') || document.getElementById('form-txn-amount'))
+      : document.getElementById('form-txn-amount');
     const type = document.getElementById('form-txn-type')?.value || 'expense';
     const accId = document.getElementById('form-txn-account')?.value || '';
     const isExpense = type === 'expense';
@@ -2481,6 +2709,9 @@
     const feeEl = document.getElementById('form-txn-instapay-fee');
     if (feeEl) delete feeEl.dataset.userEdited;
     window.toggleExpenseInstaPayFeeVisibility(true);
+    if (typeof window.syncUnifiedPurchaseAccountState === 'function') {
+      window.syncUnifiedPurchaseAccountState();
+    }
   };
 
   window.toggleTransferInstaPayFeeVisibility = function() {
@@ -2510,7 +2741,10 @@
     const cb = document.getElementById('input-use-instapay');
     const cbLabel = document.getElementById('input-use-instapay-label');
     const feeEl = document.getElementById('input-instapay-fee');
-    const amountEl = document.getElementById('input-amount');
+    const isInst = document.getElementById('input-purchase-mode')?.value === 'installment';
+    const amountEl = isInst
+      ? (document.getElementById('input-inst-downpayment') || document.getElementById('input-amount'))
+      : document.getElementById('input-amount');
     const type = document.querySelector('input[name="entry-type"]:checked')?.value || 'expense';
     const accId = document.getElementById('input-account')?.value || '';
     const isExpense = type === 'expense';
@@ -2533,6 +2767,9 @@
     const feeEl = document.getElementById('input-instapay-fee');
     if (feeEl) delete feeEl.dataset.userEdited;
     window.toggleQuickAddInstaPayFeeVisibility(true);
+    if (typeof window.syncQuickAddPurchaseAccountState === 'function') {
+      window.syncQuickAddPurchaseAccountState();
+    }
   };
 
   window.toggleQuickAddTransferInstaPayFeeVisibility = function() {
@@ -2875,12 +3112,33 @@
       ? Math.round(Number(rawOrderFee) * 100) / 100
       : 0;
 
+    const mainAccountId = safeInput.accountId || safeInput.paymentMethodId || '';
+    const txDate = safeInput.date || window.toLocalIsoDate(new Date());
+    const explicitStatus = (safeInput.status === 'pending' || safeInput.status === 'confirmed') ? safeInput.status : '';
+    const isDirectCcPurchase = !explicitStatus &&
+      (safeInput.type || 'expense') === 'expense' &&
+      safeInput.purchaseMode !== 'installment' &&
+      !safeInput.installmentPlanId &&
+      window.isCreditCardAccount &&
+      window.isCreditCardAccount(mainAccountId);
+    const resolvedStatus = explicitStatus || (isDirectCcPurchase ? 'pending' : 'confirmed');
+    const resolvedPurchaseMode = safeInput.purchaseMode || (safeInput.installmentPlanId ? 'installment' : 'direct');
+    const ccThresholdDays = (resolvedStatus === 'pending' && resolvedPurchaseMode === 'direct' && window.isCreditCardAccount && window.isCreditCardAccount(mainAccountId))
+      ? (Number(safeInput.thresholdDays) || window.CC_THRESHOLD_DAYS || 55)
+      : (safeInput.thresholdDays ? Number(safeInput.thresholdDays) : undefined);
+    const resolvedDueDate = safeInput.dueDate || (ccThresholdDays ? window.addLocalDays(txDate, ccThresholdDays) : undefined);
+
     const mainTxn = window.normalizeTransactionPaymentAccount({
       ...safeInput,
       id: safeInput.id || ('tx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
+      date: txDate,
       type: safeInput.type || 'expense',
       amount: Math.round(rawItemAmt * 100) / 100,
       description: cleanDesc,
+      status: resolvedStatus,
+      purchaseMode: resolvedPurchaseMode,
+      ...(resolvedDueDate ? { dueDate: resolvedDueDate } : {}),
+      ...(ccThresholdDays ? { thresholdDays: ccThresholdDays } : {}),
       ...(cleanNotes ? { notes: cleanNotes } : {}),
       ...(hasChannelProvided ? { tags: window.upsertOrderingChannelInTags(safeInput.tags, cleanChannel) } : {})
     });
@@ -2917,6 +3175,10 @@
         amount: orderFee,
         description: window.sanitizeSensitiveMetadataText(`Order Fees & Taxes — ${orderLabelRef}`, 260),
         type: 'expense',
+        status: mainTxn.status,
+        purchaseMode: mainTxn.purchaseMode,
+        ...(mainTxn.dueDate ? { dueDate: mainTxn.dueDate } : {}),
+        ...(mainTxn.thresholdDays ? { thresholdDays: mainTxn.thresholdDays } : {}),
         accountId: mainTxn.accountId || '',
         paymentMethodId: mainTxn.paymentMethodId || mainTxn.accountId || '',
         orderGroupId: orderGroupId,
@@ -2946,6 +3208,8 @@
         amount: fee,
         description: window.sanitizeSensitiveMetadataText(`InstaPay Fee — ${labelRef}`, 260),
         type: 'expense',
+        status: 'confirmed',
+        purchaseMode: 'direct',
         accountId: mainTxn.accountId || '',
         paymentMethodId: mainTxn.paymentMethodId || mainTxn.accountId || '',
         transferGroupId: groupId,
@@ -3107,16 +3371,28 @@
   };
 
   window.advanceIsoMonth = function(dateStr, monthsToAdd = 1) {
-    try {
-      const base = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? new Date(dateStr + 'T00:00:00Z') : new Date();
-      const day = base.getUTCDate();
-      const target = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + monthsToAdd, 1));
-      const maxDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
-      target.setUTCDate(Math.min(day, maxDay));
-      return target.toISOString().slice(0, 10);
-    } catch (_) {
-      return new Date().toISOString().slice(0, 10);
+    return window.addLocalMonths ? window.addLocalMonths(dateStr, monthsToAdd) : new Date().toISOString().slice(0, 10);
+  };
+
+  window.computeInstallmentMath = function(principal, downPayment, tenure, feeVal, feeMode, remainingOverride) {
+    const p = Math.max(0, parseFloat(principal) || 0);
+    const dp = Math.max(0, parseFloat(downPayment) || 0);
+    const n = Math.max(1, parseInt(tenure, 10) || 1);
+    const rawFee = Math.max(0, parseFloat(feeVal) || 0);
+    let adminFee = 0;
+    if (feeMode === 'apr') {
+      const financedBase = Math.max(0, p - dp);
+      adminFee = financedBase * (rawFee / 100) * (n / 12);
+    } else {
+      adminFee = rawFee;
     }
+    adminFee = Math.round(adminFee * 100) / 100;
+    const calcRemaining = Math.max(0, Math.round((p + adminFee - dp) * 100) / 100);
+    const hasOverride = remainingOverride !== undefined && remainingOverride !== null && remainingOverride !== '' && Number.isFinite(parseFloat(remainingOverride));
+    const remaining = hasOverride ? Math.max(0, Math.round(parseFloat(remainingOverride) * 100) / 100) : calcRemaining;
+    const monthly = Math.round((remaining / n) * 100) / 100;
+    const totalAmount = Math.round((dp + remaining) * 100) / 100;
+    return { principal: p, downPayment: dp, tenure: n, adminFee, feeMode: feeMode || 'flat', totalAmount, remaining, monthly };
   };
 
   window.recalculateInstallmentPlan = function(plan) {
@@ -3125,14 +3401,23 @@
     const linkedTxns = allTxns.filter(t =>
       t &&
       !t.isInstaPayFee &&
+      !t.isOrderFee &&
       (t.installmentPlanId === plan.id || (Array.isArray(plan.linkedTransactionIds) && plan.linkedTransactionIds.includes(t.id) && !t.installmentPlanId))
     );
-    const paidSum = linkedTxns.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0);
+    const settledTxns = linkedTxns.filter(t => window.isSettledTransaction(t));
+    const pendingTxns = linkedTxns
+      .filter(t => window.isPendingTransaction(t))
+      .sort((a, b) => String(a.dueDate || a.date || '').localeCompare(String(b.dueDate || b.date || '')));
+
+    const paidSum = settledTxns.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0);
     const total = Math.max(0, parseFloat(plan.totalAmount) || 0);
     plan.totalAmount = Number(total.toFixed(2));
     plan.paidAmount = Number(Math.max(0, paidSum).toFixed(2));
     plan.remainingAmount = Number(Math.max(0, plan.totalAmount - plan.paidAmount).toFixed(2));
     plan.linkedTransactionIds = linkedTxns.map(t => t.id);
+    if (pendingTxns.length > 0) {
+      plan.nextDueDate = pendingTxns[0].dueDate || pendingTxns[0].date || plan.nextDueDate;
+    }
     plan.status = (plan.totalAmount > 0 && plan.remainingAmount <= 0.005) ? 'completed' : 'active';
     plan.updatedAt = new Date().toISOString();
     return plan;
@@ -3150,31 +3435,229 @@
     }
   };
 
+  window.syncUnifiedInstallmentDueDateDefault = function(force = false) {
+    const dueEl = document.getElementById('form-txn-inst-due-date');
+    if (!dueEl) return;
+    if (force || !dueEl.value) {
+      const baseDate = document.getElementById('form-txn-date')?.value || window.toLocalIsoDate(new Date());
+      dueEl.value = window.addLocalMonths(baseDate, 1);
+    }
+  };
+
+  window.syncQuickAddInstallmentDueDateDefault = function(force = false) {
+    const dueEl = document.getElementById('input-inst-due-date');
+    if (!dueEl) return;
+    if (force || !dueEl.value) {
+      const baseDate = document.getElementById('input-date')?.value || window.toLocalIsoDate(new Date());
+      dueEl.value = window.addLocalMonths(baseDate, 1);
+    }
+  };
+
+  window.handleUnifiedInstallmentProviderChange = function() {
+    const sel = document.getElementById('form-txn-inst-provider');
+    const customWrap = document.getElementById('form-txn-inst-provider-custom-wrap');
+    if (customWrap) customWrap.classList.toggle('hidden', sel?.value !== 'Custom');
+  };
+
+  window.handleQuickAddInstallmentProviderChange = function() {
+    const sel = document.getElementById('input-inst-provider');
+    const customIn = document.getElementById('input-inst-provider-custom');
+    if (customIn) customIn.classList.toggle('hidden', sel?.value !== 'Custom');
+  };
+
+  window.recalcUnifiedInstallmentPreview = function(sourceField) {
+    const pEl = document.getElementById('form-txn-inst-total');
+    const dpEl = document.getElementById('form-txn-inst-downpayment');
+    const nEl = document.getElementById('form-txn-inst-count');
+    const fEl = document.getElementById('form-txn-inst-fee');
+    const fmEl = document.getElementById('form-txn-inst-fee-mode');
+    const rEl = document.getElementById('form-txn-inst-remaining');
+    const mEl = document.getElementById('form-txn-inst-monthly');
+    if (!pEl || !rEl || !mEl) return;
+
+    if (sourceField && sourceField !== 'remaining' && sourceField !== 'monthly') {
+      delete rEl.dataset.userEdited;
+      delete mEl.dataset.userEdited;
+    } else if (sourceField === 'remaining') {
+      delete mEl.dataset.userEdited;
+    }
+
+    const remOverride = (rEl.dataset.userEdited === '1' && rEl.value !== '') ? rEl.value : undefined;
+    const calc = window.computeInstallmentMath(pEl.value, dpEl?.value || 0, nEl?.value || 1, fEl?.value || 0, fmEl?.value || 'flat', remOverride);
+    if (rEl.dataset.userEdited !== '1') {
+      rEl.value = calc.remaining > 0 || (parseFloat(pEl.value) > 0) ? calc.remaining.toFixed(2) : '';
+    }
+    if (mEl.dataset.userEdited !== '1') {
+      mEl.value = calc.monthly > 0 || (parseFloat(pEl.value) > 0) ? calc.monthly.toFixed(2) : '';
+    }
+    if (typeof window.toggleExpenseInstaPayFeeVisibility === 'function') {
+      window.toggleExpenseInstaPayFeeVisibility(false);
+    }
+  };
+
+  window.recalcQuickAddInstallmentPreview = function(sourceField) {
+    const pEl = document.getElementById('input-inst-total');
+    const dpEl = document.getElementById('input-inst-downpayment');
+    const nEl = document.getElementById('input-inst-count');
+    const fEl = document.getElementById('input-inst-fee');
+    const fmEl = document.getElementById('input-inst-fee-mode');
+    const rEl = document.getElementById('input-inst-remaining');
+    const mEl = document.getElementById('input-inst-monthly');
+    if (!pEl || !rEl || !mEl) return;
+
+    if (sourceField && sourceField !== 'remaining' && sourceField !== 'monthly') {
+      delete rEl.dataset.userEdited;
+      delete mEl.dataset.userEdited;
+    } else if (sourceField === 'remaining') {
+      delete mEl.dataset.userEdited;
+    }
+
+    const remOverride = (rEl.dataset.userEdited === '1' && rEl.value !== '') ? rEl.value : undefined;
+    const calc = window.computeInstallmentMath(pEl.value, dpEl?.value || 0, nEl?.value || 1, fEl?.value || 0, fmEl?.value || 'flat', remOverride);
+    if (rEl.dataset.userEdited !== '1') {
+      rEl.value = calc.remaining > 0 || (parseFloat(pEl.value) > 0) ? calc.remaining.toFixed(2) : '';
+    }
+    if (mEl.dataset.userEdited !== '1') {
+      mEl.value = calc.monthly > 0 || (parseFloat(pEl.value) > 0) ? calc.monthly.toFixed(2) : '';
+    }
+    if (typeof window.toggleQuickAddInstaPayFeeVisibility === 'function') {
+      window.toggleQuickAddInstaPayFeeVisibility(false);
+    }
+  };
+
+  window.syncUnifiedPurchaseAccountState = function() {
+    const type = document.getElementById('form-txn-type')?.value || 'expense';
+    const accId = document.getElementById('form-txn-account')?.value || '';
+    const modeInput = document.getElementById('form-txn-purchase-mode');
+    const instBtn = document.getElementById('form-purchase-mode-installment');
+    const ccHint = document.getElementById('form-txn-cc-pending-hint');
+    const eligible = window.isInstallmentEligibleAccount(accId);
+    const isDirect = !modeInput || modeInput.value !== 'installment';
+
+    if (instBtn) {
+      instBtn.disabled = !eligible;
+      instBtn.classList.toggle('opacity-40', !eligible);
+      instBtn.classList.toggle('cursor-not-allowed', !eligible);
+    }
+    if (!eligible && modeInput && modeInput.value === 'installment') {
+      window.setUnifiedPurchaseMode('direct', { silent: true });
+    }
+    if (ccHint) {
+      const showCc = (type === 'expense') && isDirect && window.isCreditCardAccount(accId);
+      ccHint.classList.toggle('hidden', !showCc);
+    }
+  };
+
+  window.syncQuickAddPurchaseAccountState = function() {
+    const type = document.querySelector('input[name="entry-type"]:checked')?.value || 'expense';
+    const accId = document.getElementById('input-account')?.value || '';
+    const modeInput = document.getElementById('input-purchase-mode');
+    const instBtn = document.getElementById('modal-purchase-mode-installment');
+    const ccHint = document.getElementById('modal-txn-cc-pending-hint');
+    const eligible = window.isInstallmentEligibleAccount(accId);
+    const isDirect = !modeInput || modeInput.value !== 'installment';
+
+    if (instBtn) {
+      instBtn.disabled = !eligible;
+      instBtn.classList.toggle('opacity-40', !eligible);
+      instBtn.classList.toggle('cursor-not-allowed', !eligible);
+    }
+    if (!eligible && modeInput && modeInput.value === 'installment') {
+      window.setQuickAddPurchaseMode('direct', { silent: true });
+    }
+    if (ccHint) {
+      const showCc = (type === 'expense') && isDirect && window.isCreditCardAccount(accId);
+      ccHint.classList.toggle('hidden', !showCc);
+    }
+  };
+
+  window.setUnifiedPurchaseMode = function(mode, opts = {}) {
+    const accId = document.getElementById('form-txn-account')?.value || '';
+    if (mode === 'installment' && !window.isInstallmentEligibleAccount(accId)) {
+      if (!opts.silent && typeof window.triggerToast === 'function') {
+        const isAr = window.getAppLanguageSafe() === 'ar';
+        window.triggerToast(isAr ? 'خطط التقسيط متاحة للحسابات البنكية والمحافظ والبطاقات فقط.' : 'Installment plans require a bank, wallet, or card account.', 'warning');
+      }
+      mode = 'direct';
+    }
+    const targetMode = (mode === 'installment') ? 'installment' : 'direct';
+    const hiddenEl = document.getElementById('form-txn-purchase-mode');
+    const cbEl = document.getElementById('form-txn-link-installment');
+    const directBtn = document.getElementById('form-purchase-mode-direct');
+    const instBtn = document.getElementById('form-purchase-mode-installment');
+
+    if (hiddenEl) hiddenEl.value = targetMode;
+    if (cbEl) cbEl.checked = (targetMode === 'installment');
+
+    const activeCls = "py-2 px-3 border-2 border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer";
+    const inactiveCls = "py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer";
+    if (directBtn) directBtn.className = (targetMode === 'direct') ? activeCls : inactiveCls;
+    if (instBtn) instBtn.className = (targetMode === 'installment') ? activeCls : inactiveCls;
+
+    if (targetMode === 'installment') {
+      window.syncUnifiedInstallmentDueDateDefault();
+      window.handleUnifiedInstallmentProviderChange();
+      window.recalcUnifiedInstallmentPreview();
+    }
+    window.toggleUnifiedInstallmentFields();
+    window.syncUnifiedPurchaseAccountState();
+    window.toggleExpenseInstaPayFeeVisibility(false);
+  };
+
+  window.setQuickAddPurchaseMode = function(mode, opts = {}) {
+    const accId = document.getElementById('input-account')?.value || '';
+    if (mode === 'installment' && !window.isInstallmentEligibleAccount(accId)) {
+      if (!opts.silent && typeof window.triggerToast === 'function') {
+        const isAr = window.getAppLanguageSafe() === 'ar';
+        window.triggerToast(isAr ? 'خطط التقسيط متاحة للحسابات البنكية والمحافظ والبطاقات فقط.' : 'Installment plans require a bank, wallet, or card account.', 'warning');
+      }
+      mode = 'direct';
+    }
+    const targetMode = (mode === 'installment') ? 'installment' : 'direct';
+    const hiddenEl = document.getElementById('input-purchase-mode');
+    const directBtn = document.getElementById('modal-purchase-mode-direct');
+    const instBtn = document.getElementById('modal-purchase-mode-installment');
+    const instWrap = document.getElementById('modal-txn-installment-wrap');
+    const amtWrap = document.getElementById('modal-txn-amount-wrap');
+    const amtInput = document.getElementById('input-amount');
+
+    if (hiddenEl) hiddenEl.value = targetMode;
+    const activeCls = "py-1.5 px-2.5 border-2 border-blue-500 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold cursor-pointer";
+    const inactiveCls = "py-1.5 px-2.5 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-bold cursor-pointer";
+    if (directBtn) directBtn.className = (targetMode === 'direct') ? activeCls : inactiveCls;
+    if (instBtn) instBtn.className = (targetMode === 'installment') ? activeCls : inactiveCls;
+
+    const isInst = (targetMode === 'installment') && (document.querySelector('input[name="entry-type"]:checked')?.value === 'expense');
+    if (instWrap) instWrap.classList.toggle('hidden', !isInst);
+    if (amtWrap) amtWrap.classList.toggle('hidden', isInst);
+    if (amtInput) amtInput.required = !isInst;
+    if (isInst) {
+      window.syncQuickAddInstallmentDueDateDefault();
+      window.handleQuickAddInstallmentProviderChange();
+      window.recalcQuickAddInstallmentPreview();
+    }
+    window.syncQuickAddPurchaseAccountState();
+    window.toggleQuickAddInstaPayFeeVisibility(false);
+  };
+
   window.toggleUnifiedInstallmentFields = function() {
     const wrap = document.getElementById('form-txn-installment-wrap');
-    const toggleWrap = document.getElementById('form-txn-installment-toggle-wrap');
+    const modeInput = document.getElementById('form-txn-purchase-mode');
     const linkCb = document.getElementById('form-txn-link-installment');
     const modeSelect = document.getElementById('form-txn-inst-mode');
+    const providerWrap = document.getElementById('form-txn-inst-provider-wrap');
+    const customProviderWrap = document.getElementById('form-txn-inst-provider-custom-wrap');
     const newFields = document.getElementById('form-txn-inst-new-fields');
     const existingWrap = document.getElementById('form-txn-inst-existing-wrap');
     const planSelect = document.getElementById('form-txn-inst-plan-select');
+    const amountWrap = document.getElementById('form-txn-amount-wrap');
     const amountInput = document.getElementById('form-txn-amount');
     const amountLbl = document.getElementById('lbl-form-txn-amount');
     const type = document.getElementById('form-txn-type')?.value || 'expense';
-    const rawCat = document.getElementById('form-txn-category')?.value || '';
-    const isInstCat = window.isInstallmentCategory(rawCat);
+    const isAr = window.getAppLanguageSafe() === 'ar';
 
-    if (toggleWrap) {
-      toggleWrap.classList.toggle('hidden', type !== 'expense');
-    }
-    if (isInstCat && linkCb && !linkCb.checked && type === 'expense') {
-      linkCb.checked = true;
-    }
-
-    const showSection = (type === 'expense') && (isInstCat || Boolean(linkCb && linkCb.checked));
-    if (wrap) {
-      wrap.classList.toggle('hidden', !showSection);
-    }
+    const showSection = (type === 'expense') && (modeInput?.value === 'installment' || Boolean(linkCb && linkCb.checked));
+    if (wrap) wrap.classList.toggle('hidden', !showSection);
 
     if (planSelect) {
       const prevVal = planSelect.value;
@@ -3183,14 +3666,16 @@
       if (activePlans.length === 0) {
         const opt = document.createElement('option');
         opt.value = '';
-        opt.textContent = 'No active installment plans yet';
+        opt.textContent = isAr ? 'لا توجد خطط تقسيط نشطة بعد' : 'No active installment plans yet';
         planSelect.appendChild(opt);
       } else {
         activePlans.forEach(p => {
           const opt = document.createElement('option');
           opt.value = p.id;
-          const icon = window.getCategoryIcon(p.providerCategoryId);
-          opt.textContent = `${icon} ${p.title} (Rem: EGP ${(parseFloat(p.remainingAmount) || 0).toFixed(2)})`;
+          const pCat = p.category || p.providerCategoryId || 'Others';
+          const icon = window.getCategoryIcon(pCat);
+          const provTag = p.provider ? ` [${p.provider}]` : '';
+          opt.textContent = `${icon} ${p.title}${provTag} (${isAr ? 'المتبقي' : 'Rem'}: EGP ${(parseFloat(p.remainingAmount) || 0).toFixed(2)})`;
           planSelect.appendChild(opt);
         });
         if (prevVal && activePlans.some(p => p.id === prevVal)) {
@@ -3199,23 +3684,72 @@
       }
     }
 
-    const mode = showSection ? (modeSelect?.value || 'new') : 'none';
-    if (newFields) newFields.classList.toggle('hidden', mode !== 'new');
-    if (existingWrap) existingWrap.classList.toggle('hidden', mode !== 'pay');
+    const instAction = showSection ? (modeSelect?.value || 'new') : 'none';
+    if (newFields) newFields.classList.toggle('hidden', instAction !== 'new');
+    if (providerWrap) providerWrap.classList.toggle('hidden', instAction !== 'new');
+    if (customProviderWrap && instAction !== 'new') customProviderWrap.classList.add('hidden');
+    if (existingWrap) existingWrap.classList.toggle('hidden', instAction !== 'pay');
 
+    if (amountWrap) amountWrap.classList.toggle('hidden', instAction === 'new');
     if (amountInput && amountLbl) {
-      if (mode === 'new') {
+      if (instAction === 'new') {
+        amountInput.required = false;
         amountInput.min = '0';
-        amountLbl.textContent = 'Down Payment Paid Today (EGP)';
-        if (!amountInput.value) amountInput.value = '0';
-      } else if (mode === 'pay') {
+      } else if (instAction === 'pay') {
+        amountInput.required = true;
         amountInput.min = '0.01';
-        amountLbl.textContent = 'Installment Payment Amount (EGP)';
+        amountLbl.textContent = isAr ? 'مبلغ دفعة القسط (ج.م)' : 'Installment Payment Amount (EGP)';
       } else {
+        amountInput.required = true;
         amountInput.min = '0.01';
-        amountLbl.textContent = 'Amount (EGP)';
+        amountLbl.textContent = isAr ? 'المبلغ (ج.م)' : 'Amount (EGP)';
       }
     }
+    if (instAction === 'new') {
+      window.handleUnifiedInstallmentProviderChange();
+    }
+    if (typeof window.toggleExpenseInstaPayFeeVisibility === 'function') {
+      window.toggleExpenseInstaPayFeeVisibility(false);
+    }
+  };
+
+  window.applyPurchaseFlowI18n = function() {
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const setT = (id, ar, en) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = isAr ? ar : en;
+    };
+    setT('lbl-form-txn-date', 'التاريخ', 'Date');
+    setT('lbl-form-txn-account', 'حساب الدفع', 'Payment Account');
+    setT('lbl-form-txn-purchase-mode', 'نمط الشراء', 'Purchase Mode');
+    setT('lbl-mode-direct', 'شراء مباشر', 'Direct Purchase');
+    setT('lbl-mode-installment', 'خطة تقسيط', 'Installment Plan');
+    setT('lbl-inst-action', 'خيار الخطة', 'Plan Option');
+    setT('lbl-inst-provider', 'مزود التقسيط', 'Installment Provider');
+    setT('lbl-inst-total', 'إجمالي السعر / الأصل', 'Total Price / Principal');
+    setT('lbl-inst-downpayment', 'المقدم المدفوع (ج.م)', 'Down Payment Paid (EGP)');
+    setT('lbl-inst-tenure', 'عدد الأشهر', 'Tenure (Months)');
+    setT('lbl-inst-fee', 'مصاريف إدارية / فائدة', 'Admin Fee / APR (Opt.)');
+    setT('lbl-inst-remaining', 'الرصيد المتبقي (ج.م)', 'Remaining Balance (EGP)');
+    setT('lbl-inst-monthly', 'القسط الشهري', 'Monthly Installment');
+    setT('lbl-inst-due-date', 'تاريخ أول قسط', 'First Due Date');
+    setT('lbl-inst-existing-plan', 'اختر الخطة النشطة', 'Select Active Plan');
+    setT('form-txn-cc-pending-hint-text', 'مشتريات البطاقة الائتمانية المباشرة تُسجل كمعلقة افتراضياً بدورة تأكيد ٥٥ يوماً.', 'Direct credit card purchases default to Pending with a 55-day confirmation cycle.');
+    setT('lbl-filter-txn-status', 'حالة التأكيد', 'Status Filter');
+
+    const instModeSel = document.getElementById('form-txn-inst-mode');
+    if (instModeSel && instModeSel.options.length >= 2) {
+      instModeSel.options[0].textContent = isAr ? 'خطة تقسيط جديدة' : 'New Installment Plan';
+      instModeSel.options[1].textContent = isAr ? 'سداد قسط خطة حالية' : 'Pay Existing Active Plan';
+    }
+    const statusFilter = document.getElementById('filter-txn-status');
+    if (statusFilter && statusFilter.options.length >= 4) {
+      statusFilter.options[0].textContent = isAr ? 'كل الحالات' : 'All Statuses';
+      statusFilter.options[1].textContent = isAr ? 'المؤكدة فقط' : 'Confirmed Only';
+      statusFilter.options[2].textContent = isAr ? 'المعلقة فقط' : 'Pending Only';
+      statusFilter.options[3].textContent = isAr ? 'المستحقة / المتأخرة فقط' : 'Overdue / Due Only';
+    }
+    window.toggleUnifiedInstallmentFields();
   };
 
   window.openPayInstallmentModal = function(planId) {
@@ -3243,7 +3777,11 @@
 
     if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
 
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const badgeEl = document.getElementById('pay-inst-modal-badge');
+    const headEl = document.getElementById('pay-inst-modal-heading');
     const idEl = document.getElementById('pay-inst-plan-id');
+    const txnIdEl = document.getElementById('pay-inst-txn-id');
     const titleEl = document.getElementById('pay-inst-title');
     const remEl = document.getElementById('pay-inst-remaining');
     const amtEl = document.getElementById('pay-inst-amount');
@@ -3253,12 +3791,17 @@
 
     const rem = Math.max(0, parseFloat(plan.remainingAmount) || 0);
     const suggested = (parseFloat(plan.monthlyAmount) || 0) > 0 ? Math.min(rem, parseFloat(plan.monthlyAmount)) : rem;
+    const planCat = plan.category || plan.providerCategoryId || 'Others';
+    const provLabel = plan.provider || plan.legacyProviderCategoryId || 'Installment';
 
+    if (badgeEl) badgeEl.textContent = isAr ? 'سداد خطة التقسيط' : 'Installment Plan Settlement';
+    if (headEl) headEl.innerHTML = `<span>🧾</span> ${isAr ? 'سداد دفعة قسط' : 'Record Installment Payment'}`;
     if (idEl) idEl.value = plan.id;
-    if (titleEl) titleEl.textContent = `${window.getCategoryIcon(plan.providerCategoryId)} ${plan.title} (${plan.providerCategoryId})`;
-    if (remEl) remEl.textContent = `Remaining: EGP ${rem.toFixed(2)}`;
+    if (txnIdEl) txnIdEl.value = '';
+    if (titleEl) titleEl.textContent = `${window.getCategoryIcon(planCat)} ${plan.title} (${provLabel})`;
+    if (remEl) remEl.textContent = `${isAr ? 'المتبقي' : 'Remaining'}: EGP ${rem.toFixed(2)}`;
     if (amtEl) amtEl.value = suggested > 0 ? suggested.toFixed(2) : '';
-    if (dateEl) dateEl.value = new Date().toISOString().split('T')[0];
+    if (dateEl) dateEl.value = window.toLocalIsoDate(new Date());
     if (accEl && (plan.paymentMethodId || plan.accountId)) accEl.value = plan.paymentMethodId || plan.accountId;
     if (feeEl) {
       feeEl.value = '';
@@ -3270,18 +3813,371 @@
     window.togglePayInstallmentInstaPayFeeVisibility(true);
   };
 
+  window.openConfirmPendingModal = function(txnId) {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot confirm transactions.', 'error');
+      return;
+    }
+    const txn = (window.transactions || []).find(t => t && t.id === txnId);
+    if (!txn) return;
+    const plan = txn.installmentPlanId ? (window.installmentPlans || []).find(p => p && p.id === txn.installmentPlanId) : null;
+
+    const customModalEl = document.getElementById('custom-modal');
+    if (customModalEl) {
+      customModalEl.classList.remove('hidden');
+      if (customModalEl.style) customModalEl.style.display = 'flex';
+    }
+    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'medical-dispense-modal', 'medical-reconcile-modal', 'medical-family-modal', 'medical-documents-modal'].forEach(mid => {
+      const mEl = document.getElementById(mid);
+      if (mEl) mEl.classList.add('hidden');
+    });
+
+    const modal = document.getElementById('pay-installment-modal');
+    if (!modal) return;
+    modal.classList.remove('hidden');
+
+    if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const badgeEl = document.getElementById('pay-inst-modal-badge');
+    const headEl = document.getElementById('pay-inst-modal-heading');
+    const idEl = document.getElementById('pay-inst-plan-id');
+    const txnIdEl = document.getElementById('pay-inst-txn-id');
+    const titleEl = document.getElementById('pay-inst-title');
+    const remEl = document.getElementById('pay-inst-remaining');
+    const amtEl = document.getElementById('pay-inst-amount');
+    const dateEl = document.getElementById('pay-inst-date');
+    const accEl = document.getElementById('pay-inst-account');
+    const feeEl = document.getElementById('pay-inst-instapay-fee');
+
+    const dueStr = txn.dueDate || txn.date || window.toLocalIsoDate(new Date());
+    if (badgeEl) badgeEl.textContent = isAr ? 'تأكيد عملية معلقة' : 'Confirm Pending Entry';
+    if (headEl) headEl.innerHTML = `<span>✅</span> ${isAr ? 'تأكيد السداد / القيد' : 'Confirm Pending Transaction'}`;
+    if (idEl) idEl.value = plan ? plan.id : '';
+    if (txnIdEl) txnIdEl.value = txn.id;
+    if (titleEl) titleEl.textContent = `${window.getCategoryIcon(txn.category, txn.icon)} ${txn.description || txn.category}`;
+    if (remEl) {
+      remEl.textContent = plan
+        ? `${isAr ? 'تاريخ الاستحقاق' : 'Due'}: ${dueStr} • ${isAr ? 'متبقي بالخطة' : 'Plan Rem'}: EGP ${(parseFloat(plan.remainingAmount) || 0).toFixed(2)}`
+        : `${isAr ? 'تاريخ الاستحقاق' : 'Due Date'}: ${dueStr}`;
+    }
+    if (amtEl) amtEl.value = (parseFloat(txn.amount) || 0).toFixed(2);
+    if (dateEl) dateEl.value = window.toLocalIsoDate(new Date());
+    if (accEl && (txn.paymentMethodId || txn.accountId)) accEl.value = txn.paymentMethodId || txn.accountId;
+    if (feeEl) {
+      feeEl.value = '';
+      delete feeEl.dataset.userEdited;
+    }
+    const instCb = document.getElementById('pay-inst-use-instapay');
+    if (instCb) delete instCb.dataset.userToggled;
+
+    window.togglePayInstallmentInstaPayFeeVisibility(true);
+  };
+
+  window.confirmPendingTransaction = function(txnId, overrides = {}) {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot confirm transactions.', 'error');
+      return null;
+    }
+    const txn = (window.transactions || []).find(t => t && t.id === txnId);
+    if (!txn) return null;
+
+    const paidDate = overrides.date || window.toLocalIsoDate(new Date());
+    const nextAmt = (overrides.amount !== undefined && Number.isFinite(parseFloat(overrides.amount)) && parseFloat(overrides.amount) > 0)
+      ? Math.round(parseFloat(overrides.amount) * 100) / 100
+      : Math.round((parseFloat(txn.amount) || 0) * 100) / 100;
+    const nextAcc = (overrides.accountId !== undefined && overrides.accountId !== '')
+      ? overrides.accountId
+      : (txn.paymentMethodId || txn.accountId || '');
+
+    txn.status = 'confirmed';
+    txn.confirmedAt = new Date().toISOString();
+    txn.amount = nextAmt;
+    txn.date = paidDate;
+    txn.accountId = nextAcc;
+    txn.paymentMethodId = nextAcc;
+    delete txn.snoozedUntil;
+
+    // Also confirm linked orderFeeTxn if any
+    if (txn.orderGroupId && !txn.isOrderFee) {
+      (window.transactions || []).forEach(other => {
+        if (other && other.id !== txn.id && (other.orderGroupId === txn.orderGroupId || other.linkedMainTxnId === txn.id) && other.isOrderFee) {
+          other.status = 'confirmed';
+          other.confirmedAt = txn.confirmedAt;
+          other.date = paidDate;
+          other.accountId = nextAcc;
+          other.paymentMethodId = nextAcc;
+          delete other.snoozedUntil;
+        }
+      });
+    }
+
+    const feeAmt = Math.max(0, parseFloat(overrides.instaPayFee || 0) || 0);
+    if (feeAmt > 0 && txn.type === 'expense') {
+      window.recordExpenseWithOptionalInstaPayFee({
+        date: paidDate,
+        category: 'Bank & Transfer Fees',
+        subcategory: 'InstaPay Fee',
+        icon: window.getCategoryIcon ? window.getCategoryIcon('Bank & Transfer Fees') : '💸',
+        amount: Number(feeAmt.toFixed(2)),
+        description: `InstaPay Fee — ${txn.description || txn.category}`,
+        type: 'expense',
+        status: 'confirmed',
+        accountId: nextAcc,
+        paymentMethodId: nextAcc,
+        linkedMainTxnId: txn.id,
+        installmentPlanId: txn.installmentPlanId || undefined
+      }, 0);
+    } else {
+      window.saveTransactionsDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+        window.ForecasterSupabase.upsertTransaction(txn);
+      }
+    }
+
+    if (txn.installmentPlanId && typeof window.recalculateAllInstallmentPlans === 'function') {
+      window.recalculateAllInstallmentPlans();
+    }
+    return txn;
+  };
+
+  window.snoozePendingTransaction = function(txnId, days = 1) {
+    const txn = (window.transactions || []).find(t => t && t.id === txnId);
+    if (!txn) return null;
+    const today = window.toLocalIsoDate(new Date());
+    txn.snoozedUntil = window.addLocalDays(today, Math.max(1, parseInt(days, 10) || 1));
+    window.saveTransactionsDatabase();
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+      window.ForecasterSupabase.upsertTransaction(txn);
+    }
+    if (typeof window.triggerToast === 'function') {
+      const isAr = window.getAppLanguageSafe() === 'ar';
+      window.triggerToast(isAr ? `تم تأجيل التنبيه مؤقتاً حتى ${txn.snoozedUntil}` : `Reminder snoozed until ${txn.snoozedUntil}`, 'info');
+    }
+    if (typeof window.renderAllViews === 'function') window.renderAllViews();
+    return txn;
+  };
+
+  window.evaluatePendingReminders = function(refDateOverride) {
+    const refDate = refDateOverride && /^\d{4}-\d{2}-\d{2}$/.test(refDateOverride)
+      ? refDateOverride
+      : window.toLocalIsoDate(new Date());
+    const refParsed = window.parseLocalIsoDate(refDate);
+    const dayOfMonth = refParsed.getDate();
+    const currentYM = refDate.slice(0, 7);
+    const isInstallmentWindow = (dayOfMonth >= 1 && dayOfMonth <= 5);
+    const ccWarnDays = Number(window.CC_WARNING_DAYS) || 5;
+    const ccThreshDefault = Number(window.CC_THRESHOLD_DAYS) || 55;
+
+    const allTxns = Array.isArray(window.transactions) ? window.transactions : [];
+    const dueInstallments = [];
+    const approachingCc = [];
+    const overdueCc = [];
+    const missedPending = [];
+    const allPending = [];
+
+    allTxns.forEach(t => {
+      if (!t || !window.isPendingTransaction(t)) return;
+      allPending.push(t);
+      const isSnoozed = Boolean(t.snoozedUntil && String(t.snoozedUntil) > refDate);
+
+      if (t.installmentPlanId || t.purchaseMode === 'installment') {
+        const dueStr = t.dueDate || t.date || refDate;
+        const dueYM = String(dueStr).slice(0, 7);
+        const isPastMonth = dueYM < currentYM;
+        const isMissedInMonth = (dueYM === currentYM && dayOfMonth > 5);
+        const isDueInWindow = isInstallmentWindow && (dueYM <= currentYM);
+        const entry = {
+          kind: 'installment',
+          txn: t,
+          dueDate: dueStr,
+          daysElapsed: window.diffLocalDays(dueStr, refDate),
+          overdue: isPastMonth || isMissedInMonth,
+          snoozed: isSnoozed
+        };
+        if (entry.overdue) missedPending.push(entry);
+        if (isDueInWindow && !isSnoozed) dueInstallments.push(entry);
+      } else if (t.thresholdDays || window.isCreditCardAccount(t.paymentMethodId || t.accountId)) {
+        const thresh = Number(t.thresholdDays) || ccThreshDefault;
+        const txDate = t.date || refDate;
+        const dueDate = t.dueDate || window.addLocalDays(txDate, thresh);
+        const daysElapsed = window.diffLocalDays(txDate, refDate);
+        const daysRemaining = thresh - daysElapsed;
+        const entry = {
+          kind: 'credit_card',
+          txn: t,
+          dueDate,
+          thresholdDays: thresh,
+          daysElapsed,
+          daysRemaining,
+          overdueBy: Math.max(0, daysElapsed - thresh),
+          overdue: daysElapsed >= thresh,
+          approaching: daysElapsed < thresh && daysRemaining <= ccWarnDays,
+          snoozed: isSnoozed
+        };
+        if (entry.overdue) {
+          missedPending.push(entry);
+          if (!isSnoozed) overdueCc.push(entry);
+        } else if (entry.approaching) {
+          if (!isSnoozed) approachingCc.push(entry);
+        }
+      }
+    });
+
+    const actionItems = [...overdueCc, ...approachingCc, ...dueInstallments];
+    return {
+      refDate,
+      dayOfMonth,
+      currentYM,
+      isInstallmentWindow,
+      dueInstallments,
+      approachingCc,
+      overdueCc,
+      missedPending,
+      allPending,
+      actionItems
+    };
+  };
+
+  window.confirmAllDuePendingTransactions = function() {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot confirm transactions.', 'error');
+      return;
+    }
+    const evalRes = window.evaluatePendingReminders();
+    const items = evalRes.actionItems || [];
+    if (!items.length) return;
+    items.forEach(item => {
+      if (item && item.txn && item.txn.id) {
+        window.confirmPendingTransaction(item.txn.id, { date: evalRes.refDate });
+      }
+    });
+    if (typeof window.triggerToast === 'function') {
+      const isAr = window.getAppLanguageSafe() === 'ar';
+      window.triggerToast(isAr ? `تم تأكيد ${items.length} عمليات مستحقة.` : `Confirmed ${items.length} due pending transaction(s).`, 'success');
+    }
+    if (typeof window.renderAllViews === 'function') window.renderAllViews();
+  };
+
+  window.renderPendingDueBanner = function() {
+    const banner = document.getElementById('pending-due-alert-banner');
+    if (!banner) return;
+    const isDemo = (typeof window.isDemoUser === 'function' && window.isDemoUser());
+    if (!isDemo && typeof hasActiveClientSession === 'function' && !hasActiveClientSession()) {
+      banner.classList.add('hidden');
+      banner.innerHTML = '';
+      return;
+    }
+    const res = window.evaluatePendingReminders();
+    if (!res.actionItems.length) {
+      banner.classList.add('hidden');
+      banner.innerHTML = '';
+      return;
+    }
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const canEdit = !(window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit());
+    const hasOverdue = res.overdueCc.length > 0 || res.dueInstallments.some(i => i.overdue);
+
+    const rowsHtml = res.actionItems.map(item => {
+      const t = item.txn;
+      const safeId = window.escapeHtml(t.id);
+      const amt = (parseFloat(t.amount) || 0).toFixed(2);
+      const provBadge = (t.installmentMeta && t.installmentMeta.provider)
+        ? `<span class="px-1.5 py-0.5 rounded bg-white/70 dark:bg-slate-800 text-[10px] font-bold">${window.escapeHtml(t.installmentMeta.provider)}</span>`
+        : '';
+      let badgeHtml = '';
+      if (item.kind === 'credit_card') {
+        if (item.overdue) {
+          const txt = isAr ? `متأخر بـ ${item.overdueBy} يوم` : `Overdue by ${item.overdueBy} day${item.overdueBy === 1 ? '' : 's'}`;
+          badgeHtml = `<span class="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 dark:bg-rose-900/70 dark:text-rose-200 text-[10px] font-black">${txt}</span>`;
+        } else {
+          const txt = isAr ? `متبقي ${item.daysRemaining} يوم` : `${item.daysRemaining} day${item.daysRemaining === 1 ? '' : 's'} remaining`;
+          badgeHtml = `<span class="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-900/70 dark:text-amber-200 text-[10px] font-black">${txt}</span>`;
+        }
+      } else {
+        const instTag = item.overdue
+          ? (isAr ? 'قسط مستحق متأخر' : 'Overdue Installment')
+          : (isAr ? 'نافذة ١–٥ الشهر' : 'Due Days 1–5');
+        badgeHtml = `<span class="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 dark:bg-blue-900/70 dark:text-blue-200 text-[10px] font-black">${instTag} (${window.escapeHtml(item.dueDate)})</span>`;
+      }
+
+      return `
+        <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700/70">
+          <div class="flex items-center gap-2 min-w-0 flex-wrap">
+            <span>${window.getCategoryIcon(t.category, t.icon)}</span>
+            <span class="text-xs font-bold text-slate-900 dark:text-white truncate">${window.escapeHtml(t.description || t.category)}</span>
+            ${provBadge}
+            ${badgeHtml}
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span data-privacy-field="money" class="text-xs font-black text-slate-900 dark:text-white font-mono">EGP ${amt}</span>
+            ${canEdit ? `
+              <button type="button" onclick="window.confirmPendingTransaction('${safeId}') && window.renderAllViews()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer transition">${isAr ? 'تأكيد' : 'Confirm'}</button>
+              <button type="button" onclick="window.openConfirmPendingModal('${safeId}')" class="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[11px] font-bold cursor-pointer transition" title="${isAr ? 'تعديل وتأكيد' : 'Adjust & Confirm'}">✏️</button>
+            ` : ''}
+            <button type="button" onclick="window.snoozePendingTransaction('${safeId}', 1)" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold cursor-pointer transition">${isAr ? 'تأجيل' : 'Snooze'}</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const titleText = isAr
+      ? `تنبيهات العمليات المعلقة (${res.actionItems.length})`
+      : `Pending Confirmations Due (${res.actionItems.length})`;
+    const confirmAllBtn = (canEdit && res.actionItems.length > 1)
+      ? `<button type="button" onclick="window.confirmAllDuePendingTransactions()" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer transition">${isAr ? 'تأكيد الكل المستحق' : 'Confirm All Due'}</button>`
+      : '';
+
+    banner.innerHTML = `
+      <div class="p-4 rounded-2xl border shadow-sm space-y-2.5 ${hasOverdue ? 'bg-rose-50/90 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800' : 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800'}">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 text-xs font-black ${hasOverdue ? 'text-rose-900 dark:text-rose-200' : 'text-amber-900 dark:text-amber-200'}">
+            <span>${hasOverdue ? '🚨' : '⏳'}</span>
+            <span>${titleText}</span>
+          </div>
+          ${confirmAllBtn}
+        </div>
+        <div class="space-y-1.5">${rowsHtml}</div>
+      </div>
+    `;
+    banner.classList.remove('hidden');
+    window.ForecasterPrivacy?.applyMasking?.(banner);
+  };
+
+  window.getPendingDueNotificationCardsHtml = function() {
+    const res = window.evaluatePendingReminders();
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    return res.actionItems.map(item => {
+      const t = item.txn;
+      const isOverdue = Boolean(item.overdue);
+      const amt = (parseFloat(t.amount) || 0).toFixed(2);
+      const sub = item.kind === 'credit_card'
+        ? (isOverdue
+            ? (isAr ? `متأخر بـ ${item.overdueBy} يوم • ${amt} ج.م` : `Overdue by ${item.overdueBy} days • EGP ${amt}`)
+            : (isAr ? `متبقي ${item.daysRemaining} يوم • ${amt} ج.م` : `${item.daysRemaining} days remaining • EGP ${amt}`))
+        : (isAr ? `قسط مستحق (${item.dueDate}) • ${amt} ج.م` : `Installment due (${item.dueDate}) • EGP ${amt}`);
+      return `
+        <div class="flex items-start gap-3 p-4 rounded-xl border font-medium ${isOverdue ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-100 dark:border-rose-900 text-rose-800 dark:text-rose-200' : 'bg-amber-50 dark:bg-amber-950/40 border-amber-100 dark:border-amber-900 text-amber-800 dark:text-amber-200'}">
+          <span class="text-lg mt-0.5">${isOverdue ? '🚨' : '⏳'}</span>
+          <div class="min-w-0 flex-1">
+            <h5 class="text-sm font-extrabold truncate">${window.escapeHtml(t.description || t.category)}</h5>
+            <p class="text-xs opacity-90">${window.escapeHtml(sub)}</p>
+          </div>
+        </div>
+      `;
+    });
+  };
+
   window.handlePayInstallmentSubmit = function(e) {
     if (e && typeof e.preventDefault === 'function') e.preventDefault();
     if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
       if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot record installment payments.', 'error');
       return;
     }
+    const txnId = document.getElementById('pay-inst-txn-id')?.value || '';
     const planId = document.getElementById('pay-inst-plan-id')?.value || '';
-    const plan = (window.installmentPlans || []).find(p => p && p.id === planId);
-    if (!plan) return;
-
     const amount = parseFloat(document.getElementById('pay-inst-amount')?.value || '0') || 0;
-    const date = document.getElementById('pay-inst-date')?.value || new Date().toISOString().split('T')[0];
+    const date = document.getElementById('pay-inst-date')?.value || window.toLocalIsoDate(new Date());
     const accountId = document.getElementById('pay-inst-account')?.value || '';
     const fee = window.resolveSubmittedInstaPayFee(
       document.getElementById('pay-inst-instapay-fee-wrap'),
@@ -3291,11 +4187,33 @@
     );
 
     if (amount <= 0) {
-      if (typeof window.triggerToast === 'function') window.triggerToast('Enter an installment payment greater than zero.', 'error');
+      if (typeof window.triggerToast === 'function') window.triggerToast('Enter an amount greater than zero.', 'error');
       return;
     }
 
-    const cat = plan.providerCategoryId || 'Other Installments';
+    if (txnId) {
+      const confirmed = window.confirmPendingTransaction(txnId, {
+        amount: Number(amount.toFixed(2)),
+        date,
+        accountId,
+        instaPayFee: fee
+      });
+      window.closeModal();
+      if (confirmed && typeof window.triggerToast === 'function') {
+        const isAr = window.getAppLanguageSafe() === 'ar';
+        window.triggerToast(
+          isAr ? `تم تأكيد العملية بمبلغ ${confirmed.amount.toFixed(2)} ج.م` : `Confirmed entry of EGP ${confirmed.amount.toFixed(2)}!`,
+          'success'
+        );
+      }
+      if (typeof window.renderAllViews === 'function') window.renderAllViews();
+      return;
+    }
+
+    const plan = (window.installmentPlans || []).find(p => p && p.id === planId);
+    if (!plan) return;
+
+    const cat = plan.category || plan.providerCategoryId || 'Others';
     window.recordExpenseWithOptionalInstaPayFee({
       date,
       category: cat,
@@ -3304,14 +4222,21 @@
       amount: Number(amount.toFixed(2)),
       description: `Installment Payment — ${plan.title}`,
       type: 'expense',
+      status: 'confirmed',
+      purchaseMode: 'installment',
       accountId,
       paymentMethodId: accountId,
-      installmentPlanId: plan.id
+      installmentPlanId: plan.id,
+      installmentMeta: {
+        provider: plan.provider || plan.legacyProviderCategoryId || '',
+        planId: plan.id,
+        planTitle: plan.title
+      }
     }, fee);
 
     window.recalculateInstallmentPlan(plan);
-    if (plan.status === 'active') {
-      plan.nextDueDate = window.advanceIsoMonth(plan.nextDueDate || date, 1);
+    if (plan.status === 'active' && !plan.nextDueDate) {
+      plan.nextDueDate = window.addLocalMonths(date, 1);
     }
     window.saveInstallmentPlansDatabase();
 
@@ -3333,6 +4258,12 @@
       return;
     }
     window.installmentPlans = (window.installmentPlans || []).filter(p => p && p.id !== planId);
+    // Remove only unconfirmed future pending entries linked to deleted plan; preserve confirmed cash history
+    if (Array.isArray(window.transactions)) {
+      const prevLen = window.transactions.length;
+      window.transactions = window.transactions.filter(t => !(t && t.installmentPlanId === planId && window.isPendingTransaction(t)));
+      if (window.transactions.length !== prevLen) window.saveTransactionsDatabase();
+    }
     window.saveInstallmentPlansDatabase();
     if (typeof window.triggerToast === 'function') window.triggerToast('Installment plan removed from ledger.', 'info');
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
@@ -3364,7 +4295,7 @@
     if (breakdownEl) {
       const byProvider = {};
       activePlans.forEach(p => {
-        const prov = p.providerCategoryId || 'Other Installments';
+        const prov = p.provider || p.legacyProviderCategoryId || p.providerCategoryId || 'Custom';
         byProvider[prov] = (byProvider[prov] || 0) + (parseFloat(p.remainingAmount) || 0);
       });
       const provEntries = Object.entries(byProvider).sort((a, b) => b[1] - a[1]);
@@ -3373,7 +4304,7 @@
       } else {
         breakdownEl.innerHTML = provEntries.map(([prov, rem]) => `
           <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200">
-            <span>${window.getCategoryIcon(prov)}</span>
+            <span>📆</span>
             <span>${window.escapeHtml(prov)}:</span>
             <span data-privacy-field="money" class="text-amber-600 dark:text-amber-400 font-black">EGP ${rem.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
           </span>
@@ -3384,7 +4315,7 @@
     if (plans.length === 0) {
       listEl.innerHTML = `
         <div class="p-4 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-900/40 rounded-xl font-medium">
-          No installment plans yet. Select an installment category (e.g. ValU, Halan, Fawry, Bank) in the form above to track total plan, down payment, and remaining balance.
+          No installment plans yet. Select <strong>Installment Plan</strong> under Payment Account in the form above to track provider, down payment, pending schedule, and remaining balance.
         </div>
       `;
       return;
@@ -3399,7 +4330,9 @@
       const rem = Math.max(0, parseFloat(p.remainingAmount) || 0);
       const pct = total > 0 ? Math.min(100, (paid / total) * 100) : 0;
       const isDone = p.status === 'completed' || rem <= 0.005;
-      const icon = window.getCategoryIcon(p.providerCategoryId || 'Other Installments');
+      const planCat = p.category || p.providerCategoryId || 'Others';
+      const provLabel = p.provider || p.legacyProviderCategoryId || 'Installment';
+      const icon = window.getCategoryIcon(planCat);
       const acc = (window.accounts || []).find(a => a.id === (p.paymentMethodId || p.accountId));
       const accBadge = acc ? `${window.accountIcon ? window.accountIcon(acc.type) : '💳'} ${window.escapeHtml(acc.label)}` : '';
 
@@ -3411,7 +4344,7 @@
               <div class="min-w-0">
                 <p class="text-sm font-black text-slate-900 dark:text-white truncate">${window.escapeHtml(p.title)}</p>
                 <p class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  ${window.escapeHtml(p.providerCategoryId || 'Installment')}${p.installmentCount ? ` • ${p.installmentCount} mos (EGP ${(parseFloat(p.monthlyAmount) || 0).toFixed(2)}/mo)` : ''}${p.nextDueDate && !isDone ? ` • Next: ${window.escapeHtml(p.nextDueDate)}` : ''}${accBadge ? ` • ${accBadge}` : ''}
+                  <span class="font-bold text-indigo-600 dark:text-indigo-400">${window.escapeHtml(provLabel)}</span> • ${window.escapeHtml(window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(planCat) : planCat)}${p.installmentCount ? ` • ${p.installmentCount} mos (EGP ${(parseFloat(p.monthlyAmount) || 0).toFixed(2)}/mo)` : ''}${p.nextDueDate && !isDone ? ` • Next: ${window.escapeHtml(p.nextDueDate)}` : ''}${accBadge ? ` • ${accBadge}` : ''}
                 </p>
               </div>
             </div>
@@ -3435,6 +4368,131 @@
     window.ForecasterPrivacy?.applyMasking?.();
   };
 
+  window.createInstallmentPlanAndSchedule = function(params) {
+    const {
+      date,
+      category,
+      subcategory,
+      icon,
+      title,
+      provider,
+      principal,
+      downPayment,
+      tenure,
+      feeVal,
+      feeMode,
+      remainingOverride,
+      monthlyOverride,
+      firstDueDate,
+      accountId,
+      instaPayFee,
+      notes,
+      tags
+    } = params;
+
+    const math = window.computeInstallmentMath(principal, downPayment, tenure, feeVal, feeMode, remainingOverride);
+    const hasMonthlyOverride = monthlyOverride !== undefined && monthlyOverride !== null && monthlyOverride !== '' && Number.isFinite(parseFloat(monthlyOverride));
+    const monthlyAmt = hasMonthlyOverride ? Math.max(0, Math.round(parseFloat(monthlyOverride) * 100) / 100) : math.monthly;
+    const startDue = (firstDueDate && /^\d{4}-\d{2}-\d{2}$/.test(firstDueDate)) ? firstDueDate : window.addLocalMonths(date, 1);
+
+    const plan = {
+      id: 'inst_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      title: window.sanitizeSensitiveMetadataText(title || `${category} Plan`, 140),
+      category,
+      provider: window.sanitizeSensitiveMetadataText(provider || 'Card Installment', 60),
+      providerCategoryId: category,
+      principalAmount: math.principal,
+      adminFee: math.adminFee,
+      feeMode: math.feeMode,
+      totalAmount: math.totalAmount,
+      downPayment: math.downPayment,
+      paidAmount: 0,
+      remainingAmount: math.remaining,
+      installmentCount: math.tenure,
+      monthlyAmount: monthlyAmt,
+      startDate: date,
+      nextDueDate: startDue,
+      status: 'active',
+      linkedTransactionIds: [],
+      accountId,
+      paymentMethodId: accountId,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+
+    if (!Array.isArray(window.installmentPlans)) window.installmentPlans = [];
+    window.installmentPlans.unshift(plan);
+
+    if (math.downPayment > 0) {
+      window.recordExpenseWithOptionalInstaPayFee({
+        date,
+        category,
+        subcategory: subcategory || 'Down Payment',
+        icon,
+        amount: math.downPayment,
+        description: `${plan.title} — Down Payment`,
+        type: 'expense',
+        status: 'confirmed',
+        purchaseMode: 'installment',
+        accountId,
+        paymentMethodId: accountId,
+        installmentPlanId: plan.id,
+        installmentMeta: {
+          provider: plan.provider,
+          planId: plan.id,
+          planTitle: plan.title,
+          isDownPayment: true,
+          installmentCount: math.tenure
+        },
+        ...(notes ? { notes } : {}),
+        ...(tags ? { tags } : {})
+      }, instaPayFee);
+    }
+
+    if (math.remaining > 0) {
+      for (let i = 0; i < math.tenure; i++) {
+        const dueDt = window.addLocalMonths(startDue, i);
+        const isLast = (i === math.tenure - 1);
+        const itemAmt = (!hasMonthlyOverride && isLast)
+          ? Math.max(0, Math.round((math.remaining - monthlyAmt * (math.tenure - 1)) * 100) / 100)
+          : monthlyAmt;
+        if (itemAmt <= 0) continue;
+        window.recordExpenseWithOptionalInstaPayFee({
+          date: dueDt,
+          dueDate: dueDt,
+          category,
+          subcategory: subcategory || 'Monthly Installment',
+          icon,
+          amount: itemAmt,
+          description: `${plan.title} — Installment ${i + 1}/${math.tenure} (${plan.provider})`,
+          type: 'expense',
+          status: 'pending',
+          purchaseMode: 'installment',
+          accountId,
+          paymentMethodId: accountId,
+          installmentPlanId: plan.id,
+          installmentNumber: i + 1,
+          installmentCount: math.tenure,
+          installmentMeta: {
+            provider: plan.provider,
+            planId: plan.id,
+            planTitle: plan.title,
+            installmentNumber: i + 1,
+            installmentCount: math.tenure,
+            principal: math.principal,
+            adminFee: math.adminFee,
+            feeMode: math.feeMode,
+            downPayment: math.downPayment
+          }
+        }, 0);
+      }
+    }
+
+    window.recalculateInstallmentPlan(plan);
+    window.saveInstallmentPlansDatabase();
+    return plan;
+  };
+
   window.handleUnifiedTxnSubmit = function(e) {
     e.preventDefault();
     if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
@@ -3442,7 +4500,7 @@
       return;
     }
     const type = document.getElementById('form-txn-type').value;
-    const date = document.getElementById('form-txn-date').value;
+    const date = document.getElementById('form-txn-date').value || window.toLocalIsoDate(new Date());
     const rawAmtVal = document.getElementById('form-txn-amount').value;
     const amount = rawAmtVal === '' ? 0 : parseFloat(rawAmtVal);
     const desc = (document.getElementById('form-txn-desc')?.value || '').trim();
@@ -3479,7 +4537,7 @@
       const expFeeEl = document.getElementById('form-txn-instapay-fee');
       if (expFeeEl) delete expFeeEl.dataset.userEdited;
       window.setFormType('expense');
-      const today = new Date().toISOString().split('T')[0];
+      const today = window.toLocalIsoDate(new Date());
       const dateInput = document.getElementById('form-txn-date');
       if (dateInput) dateInput.value = today;
 
@@ -3493,7 +4551,6 @@
     const customSubcatInput = document.getElementById('form-txn-custom-subcat-input');
     let subcategory = subcatSelect?.value || '';
 
-    // Check if custom category panel is open and has a name entered
     const customPanel = document.getElementById('custom-category-panel');
     const customNameInput = document.getElementById('custom-cat-name-input');
     let category = rawCategory;
@@ -3532,77 +4589,64 @@
       if (customSubcatInput) customSubcatInput.value = '';
     }
 
-    const instaPayFee = (type === 'expense')
+    const instWrap = document.getElementById('form-txn-installment-wrap');
+    const instActive = (type === 'expense') && instWrap && !instWrap.classList.contains('hidden');
+    const instMode = instActive ? (document.getElementById('form-txn-inst-mode')?.value || 'new') : 'none';
+
+    const dpRawVal = parseFloat(document.getElementById('form-txn-inst-downpayment')?.value || '0') || 0;
+    const instaPayBaseAmount = (instActive && instMode === 'new') ? dpRawVal : amount;
+    const instaPayFee = (type === 'expense' && instaPayBaseAmount > 0)
       ? window.resolveSubmittedInstaPayFee(
           document.getElementById('form-txn-instapay-fee-wrap'),
           document.getElementById('form-txn-instapay-fee'),
-          amount,
+          instaPayBaseAmount,
           Boolean(document.getElementById('form-txn-use-instapay')?.checked || window.isInstaPayLinkedAccount(accountId))
         )
       : 0;
-    const instWrap = document.getElementById('form-txn-installment-wrap');
-    const instActive = (type === 'expense') && instWrap && !instWrap.classList.contains('hidden');
-    const instMode = instActive ? (document.getElementById('form-txn-inst-mode')?.value || 'none') : 'none';
 
     if (instActive && instMode === 'new') {
-      const totalAmount = parseFloat(document.getElementById('form-txn-inst-total')?.value || '0') || 0;
+      const principal = parseFloat(document.getElementById('form-txn-inst-total')?.value || '0') || 0;
+      const downPayment = Math.max(0, dpRawVal);
       const installmentCount = Math.max(1, parseInt(document.getElementById('form-txn-inst-count')?.value || '1', 10) || 1);
-      const downPayment = Number.isFinite(amount) && amount > 0 ? amount : 0;
-      const nextDueDate = document.getElementById('form-txn-inst-due-date')?.value || window.advanceIsoMonth(date, 1);
+      const feeVal = parseFloat(document.getElementById('form-txn-inst-fee')?.value || '0') || 0;
+      const feeMode = document.getElementById('form-txn-inst-fee-mode')?.value || 'flat';
+      const remEl = document.getElementById('form-txn-inst-remaining');
+      const monEl = document.getElementById('form-txn-inst-monthly');
+      const remainingOverride = (remEl && remEl.dataset.userEdited === '1' && remEl.value !== '') ? remEl.value : undefined;
+      const monthlyOverride = (monEl && monEl.dataset.userEdited === '1' && monEl.value !== '') ? monEl.value : undefined;
+      const nextDueDate = document.getElementById('form-txn-inst-due-date')?.value || window.addLocalMonths(date, 1);
 
-      if (totalAmount <= 0) {
-        if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a Total Installment Amount greater than zero.', 'error');
+      const provSel = document.getElementById('form-txn-inst-provider')?.value || 'Card Installment';
+      const customProv = (document.getElementById('form-txn-inst-provider-custom')?.value || '').trim();
+      const provider = (provSel === 'Custom') ? (customProv || 'Custom') : provSel;
+
+      if (principal <= 0) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a Total Price / Principal greater than zero.', 'error');
         return;
       }
-      if (downPayment > totalAmount) {
-        if (typeof window.triggerToast === 'function') window.triggerToast('Down payment cannot exceed Total Installment Amount.', 'error');
-        return;
-      }
 
-      const plan = {
-        id: 'inst_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-        title: desc || `${category} Plan`,
-        providerCategoryId: category,
-        totalAmount: Number(totalAmount.toFixed(2)),
-        downPayment: Number(downPayment.toFixed(2)),
-        paidAmount: 0,
-        remainingAmount: Number(totalAmount.toFixed(2)),
-        installmentCount,
-        monthlyAmount: Number(((totalAmount - downPayment) / installmentCount).toFixed(2)),
-        startDate: date,
-        nextDueDate,
-        status: 'active',
-        linkedTransactionIds: [],
+      const plan = window.createInstallmentPlanAndSchedule({
+        date,
+        category,
+        subcategory,
+        icon,
+        title: desc || `${category} (${provider})`,
+        provider,
+        principal,
+        downPayment,
+        tenure: installmentCount,
+        feeVal,
+        feeMode,
+        remainingOverride,
+        monthlyOverride,
+        firstDueDate: nextDueDate,
         accountId,
-        paymentMethodId: accountId,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      };
-
-      if (!Array.isArray(window.installmentPlans)) window.installmentPlans = [];
-      window.installmentPlans.unshift(plan);
-
-      if (downPayment > 0) {
-        window.recordExpenseWithOptionalInstaPayFee({
-          date,
-          category,
-          subcategory: subcategory || 'Down Payment',
-          icon,
-          amount: Number(downPayment.toFixed(2)),
-          description: `${plan.title} — Down Payment`,
-          type: 'expense',
-          accountId,
-          paymentMethodId: accountId,
-          installmentPlanId: plan.id
-        }, instaPayFee);
-      }
-
-      window.recalculateInstallmentPlan(plan);
-      window.saveInstallmentPlansDatabase();
+        instaPayFee
+      });
 
       if (typeof window.triggerToast === 'function') {
-        const dpText = downPayment > 0 ? `Down payment EGP ${downPayment.toFixed(2)} paid; ` : '';
-        window.triggerToast(`Installment plan "${plan.title}" created! ${dpText}Remaining balance: EGP ${plan.remainingAmount.toFixed(2)}`, 'success');
+        const dpText = downPayment > 0 ? `Down payment EGP ${downPayment.toFixed(2)} confirmed; ` : '';
+        window.triggerToast(`Installment plan "${plan.title}" created! ${dpText}${installmentCount} monthly pending installments scheduled.`, 'success');
       }
     } else if (instActive && instMode === 'pay') {
       const planId = document.getElementById('form-txn-inst-plan-select')?.value || '';
@@ -3615,22 +4659,30 @@
         if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a valid payment amount greater than zero.', 'error');
         return;
       }
+      const planCat = category || plan.category || plan.providerCategoryId || 'Others';
       window.recordExpenseWithOptionalInstaPayFee({
         date,
-        category: category || plan.providerCategoryId,
+        category: planCat,
         subcategory: subcategory || 'Monthly Installment',
-        icon: icon || window.getCategoryIcon(plan.providerCategoryId),
+        icon: icon || window.getCategoryIcon(planCat),
         amount: Number(amount.toFixed(2)),
         description: desc || `Installment Payment — ${plan.title}`,
         type: 'expense',
+        status: 'confirmed',
+        purchaseMode: 'installment',
         accountId,
         paymentMethodId: accountId,
-        installmentPlanId: plan.id
+        installmentPlanId: plan.id,
+        installmentMeta: {
+          provider: plan.provider || plan.legacyProviderCategoryId || '',
+          planId: plan.id,
+          planTitle: plan.title
+        }
       }, instaPayFee);
 
       window.recalculateInstallmentPlan(plan);
-      if (plan.status === 'active') {
-        plan.nextDueDate = window.advanceIsoMonth(plan.nextDueDate || date, 1);
+      if (plan.status === 'active' && !plan.nextDueDate) {
+        plan.nextDueDate = window.addLocalMonths(date, 1);
       }
       window.saveInstallmentPlansDatabase();
       window.triggerToast(`Installment payment recorded! Remaining: EGP ${plan.remainingAmount.toFixed(2)}`, 'success');
@@ -3662,6 +4714,7 @@
         amount: amount,
         description: desc || `${type.charAt(0).toUpperCase() + type.slice(1)} Entry`,
         type: type,
+        purchaseMode: 'direct',
         accountId: accountId,
         paymentMethodId: accountId,
         ...(cleanNotes ? { notes: cleanNotes } : {}),
@@ -3673,7 +4726,9 @@
           orderFeeAmount: orderFee,
           feeCategory: orderFeeCat
         });
-        if (res && res.orderFeeTxn && res.feeTxn) {
+        if (res && res.mainTxn && res.mainTxn.status === 'pending') {
+          window.triggerToast(`Credit card expense logged as Pending (55-day cycle due ${res.mainTxn.dueDate}).`, 'info');
+        } else if (res && res.orderFeeTxn && res.feeTxn) {
           window.triggerToast(`Order + Fees (EGP ${res.orderFeeTxn.amount.toFixed(2)}) + InstaPay fee (EGP ${res.feeTxn.amount.toFixed(2)}) recorded as linked entries!`, 'success');
         } else if (res && res.orderFeeTxn) {
           window.triggerToast(`Order + Delivery/Tax fee (EGP ${res.orderFeeTxn.amount.toFixed(2)}) recorded as linked entries!`, 'success');
@@ -3686,6 +4741,7 @@
         const incEntry = window.normalizeTransactionPaymentAccount({
           id: 'tx_' + Date.now(),
           ...entryData,
+          status: 'confirmed',
           description: window.sanitizeSensitiveMetadataText(entryData.description, 260)
         });
         window._lastAddedTxnId = incEntry.id;
@@ -3701,6 +4757,10 @@
     e.target.reset();
     const linkCb = document.getElementById('form-txn-link-installment');
     if (linkCb) linkCb.checked = false;
+    const remEl = document.getElementById('form-txn-inst-remaining');
+    if (remEl) delete remEl.dataset.userEdited;
+    const monEl = document.getElementById('form-txn-inst-monthly');
+    if (monEl) delete monEl.dataset.userEdited;
     const useIpCb = document.getElementById('form-txn-use-instapay');
     if (useIpCb) delete useIpCb.dataset.userToggled;
     const expFeeEl = document.getElementById('form-txn-instapay-fee');
@@ -3709,7 +4769,8 @@
     if (trFeeEl) delete trFeeEl.dataset.userEdited;
     window.toggleCustomCategoryCreator(false);
     window.setFormType('expense');
-    const today = new Date().toISOString().split('T')[0];
+    window.setUnifiedPurchaseMode('direct', { silent: true });
+    const today = window.toLocalIsoDate(new Date());
     const dateInput = document.getElementById('form-txn-date');
     if (dateInput) dateInput.value = today;
 
@@ -4170,6 +5231,10 @@
       if (typeof window.toggleEditExpenseInstaPayFeeVisibility === 'function') {
         window.toggleEditExpenseInstaPayFeeVisibility(txn, !pairedFee);
       }
+      const statusSel = document.getElementById('edit-expense-status');
+      const dueDateIn = document.getElementById('edit-expense-due-date');
+      if (statusSel) statusSel.value = window.isPendingTransaction(txn) ? 'pending' : 'confirmed';
+      if (dueDateIn) dueDateIn.value = txn.dueDate || '';
     } else {
       document.getElementById('edit-income-modal').classList.remove('hidden');
       document.getElementById('edit-expense-modal').classList.add('hidden');
@@ -4230,6 +5295,27 @@
       txn.description = safeDesc;
       txn.accountId = accountId;
       txn.paymentMethodId = accountId;
+      const statusSel = document.getElementById('edit-expense-status');
+      const dueDateIn = document.getElementById('edit-expense-due-date');
+      if (statusSel) {
+        const nextStatus = (statusSel.value === 'pending') ? 'pending' : 'confirmed';
+        txn.status = nextStatus;
+        if (nextStatus === 'confirmed') {
+          txn.confirmedAt = txn.confirmedAt || new Date().toISOString();
+          delete txn.snoozedUntil;
+        }
+      }
+      if (dueDateIn) {
+        const nextDue = (dueDateIn.value || '').trim();
+        if (nextDue) {
+          txn.dueDate = nextDue;
+        } else if (txn.status === 'pending' && window.isCreditCardAccount(accountId) && !txn.installmentPlanId) {
+          txn.thresholdDays = Number(txn.thresholdDays) || window.CC_THRESHOLD_DAYS || 55;
+          txn.dueDate = window.addLocalDays(date, txn.thresholdDays);
+        } else {
+          delete txn.dueDate;
+        }
+      }
       if (nextNotes) txn.notes = nextNotes;
       else if (notesEl || channelEl) delete txn.notes;
       if (nextChannel) txn.tags = window.upsertOrderingChannelInTags(txn.tags, nextChannel);
@@ -5100,9 +6186,10 @@
     const mostRecent = window.getActiveAllocationsMonth();
     const targetExcludeMonth = (excludeMonth && excludeMonth !== 'all') ? excludeMonth : mostRecent;
 
-    // Detect all recorded monthly periods
+    // Detect all recorded monthly periods (settled entries only)
     const allMonthsSet = new Set();
     (window.transactions || []).forEach(t => {
+      if (!t || !window.isSettledTransaction(t)) return;
       if (t.date && t.date.length >= 7) allMonthsSet.add(t.date.slice(0, 7));
     });
     (window.accountTransfers || []).forEach(tr => {
@@ -5119,6 +6206,7 @@
     const incMonthsSet = new Set();
 
     (window.transactions || []).forEach(t => {
+      if (!t || !window.isSettledTransaction(t)) return;
       if (!t.date || t.date.length < 7) return;
       const m = t.date.slice(0, 7);
       if (hasPriorHistorical && m >= targetExcludeMonth) return; // Exclude recent/target month
@@ -5338,7 +6426,7 @@
 
   window.getAllocationsScopedData = function() {
     const activeMonth = window.getActiveAllocationsMonth();
-    let scopedTxns = window.transactions || [];
+    let scopedTxns = (window.transactions || []).filter(t => t && window.isSettledTransaction(t));
     let scopedTransfers = window.accountTransfers || [];
 
     if (activeMonth !== 'all') {
@@ -5578,7 +6666,8 @@
     let totalIncome = 0;
     let totalExpenses = 0;
 
-    window.transactions.forEach(t => {
+    (window.transactions || []).forEach(t => {
+      if (!t || !window.isSettledTransaction(t)) return;
       if (t.type === 'income') totalIncome += parseFloat(t.amount);
       if (t.type === 'expense') totalExpenses += parseFloat(t.amount);
     });
@@ -5675,6 +6764,7 @@
     const prevMonthIncome = {};
     if (prevMonthStr) {
       (window.transactions || []).forEach(t => {
+        if (!t || !window.isSettledTransaction(t)) return;
         if ((t.date || '').startsWith(prevMonthStr)) {
           const cat = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (t.category || 'Others');
           const amt = parseFloat(t.amount) || 0;
@@ -5812,7 +6902,7 @@
     const hasHistoricalExpenses = histFinForecast && histFinForecast.expNumMonths > 0 && histFinForecast.totalExpenseForecast > 0;
 
     const totalAllRegisteredIncome = (window.transactions || [])
-      .filter(t => t.type === 'income')
+      .filter(t => t && window.isSettledTransaction(t) && t.type === 'income')
       .reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0);
     const incomeBaseForExpenseForecast = totalRegisteredIncome > 0 
       ? totalRegisteredIncome 
@@ -6166,12 +7256,24 @@
       if (!tbody) return;
 
     const filterType = document.getElementById('filter-txn-type')?.value || 'all';
+    const filterStatus = document.getElementById('filter-txn-status')?.value || 'all';
     const filterCat = document.getElementById('filter-txn-cat')?.value || '';
     const filterAccount = document.getElementById('filter-txn-account')?.value || '';
     const filterSort = document.getElementById('filter-txn-sort')?.value || 'date-desc';
     const searchVal = (document.getElementById('filter-txn-search')?.value || '').toLowerCase();
     const dateStart = document.getElementById('filter-txn-start')?.value || '';
     const dateEnd = document.getElementById('filter-txn-end')?.value || '';
+
+    const pendingEval = (typeof window.evaluatePendingReminders === 'function')
+      ? window.evaluatePendingReminders()
+      : { missedPending: [], approachingCc: [], dueInstallments: [] };
+    const overdueTxnIds = new Set((pendingEval.missedPending || []).map(x => x && x.txn && x.txn.id).filter(Boolean));
+    const approachingCcMap = new Map();
+    (pendingEval.approachingCc || []).forEach(x => { if (x?.txn?.id) approachingCcMap.set(x.txn.id, x); });
+    const overdueCcMap = new Map();
+    (pendingEval.missedPending || []).forEach(x => { if (x?.txn?.id && x.kind === 'credit_card') overdueCcMap.set(x.txn.id, x); });
+    const isAr = (typeof window.getAppLanguageSafe === 'function' && window.getAppLanguageSafe() === 'ar');
+    const canEdit = !(window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit());
 
     // Standard transactions normalized
     const standardRecords = (window.transactions || []).map(t => ({
@@ -6202,6 +7304,13 @@
     let records = [...standardRecords, ...transferRecords];
 
     if (filterType !== 'all') records = records.filter(r => r.type === filterType);
+    if (filterStatus === 'confirmed') {
+      records = records.filter(r => r.isTransfer || window.isSettledTransaction(r));
+    } else if (filterStatus === 'pending') {
+      records = records.filter(r => !r.isTransfer && window.isPendingTransaction(r));
+    } else if (filterStatus === 'overdue') {
+      records = records.filter(r => !r.isTransfer && window.isPendingTransaction(r) && overdueTxnIds.has(r.id));
+    }
     if (filterCat) records = records.filter(r => r.category === filterCat);
     if (filterAccount) {
       records = records.filter(r => {
@@ -6215,11 +7324,13 @@
       records = records.filter(r => {
         const dispCat = (!r.isTransfer && window.getCategoryDisplayLabel) ? window.getCategoryDisplayLabel(r.category).toLowerCase() : '';
         const dispSub = (!r.isTransfer && window.getSubcategoryDisplayLabel) ? window.getSubcategoryDisplayLabel(r.subcategory, r.category).toLowerCase() : '';
+        const provMeta = (!r.isTransfer && r.installmentMeta && r.installmentMeta.provider) ? String(r.installmentMeta.provider).toLowerCase() : '';
         return (r.description || '').toLowerCase().includes(searchVal) ||
           (r.category || '').toLowerCase().includes(searchVal) ||
           (r.subcategory || '').toLowerCase().includes(searchVal) ||
           dispCat.includes(searchVal) ||
           dispSub.includes(searchVal) ||
+          provMeta.includes(searchVal) ||
           (r.notes || '').toLowerCase().includes(searchVal) ||
           (!r.isTransfer && window.extractOrderingChannel(r).toLowerCase().includes(searchVal)) ||
           (r.isTransfer && (
@@ -6289,8 +7400,34 @@
           : (rAccId ? `💳 ${window.escapeHtml(rAccId)}` : '<span class="text-slate-400 font-normal">—</span>');
         const safeRowId = window.escapeHtml(r.id);
 
+        const isPending = window.isPendingTransaction(r);
+        const isOverdue = isPending && overdueTxnIds.has(r.id);
+        const ccOverEntry = overdueCcMap.get(r.id);
+        const ccWarnEntry = approachingCcMap.get(r.id);
+        let statusBadgeHtml = '';
+        if (isPending) {
+          if (isOverdue) {
+            const ovLbl = ccOverEntry
+              ? (isAr ? `متأخر ${ccOverEntry.overdueBy}ي` : `Overdue ${ccOverEntry.overdueBy}d`)
+              : (isAr ? 'معلق متأخر' : 'Overdue Pending');
+            statusBadgeHtml = `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-black bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200 border border-rose-200 dark:border-rose-800 ml-1">${ovLbl}</span>`;
+          } else if (ccWarnEntry) {
+            const remLbl = isAr ? `متبقي ${ccWarnEntry.daysRemaining}ي` : `${ccWarnEntry.daysRemaining}d left`;
+            statusBadgeHtml = `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200 border border-amber-200 dark:border-amber-800 ml-1">${remLbl}</span>`;
+          } else {
+            const pLbl = isAr ? 'معلق' : 'Pending';
+            statusBadgeHtml = `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800 ml-1">${pLbl}</span>`;
+          }
+        }
+        const instProviderTag = (r.installmentMeta && r.installmentMeta.provider)
+          ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-semibold bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 border border-blue-200/60 dark:border-blue-800 ml-1">${window.escapeHtml(r.installmentMeta.provider)}</span>`
+          : '';
+        const pendingActionsHtml = (isPending && canEdit)
+          ? `<button type="button" onclick="window.confirmPendingTransaction('${safeRowId}') && window.renderAllViews()" class="p-1 hover:text-emerald-600 transition" title="${isAr ? 'تأكيد الآن' : 'Confirm Now'}">✅</button><button type="button" onclick="window.snoozePendingTransaction('${safeRowId}', 1)" class="p-1 hover:text-amber-600 transition" title="${isAr ? 'تأجيل التنبيه' : 'Snooze Reminder'}">⏰</button>`
+          : '';
+
         tbody.innerHTML += `
-          <tr class="hover:bg-slate-50 dark:hover:bg-slate-800 transition border-b border-slate-100 dark:border-slate-800 font-medium">
+          <tr class="hover:bg-slate-50 dark:hover:bg-slate-800 transition border-b border-slate-100 dark:border-slate-800 font-medium ${isPending ? 'bg-amber-50/20 dark:bg-amber-950/10' : ''}">
             <td class="py-3 px-2 whitespace-nowrap text-slate-500 font-bold">${window.escapeHtml(r.date)}</td>
             <td class="py-3 px-2">
               <span class="inline-flex px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${colorTag}">
@@ -6304,14 +7441,15 @@
                 ${displaySub ? `<span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-200/60 dark:bg-slate-700/60 px-1.5 py-0.5 rounded-md">• ${window.escapeHtml(displaySub)}</span>` : ''}
               </span>
             </td>
-            <td class="py-3 px-2 text-slate-900 dark:text-slate-100">${window.escapeHtml(r.description)}</td>
+            <td class="py-3 px-2 text-slate-900 dark:text-slate-100">${window.escapeHtml(r.description)}${statusBadgeHtml}${instProviderTag}</td>
             <td class="py-3 px-2 whitespace-nowrap text-xs font-semibold text-slate-700 dark:text-slate-300">
               ${accLabel}
             </td>
-            <td data-privacy-field="money" class="py-3 px-2 text-right font-black ${r.type === 'income' ? 'text-emerald-600' : 'text-rose-600'}">
+            <td data-privacy-field="money" class="py-3 px-2 text-right font-black ${isPending ? 'text-amber-600 dark:text-amber-400' : (r.type === 'income' ? 'text-emerald-600' : 'text-rose-600')}">
               EGP ${r.amount.toFixed(2)}
             </td>
-            <td class="py-3 px-2 text-center whitespace-nowrap space-x-1.5">
+            <td class="py-3 px-2 text-center whitespace-nowrap space-x-1">
+              ${pendingActionsHtml}
               <button type="button" onclick="editTransaction('${safeRowId}', event)" class="p-1 hover:text-blue-600 transition" title="Modify Record">✏️</button>
               <button type="button" onclick="deleteTransaction('${safeRowId}', event)" class="p-1 hover:text-rose-600 transition" title="Delete Record">🗑️</button>
             </td>
@@ -6343,13 +7481,14 @@
       topDash.forEach(td => {
         const isInc = td.type === 'income';
         const isTransfer = td.type === 'transfer';
+        const isTdPending = !isTransfer && window.isPendingTransaction(td);
         const isNew = td.id === window._lastAddedTxnId;
         const animClass = isNew ? 'animate-subtle-fade-in ring-1 ring-blue-500/40 bg-blue-50/50 dark:bg-blue-950/40' : '';
         const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(td.category) : td.category;
         const icon = isTransfer ? '🔁' : (window.getCategoryIcon ? window.getCategoryIcon(td.category, td.icon) : '🏷️');
         const blueprint = isInc ? window.incomeAllocationBlueprint[cleanCat] : window.expenseAllocationBlueprint[cleanCat];
         const catColor = isTransfer ? '#6366f1' : (blueprint ? blueprint.color : (isInc ? '#10b981' : '#f43f5e'));
-        const amountColor = isTransfer ? 'text-indigo-600 dark:text-indigo-400' : (isInc ? 'text-emerald-600' : 'text-rose-600');
+        const amountColor = isTdPending ? 'text-amber-600 dark:text-amber-400' : (isTransfer ? 'text-indigo-600 dark:text-indigo-400' : (isInc ? 'text-emerald-600' : 'text-rose-600'));
         const prefix = isTransfer ? '⇄ ' : (isInc ? '+' : '-');
 
         recentDashboardList.innerHTML += `
@@ -6362,6 +7501,7 @@
                 <div class="flex items-center gap-1.5">
                   <p class="text-xs font-bold text-slate-900 dark:text-white">${window.escapeHtml(td.description)}</p>
                   ${isNew ? '<span class="text-[9px] font-extrabold uppercase px-1 py-0.2 rounded bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-300">New</span>' : ''}
+                  ${isTdPending ? `<span class="text-[9px] font-extrabold uppercase px-1 py-0.2 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300">${isAr ? 'معلق' : 'Pending'}</span>` : ''}
                 </div>
                 <span class="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded" style="color: ${catColor}; background-color: ${catColor}15">
                   ${window.escapeHtml(isTransfer ? cleanCat : (window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(cleanCat) : cleanCat))}
@@ -12604,6 +13744,7 @@
     const incActualsMap = {};
     const expActualsMap = {};
     (window.__insightsScopedTxns || window.transactions || []).forEach(t => {
+      if (!t || !window.isSettledTransaction(t)) return;
       const cat = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (t.category || 'Others');
       const amt = parseFloat(t.amount || 0);
       if (t.type === 'income') incActualsMap[cat] = (incActualsMap[cat] || 0) + amt;
@@ -12819,6 +13960,7 @@
   window.getSubcategoryBreakdownForCategory = function(rawCategory) {
     const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(rawCategory) : rawCategory;
     const txns = (window.transactions || []).filter(t => {
+      if (!t || !window.isSettledTransaction(t)) return false;
       const cat = window.cleanCategoryLabel ? window.cleanCategoryLabel(t.category) : t.category;
       return cat.toLowerCase() === cleanCat.toLowerCase() && t.type === 'expense';
     });
@@ -12857,7 +13999,8 @@
     Object.keys(window.expenseAllocationBlueprint).forEach(k => expenseCategoriesMap[k] = 0);
     Object.keys(window.incomeAllocationBlueprint).forEach(k => incomeSourcesMap[k] = 0);
 
-    window.transactions.forEach(t => {
+    (window.transactions || []).forEach(t => {
+      if (!t || !window.isSettledTransaction(t)) return;
       const clean = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (window.cleanCategoryLabel ? window.cleanCategoryLabel(t.category) : t.category);
       if (t.type === 'expense') {
         expenseCategoriesMap[clean] = (expenseCategoriesMap[clean] || 0) + parseFloat(t.amount || 0);
@@ -12872,7 +14015,7 @@
     ])];
     const actualSpentData = labels.map(lbl => expenseCategoriesMap[lbl] || 0);
     const totalAllIncome = (window.transactions || [])
-      .filter(t => t.type === 'income')
+      .filter(t => t && window.isSettledTransaction(t) && t.type === 'income')
       .reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0);
     const incomeBaseForLimits = totalAllIncome > 0 ? totalAllIncome : (window.budgetLimits.income || window.budgetLimits.expense || 3500);
     const limitsData = labels.map(lbl => incomeBaseForLimits * ((window.expenseAllocationBlueprint[lbl]?.pct || 0) / 100));
@@ -14506,7 +15649,7 @@
     if (addTxnModalEl) addTxnModalEl.classList.remove('hidden');
     if (typeof window.populateAccountBankAndProviderOptions === 'function') window.populateAccountBankAndProviderOptions();
     if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
-    const today = new Date().toISOString().split('T')[0];
+    const today = window.toLocalIsoDate(new Date());
     const dateInput = document.getElementById('input-date');
     if (dateInput) dateInput.value = today;
     const feeEl = document.getElementById('input-instapay-fee');
@@ -14515,8 +15658,21 @@
     if (trFeeEl) { trFeeEl.value = ''; delete trFeeEl.dataset.userEdited; }
     const cb = document.getElementById('input-use-instapay');
     if (cb) delete cb.dataset.userToggled;
+    ['input-inst-remaining', 'input-inst-monthly'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) { el.value = ''; delete el.dataset.userEdited; }
+    });
+    const dpEl = document.getElementById('input-inst-downpayment');
+    if (dpEl) dpEl.value = '0';
+    const instTotalEl = document.getElementById('input-inst-total');
+    if (instTotalEl) instTotalEl.value = '';
+    const instCountEl = document.getElementById('input-inst-count');
+    if (instCountEl) instCountEl.value = '6';
+    const instFeeEl = document.getElementById('input-inst-fee');
+    if (instFeeEl) instFeeEl.value = '';
     const expRadio = document.querySelector('input[name="entry-type"][value="expense"]');
     if (expRadio) expRadio.checked = true;
+    window.setQuickAddPurchaseMode?.('direct', { silent: true });
     window.toggleFormType('expense');
   };
 
@@ -14536,6 +15692,11 @@
     if (trFeeEl) delete trFeeEl.dataset.userEdited;
     const cb = document.getElementById('input-use-instapay');
     if (cb) delete cb.dataset.userToggled;
+    ['input-inst-remaining', 'input-inst-monthly'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) delete el.dataset.userEdited;
+    });
+    window.setQuickAddPurchaseMode?.('direct', { silent: true });
   };
 
   window.toggleFormType = function(type) {
@@ -14595,6 +15756,21 @@
     }
     const modalOrderWrap = document.getElementById('modal-txn-order-wrap');
     if (modalOrderWrap) modalOrderWrap.classList.toggle('hidden', type !== 'expense');
+    const purchaseModeWrap = document.getElementById('modal-txn-purchase-mode-wrap');
+    if (purchaseModeWrap) purchaseModeWrap.classList.toggle('hidden', type !== 'expense');
+    const instWrap = document.getElementById('modal-txn-installment-wrap');
+    const amtWrap = document.getElementById('modal-txn-amount-wrap');
+    const amtInput = document.getElementById('input-amount');
+    if (type !== 'expense') {
+      if (instWrap) instWrap.classList.add('hidden');
+      if (amtWrap) amtWrap.classList.remove('hidden');
+      if (amtInput) amtInput.required = true;
+    } else if (typeof window.setQuickAddPurchaseMode === 'function') {
+      window.setQuickAddPurchaseMode(document.getElementById('input-purchase-mode')?.value || 'direct', { silent: true });
+    }
+    if (typeof window.syncQuickAddPurchaseAccountState === 'function') {
+      window.syncQuickAddPurchaseAccountState();
+    }
     if (typeof window.toggleQuickAddInstaPayFeeVisibility === 'function') {
       window.toggleQuickAddInstaPayFeeVisibility();
     }
@@ -14612,7 +15788,7 @@
     const type = document.querySelector('input[name="entry-type"]:checked')?.value || 'expense';
     const description = document.getElementById('input-desc').value.trim();
     const amount = parseFloat(document.getElementById('input-amount').value) || 0;
-    const date = document.getElementById('input-date').value;
+    const date = document.getElementById('input-date').value || window.toLocalIsoDate(new Date());
 
     if (type === 'transfer') {
       const fromId = document.getElementById('modal-transfer-from')?.value || '';
@@ -14645,16 +15821,7 @@
     const category = window.cleanCategoryLabel ? window.cleanCategoryLabel(rawCategory) : rawCategory;
     const icon = window.getCategoryIcon ? window.getCategoryIcon(category) : '🏷️';
     const accountId = document.getElementById('input-account')?.value || '';
-    const instaPayFee = (type === 'expense')
-      ? window.resolveSubmittedInstaPayFee(
-          document.getElementById('modal-txn-instapay-fee-wrap'),
-          document.getElementById('input-instapay-fee'),
-          amount,
-          Boolean(document.getElementById('input-use-instapay')?.checked || window.isInstaPayLinkedAccount(accountId))
-        )
-      : 0;
-
-    if (!window.isFiniteMoney(amount, false) || !description || !date) return;
+    const purchaseMode = (type === 'expense' && document.getElementById('input-purchase-mode')?.value === 'installment') ? 'installment' : 'direct';
 
     const rawOrderFeeVal = document.getElementById('input-order-fee')?.value;
     if (rawOrderFeeVal !== undefined && rawOrderFeeVal !== '' && !window.isFiniteMoney(rawOrderFeeVal, true)) {
@@ -14670,6 +15837,75 @@
     const cleanNotes = channelVal
       ? window.upsertOrderingChannelInNotes(notesVal, channelVal)
       : window.sanitizeSensitiveMetadataText(notesVal, 420);
+    const channelTags = normalizeChannelLabel(channelVal) ? window.upsertOrderingChannelInTags(undefined, channelVal) : undefined;
+
+    if (type === 'expense' && purchaseMode === 'installment') {
+      const principal = parseFloat(document.getElementById('input-inst-total')?.value || '0') || 0;
+      const downPayment = Math.max(0, parseFloat(document.getElementById('input-inst-downpayment')?.value || '0') || 0);
+      const tenure = Math.max(1, parseInt(document.getElementById('input-inst-count')?.value || '1', 10) || 1);
+      const feeVal = parseFloat(document.getElementById('input-inst-fee')?.value || '0') || 0;
+      const feeMode = document.getElementById('input-inst-fee-mode')?.value || 'flat';
+      const remEl = document.getElementById('input-inst-remaining');
+      const monEl = document.getElementById('input-inst-monthly');
+      const remainingOverride = (remEl && remEl.dataset.userEdited === '1' && remEl.value !== '') ? remEl.value : undefined;
+      const monthlyOverride = (monEl && monEl.dataset.userEdited === '1' && monEl.value !== '') ? monEl.value : undefined;
+      const firstDueDate = document.getElementById('input-inst-due-date')?.value || window.addLocalMonths(date, 1);
+      const provSel = document.getElementById('input-inst-provider')?.value || 'Card Installment';
+      const customProv = (document.getElementById('input-inst-provider-custom')?.value || '').trim();
+      const provider = (provSel === 'Custom') ? (customProv || 'Custom') : provSel;
+
+      if (!window.isFiniteMoney(principal, false) || !description || !date) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a valid description and Total Price greater than zero.', 'error');
+        return;
+      }
+
+      const dpInstaPayFee = downPayment > 0
+        ? window.resolveSubmittedInstaPayFee(
+            document.getElementById('modal-txn-instapay-fee-wrap'),
+            document.getElementById('input-instapay-fee'),
+            downPayment,
+            Boolean(document.getElementById('input-use-instapay')?.checked || window.isInstaPayLinkedAccount(accountId))
+          )
+        : 0;
+
+      const plan = window.createInstallmentPlanAndSchedule({
+        date,
+        category,
+        subcategory: 'Installment Plan',
+        icon,
+        title: description,
+        provider,
+        principal,
+        downPayment,
+        tenure,
+        feeVal,
+        feeMode,
+        remainingOverride,
+        monthlyOverride,
+        firstDueDate,
+        accountId,
+        instaPayFee: dpInstaPayFee,
+        notes: cleanNotes,
+        tags: channelTags
+      });
+
+      window.closeAddTransactionModal();
+      const dpNote = downPayment > 0 ? `Down payment EGP ${downPayment.toFixed(2)} confirmed; ` : '';
+      window.triggerToast(`Installment plan "${plan.title}" created! ${dpNote}${tenure} monthly pending entries scheduled.`, 'success');
+      window.renderAllViews();
+      return;
+    }
+
+    const instaPayFee = (type === 'expense')
+      ? window.resolveSubmittedInstaPayFee(
+          document.getElementById('modal-txn-instapay-fee-wrap'),
+          document.getElementById('input-instapay-fee'),
+          amount,
+          Boolean(document.getElementById('input-use-instapay')?.checked || window.isInstaPayLinkedAccount(accountId))
+        )
+      : 0;
+
+    if (!window.isFiniteMoney(amount, false) || !description || !date) return;
 
     if (type === 'expense') {
       const res = window.recordExpenseWithOptionalInstaPayFee({
@@ -14681,15 +15917,18 @@
         amount,
         accountId,
         paymentMethodId: accountId,
+        purchaseMode: 'direct',
         ...(cleanNotes ? { notes: cleanNotes } : {}),
-        ...(normalizeChannelLabel(channelVal) ? { tags: window.upsertOrderingChannelInTags(undefined, channelVal) } : {})
+        ...(channelTags ? { tags: channelTags } : {})
       }, instaPayFee, {
         channel: channelVal,
         orderFeeAmount: orderFee,
         feeCategory: orderFeeCat
       });
       window.closeAddTransactionModal();
-      if (res && res.orderFeeTxn) {
+      if (res && res.mainTxn && window.isPendingTransaction(res.mainTxn)) {
+        window.triggerToast(`Logged as Pending Credit Card entry (55-day due: ${res.mainTxn.dueDate}).`, "info");
+      } else if (res && res.orderFeeTxn) {
         window.triggerToast(`Order + Delivery/Tax fee (EGP ${res.orderFeeTxn.amount.toFixed(2)}) posted to ledger!`, "success");
       } else {
         window.triggerToast(res && res.feeTxn ? `Expense + InstaPay fee (EGP ${res.feeTxn.amount.toFixed(2)}) posted to ledger!` : "Transaction entry posted to audit ledger!", "success");
@@ -14702,11 +15941,12 @@
         category,
         icon,
         type,
+        status: 'confirmed',
         amount: Math.round(amount * 100) / 100,
         accountId,
         paymentMethodId: accountId,
         ...(cleanNotes ? { notes: cleanNotes } : {}),
-        ...(normalizeChannelLabel(channelVal) ? { tags: window.upsertOrderingChannelInTags(undefined, channelVal) } : {})
+        ...(channelTags ? { tags: channelTags } : {})
       });
       window._lastAddedTxnId = entry.id;
       window.transactions.push(entry);
@@ -14729,16 +15969,18 @@
   // Lifecycle boot
   window.addEventListener('DOMContentLoaded', () => {
     window.loadIntegratedDatabases();
-    const today = new Date().toISOString().split('T')[0];
+    const today = window.toLocalIsoDate(new Date());
     const dateInput = document.getElementById('form-txn-date');
     if (dateInput) dateInput.value = today;
 
     window.applyPropertyRoleToBudgetBlueprints();
     window.setFormType('expense');
+    if (typeof window.applyPurchaseFlowI18n === 'function') window.applyPurchaseFlowI18n();
     window.populateCategoryFilters();
     window.selectInsight('spending');
     window.switchView('dashboard');
     window.renderAllViews();
+    if (typeof window.renderPendingDueBanner === 'function') window.renderPendingDueBanner();
 
     if (!window.__forecasterRoleLangListenersBound) {
       window.__forecasterRoleLangListenersBound = true;
@@ -14747,6 +15989,10 @@
       });
       window.addEventListener('forecaster:lang-changed', function () {
         window.refreshRentCategoryForPropertyRole();
+        if (typeof window.applyPurchaseFlowI18n === 'function') window.applyPurchaseFlowI18n();
+        if (typeof window.renderPendingDueBanner === 'function') window.renderPendingDueBanner();
+        if (typeof window.renderConsolidatedTableRegistry === 'function') window.renderConsolidatedTableRegistry();
+        if (typeof window.renderInstallmentPlansLedger === 'function') window.renderInstallmentPlansLedger();
       });
     }
 
@@ -15637,6 +16883,7 @@
     'subscriptions': ['fixed', 'wants'],
     'fast food / work meals': ['variable', 'wants'],
     'others': ['variable', 'wants'],
+    'electronics': ['variable', 'wants'],
     'god savings': ['variable', 'savings'],
     'savings / investments': ['variable', 'savings']
   };
@@ -15811,6 +17058,7 @@
     var catSet = {};
     txns.forEach(function (t) {
       if (!t) return;
+      if (typeof window.isSettledTransaction === 'function' && !window.isSettledTransaction(t)) return;
       var m = ymOf(t.date);
       var amt = parseFloat(t.amount) || 0;
       if (!m || !(amt > 0)) return;
@@ -15889,7 +17137,7 @@
     // Scheduled fixed amount: active installment plans -> else last observed monthly charge; never below actual.
     function scheduledFixed(c) {
       var plans = (Array.isArray(window.installmentPlans) ? window.installmentPlans : []).filter(function (p) {
-        if (!p || p.providerCategoryId !== c) return false;
+        if (!p || (p.category || p.providerCategoryId) !== c) return false;
         if (p.status && COMPLETED_STATUSES[String(p.status).toLowerCase()]) return false;
         if (!((parseFloat(p.remainingAmount) || 0) > 0)) return false;
         var sm = ymOf(p.startDate);
@@ -16086,7 +17334,9 @@
     return isYM(p) ? p : null;
   }
   function getReportsScopedTransactions() {
-    var all = Array.isArray(window.transactions) ? window.transactions : [];
+    var all = (Array.isArray(window.transactions) ? window.transactions : []).filter(function (t) {
+      return !t || typeof window.isSettledTransaction !== 'function' || window.isSettledTransaction(t);
+    });
     var p = getReportsPeriod();
     if (p === 'all') return all;
     var m = periodMonth(p);
@@ -16108,6 +17358,7 @@
     var live = liveMonth();
     var set = {};
     (Array.isArray(window.transactions) ? window.transactions : []).forEach(function (x) {
+      if (x && typeof window.isSettledTransaction === 'function' && !window.isSettledTransaction(x)) return;
       var m = x && ymOf(x.date);
       if (m && m < live) set[m] = 1;
     });

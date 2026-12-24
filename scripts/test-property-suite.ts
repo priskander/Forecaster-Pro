@@ -1092,7 +1092,7 @@ async function main() {
           coTenantPreviewHtml.includes('منى طارق حسن') &&
           coTenantPreviewHtml.includes('29602021234562') &&
           coTenantPreviewHtml.includes('01033334444') &&
-          receiptWsWithContractsHtml.includes('Receipts &amp; Rental Transaction Log'),
+          receiptWsWithContractsHtml.includes('Saved Receipts'),
         'ReceiptWorkspace & ReceiptPreviewSheet: render linked co-tenants with National ID and phone cleanly'
       );
 

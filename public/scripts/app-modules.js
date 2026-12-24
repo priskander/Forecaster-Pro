@@ -580,13 +580,14 @@
       d.setDate(d.getDate() - i);
       days.push(d);
     }
-    const dayKey = d => d.toISOString().split('T')[0];
+    const isSettled = t => (typeof window.isSettledTransaction === 'function') ? window.isSettledTransaction(t) : (!t || String(t.status || '').toLowerCase() !== 'pending');
+    const dayKey = d => (typeof window.toLocalIsoDate === 'function') ? window.toLocalIsoDate(d) : d.toISOString().split('T')[0];
     const dayLabel = d => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
     const dailyExpense = days.map(d => {
       const key = dayKey(d);
       return (window.transactions || [])
-        .filter(t => t.type === 'expense' && t.date === key)
+        .filter(t => t && isSettled(t) && t.type === 'expense' && t.date === key)
         .reduce((s, t) => s + parseFloat(t.amount || 0), 0);
     });
 
@@ -594,7 +595,7 @@
     const totalIncome7d = days.reduce((sum, d) => {
       const key = dayKey(d);
       return sum + (window.transactions || [])
-        .filter(t => t.type === 'income' && t.date === key)
+        .filter(t => t && isSettled(t) && t.type === 'income' && t.date === key)
         .reduce((s, t) => s + parseFloat(t.amount || 0), 0);
     }, 0);
 
@@ -690,10 +691,11 @@
         (tr.transferGroupId && (window.transactions || []).some(t => t && t.transferGroupId === tr.transferGroupId && t.isInstaPayFee))
       )
     );
+    const isSettled = t => (typeof window.isSettledTransaction === 'function') ? window.isSettledTransaction(t) : (!t || String(t.status || '').toLowerCase() !== 'pending');
     const data = (window.accounts || []).map(acc => {
       const matchAcc = (t) => (t.paymentMethodId || t.accountId || '') === acc.id;
-      const income = (window.transactions || []).filter(t => t.type === 'income' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
-      const expense = (window.transactions || []).filter(t => t.type === 'expense' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
+      const income = (window.transactions || []).filter(t => t && isSettled(t) && t.type === 'income' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
+      const expense = (window.transactions || []).filter(t => t && isSettled(t) && t.type === 'expense' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
       const transfersIn = (window.accountTransfers || []).filter(tr => tr.toId === acc.id).reduce((s, tr) => s + parseFloat(tr.amount || 0), 0);
       const transfersOut = (window.accountTransfers || []).filter(tr => tr.fromId === acc.id).reduce((s, tr) => s + parseFloat(tr.amount || 0) + (!hasPairedFeeTxn(tr) ? (parseFloat(tr.fee) || 0) : 0), 0);
       const netBalance = (parseFloat(acc.initialBalance) || 0) + income - expense + transfersIn - transfersOut;
@@ -1890,10 +1892,14 @@
           (tr.transferGroupId && (window.transactions || []).some(t => t && t.transferGroupId === tr.transferGroupId && t.isInstaPayFee))
         )
       );
+      const isSettled = t => (typeof window.isSettledTransaction === 'function') ? window.isSettledTransaction(t) : (!t || String(t.status || '').toLowerCase() !== 'pending');
+      const isPending = t => (typeof window.isPendingTransaction === 'function') ? window.isPendingTransaction(t) : (t && String(t.status || '').toLowerCase() === 'pending');
+      const isAr = (typeof window.getAppLanguageSafe === 'function' && window.getAppLanguageSafe() === 'ar');
       cardsContainer.innerHTML = accounts.map(acc => {
         const matchAcc = (t) => (t.paymentMethodId || t.accountId || '') === acc.id;
-        const income = (window.transactions || []).filter(t => t.type === 'income' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
-        const expense = (window.transactions || []).filter(t => t.type === 'expense' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
+        const income = (window.transactions || []).filter(t => t && isSettled(t) && t.type === 'income' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
+        const expense = (window.transactions || []).filter(t => t && isSettled(t) && t.type === 'expense' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
+        const pendingCommitments = (window.transactions || []).filter(t => t && isPending(t) && t.type === 'expense' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
         const transfersIn = (window.accountTransfers || []).filter(tr => tr.toId === acc.id).reduce((s, tr) => s + parseFloat(tr.amount || 0), 0);
         const transfersOut = (window.accountTransfers || []).filter(tr => tr.fromId === acc.id).reduce((s, tr) => s + parseFloat(tr.amount || 0) + (!hasPairedFeeTxn(tr) ? (parseFloat(tr.fee) || 0) : 0), 0);
         const netBalance = (parseFloat(acc.initialBalance) || 0) + income - expense + transfersIn - transfersOut;
@@ -1958,6 +1964,7 @@
               <div class="text-right text-[10px] space-y-0.5">
                 <p data-privacy-field="money" class="text-emerald-600 dark:text-emerald-400 font-bold">+EGP ${income.toFixed(0)} in</p>
                 <p data-privacy-field="money" class="text-rose-600 dark:text-rose-400 font-bold">-EGP ${expense.toFixed(0)} out</p>
+                ${pendingCommitments > 0 ? `<p data-privacy-field="money" class="text-amber-600 dark:text-amber-400 font-bold">${isAr ? 'معلق:' : 'Pending:'} EGP ${pendingCommitments.toFixed(0)}</p>` : ''}
               </div>
             </div>
           </div>
@@ -2086,6 +2093,7 @@
         if (typeof window.renderAccountsView === 'function') window.renderAccountsView();
         if (typeof window.renderDashboardAccountsAnalysis === 'function') window.renderDashboardAccountsAnalysis();
         if (typeof window.renderSpend7DaysWidget === 'function') window.renderSpend7DaysWidget();
+        if (typeof window.renderPendingDueBanner === 'function') window.renderPendingDueBanner();
         if (typeof window.renderRentalManagement === 'function') window.renderRentalManagement();
         if (typeof window.renderVehicleManagement === 'function') window.renderVehicleManagement();
         if (window.ForecasterPrivacy && typeof window.ForecasterPrivacy.applyMasking === 'function') {
@@ -2095,9 +2103,15 @@
         console.error('[Forecaster Modules] render error:', err?.name || 'RENDER_ERROR');
       }
 
-      // Merge financial alerts, immediate reorders & predictive alerts into notification center
+      // Merge pending due reminders, financial alerts, immediate reorders & predictive alerts into notification center
       try {
         let combinedAlerts = [];
+        if (typeof window.getPendingDueNotificationCardsHtml === 'function') {
+          const pendingAlerts = window.getPendingDueNotificationCardsHtml();
+          if (Array.isArray(pendingAlerts) && pendingAlerts.length > 0) {
+            combinedAlerts = combinedAlerts.concat(pendingAlerts);
+          }
+        }
         if (typeof window.getFinancialAllocationAlertsHtml === 'function') {
           const financialAlerts = window.getFinancialAllocationAlertsHtml();
           if (Array.isArray(financialAlerts) && financialAlerts.length > 0) {

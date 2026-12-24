@@ -174,6 +174,12 @@
           if (typeof window.refreshRentCategoryForPropertyRole === 'function') {
             try { window.refreshRentCategoryForPropertyRole(); } catch (_) {}
           }
+          if (typeof window.applyPurchaseFlowI18n === 'function') {
+            try { window.applyPurchaseFlowI18n(); } catch (_) {}
+          }
+          if (typeof window.renderPendingDueBanner === 'function') {
+            try { window.renderPendingDueBanner(); } catch (_) {}
+          }
         }
       }
       if (typeof window !== 'undefined') {
@@ -341,6 +347,9 @@
 
       if (typeof window !== 'undefined' && typeof window.applyMedicalFileI18n === 'function') {
         try { window.applyMedicalFileI18n(); } catch (_) {}
+      }
+      if (typeof window !== 'undefined' && typeof window.applyPurchaseFlowI18n === 'function') {
+        try { window.applyPurchaseFlowI18n(); } catch (_) {}
       }
       if (typeof ForecasterPrivacy !== 'undefined' && typeof ForecasterPrivacy.syncHeaderButton === 'function') {
         try { ForecasterPrivacy.syncHeaderButton(); } catch (_) {}

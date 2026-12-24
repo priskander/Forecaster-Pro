@@ -575,6 +575,9 @@
   <!-- MAIN APP SCREEN WRAPPERS -->
   <main id="app-main-shell" class="hidden max-w-7xl w-full mx-auto p-4 md:p-8 flex-grow space-y-6">
 
+    <!-- OFFLINE PENDING INSTALLMENT & CREDIT CARD ALERT BANNER -->
+    <div id="pending-due-alert-banner" class="hidden"></div>
+
     <!-- =================== DASHBOARD VIEW =================== -->
     <div class="view-section active space-y-6" id="view-dashboard" style="display: block;">
       <!-- SPENDING LAST 7 DAYS CARD -->
@@ -945,8 +948,114 @@
               <input id="form-txn-type" type="hidden" value="expense"/>
             </div>
             <div>
-              <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Date</label>
-              <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-txn-date" required="" type="date"/>
+              <label id="lbl-form-txn-date" class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Date</label>
+              <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-txn-date" required="" type="date" onchange="window.syncUnifiedInstallmentDueDateDefault?.()"/>
+            </div>
+            <!-- ACCOUNT & PAYMENT METHOD FIRST -->
+            <div id="form-txn-account-wrap" class="space-y-3">
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label id="lbl-form-txn-account" class="block text-xs font-bold text-slate-500 dark:text-slate-400">Payment Account</label>
+                  <label class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-600 dark:text-amber-400 cursor-pointer select-none" id="form-txn-use-instapay-label" title="Auto-calculate InstaPay fee (0.1%, min 0.50 / max 20 EGP)">
+                    <input class="rounded border-slate-300 text-amber-600 focus:ring-amber-500" id="form-txn-use-instapay" onchange="this.dataset.userToggled='1'; window.toggleExpenseInstaPayFeeVisibility?.()" type="checkbox"/>
+                    <span>⚡ Via InstaPay</span>
+                  </label>
+                </div>
+                <select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold text-slate-800 dark:text-slate-100" id="form-txn-account" onchange="window.onUnifiedAccountChange?.()"></select>
+                <div id="form-txn-cc-pending-hint" class="hidden mt-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] font-semibold text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
+                  <span>💳</span>
+                  <span id="form-txn-cc-pending-hint-text">Direct credit card purchases default to Pending with a 55-day confirmation cycle.</span>
+                </div>
+              </div>
+              <div class="hidden" id="form-txn-instapay-fee-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">InstaPay Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(0.1%, min 0.50 / max 20 — Bank &amp; Transfer Fees)</span></label>
+                <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-txn-instapay-fee" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/>
+              </div>
+              <!-- PURCHASE MODE UNDER ACCOUNT (Expense Only) -->
+              <div id="form-txn-purchase-mode-wrap" class="space-y-1.5">
+                <label id="lbl-form-txn-purchase-mode" class="block text-xs font-bold text-slate-500 dark:text-slate-400">Purchase Mode</label>
+                <div class="grid grid-cols-2 gap-2">
+                  <button type="button" id="form-purchase-mode-direct" onclick="window.setUnifiedPurchaseMode('direct')" class="py-2 px-3 border-2 border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer">
+                    <span>💳</span> <span id="lbl-mode-direct">Direct Purchase</span>
+                  </button>
+                  <button type="button" id="form-purchase-mode-installment" onclick="window.setUnifiedPurchaseMode('installment')" class="py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer">
+                    <span>📆</span> <span id="lbl-mode-installment">Installment Plan</span>
+                  </button>
+                </div>
+                <input type="hidden" id="form-txn-purchase-mode" value="direct"/>
+                <input type="checkbox" id="form-txn-link-installment" class="hidden"/>
+              </div>
+              <!-- EXPANDABLE INSTALLMENT PLAN FIELDS -->
+              <div id="form-txn-installment-wrap" class="hidden p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label id="lbl-inst-action" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Plan Option</label>
+                    <select id="form-txn-inst-mode" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold text-slate-800 dark:text-slate-100" onchange="window.toggleUnifiedInstallmentFields()">
+                      <option value="new">New Installment Plan</option>
+                      <option value="pay">Pay Existing Active Plan</option>
+                    </select>
+                  </div>
+                  <div id="form-txn-inst-provider-wrap">
+                    <label id="lbl-inst-provider" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Installment Provider</label>
+                    <select id="form-txn-inst-provider" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold text-slate-800 dark:text-slate-100" onchange="window.handleUnifiedInstallmentProviderChange?.()">
+                      <option value="Halan / MNT-Halan">💳 Halan / MNT-Halan</option>
+                      <option value="Fawry">🧾 Fawry</option>
+                      <option value="ValU">💠 ValU</option>
+                      <option value="Card Installment">🏦 Card Installment</option>
+                      <option value="Custom">✨ Custom Provider</option>
+                    </select>
+                  </div>
+                </div>
+                <div id="form-txn-inst-provider-custom-wrap" class="hidden">
+                  <input id="form-txn-inst-provider-custom" type="text" maxlength="60" placeholder="Enter custom provider name..." class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                </div>
+                <div id="form-txn-inst-new-fields" class="space-y-2">
+                  <div class="grid grid-cols-2 gap-2">
+                    <div>
+                      <label id="lbl-inst-total" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Total Price / Principal</label>
+                      <input id="form-txn-inst-total" type="number" min="0" step="0.01" placeholder="0.00" oninput="window.recalcUnifiedInstallmentPreview('principal')" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                    </div>
+                    <div>
+                      <label id="lbl-inst-downpayment" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Down Payment Paid (EGP)</label>
+                      <input id="form-txn-inst-downpayment" type="number" min="0" step="0.01" value="0" oninput="window.recalcUnifiedInstallmentPreview('downpayment')" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <div>
+                      <label id="lbl-inst-tenure" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Tenure (Months)</label>
+                      <input id="form-txn-inst-count" type="number" min="1" max="120" step="1" value="6" oninput="window.recalcUnifiedInstallmentPreview('tenure')" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                    </div>
+                    <div>
+                      <label id="lbl-inst-fee" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Admin Fee / APR (Opt.)</label>
+                      <div class="flex gap-1">
+                        <input id="form-txn-inst-fee" type="number" min="0" step="0.01" placeholder="0" oninput="window.recalcUnifiedInstallmentPreview('fee')" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                        <select id="form-txn-inst-fee-mode" onchange="window.recalcUnifiedInstallmentPreview('fee')" class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-1.5 text-[11px] font-bold">
+                          <option value="flat">EGP</option>
+                          <option value="apr">% APR</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <div>
+                      <label id="lbl-inst-remaining" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Remaining Balance (EGP)</label>
+                      <input id="form-txn-inst-remaining" type="number" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcUnifiedInstallmentPreview('remaining')" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                    </div>
+                    <div>
+                      <label id="lbl-inst-monthly" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Monthly Installment</label>
+                      <input id="form-txn-inst-monthly" type="number" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                    </div>
+                  </div>
+                  <div>
+                    <label id="lbl-inst-due-date" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">First Due Date</label>
+                    <input id="form-txn-inst-due-date" type="date" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                  </div>
+                </div>
+                <div id="form-txn-inst-existing-wrap" class="hidden">
+                  <label id="lbl-inst-existing-plan" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Select Active Plan</label>
+                  <select id="form-txn-inst-plan-select" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold text-slate-800 dark:text-slate-100"></select>
+                </div>
+              </div>
             </div>
             <div id="form-txn-category-wrap" class="space-y-2">
               <div class="flex items-center justify-between">
@@ -1046,43 +1155,7 @@
               <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Due Date</label>
               <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold text-slate-800 dark:text-slate-100" id="form-txn-utility-duedate" type="date"/>
             </div>
-            <div id="form-txn-installment-toggle-wrap" class="flex items-center justify-between pt-0.5">
-              <label class="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer">
-                <input id="form-txn-link-installment" type="checkbox" class="rounded border-slate-300 text-blue-600 focus:ring-blue-500" onchange="window.toggleUnifiedInstallmentFields()"/>
-                <span>Installment Purchase / Plan Payment</span>
-              </label>
-            </div>
-            <div id="form-txn-installment-wrap" class="hidden p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-3">
-              <div>
-                <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Installment Action</label>
-                <select id="form-txn-inst-mode" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold text-slate-800 dark:text-slate-100" onchange="window.toggleUnifiedInstallmentFields()">
-                  <option value="new">New Installment Purchase (Track Remaining Balance)</option>
-                  <option value="pay">Pay Existing Active Installment Plan</option>
-                  <option value="none">Single Expense Only</option>
-                </select>
-              </div>
-              <div id="form-txn-inst-new-fields" class="space-y-2.5">
-                <div class="grid grid-cols-2 gap-2">
-                  <div>
-                    <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Total Installment Price (EGP)</label>
-                    <input id="form-txn-inst-total" type="number" min="0" step="0.01" placeholder="0.00" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Months / Count</label>
-                    <input id="form-txn-inst-count" type="number" min="1" step="1" value="6" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
-                  </div>
-                </div>
-                <div>
-                  <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Next Due Date (Optional)</label>
-                  <input id="form-txn-inst-due-date" type="date" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
-                </div>
-              </div>
-              <div id="form-txn-inst-existing-wrap" class="hidden">
-                <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Select Active Plan</label>
-                <select id="form-txn-inst-plan-select" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold text-slate-800 dark:text-slate-100"></select>
-              </div>
-            </div>
-            <div>
+            <div id="form-txn-amount-wrap">
               <label id="lbl-form-txn-amount" class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Amount (EGP)</label>
               <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-txn-amount" min="0.01" oninput="window.handleUnifiedAmountInstaPaySync?.()" placeholder="0.00" required="" step="0.01" type="number"/>
             </div>
@@ -1106,20 +1179,6 @@
                 <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" for="form-txn-order-fee">Delivery / Tax Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
                 <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-txn-order-fee" min="0" placeholder="0.00" step="0.01" type="number"/>
               </div>
-            </div>
-            <div id="form-txn-account-wrap">
-              <div class="flex items-center justify-between mb-1">
-                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400">Payment Account</label>
-                <label class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-600 dark:text-amber-400 cursor-pointer select-none" id="form-txn-use-instapay-label" title="Auto-calculate InstaPay fee (0.1%, min 0.50 / max 20 EGP)">
-                  <input class="rounded border-slate-300 text-amber-600 focus:ring-amber-500" id="form-txn-use-instapay" onchange="this.dataset.userToggled='1'; window.toggleExpenseInstaPayFeeVisibility?.()" type="checkbox"/>
-                  <span>⚡ Via InstaPay</span>
-                </label>
-              </div>
-              <select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold text-slate-800 dark:text-slate-100" id="form-txn-account" onchange="window.onUnifiedAccountChange?.()"></select>
-            </div>
-            <div class="hidden" id="form-txn-instapay-fee-wrap">
-              <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">InstaPay Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(0.1%, min 0.50 / max 20 — Bank &amp; Transfer Fees)</span></label>
-              <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-txn-instapay-fee" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/>
             </div>
             <div class="hidden space-y-4" id="form-transfer-fields">
               <div>
@@ -1183,10 +1242,19 @@
                 </select>
               </div>
             </div>
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-1">
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs pt-1">
               <div class="md:col-span-2">
                 <label class="block font-bold text-slate-500 dark:text-slate-400 mb-1">Text Search Description / Category</label>
                 <input class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 font-medium" id="filter-txn-search" oninput="applyFilters('transaction')" placeholder="Search items..." type="text"/>
+              </div>
+              <div>
+                <label id="lbl-filter-txn-status" class="block font-bold text-slate-500 dark:text-slate-400 mb-1">Status Filter</label>
+                <select class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2 font-medium" id="filter-txn-status" onchange="applyFilters('transaction')">
+                  <option value="all">All Statuses</option>
+                  <option value="confirmed">Confirmed Only</option>
+                  <option value="pending">Pending Only</option>
+                  <option value="overdue">Overdue / Due Only</option>
+                </select>
               </div>
               <div>
                 <label class="block font-bold text-slate-500 dark:text-slate-400 mb-1">Date Range</label>
@@ -2807,6 +2875,19 @@
           <select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-account" onchange="window.onEditExpenseAccountChange?.()"></select>
         </div>
         <div class="hidden" id="edit-expense-instapay-fee-wrap"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Linked InstaPay Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(0.1%, min 0.50 / max 20)</span></label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-instapay-fee" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/></div>
+        <div class="grid grid-cols-2 gap-3" id="edit-expense-status-wrap">
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Confirmation Status</label>
+            <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-status">
+              <option value="confirmed">✓ Confirmed</option>
+              <option value="pending">⏳ Pending</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Due Date (Optional)</label>
+            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-due-date" type="date"/>
+          </div>
+        </div>
         <div class="flex gap-2 justify-end pt-2">
           <button class="bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-4 py-2 rounded-xl text-sm font-semibold" onclick="closeModal()" type="button">Cancel</button>
           <button class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-sm font-semibold" type="submit">Save Modifications</button>
@@ -2857,25 +2938,62 @@
           </label>
         </div>
         <div class="space-y-3">
-          <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Description</label><input class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-desc" placeholder="Details..." required="" type="text"/></div>
-          <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Amount (EGP)</label><input class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-amount" min="0.01" oninput="window.handleQuickAddAmountInstaPaySync?.()" placeholder="0.00" required="" step="0.01" type="number"/></div>
+          <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Date</label><input class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-date" required="" type="date" onchange="window.syncQuickAddInstallmentDueDateDefault?.()"/></div>
+          <div id="wrapper-account" class="space-y-2.5">
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400">Payment Account</label>
+                <label class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-600 dark:text-amber-400 cursor-pointer select-none" id="input-use-instapay-label">
+                  <input class="rounded border-slate-300 text-amber-600 focus:ring-amber-500" id="input-use-instapay" onchange="this.dataset.userToggled='1'; window.toggleQuickAddInstaPayFeeVisibility?.()" type="checkbox"/>
+                  <span>⚡ Via InstaPay</span>
+                </label>
+              </div>
+              <select class="payment-account-select w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-account" onchange="window.onQuickAddAccountChange?.()"></select>
+              <div id="modal-txn-cc-pending-hint" class="hidden mt-1 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[10px] font-semibold text-amber-800 dark:text-amber-200">💳 Credit card direct purchase defaults to Pending (55-day cycle).</div>
+            </div>
+            <div class="hidden" id="modal-txn-instapay-fee-wrap"><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">InstaPay Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(0.1%, min 0.50 / max 20)</span></label><input class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-instapay-fee" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/></div>
+            <div id="modal-txn-purchase-mode-wrap" class="space-y-1.5">
+              <label class="block text-xs font-bold text-slate-500 dark:text-slate-400">Purchase Mode</label>
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" id="modal-purchase-mode-direct" onclick="window.setQuickAddPurchaseMode('direct')" class="py-1.5 px-2.5 border-2 border-blue-500 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold cursor-pointer">💳 Direct Purchase</button>
+                <button type="button" id="modal-purchase-mode-installment" onclick="window.setQuickAddPurchaseMode('installment')" class="py-1.5 px-2.5 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-bold cursor-pointer">📆 Installment Plan</button>
+              </div>
+              <input type="hidden" id="input-purchase-mode" value="direct"/>
+            </div>
+            <div id="modal-txn-installment-wrap" class="hidden p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
+              <div>
+                <label class="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">Installment Provider</label>
+                <select id="input-inst-provider" onchange="window.handleQuickAddInstallmentProviderChange?.()" class="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold">
+                  <option value="Halan / MNT-Halan">💳 Halan / MNT-Halan</option>
+                  <option value="Fawry">🧾 Fawry</option>
+                  <option value="ValU">💠 ValU</option>
+                  <option value="Card Installment">🏦 Card Installment</option>
+                  <option value="Custom">✨ Custom Provider</option>
+                </select>
+                <input id="input-inst-provider-custom" type="text" maxlength="60" placeholder="Custom provider name..." class="hidden mt-1.5 w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div><label class="block text-[10px] font-bold text-slate-500 mb-0.5">Total Price</label><input id="input-inst-total" type="number" min="0" step="0.01" placeholder="0.00" oninput="window.recalcQuickAddInstallmentPreview('principal')" class="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
+                <div><label class="block text-[10px] font-bold text-slate-500 mb-0.5">Down Payment</label><input id="input-inst-downpayment" type="number" min="0" step="0.01" value="0" oninput="window.recalcQuickAddInstallmentPreview('downpayment')" class="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div><label class="block text-[10px] font-bold text-slate-500 mb-0.5">Tenure (Months)</label><input id="input-inst-count" type="number" min="1" max="120" step="1" value="6" oninput="window.recalcQuickAddInstallmentPreview('tenure')" class="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
+                <div><label class="block text-[10px] font-bold text-slate-500 mb-0.5">Admin Fee / APR</label><div class="flex gap-1"><input id="input-inst-fee" type="number" min="0" step="0.01" placeholder="0" oninput="window.recalcQuickAddInstallmentPreview('fee')" class="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/><select id="input-inst-fee-mode" onchange="window.recalcQuickAddInstallmentPreview('fee')" class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-1 text-[10px] font-bold"><option value="flat">EGP</option><option value="apr">%</option></select></div></div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div><label class="block text-[10px] font-bold text-slate-500 mb-0.5">Remaining</label><input id="input-inst-remaining" type="number" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcQuickAddInstallmentPreview('remaining')" class="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
+                <div><label class="block text-[10px] font-bold text-slate-500 mb-0.5">Monthly</label><input id="input-inst-monthly" type="number" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'" class="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
+              </div>
+              <div><label class="block text-[10px] font-bold text-slate-500 mb-0.5">First Due Date</label><input id="input-inst-due-date" type="date" class="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
+            </div>
+          </div>
           <div id="wrapper-category"><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Category</label><select class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-category"></select></div>
-          <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Date</label><input class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-date" required="" type="date"/></div>
+          <div id="modal-txn-amount-wrap"><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Amount (EGP)</label><input class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-amount" min="0.01" oninput="window.handleQuickAddAmountInstaPaySync?.()" placeholder="0.00" required="" step="0.01" type="number"/></div>
+          <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Description</label><input class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-desc" placeholder="Details..." required="" type="text"/></div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" id="modal-txn-order-wrap">
             <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" for="input-channel">Ordering Channel <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label><input class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-medium" id="input-channel" list="ordering-channel-presets" maxlength="64" placeholder="Talabat, Carrefour..." type="text"/></div>
             <div id="modal-txn-order-fee-wrap"><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" for="input-order-fee">Delivery / Tax Fee (EGP)</label><input class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-order-fee" min="0" placeholder="0.00" step="0.01" type="number"/></div>
           </div>
-          <div id="wrapper-account">
-            <div class="flex items-center justify-between mb-1">
-              <label class="block text-xs font-bold text-slate-500 dark:text-slate-400">Payment Account</label>
-              <label class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-600 dark:text-amber-400 cursor-pointer select-none" id="input-use-instapay-label">
-                <input class="rounded border-slate-300 text-amber-600 focus:ring-amber-500" id="input-use-instapay" onchange="this.dataset.userToggled='1'; window.toggleQuickAddInstaPayFeeVisibility?.()" type="checkbox"/>
-                <span>⚡ Via InstaPay</span>
-              </label>
-            </div>
-            <select class="payment-account-select w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-account" onchange="window.onQuickAddAccountChange?.()"></select>
-          </div>
-          <div class="hidden" id="modal-txn-instapay-fee-wrap"><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">InstaPay Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(0.1%, min 0.50 / max 20)</span></label><input class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-instapay-fee" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/></div>
           <div class="hidden space-y-3" id="modal-transfer-fields">
             <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">From Account</label><select class="payment-account-select w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="modal-transfer-from" onchange="window.toggleQuickAddTransferInstaPayFeeVisibility?.()"></select></div>
             <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">To Account</label><select class="payment-account-select w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="modal-transfer-to"></select></div>
@@ -3288,12 +3406,12 @@
       </div>
     </div>
 
-    <!-- PAY INSTALLMENT MODAL -->
+    <!-- PAY / CONFIRM PENDING MODAL -->
     <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl relative text-slate-900 dark:text-white" id="pay-installment-modal">
       <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
         <div>
-          <span class="text-[10px] uppercase font-black tracking-wider text-blue-600 dark:text-blue-400">Installment Plan Settlement</span>
-          <h4 class="text-base font-black flex items-center gap-2"><span>🧾</span> Pay Installment</h4>
+          <span id="pay-inst-modal-badge" class="text-[10px] uppercase font-black tracking-wider text-blue-600 dark:text-blue-400">Installment Plan Settlement</span>
+          <h4 id="pay-inst-modal-heading" class="text-base font-black flex items-center gap-2"><span>🧾</span> Pay / Confirm Entry</h4>
         </div>
         <button class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xl leading-none" onclick="window.closeModal()" type="button">&times;</button>
       </div>
@@ -3303,6 +3421,7 @@
       </div>
       <form class="space-y-3.5 pt-3" id="pay-installment-form" onsubmit="window.handlePayInstallmentSubmit(event)">
         <input type="hidden" id="pay-inst-plan-id" value=""/>
+        <input type="hidden" id="pay-inst-txn-id" value=""/>
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Amount (EGP)</label>
