@@ -4983,7 +4983,7 @@ async function startServer() {
 
       case 'transfers':
         if (!item.id || typeof item.id !== 'string' || !item.id.trim()) return { valid: false, reason: 'Missing or invalid transfer ID' };
-        if (!item.fromAccountId || !item.toAccountId) return { valid: false, reason: 'Transfer requires fromAccountId and toAccountId' };
+        if (!(item.fromAccountId || item.fromId) || !(item.toAccountId || item.toId)) return { valid: false, reason: 'Transfer requires fromAccountId and toAccountId' };
         if (item.amount === undefined || item.amount === null || typeof item.amount === 'boolean' || !Number.isFinite(Number(item.amount)) || Number(item.amount) < 0) {
           return { valid: false, reason: 'Transfer amount must be a finite non-negative number' };
         }

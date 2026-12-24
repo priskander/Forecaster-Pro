@@ -2823,6 +2823,245 @@ async function runTests() {
   );
 
   // ============================================================================
+  // Test Category 16: Cross-Workspace & External Member Transfer Support
+  // ============================================================================
+  console.log('\n--- Test Category 16: Cross-Workspace & External Member Transfer Support ---');
+
+  const appModulesCodeHandoff = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/app-modules.js'), 'utf-8');
+  const hoStore = new Map<string, string>();
+  const makeSelectMock = (id: string, extraClass = '') => ({
+    id,
+    value: '',
+    innerHTML: '',
+    className: extraClass,
+    required: false,
+    dataset: {} as Record<string, string>,
+    classList: mockClassList(new Set()),
+    options: [] as any[],
+    style: {}
+  });
+  const hoFromSel = makeSelectMock('form-transfer-from', 'payment-account-select');
+  const hoToSel = makeSelectMock('form-transfer-to', 'payment-account-select');
+  const hoModalToSel = makeSelectMock('modal-transfer-to', 'payment-account-select');
+  const hoOtherSel = makeSelectMock('form-txn-account', 'payment-account-select');
+  const hoFilterSel = makeSelectMock('filter-txn-account');
+  const hoIncomeStat = { innerText: '', textContent: '' };
+  const hoExpenseStat = { innerText: '', textContent: '' };
+  const hoNetSavingsStat = { innerText: '', textContent: '' };
+  const hoDocMap: Record<string, any> = {
+    'form-transfer-from': hoFromSel,
+    'form-transfer-to': hoToSel,
+    'modal-transfer-to': hoModalToSel,
+    'form-txn-account': hoOtherSel,
+    'filter-txn-account': hoFilterSel,
+    'stat-total-income': hoIncomeStat,
+    'stat-total-expenses': hoExpenseStat,
+    'stat-net-savings': hoNetSavingsStat,
+    'dashboard-accounts-table-body': { innerHTML: '' }
+  };
+
+  let hoExportJson = '';
+  const hoSandbox: any = {
+    console, JSON, Array, Object, Number, String, Boolean, Math, Date, Promise, Error, Set, Map, Uint8Array, TextEncoder,
+    crypto: globalThis.crypto,
+    setTimeout, clearTimeout,
+    Blob: class MockHoBlob {
+      constructor(parts: any[]) { hoExportJson = parts.join(''); }
+    },
+    URL: { createObjectURL: () => 'blob:ho', revokeObjectURL: () => {} },
+    localStorage: {
+      getItem: (k: string) => hoStore.get(k) ?? null,
+      setItem: (k: string, v: string) => hoStore.set(k, String(v)),
+      removeItem: (k: string) => hoStore.delete(k)
+    },
+    document: {
+      readyState: 'complete',
+      activeElement: null,
+      getElementById: (id: string) => hoDocMap[id] || null,
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => (sel === '.payment-account-select' ? [hoFromSel, hoToSel, hoModalToSel, hoOtherSel] : []),
+      createElement: () => ({ href: '', download: '', click: () => {}, remove: () => {}, className: '', style: {} }),
+      body: { appendChild: () => {} },
+      addEventListener: () => {}
+    },
+    addEventListener: () => {},
+    triggerToast: () => {},
+    ForecasterI18n: { getLang: () => 'en' }
+  };
+  hoSandbox.window = hoSandbox;
+  hoSandbox.globalThis = hoSandbox;
+  vm.runInNewContext(appCoreCode, hoSandbox);
+  vm.runInNewContext(appModulesCodeHandoff, hoSandbox);
+
+  hoSandbox.accounts = [
+    { id: 'acc_sender_1', type: 'bank_account', label: 'Sender CIB', initialBalance: 5000, instapayLinked: true },
+    { id: 'acc_recip_priv_1', type: 'wallet', label: 'Recipient Vodafone Cash', initialBalance: 200 }
+  ];
+  hoSandbox.transactions = [
+    { id: 'tx_seed_inc', type: 'income', category: 'Salary', amount: 5000, date: '2026-12-01', accountId: 'acc_sender_1', paymentMethodId: 'acc_sender_1', status: 'confirmed' }
+  ];
+  hoSandbox.accountTransfers = [];
+
+  // Test 16.1: External transfer without destination account type (Case A Outflow with InstaPay fee + Case B Clearing)
+  const resOutflow = hoSandbox.recordTransferWithOptionalInstaPayFee({
+    date: '2026-12-15',
+    fromId: 'acc_sender_1',
+    toId: 'external_handoff',
+    method: 'Instapay (EBC / Meeza)',
+    amount: 1000,
+    fee: 1,
+    notes: 'Rent split external user',
+    recipientType: 'external',
+    recipientName: 'External Landlord',
+    recipientRef: '@landlord.instapay',
+    settlementMode: 'outflow'
+  });
+
+  hoSandbox.calculateOverallDashboardAggregates();
+  const netAfterOutflow = hoNetSavingsStat.innerText;
+
+  const resClearing = hoSandbox.recordTransferWithOptionalInstaPayFee({
+    date: '2026-12-16',
+    fromId: 'acc_sender_1',
+    toId: 'external_handoff',
+    method: 'Instapay (EBC / Meeza)',
+    amount: 500,
+    fee: 0.5,
+    notes: 'Shared expense handoff',
+    recipientType: 'member',
+    recipientName: 'Ahmed - Workspace B',
+    recipientRef: '01001234567',
+    settlementMode: 'clearing'
+  });
+
+  hoSandbox.populateAccountSelects();
+  hoSandbox.calculateOverallDashboardAggregates();
+  const netAfterClearing = hoNetSavingsStat.innerText;
+
+  // Compute sender & clearing balances directly from the ledger/transfer model
+  const computeAccBalance = (sb: any, accId: string) => {
+    const acc = (sb.accounts || []).find((a: any) => a.id === accId);
+    const initBal = parseFloat(acc?.initialBalance || 0);
+    const inc = (sb.transactions || [])
+      .filter((t: any) => t && sb.isLedgerAccountedTransaction(t) && t.type === 'income' && (t.paymentMethodId || t.accountId) === accId)
+      .reduce((s: number, t: any) => s + parseFloat(t.amount || 0), 0);
+    const exp = (sb.transactions || [])
+      .filter((t: any) => t && sb.isLedgerAccountedTransaction(t) && t.type === 'expense' && (t.paymentMethodId || t.accountId) === accId)
+      .reduce((s: number, t: any) => s + parseFloat(t.amount || 0), 0);
+    const tIn = (sb.accountTransfers || []).filter((tr: any) => tr.toId === accId).reduce((s: number, tr: any) => s + parseFloat(tr.amount || 0), 0);
+    const tOut = (sb.accountTransfers || []).filter((tr: any) => tr.fromId === accId).reduce((s: number, tr: any) => s + parseFloat(tr.amount || 0), 0);
+    return initBal + inc - exp + tIn - tOut;
+  };
+
+  const senderBalBeforeAccept = computeAccBalance(hoSandbox, 'acc_sender_1');
+  const clearingAccId = 'clearing:Ahmed - Workspace B';
+  const clearingAccObj = (hoSandbox.accounts || []).find((a: any) => a.id === clearingAccId);
+  const clearingBalBeforeAccept = computeAccBalance(hoSandbox, clearingAccId);
+
+  assert(
+    resOutflow?.mode === 'outflow' &&
+    resOutflow?.mainTxn?.category === 'Transfers Out / Settlements' &&
+    resOutflow?.feeTxn?.category === 'Bank & Transfer Fees' &&
+    netAfterOutflow === 'EGP 3999.00' &&
+    resClearing?.mode === 'clearing' &&
+    clearingAccObj?.type === 'clearing' &&
+    !hoFromSel.innerHTML.includes(clearingAccId) &&
+    !hoToSel.innerHTML.includes(clearingAccId) &&
+    hoToSel.innerHTML.includes('external_handoff') &&
+    hoModalToSel.innerHTML.includes('external_handoff') &&
+    resClearing?.handoffTxn?.status === 'pending_confirmation' &&
+    resClearing?.handoffTxn?.confirmed === false &&
+    resClearing?.handoffTxn?.handoff?.recipientType === 'member' &&
+    resClearing?.handoffTxn?.handoff?.recipientName === 'Ahmed - Workspace B' &&
+    resClearing?.handoffTxn?.handoff?.status === 'pending_confirmation' &&
+    senderBalBeforeAccept === 8498.5 &&
+    clearingBalBeforeAccept === 500 &&
+    netAfterClearing === 'EGP 3998.50',
+    'Cross-Workspace Handoff 16.1',
+    'External transfer supports Case A outflow + InstaPay fee split and Case B clearing virtual account without destination type or double-counting'
+  );
+
+  // Test 16.2: Accepting a pending handoff (same-workspace clearing settlement & isolated workspace) + Backup Round-Trip
+  const acceptedSameWs = hoSandbox.acceptPendingHandoff(resClearing.handoffTxn.id, 'acc_recip_priv_1');
+  const clearingBalAfterAccept = computeAccBalance(hoSandbox, clearingAccId);
+  const recipBalAfterAccept = computeAccBalance(hoSandbox, 'acc_recip_priv_1');
+  const senderBalAfterAccept = computeAccBalance(hoSandbox, 'acc_sender_1');
+
+  // Isolated workspace acceptance (no linked accountTransfers row on recipient side)
+  const isoSandbox: any = {
+    console, JSON, Array, Object, Number, String, Boolean, Math, Date, Promise, Error, Set, Map, Uint8Array, TextEncoder,
+    crypto: globalThis.crypto,
+    setTimeout, clearTimeout,
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    document: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], createElement: () => ({}) },
+    addEventListener: () => {},
+    triggerToast: () => {},
+    ForecasterI18n: { getLang: () => 'en' }
+  };
+  isoSandbox.window = isoSandbox;
+  isoSandbox.globalThis = isoSandbox;
+  vm.runInNewContext(appCoreCode, isoSandbox);
+  isoSandbox.accounts = [{ id: 'acc_iso_1', type: 'bank_account', label: 'My Private Bank', initialBalance: 100 }];
+  isoSandbox.accountTransfers = [];
+  isoSandbox.transactions = [{
+    id: 'tx_iso_ho_1',
+    date: '2026-12-16',
+    type: 'expense',
+    category: 'Transfers Out / Settlements',
+    amount: 750,
+    description: 'Incoming cross-workspace handoff',
+    status: 'pending_confirmation',
+    confirmed: false,
+    isHandoffClearing: true,
+    handoff: {
+      recipientType: 'workspace',
+      recipientName: 'Workspace B Treasury',
+      recipientRef: 'ws_b',
+      settlementMode: 'clearing',
+      status: 'pending_confirmation'
+    }
+  }];
+  const acceptedIsolated = isoSandbox.acceptPendingHandoff('tx_iso_ho_1', 'acc_iso_1');
+  const isoBalAfterAccept = computeAccBalance(isoSandbox, 'acc_iso_1');
+
+  // Backup export & validate round-trip preserving handoff metadata & clearing account
+  await hoSandbox.downloadBackupJSON('all');
+  const hoBackupPayload = hoExportJson ? JSON.parse(hoExportJson) : null;
+  const hoValRes = await request('/api/backup/validate', {
+    method: 'POST',
+    headers: testHeaders,
+    body: JSON.stringify({ vaultId: testVaultId, backupData: hoBackupPayload })
+  });
+  const hoRestoreRes = await request('/api/backup/restore', {
+    method: 'POST',
+    headers: testHeaders,
+    body: JSON.stringify({ vaultId: testVaultId, backupData: hoBackupPayload, mode: 'merge' })
+  });
+  const restoredClearingAcc = (hoRestoreRes.body?.vault?.accounts || []).find((a: any) => a.id === clearingAccId);
+  const restoredHandoffTxn = (hoRestoreRes.body?.vault?.transactions || []).find((t: any) => t.id === resClearing.handoffTxn.id);
+
+  assert(
+    acceptedSameWs?.handoff?.status === 'accepted' &&
+    acceptedSameWs?.status === 'confirmed' &&
+    acceptedSameWs?.confirmed === true &&
+    acceptedSameWs?.accountId === 'acc_recip_priv_1' &&
+    clearingBalAfterAccept === 0 &&
+    recipBalAfterAccept === 700 &&
+    senderBalAfterAccept === 8498.5 &&
+    acceptedIsolated?.handoff?.status === 'accepted' &&
+    acceptedIsolated?.confirmed === true &&
+    acceptedIsolated?.accountId === 'acc_iso_1' &&
+    isoBalAfterAccept === 850 &&
+    hoValRes.status === 200 && hoValRes.body?.valid === true &&
+    hoRestoreRes.status === 200 && hoRestoreRes.body?.ok === true &&
+    restoredClearingAcc?.type === 'clearing' &&
+    restoredHandoffTxn?.handoff?.status === 'accepted' &&
+    restoredHandoffTxn?.handoff?.acceptedAccountId === 'acc_recip_priv_1',
+    'Cross-Workspace Handoff 16.2',
+    `sameStatus=${acceptedSameWs?.handoff?.status} clBal=${clearingBalAfterAccept} recBal=${recipBalAfterAccept} sndBal=${senderBalAfterAccept} isoBal=${isoBalAfterAccept} val=${hoValRes.status}/${hoValRes.body?.valid} valErr=${JSON.stringify(hoValRes.body?.errors || [])} res=${hoRestoreRes.status}/${hoRestoreRes.body?.ok} resErr=${JSON.stringify(hoRestoreRes.body?.error || '')} clType=${restoredClearingAcc?.type} hoResSt=${restoredHandoffTxn?.handoff?.status}`
+  );
+
+  // ============================================================================
   // Summary & Evaluation
   // ============================================================================
   const passed = results.filter(r => r.passed).length;
