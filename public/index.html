@@ -1185,6 +1185,11 @@
               </div>
             </div>
             <div class="hidden space-y-4" id="form-transfer-fields">
+              <input id="form-transfer-editing-id" type="hidden" value=""/>
+              <div class="hidden flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-xs min-w-0" id="form-transfer-edit-banner">
+                <span class="font-bold text-blue-700 dark:text-blue-300 truncate" id="lbl-form-transfer-edit-banner">Editing Transfer Record</span>
+                <button type="button" id="btn-form-transfer-cancel-edit" onclick="window.cancelEditAccountTransfer?.()" class="shrink-0 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-blue-200 dark:border-blue-700 text-blue-700 dark:text-blue-300 font-bold hover:bg-blue-100 dark:hover:bg-blue-900/40 transition cursor-pointer">Cancel</button>
+              </div>
               <div>
                 <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">From Account</label>
                 <select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-transfer-from" onchange="window.toggleTransferInstaPayFeeVisibility?.()"></select>
@@ -1219,12 +1224,59 @@
                 </div>
               </div>
               <div>
-                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Transfer Method</label>
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-form-transfer-method" for="form-transfer-method">Transfer Method</label>
                 <select class="transfer-method-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-transfer-method" onchange="window.toggleTransferInstaPayFeeVisibility?.()"></select>
               </div>
               <div class="hidden" id="form-transfer-instapay-fee-wrap">
                 <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">InstaPay Fees (EGP) <span class="font-normal text-[10px] text-slate-400">(0.1%, min 0.50 / max 20 — Bank &amp; Transfer Fees)</span></label>
                 <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-transfer-instapay-fee" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/>
+              </div>
+              <div class="hidden space-y-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 min-w-0" id="form-transfer-atm-wrap">
+                <div class="min-w-0">
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-form-atm-owner" for="form-transfer-atm-owner">ATM Bank Owner</label>
+                  <select class="w-full min-h-[42px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-transfer-atm-owner" onchange="window.onAtmBankOwnerChange?.('form')">
+                    <option value="same">Same Bank (Account Bank)</option>
+                    <option value="different">Different Bank (Other ATM)</option>
+                  </select>
+                </div>
+                <div class="hidden min-w-0" id="form-transfer-atm-bank-wrap">
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-form-atm-bank" for="form-transfer-atm-bank">ATM Bank <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+                  <select class="atm-bank-select w-full min-h-[42px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-transfer-atm-bank" onchange="window.onAtmSpecificBankChange?.('form')"></select>
+                </div>
+                <div class="hidden min-w-0 space-y-1.5" id="form-transfer-atm-fee-wrap">
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400" id="lbl-form-atm-fee" for="form-transfer-atm-fee">ATM Commission Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(Default 5.00 EGP)</span></label>
+                  <input class="w-full min-h-[42px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-transfer-atm-fee" inputmode="decimal" min="0" oninput="this.dataset.userEdited='1'" placeholder="5.00" step="0.01" type="number"/>
+                  <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button type="button" id="btn-form-atm-fee-reset" onclick="window.setTransferFeePreset?.('form', 'atm', 5)" class="px-2.5 py-1 rounded-lg bg-slate-200/80 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition cursor-pointer">Reset to 5</button>
+                    <button type="button" id="btn-form-atm-fee-zero" onclick="window.setTransferFeePreset?.('form', 'atm', 0)" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-300 transition cursor-pointer">Cancel fee (0)</button>
+                  </div>
+                </div>
+              </div>
+              <div class="hidden space-y-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 min-w-0" id="form-transfer-wallet-wrap">
+                <div class="min-w-0">
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-form-wallet-scope" for="form-transfer-wallet-scope">Wallet Transfer Scope</label>
+                  <select class="w-full min-h-[42px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-transfer-wallet-scope" onchange="window.onWalletScopeChange?.('form')">
+                    <option value="same_workspace">Same Workspace</option>
+                    <option value="another_workspace">Another Workspace</option>
+                    <option value="external">External</option>
+                  </select>
+                </div>
+                <div class="hidden space-y-2 min-w-0" id="form-transfer-wallet-ws-wrap">
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-form-wallet-target-ws" for="form-transfer-wallet-target-ws">Target Workspace <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+                  <select class="hidden w-full min-h-[42px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-transfer-wallet-ws-select" onchange="window.onWalletTargetWorkspaceSelectChange?.('form')"></select>
+                  <input class="w-full min-h-[42px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-medium" id="form-transfer-wallet-target-ws" maxlength="100" placeholder="Workspace ID or name..." type="text"/>
+                </div>
+                <div class="hidden min-w-0" id="form-transfer-wallet-ext-wrap">
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-form-wallet-ext-ref" for="form-transfer-wallet-ext-ref">External Wallet Ref / Number <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+                  <input class="w-full min-h-[42px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-medium" id="form-transfer-wallet-ext-ref" maxlength="120" placeholder="010..., wallet number, or reference..." type="text"/>
+                </div>
+                <div class="min-w-0 space-y-1.5" id="form-transfer-wallet-fee-wrap">
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400" id="lbl-form-wallet-fee" for="form-transfer-wallet-fee">Wallet Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(Editable • 0 = no fee)</span></label>
+                  <input class="w-full min-h-[42px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-transfer-wallet-fee" inputmode="decimal" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/>
+                  <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button type="button" id="btn-form-wallet-fee-zero" onclick="window.setTransferFeePreset?.('form', 'wallet', 0)" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-300 transition cursor-pointer">Cancel fee (0)</button>
+                  </div>
+                </div>
               </div>
             </div>
             <button class="w-full bg-blue-600 text-white font-bold p-3 rounded-xl hover:bg-blue-700 transition" type="submit">Save Log</button>
@@ -2907,6 +2959,59 @@
             <label id="lbl-edit-expense-instapay-fee" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-instapay-fee">Linked InstaPay Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(0.1%, min 0.50 / max 20)</span></label>
             <input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-instapay-fee" inputmode="decimal" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/>
           </div>
+          <div class="hidden space-y-3 min-w-0" id="edit-expense-transfer-meta-wrap">
+            <div class="min-w-0">
+              <label id="lbl-edit-expense-transfer-method" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-transfer-method">Transfer Method</label>
+              <select class="transfer-method-select w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-transfer-method" onchange="window.syncEditExpenseTransferConditionalUI?.()"></select>
+            </div>
+            <div class="hidden space-y-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 min-w-0" id="edit-expense-atm-wrap">
+              <div class="min-w-0">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-edit-atm-owner" for="edit-expense-atm-owner">ATM Bank Owner</label>
+                <select class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-atm-owner" onchange="window.onAtmBankOwnerChange?.('edit')">
+                  <option value="same">Same Bank (Account Bank)</option>
+                  <option value="different">Different Bank (Other ATM)</option>
+                </select>
+              </div>
+              <div class="hidden min-w-0" id="edit-expense-atm-bank-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-edit-atm-bank" for="edit-expense-atm-bank">ATM Bank <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+                <select class="atm-bank-select w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-atm-bank" onchange="window.onAtmSpecificBankChange?.('edit')"></select>
+              </div>
+              <div class="hidden min-w-0 space-y-1.5" id="edit-expense-atm-fee-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400" id="lbl-edit-atm-fee" for="edit-expense-atm-fee">ATM Commission Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(Default 5.00 EGP)</span></label>
+                <input class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-atm-fee" inputmode="decimal" min="0" oninput="this.dataset.userEdited='1'" placeholder="5.00" step="0.01" type="number"/>
+                <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                  <button type="button" id="btn-edit-atm-fee-reset" onclick="window.setTransferFeePreset?.('edit', 'atm', 5)" class="px-2.5 py-1 rounded-lg bg-slate-200/80 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition cursor-pointer">Reset to 5</button>
+                  <button type="button" id="btn-edit-atm-fee-zero" onclick="window.setTransferFeePreset?.('edit', 'atm', 0)" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-300 transition cursor-pointer">Cancel fee (0)</button>
+                </div>
+              </div>
+            </div>
+            <div class="hidden space-y-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 min-w-0" id="edit-expense-wallet-wrap">
+              <div class="min-w-0">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-edit-wallet-scope" for="edit-expense-wallet-scope">Wallet Transfer Scope</label>
+                <select class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-wallet-scope" onchange="window.onWalletScopeChange?.('edit')">
+                  <option value="same_workspace">Same Workspace</option>
+                  <option value="another_workspace">Another Workspace</option>
+                  <option value="external">External</option>
+                </select>
+              </div>
+              <div class="hidden space-y-2 min-w-0" id="edit-expense-wallet-ws-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-edit-wallet-target-ws" for="edit-expense-wallet-target-ws">Target Workspace <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+                <select class="hidden w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-wallet-ws-select" onchange="window.onWalletTargetWorkspaceSelectChange?.('edit')"></select>
+                <input class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-medium" id="edit-expense-wallet-target-ws" maxlength="100" placeholder="Workspace ID or name..." type="text"/>
+              </div>
+              <div class="hidden min-w-0" id="edit-expense-wallet-ext-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-edit-wallet-ext-ref" for="edit-expense-wallet-ext-ref">External Wallet Ref / Number <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+                <input class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-medium" id="edit-expense-wallet-ext-ref" maxlength="120" placeholder="010..., wallet number, or reference..." type="text"/>
+              </div>
+              <div class="min-w-0 space-y-1.5" id="edit-expense-wallet-fee-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400" id="lbl-edit-wallet-fee" for="edit-expense-wallet-fee">Wallet Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(Editable • 0 = no fee)</span></label>
+                <input class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-wallet-fee" inputmode="decimal" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/>
+                <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                  <button type="button" id="btn-edit-wallet-fee-zero" onclick="window.setTransferFeePreset?.('edit', 'wallet', 0)" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-300 transition cursor-pointer">Cancel fee (0)</button>
+                </div>
+              </div>
+            </div>
+          </div>
           <!-- PURCHASE MODE (Parity with Add Transaction; decoupled from Category) -->
           <div id="edit-expense-purchase-mode-wrap" class="space-y-1.5 min-w-0">
             <label id="lbl-edit-expense-purchase-mode" class="block text-xs font-bold text-slate-500 dark:text-slate-400">Purchase Mode</label>
@@ -3179,8 +3284,55 @@
                 </select>
               </div>
             </div>
-            <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Transfer Method</label><select class="transfer-method-select w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="modal-transfer-method" onchange="window.toggleQuickAddTransferInstaPayFeeVisibility?.()"></select></div>
+            <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-modal-transfer-method" for="modal-transfer-method">Transfer Method</label><select class="transfer-method-select w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="modal-transfer-method" onchange="window.toggleQuickAddTransferInstaPayFeeVisibility?.()"></select></div>
             <div class="hidden" id="modal-transfer-instapay-fee-wrap"><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">InstaPay Fees (EGP) <span class="font-normal text-[10px] text-slate-400">(0.1%, min 0.50 / max 20)</span></label><input class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-transfer-instapay-fee" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/></div>
+            <div class="hidden space-y-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 min-w-0" id="modal-transfer-atm-wrap">
+              <div class="min-w-0">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-modal-atm-owner" for="modal-transfer-atm-owner">ATM Bank Owner</label>
+                <select class="w-full min-h-[40px] px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="modal-transfer-atm-owner" onchange="window.onAtmBankOwnerChange?.('modal')">
+                  <option value="same">Same Bank (Account Bank)</option>
+                  <option value="different">Different Bank (Other ATM)</option>
+                </select>
+              </div>
+              <div class="hidden min-w-0" id="modal-transfer-atm-bank-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-modal-atm-bank" for="modal-transfer-atm-bank">ATM Bank <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+                <select class="atm-bank-select w-full min-h-[40px] px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="modal-transfer-atm-bank" onchange="window.onAtmSpecificBankChange?.('modal')"></select>
+              </div>
+              <div class="hidden min-w-0 space-y-1.5" id="modal-transfer-atm-fee-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400" id="lbl-modal-atm-fee" for="modal-transfer-atm-fee">ATM Commission Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(Default 5.00 EGP)</span></label>
+                <input class="w-full min-h-[40px] px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="modal-transfer-atm-fee" inputmode="decimal" min="0" oninput="this.dataset.userEdited='1'" placeholder="5.00" step="0.01" type="number"/>
+                <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                  <button type="button" id="btn-modal-atm-fee-reset" onclick="window.setTransferFeePreset?.('modal', 'atm', 5)" class="px-2.5 py-1 rounded-lg bg-slate-200/80 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition cursor-pointer">Reset to 5</button>
+                  <button type="button" id="btn-modal-atm-fee-zero" onclick="window.setTransferFeePreset?.('modal', 'atm', 0)" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-300 transition cursor-pointer">Cancel fee (0)</button>
+                </div>
+              </div>
+            </div>
+            <div class="hidden space-y-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 min-w-0" id="modal-transfer-wallet-wrap">
+              <div class="min-w-0">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-modal-wallet-scope" for="modal-transfer-wallet-scope">Wallet Transfer Scope</label>
+                <select class="w-full min-h-[40px] px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="modal-transfer-wallet-scope" onchange="window.onWalletScopeChange?.('modal')">
+                  <option value="same_workspace">Same Workspace</option>
+                  <option value="another_workspace">Another Workspace</option>
+                  <option value="external">External</option>
+                </select>
+              </div>
+              <div class="hidden space-y-2 min-w-0" id="modal-transfer-wallet-ws-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-modal-wallet-target-ws" for="modal-transfer-wallet-target-ws">Target Workspace <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+                <select class="hidden w-full min-h-[40px] px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="modal-transfer-wallet-ws-select" onchange="window.onWalletTargetWorkspaceSelectChange?.('modal')"></select>
+                <input class="w-full min-h-[40px] px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-medium" id="modal-transfer-wallet-target-ws" maxlength="100" placeholder="Workspace ID or name..." type="text"/>
+              </div>
+              <div class="hidden min-w-0" id="modal-transfer-wallet-ext-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-modal-wallet-ext-ref" for="modal-transfer-wallet-ext-ref">External Wallet Ref / Number <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+                <input class="w-full min-h-[40px] px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-medium" id="modal-transfer-wallet-ext-ref" maxlength="120" placeholder="010..., wallet number, or reference..." type="text"/>
+              </div>
+              <div class="min-w-0 space-y-1.5" id="modal-transfer-wallet-fee-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400" id="lbl-modal-wallet-fee" for="modal-transfer-wallet-fee">Wallet Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(Editable • 0 = no fee)</span></label>
+                <input class="w-full min-h-[40px] px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="modal-transfer-wallet-fee" inputmode="decimal" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/>
+                <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                  <button type="button" id="btn-modal-wallet-fee-zero" onclick="window.setTransferFeePreset?.('modal', 'wallet', 0)" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-300 transition cursor-pointer">Cancel fee (0)</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
         <button class="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-md transition" type="submit">Submit Ledger Entry</button>

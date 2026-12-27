@@ -2117,6 +2117,12 @@ function fpLocalDateKey(date) {
       if (cleanSub === 'Pending Handoff') return lang === 'ar' ? 'تسليم معلق' : 'Pending Handoff';
       if (cleanSub === 'Settlement') return lang === 'ar' ? 'تسوية' : 'Settlement';
     }
+    if (!cleanCat || cleanCat === 'Bank & Transfer Fees') {
+      if (cleanSub === 'InstaPay Fee') return lang === 'ar' ? 'رسوم إنستاباي' : 'InstaPay Fee';
+      if (cleanSub === 'ATM / Card Fee') return lang === 'ar' ? 'رسوم ماكينة الصراف / البطاقة' : 'ATM / Card Fee';
+      if (cleanSub === 'Wallet Transfer Fee') return lang === 'ar' ? 'رسوم تحويل المحفظة' : 'Wallet Transfer Fee';
+      if (cleanSub === 'Wire / ACH Fee') return lang === 'ar' ? 'رسوم التحويل البنكي' : 'Wire / ACH Fee';
+    }
     return cleanSub;
   };
 
@@ -2538,6 +2544,10 @@ function fpLocalDateKey(date) {
       if (typeof window.populateAccountBankAndProviderOptions === 'function') window.populateAccountBankAndProviderOptions();
       if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
     } else {
+      const editIdEl = document.getElementById('form-transfer-editing-id');
+      if (editIdEl) editIdEl.value = '';
+      const editBanner = document.getElementById('form-transfer-edit-banner');
+      if (editBanner) editBanner.classList.add('hidden');
       if (categoryWrap) categoryWrap.classList.remove('hidden');
       const subcatWrap = document.getElementById('form-txn-subcategory-wrap');
       if (subcatWrap) subcatWrap.classList.remove('hidden');
@@ -2670,8 +2680,88 @@ function fpLocalDateKey(date) {
     return /instapay|\bipn\b/i.test(text);
   };
 
+  window.classifyTransferMethod = function(method) {
+    const m = String(method || '').trim();
+    if (!m) return 'other';
+    if (/^atm\s*cash\s*withdrawal$/i.test(m) || /atm.*withdraw/i.test(m)) return 'atm_withdrawal';
+    if (/^mobile\s*wallet\s*transfer$/i.test(m) || /mobile\s*wallet|wallet\s*transfer/i.test(m)) return 'mobile_wallet';
+    if (/instapay|\bipn\b/i.test(m)) return 'instapay';
+    return 'other';
+  };
+
+  window.normalizeBankCompareKey = function(name) {
+    const raw = String(name || '').trim().toLowerCase();
+    if (!raw || raw === '__same_bank__' || raw === '__different_bank__' || raw === '__other__') return '';
+    const paren = raw.match(/\(([^)]+)\)/);
+    if (paren && paren[1]) {
+      const code = paren[1].trim();
+      if (code.length >= 2 && code.length <= 10) return code.replace(/[^a-z0-9]/g, '');
+    }
+    return raw.replace(/[^a-z0-9\u0600-\u06ff]/g, '');
+  };
+
+  window.getAccountBankName = function(accOrId) {
+    if (!accOrId) return '';
+    let acc = null;
+    if (typeof accOrId === 'string') {
+      acc = (window.accounts || []).find(a => a && a.id === accOrId) || null;
+    } else if (typeof accOrId === 'object') {
+      acc = accOrId;
+    }
+    if (!acc) return '';
+    if (acc.bank && String(acc.bank).trim()) return String(acc.bank).trim();
+    if (acc.provider && String(acc.provider).trim()) {
+      const p = String(acc.provider).trim();
+      if (/\(cib\)/i.test(p)) return 'Commercial International Bank (CIB)';
+      if (/\(nbe\)/i.test(p)) return 'National Bank of Egypt (NBE)';
+      if (/banque\s*misr/i.test(p)) return 'Banque Misr';
+      if (/qnb/i.test(p)) return 'QNB Alahli';
+      if (/banque\s*du\s*caire|cairopay/i.test(p)) return 'Banque du Caire';
+      if (/alexbank/i.test(p)) return 'Bank of Alexandria (Alexbank)';
+      if (/adib/i.test(p)) return 'Abu Dhabi Islamic Bank Egypt (ADIB)';
+      if (/saib/i.test(p)) return 'Société Arabe Internationale de Banque (saib)';
+      return p;
+    }
+    return '';
+  };
+
+  window.getTransferFeeMetadata = function(method, fromLabel, toLabel, extra = {}) {
+    const kind = window.classifyTransferMethod(method);
+    const isHandoff = Boolean(extra && extra.isHandoff);
+    if (kind === 'atm_withdrawal') {
+      const atmBankLabel = (extra && extra.atmBank && !/^__(same|different)_bank__$/i.test(extra.atmBank))
+        ? ` @ ${extra.atmBank}`
+        : '';
+      return {
+        subcategory: 'ATM / Card Fee',
+        labelPrefix: 'ATM Commission Fee',
+        description: isHandoff
+          ? `ATM Commission Fee — Handoff (${fromLabel} ➜ ${toLabel}${atmBankLabel})`
+          : `ATM Commission Fee — Withdrawal (${fromLabel} ➜ ${toLabel}${atmBankLabel})`
+      };
+    }
+    if (kind === 'mobile_wallet') {
+      return {
+        subcategory: 'Wallet Transfer Fee',
+        labelPrefix: 'Wallet Transfer Fee',
+        description: isHandoff
+          ? `Wallet Transfer Fee — Handoff (${fromLabel} ➜ ${toLabel})`
+          : `Wallet Transfer Fee — Transfer (${fromLabel} ➜ ${toLabel})`
+      };
+    }
+    return {
+      subcategory: 'InstaPay Fee',
+      labelPrefix: 'InstaPay Fee',
+      description: isHandoff
+        ? `InstaPay Fee — Handoff (${fromLabel} ➜ ${toLabel})`
+        : `InstaPay Fee — Transfer (${fromLabel} ➜ ${toLabel})`
+    };
+  };
+
   window.isInstaPayTransferActive = function(fromId, method) {
-    if (/instapay|\bipn\b/i.test(String(method || ''))) return true;
+    const kind = window.classifyTransferMethod(method);
+    if (kind === 'atm_withdrawal' || kind === 'mobile_wallet') return false;
+    if (kind === 'instapay') return true;
     if (fromId && window.isInstaPayLinkedAccount(fromId)) return true;
     return false;
   };
@@ -2701,6 +2791,438 @@ function fpLocalDateKey(date) {
       }
     }
     return window.calculateInstaPayFee(amount);
+  };
+
+  window.getTransferScopeIds = function(scope) {
+    if (scope === 'modal') {
+      return {
+        fromIdEl: 'modal-transfer-from',
+        toIdEl: 'modal-transfer-to',
+        methodEl: 'modal-transfer-method',
+        amountEl: 'input-amount',
+        extTypeEl: 'modal-transfer-ext-type',
+        extRefEl: 'modal-transfer-ext-ref',
+        ipWrap: 'modal-transfer-instapay-fee-wrap',
+        ipFeeEl: 'input-transfer-instapay-fee',
+        atmWrap: 'modal-transfer-atm-wrap',
+        atmOwnerEl: 'modal-transfer-atm-owner',
+        atmBankWrap: 'modal-transfer-atm-bank-wrap',
+        atmBankEl: 'modal-transfer-atm-bank',
+        atmFeeWrap: 'modal-transfer-atm-fee-wrap',
+        atmFeeEl: 'modal-transfer-atm-fee',
+        walletWrap: 'modal-transfer-wallet-wrap',
+        walletScopeEl: 'modal-transfer-wallet-scope',
+        walletWsWrap: 'modal-transfer-wallet-ws-wrap',
+        walletWsSelEl: 'modal-transfer-wallet-ws-select',
+        walletTargetWsEl: 'modal-transfer-wallet-target-ws',
+        walletExtWrap: 'modal-transfer-wallet-ext-wrap',
+        walletExtRefEl: 'modal-transfer-wallet-ext-ref',
+        walletFeeWrap: 'modal-transfer-wallet-fee-wrap',
+        walletFeeEl: 'modal-transfer-wallet-fee'
+      };
+    }
+    if (scope === 'edit') {
+      return {
+        fromIdEl: 'edit-expense-account',
+        toIdEl: null,
+        methodEl: 'edit-expense-transfer-method',
+        amountEl: 'edit-expense-amount',
+        extTypeEl: null,
+        extRefEl: null,
+        ipWrap: 'edit-expense-instapay-fee-wrap',
+        ipFeeEl: 'edit-expense-instapay-fee',
+        atmWrap: 'edit-expense-atm-wrap',
+        atmOwnerEl: 'edit-expense-atm-owner',
+        atmBankWrap: 'edit-expense-atm-bank-wrap',
+        atmBankEl: 'edit-expense-atm-bank',
+        atmFeeWrap: 'edit-expense-atm-fee-wrap',
+        atmFeeEl: 'edit-expense-atm-fee',
+        walletWrap: 'edit-expense-wallet-wrap',
+        walletScopeEl: 'edit-expense-wallet-scope',
+        walletWsWrap: 'edit-expense-wallet-ws-wrap',
+        walletWsSelEl: 'edit-expense-wallet-ws-select',
+        walletTargetWsEl: 'edit-expense-wallet-target-ws',
+        walletExtWrap: 'edit-expense-wallet-ext-wrap',
+        walletExtRefEl: 'edit-expense-wallet-ext-ref',
+        walletFeeWrap: 'edit-expense-wallet-fee-wrap',
+        walletFeeEl: 'edit-expense-wallet-fee'
+      };
+    }
+    return {
+      fromIdEl: 'form-transfer-from',
+      toIdEl: 'form-transfer-to',
+      methodEl: 'form-transfer-method',
+      amountEl: 'form-txn-amount',
+      extTypeEl: 'form-transfer-ext-type',
+      extRefEl: 'form-transfer-ext-ref',
+      ipWrap: 'form-transfer-instapay-fee-wrap',
+      ipFeeEl: 'form-transfer-instapay-fee',
+      atmWrap: 'form-transfer-atm-wrap',
+      atmOwnerEl: 'form-transfer-atm-owner',
+      atmBankWrap: 'form-transfer-atm-bank-wrap',
+      atmBankEl: 'form-transfer-atm-bank',
+      atmFeeWrap: 'form-transfer-atm-fee-wrap',
+      atmFeeEl: 'form-transfer-atm-fee',
+      walletWrap: 'form-transfer-wallet-wrap',
+      walletScopeEl: 'form-transfer-wallet-scope',
+      walletWsWrap: 'form-transfer-wallet-ws-wrap',
+      walletWsSelEl: 'form-transfer-wallet-ws-select',
+      walletTargetWsEl: 'form-transfer-wallet-target-ws',
+      walletExtWrap: 'form-transfer-wallet-ext-wrap',
+      walletExtRefEl: 'form-transfer-wallet-ext-ref',
+      walletFeeWrap: 'form-transfer-wallet-fee-wrap',
+      walletFeeEl: 'form-transfer-wallet-fee'
+    };
+  };
+
+  window.populateAtmBankSelectOptions = function(sel, accountBank) {
+    if (!sel) return;
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const banks = Array.isArray(window.EGYPT_BANKS) ? window.EGYPT_BANKS : [];
+    const accKey = window.normalizeBankCompareKey(accountBank);
+    const prevVal = sel.value;
+    const otherLabel = isAr ? 'بنك آخر / ماكينة أخرى' : 'Other / Unspecified ATM Bank';
+    let html = `<option value="">${otherLabel}</option>`;
+    banks.forEach((b) => {
+      if (accKey && window.normalizeBankCompareKey(b) === accKey) return;
+      const esc = window.escapeHtml ? window.escapeHtml(b) : b;
+      html += `<option value="${esc}">${esc}</option>`;
+    });
+    if (sel.innerHTML !== html) {
+      sel.innerHTML = html;
+      if (prevVal && Array.from(sel.options).some(o => o.value === prevVal)) {
+        sel.value = prevVal;
+      }
+    }
+  };
+
+  window.populateWalletWorkspaceOptions = function(scope) {
+    const ids = window.getTransferScopeIds(scope);
+    const selEl = document.getElementById(ids.walletWsSelEl);
+    const inputEl = document.getElementById(ids.walletTargetWsEl);
+    if (!selEl || !inputEl) return;
+
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const user = (window.ForecasterAuth && typeof window.ForecasterAuth.getUser === 'function')
+      ? window.ForecasterAuth.getUser()
+      : null;
+    const currentOrgId = String(user?.organizationId || user?.vaultId || '').trim();
+    const memberships = Array.isArray(user?.memberships) ? user.memberships : [];
+    const otherWorkspaces = memberships.filter(m => m && m.organizationId && String(m.organizationId).trim() !== currentOrgId);
+
+    if (otherWorkspaces.length === 0) {
+      selEl.classList.add('hidden');
+      inputEl.classList.remove('hidden');
+      return;
+    }
+
+    const prevSel = selEl.value;
+    const prevInput = (inputEl.value || '').trim();
+    const chooseLbl = isAr ? 'اختر مساحة عمل مستهدفة...' : 'Select target workspace...';
+    const manualLbl = isAr ? 'إدخال معرّف / اسم مساحة عمل يدوياً...' : 'Other / Enter Workspace ID manually...';
+    let html = `<option value="">${chooseLbl}</option>`;
+    otherWorkspaces.forEach((m) => {
+      const oid = String(m.organizationId).trim();
+      const oname = m.organizationName ? `${m.organizationName} (${oid.slice(0, 8)})` : oid;
+      const escId = window.escapeHtml ? window.escapeHtml(oid) : oid;
+      const escName = window.escapeHtml ? window.escapeHtml(oname) : oname;
+      html += `<option value="${escId}">${escName}</option>`;
+    });
+    html += `<option value="__manual__">${manualLbl}</option>`;
+    if (selEl.innerHTML !== html) selEl.innerHTML = html;
+    selEl.classList.remove('hidden');
+
+    if (prevInput && otherWorkspaces.some(m => String(m.organizationId).trim() === prevInput)) {
+      selEl.value = prevInput;
+      inputEl.classList.add('hidden');
+    } else if (prevInput) {
+      selEl.value = '__manual__';
+      inputEl.classList.remove('hidden');
+    } else if (prevSel && Array.from(selEl.options).some(o => o.value === prevSel)) {
+      selEl.value = prevSel;
+      inputEl.classList.toggle('hidden', prevSel !== '__manual__');
+    } else {
+      selEl.value = '';
+      inputEl.classList.add('hidden');
+    }
+  };
+
+  window.onWalletTargetWorkspaceSelectChange = function(scope) {
+    const ids = window.getTransferScopeIds(scope);
+    const selEl = document.getElementById(ids.walletWsSelEl);
+    const inputEl = document.getElementById(ids.walletTargetWsEl);
+    if (!selEl || !inputEl) return;
+    if (selEl.value === '__manual__') {
+      inputEl.classList.remove('hidden');
+      if (Array.from(selEl.options).some(o => o.value === inputEl.value)) {
+        inputEl.value = '';
+      }
+      inputEl.focus();
+    } else {
+      inputEl.classList.add('hidden');
+      inputEl.value = selEl.value || '';
+    }
+  };
+
+  window.onAtmBankOwnerChange = function(scope) {
+    const ids = window.getTransferScopeIds(scope);
+    const ownerEl = document.getElementById(ids.atmOwnerEl);
+    const feeEl = document.getElementById(ids.atmFeeEl);
+    const bankEl = document.getElementById(ids.atmBankEl);
+    if (ownerEl && ownerEl.value === 'same') {
+      if (bankEl) bankEl.value = '';
+      if (feeEl) {
+        feeEl.value = '';
+        delete feeEl.dataset.userEdited;
+      }
+    } else if (ownerEl && ownerEl.value === 'different') {
+      if (feeEl && feeEl.dataset.userEdited !== '1') {
+        feeEl.value = '5.00';
+      }
+    }
+    window.syncTransferMethodConditionalUI(scope);
+  };
+
+  window.onAtmSpecificBankChange = function(scope) {
+    const ids = window.getTransferScopeIds(scope);
+    const fromId = document.getElementById(ids.fromIdEl)?.value || '';
+    const accountBank = window.getAccountBankName(fromId);
+    const ownerEl = document.getElementById(ids.atmOwnerEl);
+    const bankEl = document.getElementById(ids.atmBankEl);
+    if (ownerEl && bankEl && bankEl.value && accountBank) {
+      if (window.normalizeBankCompareKey(bankEl.value) === window.normalizeBankCompareKey(accountBank)) {
+        ownerEl.value = 'same';
+      }
+    }
+    window.syncTransferMethodConditionalUI(scope);
+  };
+
+  window.onWalletScopeChange = function(scope) {
+    const ids = window.getTransferScopeIds(scope);
+    const scopeEl = document.getElementById(ids.walletScopeEl);
+    if (scopeEl) scopeEl.dataset.userSelected = '1';
+    window.syncTransferMethodConditionalUI(scope);
+  };
+
+  window.setTransferFeePreset = function(scope, kind, val) {
+    const ids = window.getTransferScopeIds(scope);
+    const feeEl = document.getElementById(kind === 'atm' ? ids.atmFeeEl : ids.walletFeeEl);
+    if (!feeEl) return;
+    const num = Math.max(0, Number(val) || 0);
+    feeEl.value = num === 0 ? '0' : num.toFixed(2);
+    feeEl.dataset.userEdited = '1';
+  };
+
+  window.syncTransferMethodConditionalUI = function(scope, opts = {}) {
+    const ids = window.getTransferScopeIds(scope);
+    const ipWrap = document.getElementById(ids.ipWrap);
+    const atmWrap = document.getElementById(ids.atmWrap);
+    const walletWrap = document.getElementById(ids.walletWrap);
+    const ipFeeEl = document.getElementById(ids.ipFeeEl);
+    const amountEl = document.getElementById(ids.amountEl);
+
+    if (opts.forceHideAll) {
+      if (ipWrap) ipWrap.classList.add('hidden');
+      if (atmWrap) atmWrap.classList.add('hidden');
+      if (walletWrap) walletWrap.classList.add('hidden');
+      return;
+    }
+
+    const fromId = document.getElementById(ids.fromIdEl)?.value || '';
+    const toId = ids.toIdEl ? (document.getElementById(ids.toIdEl)?.value || '') : '';
+    const method = document.getElementById(ids.methodEl)?.value || '';
+    const kind = window.classifyTransferMethod(method);
+    const isAr = window.getAppLanguageSafe() === 'ar';
+
+    if (kind === 'atm_withdrawal') {
+      if (ipWrap) ipWrap.classList.add('hidden');
+      if (walletWrap) walletWrap.classList.add('hidden');
+      if (atmWrap) atmWrap.classList.remove('hidden');
+
+      const accountBank = window.getAccountBankName(fromId);
+      const ownerEl = document.getElementById(ids.atmOwnerEl);
+      const bankWrap = document.getElementById(ids.atmBankWrap);
+      const bankEl = document.getElementById(ids.atmBankEl);
+      const atmFeeWrap = document.getElementById(ids.atmFeeWrap);
+      const atmFeeEl = document.getElementById(ids.atmFeeEl);
+
+      window.populateAtmBankSelectOptions(bankEl, accountBank);
+      if (ownerEl && ownerEl.options.length >= 2) {
+        ownerEl.options[0].textContent = accountBank
+          ? (isAr ? `نفس البنك (${accountBank})` : `Same Bank (${accountBank})`)
+          : (isAr ? 'نفس البنك (بنك الحساب)' : 'Same Bank (Account Bank)');
+        ownerEl.options[1].textContent = isAr ? 'بنك مختلف (ماكينة بنك آخر)' : 'Different Bank (Other ATM)';
+      }
+
+      // Compare selected specific ATM bank against newly switched source account bank
+      if (ownerEl && bankEl && bankEl.value && accountBank) {
+        if (window.normalizeBankCompareKey(bankEl.value) === window.normalizeBankCompareKey(accountBank)) {
+          ownerEl.value = 'same';
+          bankEl.value = '';
+        }
+      }
+
+      const isDifferent = Boolean(ownerEl && ownerEl.value === 'different');
+      if (bankWrap) bankWrap.classList.toggle('hidden', !isDifferent);
+      if (atmFeeWrap) atmFeeWrap.classList.toggle('hidden', !isDifferent);
+      if (atmFeeEl) {
+        if (!isDifferent) {
+          atmFeeEl.value = '';
+          delete atmFeeEl.dataset.userEdited;
+        } else if (atmFeeEl.dataset.userEdited !== '1' && atmFeeEl.value === '') {
+          atmFeeEl.value = '5.00';
+        }
+      }
+      return;
+    }
+
+    if (kind === 'mobile_wallet') {
+      if (ipWrap) ipWrap.classList.add('hidden');
+      if (atmWrap) atmWrap.classList.add('hidden');
+      if (walletWrap) walletWrap.classList.remove('hidden');
+
+      const scopeEl = document.getElementById(ids.walletScopeEl);
+      const wsWrap = document.getElementById(ids.walletWsWrap);
+      const extWrap = document.getElementById(ids.walletExtWrap);
+      const extRefEl = document.getElementById(ids.walletExtRefEl);
+      const walletFeeWrap = document.getElementById(ids.walletFeeWrap);
+      const walletFeeEl = document.getElementById(ids.walletFeeEl);
+
+      if (scopeEl && scopeEl.dataset.userSelected !== '1') {
+        if (toId === 'external_handoff') {
+          const extType = document.getElementById(ids.extTypeEl)?.value || 'member';
+          if (extType === 'workspace') scopeEl.value = 'another_workspace';
+          else if (extType === 'external') scopeEl.value = 'external';
+          else scopeEl.value = 'same_workspace';
+        } else if (!scopeEl.value) {
+          scopeEl.value = 'same_workspace';
+        }
+      }
+
+      const wScope = scopeEl?.value || 'same_workspace';
+      if (wsWrap) wsWrap.classList.toggle('hidden', wScope !== 'another_workspace');
+      if (extWrap) extWrap.classList.toggle('hidden', wScope !== 'external');
+      if (wScope === 'another_workspace') {
+        window.populateWalletWorkspaceOptions(scope);
+      }
+      if (wScope === 'external' && extRefEl && !extRefEl.value && toId === 'external_handoff' && ids.extRefEl) {
+        const handoffRef = (document.getElementById(ids.extRefEl)?.value || '').trim();
+        if (handoffRef) extRefEl.value = handoffRef;
+      }
+      if (walletFeeWrap) walletFeeWrap.classList.remove('hidden');
+      if (walletFeeEl && walletFeeEl.dataset.userEdited !== '1' && walletFeeEl.value === '') {
+        walletFeeEl.value = '0';
+      }
+      return;
+    }
+
+    // InstaPay or Other
+    if (atmWrap) atmWrap.classList.add('hidden');
+    if (walletWrap) walletWrap.classList.add('hidden');
+    const showInstaPay = window.isInstaPayTransferActive(fromId, method);
+    if (ipWrap) ipWrap.classList.toggle('hidden', !showInstaPay);
+    window.syncAutoInstaPayFeeInput(ipFeeEl, amountEl, showInstaPay);
+  };
+
+  window.extractTransferFormConditionalPayload = function(scope, amount) {
+    const ids = window.getTransferScopeIds(scope);
+    const fromId = document.getElementById(ids.fromIdEl)?.value || '';
+    const method = document.getElementById(ids.methodEl)?.value || 'Instapay (EBC / Meeza)';
+    const kind = window.classifyTransferMethod(method);
+
+    if (kind === 'atm_withdrawal') {
+      const ownerVal = document.getElementById(ids.atmOwnerEl)?.value === 'different' ? 'different' : 'same';
+      const accountBank = window.getAccountBankName(fromId);
+      const specificBank = (document.getElementById(ids.atmBankEl)?.value || '').trim();
+      const isSameByCompare = Boolean(
+        ownerVal === 'same' ||
+        (specificBank && accountBank && window.normalizeBankCompareKey(specificBank) === window.normalizeBankCompareKey(accountBank))
+      );
+      const atmBankOwner = isSameByCompare ? 'same' : 'different';
+      const atmBank = isSameByCompare
+        ? (accountBank || '__same_bank__')
+        : (specificBank || '__different_bank__');
+      const feeEl = document.getElementById(ids.atmFeeEl);
+      let fee = 0;
+      if (atmBankOwner === 'different') {
+        if (feeEl && feeEl.value !== '') {
+          fee = Math.max(0, Number((parseFloat(feeEl.value) || 0).toFixed(2)));
+        } else if (feeEl && feeEl.dataset.userEdited === '1') {
+          fee = 0;
+        } else {
+          fee = 5;
+        }
+      }
+      return {
+        method,
+        fee,
+        atmBankOwner,
+        atmBank
+      };
+    }
+
+    if (kind === 'mobile_wallet') {
+      const rawScope = document.getElementById(ids.walletScopeEl)?.value || 'same_workspace';
+      const walletScope = ['same_workspace', 'another_workspace', 'external'].includes(rawScope)
+        ? rawScope
+        : 'same_workspace';
+      const wsSelVal = document.getElementById(ids.walletWsSelEl)?.value || '';
+      const wsInputVal = (document.getElementById(ids.walletTargetWsEl)?.value || '').trim();
+      const targetWorkspaceId = walletScope === 'another_workspace'
+        ? ((wsSelVal && wsSelVal !== '__manual__') ? wsSelVal : wsInputVal)
+        : '';
+      const externalWalletRef = walletScope === 'external'
+        ? (document.getElementById(ids.walletExtRefEl)?.value || '').trim()
+        : '';
+      const feeEl = document.getElementById(ids.walletFeeEl);
+      const fee = (feeEl && feeEl.value !== '')
+        ? Math.max(0, Number((parseFloat(feeEl.value) || 0).toFixed(2)))
+        : 0;
+      return {
+        method,
+        fee,
+        walletScope,
+        ...(targetWorkspaceId ? { targetWorkspaceId } : {}),
+        ...(externalWalletRef ? { externalWalletRef } : {})
+      };
+    }
+
+    const fee = window.resolveSubmittedInstaPayFee(
+      document.getElementById(ids.ipWrap),
+      document.getElementById(ids.ipFeeEl),
+      amount,
+      window.isInstaPayTransferActive(fromId, method)
+    );
+    return {
+      method,
+      fee
+    };
+  };
+
+  window.resetTransferConditionalFields = function(scope) {
+    const ids = window.getTransferScopeIds(scope);
+    [ids.ipFeeEl, ids.atmFeeEl, ids.walletFeeEl].forEach((elId) => {
+      const el = document.getElementById(elId);
+      if (el) {
+        el.value = '';
+        delete el.dataset.userEdited;
+      }
+    });
+    const atmOwner = document.getElementById(ids.atmOwnerEl);
+    if (atmOwner) atmOwner.value = 'same';
+    const atmBank = document.getElementById(ids.atmBankEl);
+    if (atmBank) atmBank.value = '';
+    const wScope = document.getElementById(ids.walletScopeEl);
+    if (wScope) {
+      wScope.value = 'same_workspace';
+      delete wScope.dataset.userSelected;
+    }
+    const wsSel = document.getElementById(ids.walletWsSelEl);
+    if (wsSel) wsSel.value = '';
+    const targetWs = document.getElementById(ids.walletTargetWsEl);
+    if (targetWs) targetWs.value = '';
+    const extRef = document.getElementById(ids.walletExtRefEl);
+    if (extRef) extRef.value = '';
   };
 
   window.toggleExpenseInstaPayFeeVisibility = function(fromAccountChange = false) {
@@ -2742,16 +3264,8 @@ function fpLocalDateKey(date) {
   };
 
   window.toggleTransferInstaPayFeeVisibility = function() {
-    const wrap = document.getElementById('form-transfer-instapay-fee-wrap');
-    if (!wrap) return;
     const type = document.getElementById('form-txn-type')?.value || 'expense';
-    const fromId = document.getElementById('form-transfer-from')?.value || '';
-    const method = document.getElementById('form-transfer-method')?.value || '';
-    const feeEl = document.getElementById('form-transfer-instapay-fee');
-    const amountEl = document.getElementById('form-txn-amount');
-    const show = (type === 'transfer') && window.isInstaPayTransferActive(fromId, method);
-    wrap.classList.toggle('hidden', !show);
-    window.syncAutoInstaPayFeeInput(feeEl, amountEl, show);
+    window.syncTransferMethodConditionalUI('form', { forceHideAll: type !== 'transfer' });
   };
 
   window.handleUnifiedAmountInstaPaySync = function() {
@@ -2800,16 +3314,8 @@ function fpLocalDateKey(date) {
   };
 
   window.toggleQuickAddTransferInstaPayFeeVisibility = function() {
-    const wrap = document.getElementById('modal-transfer-instapay-fee-wrap');
-    if (!wrap) return;
     const type = document.querySelector('input[name="entry-type"]:checked')?.value || 'expense';
-    const fromId = document.getElementById('modal-transfer-from')?.value || '';
-    const method = document.getElementById('modal-transfer-method')?.value || '';
-    const feeEl = document.getElementById('input-transfer-instapay-fee');
-    const amountEl = document.getElementById('input-amount');
-    const show = (type === 'transfer') && window.isInstaPayTransferActive(fromId, method);
-    wrap.classList.toggle('hidden', !show);
-    window.syncAutoInstaPayFeeInput(feeEl, amountEl, show);
+    window.syncTransferMethodConditionalUI('modal', { forceHideAll: type !== 'transfer' });
   };
 
   window.handleQuickAddAmountInstaPaySync = function() {
@@ -2846,7 +3352,17 @@ function fpLocalDateKey(date) {
     window.togglePayInstallmentInstaPayFeeVisibility(false);
   };
 
+  window.syncEditExpenseTransferConditionalUI = function() {
+    const metaWrap = document.getElementById('edit-expense-transfer-meta-wrap');
+    if (!metaWrap || metaWrap.classList.contains('hidden')) return false;
+    const cbLabel = document.getElementById('edit-expense-use-instapay-label');
+    if (cbLabel) cbLabel.classList.add('hidden');
+    window.syncTransferMethodConditionalUI('edit');
+    return true;
+  };
+
   window.toggleEditExpenseInstaPayFeeVisibility = function(existingTxn, fromAccountChange = false) {
+    if (window.syncEditExpenseTransferConditionalUI()) return;
     const wrap = document.getElementById('edit-expense-instapay-fee-wrap');
     const cb = document.getElementById('edit-expense-use-instapay');
     const cbLabel = document.getElementById('edit-expense-use-instapay-label');
@@ -2874,14 +3390,18 @@ function fpLocalDateKey(date) {
   window.onEditExpenseAccountChange = function() {
     const feeEl = document.getElementById('edit-expense-instapay-fee');
     if (feeEl) delete feeEl.dataset.userEdited;
-    window.toggleEditExpenseInstaPayFeeVisibility(null, true);
+    if (!window.syncEditExpenseTransferConditionalUI()) {
+      window.toggleEditExpenseInstaPayFeeVisibility(null, true);
+    }
     if (typeof window.syncEditExpensePurchaseAccountState === 'function') {
       window.syncEditExpensePurchaseAccountState();
     }
   };
 
   window.handleEditExpenseAmountInstaPaySync = function() {
-    window.toggleEditExpenseInstaPayFeeVisibility(null, false);
+    if (!window.syncEditExpenseTransferConditionalUI()) {
+      window.toggleEditExpenseInstaPayFeeVisibility(null, false);
+    }
   };
 
   window.handleEditExpenseAmountChange = function() {
@@ -3244,14 +3764,17 @@ function fpLocalDateKey(date) {
       mainTxn.instaPayFeeAmount = fee;
 
       const labelRef = cleanDesc || mainTxn.category || 'InstaPay Payment';
+      const feeSubcat = (extraOrderOpts && extraOrderOpts.transferFeeSubcategory) || 'InstaPay Fee';
+      const feePrefix = (extraOrderOpts && extraOrderOpts.transferFeeLabelPrefix) || 'InstaPay Fee';
+      const feeDescText = (extraOrderOpts && extraOrderOpts.transferFeeDescription) || `${feePrefix} — ${labelRef}`;
       feeTxn = window.normalizeTransactionPaymentAccount({
         id: 'tx_fee_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         date: mainTxn.date,
         category: 'Bank & Transfer Fees',
-        subcategory: 'InstaPay Fee',
+        subcategory: feeSubcat,
         icon: window.getCategoryIcon ? window.getCategoryIcon('Bank & Transfer Fees') : '💸',
         amount: fee,
-        description: window.sanitizeSensitiveMetadataText(`InstaPay Fee — ${labelRef}`, 260),
+        description: window.sanitizeSensitiveMetadataText(feeDescText, 260),
         type: 'expense',
         status: 'confirmed',
         purchaseMode: 'direct',
@@ -3260,7 +3783,12 @@ function fpLocalDateKey(date) {
         transferGroupId: groupId,
         isInstaPayFee: true,
         linkedMainTxnId: mainTxn.id,
-        installmentPlanId: mainTxn.installmentPlanId || undefined
+        installmentPlanId: mainTxn.installmentPlanId || undefined,
+        ...(mainTxn.transferMethod ? { feeSourceMethod: mainTxn.transferMethod } : {}),
+        ...(mainTxn.walletScope ? { walletScope: mainTxn.walletScope } : {}),
+        ...(mainTxn.targetWorkspaceId ? { targetWorkspaceId: mainTxn.targetWorkspaceId } : {}),
+        ...(mainTxn.externalWalletRef ? { externalWalletRef: mainTxn.externalWalletRef } : {}),
+        ...(mainTxn.atmBank ? { atmBank: mainTxn.atmBank } : {})
       });
     }
 
@@ -3379,8 +3907,12 @@ function fpLocalDateKey(date) {
     const typeEl = document.getElementById(`${prefix}-type`);
     const modeEl = document.getElementById(`${prefix}-mode`);
     if (!typeEl || !modeEl) return;
-    if (modeEl.dataset.userSelected === '1') return;
-    modeEl.value = typeEl.value === 'external' ? 'outflow' : 'clearing';
+    if (modeEl.dataset.userSelected !== '1') {
+      modeEl.value = typeEl.value === 'external' ? 'outflow' : 'clearing';
+    }
+    if (typeof window.syncTransferMethodConditionalUI === 'function') {
+      window.syncTransferMethodConditionalUI(scope === 'modal' ? 'modal' : 'form');
+    }
   };
 
   window.onTransferToChange = function(scope) {
@@ -3396,7 +3928,60 @@ function fpLocalDateKey(date) {
     if (nameEl) nameEl.required = isExt;
     if (isExt && typeof window.onExternalRecipientTypeChange === 'function') {
       window.onExternalRecipientTypeChange(isModal ? 'modal' : 'form');
+    } else if (activeType === 'transfer' && typeof window.syncTransferMethodConditionalUI === 'function') {
+      window.syncTransferMethodConditionalUI(isModal ? 'modal' : 'form');
     }
+  };
+
+  window.normalizeTransferConditionalMeta = function(transferData) {
+    const method = (transferData && transferData.method) || 'Instapay (EBC / Meeza)';
+    const kind = window.classifyTransferMethod(method);
+    const fromId = String(transferData.fromId || transferData.fromAccountId || '').trim();
+    let fee = Math.max(0, Number((parseFloat(transferData.fee) || 0).toFixed(2)));
+    const meta = {};
+
+    if (kind === 'atm_withdrawal') {
+      const accountBank = window.getAccountBankName(fromId);
+      const rawBank = String(transferData.atmBank || '').trim();
+      const rawOwner = String(transferData.atmBankOwner || '').trim().toLowerCase();
+      let isSameBank = false;
+      if (rawOwner === 'same') {
+        isSameBank = true;
+      } else if (rawOwner === 'different') {
+        isSameBank = Boolean(
+          rawBank &&
+          !/^__(same|different)_bank__$/i.test(rawBank) &&
+          accountBank &&
+          window.normalizeBankCompareKey(rawBank) === window.normalizeBankCompareKey(accountBank)
+        );
+      } else if (rawBank && !/^__(same|different)_bank__$/i.test(rawBank) && accountBank) {
+        isSameBank = window.normalizeBankCompareKey(rawBank) === window.normalizeBankCompareKey(accountBank);
+      } else {
+        isSameBank = (fee <= 0);
+      }
+      if (isSameBank) {
+        fee = 0;
+        meta.atmBankOwner = 'same';
+        meta.atmBank = accountBank || '__same_bank__';
+      } else {
+        meta.atmBankOwner = 'different';
+        meta.atmBank = (rawBank && !/^__same_bank__$/i.test(rawBank)) ? rawBank : '__different_bank__';
+      }
+    } else if (kind === 'mobile_wallet') {
+      const rawScope = String(transferData.walletScope || '').trim().toLowerCase();
+      const walletScope = ['same_workspace', 'another_workspace', 'external'].includes(rawScope)
+        ? rawScope
+        : 'same_workspace';
+      meta.walletScope = walletScope;
+      if (walletScope === 'another_workspace' && transferData.targetWorkspaceId) {
+        meta.targetWorkspaceId = window.sanitizeSensitiveMetadataText(String(transferData.targetWorkspaceId).trim(), 100);
+      }
+      if (walletScope === 'external' && transferData.externalWalletRef) {
+        meta.externalWalletRef = window.sanitizeSensitiveMetadataText(String(transferData.externalWalletRef).trim(), 120);
+      }
+    }
+
+    return { method, kind, fee, meta };
   };
 
   window.recordExternalHandoffTransfer = function(transferData) {
@@ -3409,8 +3994,10 @@ function fpLocalDateKey(date) {
 
     const fromId = String(transferData.fromId || transferData.fromAccountId || '').trim();
     const amount = parseFloat(transferData.amount) || 0;
-    const fee = Math.max(0, parseFloat(transferData.fee) || 0);
-    const method = transferData.method || 'Instapay (EBC / Meeza)';
+    const norm = window.normalizeTransferConditionalMeta(transferData);
+    const fee = norm.fee;
+    const method = norm.method;
+    const condMeta = norm.meta;
     const date = transferData.date || window.toLocalIsoDate(new Date());
     const rawRecipType = String(transferData.recipientType || 'external').toLowerCase();
     const recipientType = ['member', 'workspace', 'external'].includes(rawRecipType) ? rawRecipType : 'external';
@@ -3441,6 +4028,10 @@ function fpLocalDateKey(date) {
     const subcatByType = recipientType === 'member'
       ? 'Workspace Member'
       : (recipientType === 'workspace' ? 'Other Workspace' : 'External User');
+    const feeMeta = window.getTransferFeeMetadata(method, fromLabel, recipientName, {
+      isHandoff: true,
+      atmBank: condMeta.atmBank
+    });
 
     if (settlementMode === 'outflow') {
       const handoff = {
@@ -3465,8 +4056,13 @@ function fpLocalDateKey(date) {
         accountId: fromId,
         paymentMethodId: fromId,
         transferMethod: method,
+        ...condMeta,
         handoff
-      }, fee);
+      }, fee, {
+        transferFeeSubcategory: feeMeta.subcategory,
+        transferFeeLabelPrefix: feeMeta.labelPrefix,
+        transferFeeDescription: feeMeta.description
+      });
       if (!expRes) return null;
       return {
         mode: 'outflow',
@@ -3518,6 +4114,7 @@ function fpLocalDateKey(date) {
       clearingAccountId: clearingAcc.id,
       linkedTransferId: transferId,
       transferMethod: method,
+      ...condMeta,
       ...(groupId ? { transferGroupId: groupId } : {}),
       ...(fee > 0 ? { instaPayFeeAmount: Number(fee.toFixed(2)) } : {}),
       handoff: handoffMeta
@@ -3529,10 +4126,10 @@ function fpLocalDateKey(date) {
         id: 'tx_fee_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         date,
         category: 'Bank & Transfer Fees',
-        subcategory: 'InstaPay Fee',
+        subcategory: feeMeta.subcategory,
         icon: window.getCategoryIcon ? window.getCategoryIcon('Bank & Transfer Fees') : '💸',
         amount: Number(fee.toFixed(2)),
-        description: window.sanitizeSensitiveMetadataText(`InstaPay Fee — Handoff (${fromLabel} ➜ ${recipientName})`, 260),
+        description: window.sanitizeSensitiveMetadataText(feeMeta.description, 260),
         type: 'expense',
         status: 'confirmed',
         purchaseMode: 'direct',
@@ -3541,7 +4138,9 @@ function fpLocalDateKey(date) {
         transferGroupId: groupId,
         linkedTransferId: transferId,
         linkedMainTxnId: handoffTxnId,
-        isInstaPayFee: true
+        isInstaPayFee: true,
+        feeSourceMethod: method,
+        ...condMeta
       });
     }
 
@@ -3557,6 +4156,7 @@ function fpLocalDateKey(date) {
       amount: Number(amount.toFixed(2)),
       fee: Number(fee.toFixed(2)),
       method,
+      ...condMeta,
       notes: descText,
       ...(groupId ? { transferGroupId: groupId } : {}),
       ...(feeTxn ? { linkedFeeTxnId: feeTxn.id } : {}),
@@ -3756,6 +4356,11 @@ function fpLocalDateKey(date) {
     };
     setT('lbl-form-transfer-to', 'إلى حساب / جهة', 'To Account');
     setT('lbl-modal-transfer-to', 'إلى حساب / جهة', 'To Account');
+    setT('lbl-form-transfer-method', 'طريقة التحويل', 'Transfer Method');
+    setT('lbl-modal-transfer-method', 'طريقة التحويل', 'Transfer Method');
+    setT('lbl-edit-expense-transfer-method', 'طريقة التحويل', 'Transfer Method');
+    setT('lbl-form-transfer-edit-banner', 'تعديل سجل التحويل', 'Editing Transfer Record');
+    setT('btn-form-transfer-cancel-edit', 'إلغاء', 'Cancel');
     setT('lbl-form-ext-type', 'نوع المستلم', 'Recipient Type');
     setT('lbl-modal-ext-type', 'نوع المستلم', 'Recipient Type');
     setT('lbl-form-ext-name', 'اسم المستلم', 'Recipient Name');
@@ -3767,6 +4372,72 @@ function fpLocalDateKey(date) {
     setT('lbl-accept-handoff-account', 'الحساب الخاص المستلم', 'Target Private Account');
     setT('btn-accept-handoff-cancel', 'إلغاء', 'Cancel');
     setT('btn-accept-handoff-submit', 'قبول وتعيين حساب', 'Accept & Assign Account');
+
+    // Conditional ATM & Mobile Wallet i18n across form, modal, and edit modal
+    ['form', 'modal', 'edit'].forEach((sc) => {
+      setT(`lbl-${sc}-atm-owner`, 'بنك ماكينة الصراف (ATM)', 'ATM Bank Owner');
+      setT(`lbl-${sc}-wallet-scope`, 'نطاق تحويل المحفظة', 'Wallet Transfer Scope');
+      setT(`btn-${sc}-atm-fee-reset`, 'إعادة إلى 5', 'Reset to 5');
+      setT(`btn-${sc}-atm-fee-zero`, 'إلغاء الرسوم (0)', 'Cancel fee (0)');
+      setT(`btn-${sc}-wallet-fee-zero`, 'إلغاء الرسوم (0)', 'Cancel fee (0)');
+
+      const atmBankLbl = document.getElementById(`lbl-${sc}-atm-bank`);
+      if (atmBankLbl) {
+        atmBankLbl.innerHTML = isAr
+          ? 'بنك الماكينة <span class="font-normal text-[10px] text-slate-400">(اختياري)</span>'
+          : 'ATM Bank <span class="font-normal text-[10px] text-slate-400">(Optional)</span>';
+      }
+      const atmFeeLbl = document.getElementById(`lbl-${sc}-atm-fee`);
+      if (atmFeeLbl) {
+        atmFeeLbl.innerHTML = isAr
+          ? 'عمولة السحب من الماكينة (ج.م) <span class="font-normal text-[10px] text-slate-400">(الافتراضي 5.00 ج.م)</span>'
+          : 'ATM Commission Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(Default 5.00 EGP)</span>';
+      }
+      const wsTargetLbl = document.getElementById(`lbl-${sc}-wallet-target-ws`);
+      if (wsTargetLbl) {
+        wsTargetLbl.innerHTML = isAr
+          ? 'مساحة العمل المستهدفة <span class="font-normal text-[10px] text-slate-400">(اختياري)</span>'
+          : 'Target Workspace <span class="font-normal text-[10px] text-slate-400">(Optional)</span>';
+      }
+      const extRefLbl = document.getElementById(`lbl-${sc}-wallet-ext-ref`);
+      if (extRefLbl) {
+        extRefLbl.innerHTML = isAr
+          ? 'رقم المحفظة الخارجية / المرجع <span class="font-normal text-[10px] text-slate-400">(اختياري)</span>'
+          : 'External Wallet Ref / Number <span class="font-normal text-[10px] text-slate-400">(Optional)</span>';
+      }
+      const walletFeeLbl = document.getElementById(`lbl-${sc}-wallet-fee`);
+      if (walletFeeLbl) {
+        walletFeeLbl.innerHTML = isAr
+          ? 'رسوم تحويل المحفظة (ج.م) <span class="font-normal text-[10px] text-slate-400">(قابل للتعديل • 0 = بدون رسوم)</span>'
+          : 'Wallet Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(Editable • 0 = no fee)</span>';
+      }
+
+      const prefix = sc === 'edit' ? 'edit-expense' : `${sc}-transfer`;
+      const wsInp = document.getElementById(`${prefix}-wallet-target-ws`);
+      if (wsInp) wsInp.placeholder = isAr ? 'معرّف أو اسم مساحة العمل...' : 'Workspace ID or name...';
+      const refInp = document.getElementById(`${prefix}-wallet-ext-ref`);
+      if (refInp) refInp.placeholder = isAr ? '010... أو رقم المحفظة أو مرجع...' : '010..., wallet number, or reference...';
+
+      const wScopeSel = document.getElementById(`${prefix}-wallet-scope`);
+      if (wScopeSel && wScopeSel.options.length >= 3) {
+        wScopeSel.options[0].textContent = isAr ? 'نفس مساحة العمل' : 'Same Workspace';
+        wScopeSel.options[1].textContent = isAr ? 'مساحة عمل أخرى' : 'Another Workspace';
+        wScopeSel.options[2].textContent = isAr ? 'خارجي (محفظة خارجية)' : 'External';
+      }
+    });
+
+    if (typeof window.syncTransferMethodConditionalUI === 'function') {
+      if (document.getElementById('form-txn-type')?.value === 'transfer') {
+        window.syncTransferMethodConditionalUI('form');
+      }
+      if (document.querySelector('input[name="entry-type"]:checked')?.value === 'transfer') {
+        window.syncTransferMethodConditionalUI('modal');
+      }
+      const editMetaWrap = document.getElementById('edit-expense-transfer-meta-wrap');
+      if (editMetaWrap && !editMetaWrap.classList.contains('hidden')) {
+        window.syncTransferMethodConditionalUI('edit');
+      }
+    }
 
     ['form-transfer-ext-ref', 'modal-transfer-ext-ref'].forEach((inpId) => {
       const inp = document.getElementById(inpId);
@@ -3815,8 +4486,10 @@ function fpLocalDateKey(date) {
     const fromId = transferData.fromId || '';
     const toId = transferData.toId || '';
     const amount = parseFloat(transferData.amount) || 0;
-    const fee = Math.max(0, parseFloat(transferData.fee) || 0);
-    const method = transferData.method || 'Instapay (EBC / Meeza)';
+    const norm = window.normalizeTransferConditionalMeta(transferData);
+    const fee = norm.fee;
+    const method = norm.method;
+    const condMeta = norm.meta;
     const date = transferData.date || fpLocalDateKey();
 
     if (!fromId || !toId) {
@@ -3838,6 +4511,9 @@ function fpLocalDateKey(date) {
     const toLabel = toAcc ? toAcc.label : toId;
     const transferId = 'tr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     const groupId = fee > 0 ? ('ipg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)) : undefined;
+    const feeMeta = window.getTransferFeeMetadata(method, fromLabel, toLabel, {
+      atmBank: condMeta.atmBank
+    });
 
     let feeTxn = null;
     if (fee > 0) {
@@ -3846,16 +4522,18 @@ function fpLocalDateKey(date) {
         id: 'tx_fee_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         date: date,
         category: 'Bank & Transfer Fees',
-        subcategory: 'InstaPay Fee',
+        subcategory: feeMeta.subcategory,
         icon: window.getCategoryIcon ? window.getCategoryIcon('Bank & Transfer Fees') : '💸',
         amount: Number(fee.toFixed(2)),
-        description: `InstaPay Fee — Transfer (${fromLabel} ➜ ${toLabel})`,
+        description: window.sanitizeSensitiveMetadataText(feeMeta.description, 260),
         type: 'expense',
         accountId: fromId,
         paymentMethodId: fromId,
         transferGroupId: groupId,
         linkedTransferId: transferId,
-        isInstaPayFee: true
+        isInstaPayFee: true,
+        feeSourceMethod: method,
+        ...condMeta
       });
       window._lastAddedTxnId = feeTxn.id;
       window.transactions.push(feeTxn);
@@ -3877,6 +4555,7 @@ function fpLocalDateKey(date) {
       amount: Number(amount.toFixed(2)),
       fee: Number(fee.toFixed(2)),
       method: method,
+      ...condMeta,
       notes: (transferData.notes || '').trim() || `Transfer from ${fromLabel} to ${toLabel}`,
       transferGroupId: groupId,
       linkedFeeTxnId: feeTxn ? feeTxn.id : undefined,
@@ -3888,6 +4567,221 @@ function fpLocalDateKey(date) {
     window.saveAccountsDatabase();
 
     return { transferEntry, feeTxn };
+  };
+
+  window.deleteLinkedFeeTransactionsForTransfer = function(tr, feeTxnsToDelete) {
+    if (!Array.isArray(feeTxnsToDelete) || feeTxnsToDelete.length === 0) return;
+    const isDemoSession = Boolean(
+      (typeof window.isDemoUser === 'function' && window.isDemoUser()) ||
+      window.__forecasterClientDemoMode === true ||
+      (window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.isDemoMode === 'function' && window.ForecasterStorageSecurity.isDemoMode())
+    );
+    const feeIds = feeTxnsToDelete.map(t => t && t.id).filter(Boolean);
+    if (feeIds.length === 0) return;
+    const feeIdSet = new Set(feeIds);
+    if (window.ForecasterStorageLifecycle) {
+      if (typeof window.ForecasterStorageLifecycle.markPendingReversal === 'function') {
+        feeIds.forEach((fid) => window.ForecasterStorageLifecycle.markPendingReversal('txn', fid));
+      }
+      if (typeof window.ForecasterStorageLifecycle.recordDeletedIds === 'function') {
+        window.ForecasterStorageLifecycle.recordDeletedIds('txn', feeIds);
+      }
+    }
+    if (!isDemoSession && window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.enqueue === 'function') {
+      feeIds.forEach((fid) => window.ForecasterSyncQueue.enqueue('transactions', String(fid), 'delete'));
+    }
+    window.transactions = (window.transactions || []).filter(t => t && !feeIdSet.has(t.id));
+    if (!isDemoSession && window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+      feeIds.forEach((fid) => window.ForecasterSupabase.deleteTransaction(fid));
+    }
+  };
+
+  window.updateAccountTransferInPlace = function(transferId, transferData) {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
+      }
+      return null;
+    }
+    const existingIdx = (window.accountTransfers || []).findIndex(t => t && t.id === transferId);
+    if (existingIdx === -1) {
+      return window.recordTransferWithOptionalInstaPayFee(transferData);
+    }
+    const oldTr = window.accountTransfers[existingIdx];
+
+    // If user switched destination to external_handoff during edit, replace cleanly and remove old transfer/fees
+    if (transferData && (transferData.toId === 'external_handoff' || transferData.isExternalHandoff)) {
+      const isDemoSession = Boolean(
+        (typeof window.isDemoUser === 'function' && window.isDemoUser()) ||
+        window.__forecasterClientDemoMode === true ||
+        (window.ForecasterStorageSecurity && typeof window.ForecasterStorageSecurity.isDemoMode === 'function' && window.ForecasterStorageSecurity.isDemoMode())
+      );
+      const oldFees = (window.transactions || []).filter(t =>
+        t && (
+          t.linkedTransferId === oldTr.id ||
+          (!oldTr.isClearingSettlement && oldTr.linkedHandoffTxnId && t.id === oldTr.linkedHandoffTxnId) ||
+          (oldTr.linkedFeeTxnId && t.id === oldTr.linkedFeeTxnId) ||
+          (oldTr.transferGroupId && t.transferGroupId === oldTr.transferGroupId && t.isInstaPayFee)
+        )
+      );
+      window.deleteLinkedFeeTransactionsForTransfer(oldTr, oldFees);
+      if (window.ForecasterStorageLifecycle) {
+        if (typeof window.ForecasterStorageLifecycle.markPendingReversal === 'function') {
+          window.ForecasterStorageLifecycle.markPendingReversal('transfer', oldTr.id);
+        }
+        if (typeof window.ForecasterStorageLifecycle.recordDeletedIds === 'function') {
+          window.ForecasterStorageLifecycle.recordDeletedIds('transfer', [oldTr.id]);
+        }
+      }
+      if (!isDemoSession && window.ForecasterSyncQueue && typeof window.ForecasterSyncQueue.enqueue === 'function') {
+        window.ForecasterSyncQueue.enqueue('accountTransfers', String(oldTr.id), 'delete');
+      }
+      window.accountTransfers.splice(existingIdx, 1);
+      window.saveTransactionsDatabase();
+      window.saveAccountsDatabase();
+      if (!isDemoSession && window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransfer === 'function') {
+        window.ForecasterSupabase.deleteTransfer(oldTr.id);
+      }
+      return window.recordExternalHandoffTransfer(transferData);
+    }
+
+    const fromId = transferData.fromId || '';
+    const toId = transferData.toId || '';
+    const amount = parseFloat(transferData.amount) || 0;
+    const norm = window.normalizeTransferConditionalMeta(transferData);
+    const fee = norm.fee;
+    const method = norm.method;
+    const condMeta = norm.meta;
+    const date = transferData.date || fpLocalDateKey();
+
+    if (!fromId || !toId) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Please select both Origin and Destination accounts.', 'error');
+      return null;
+    }
+    if (fromId === toId) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Origin and Destination accounts cannot be the same.', 'error');
+      return null;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a valid transfer amount greater than zero.', 'error');
+      return null;
+    }
+
+    const fromAcc = (window.accounts || []).find(a => a && a.id === fromId);
+    const toAcc = (window.accounts || []).find(a => a && a.id === toId);
+    const fromLabel = fromAcc ? fromAcc.label : fromId;
+    const toLabel = toAcc ? toAcc.label : toId;
+    const feeMeta = window.getTransferFeeMetadata(method, fromLabel, toLabel, {
+      atmBank: condMeta.atmBank
+    });
+
+    if (!Array.isArray(window.transactions)) window.transactions = [];
+
+    // If previous transfer had a clearing handoff txn, remove it since destination is now a standard account
+    if (!oldTr.isClearingSettlement && oldTr.linkedHandoffTxnId) {
+      const hoTxns = window.transactions.filter(t => t && t.id === oldTr.linkedHandoffTxnId);
+      if (hoTxns.length > 0) window.deleteLinkedFeeTransactionsForTransfer(oldTr, hoTxns);
+      delete oldTr.linkedHandoffTxnId;
+      delete oldTr.handoff;
+    }
+
+    const matchingFeeTxns = window.transactions.filter(t =>
+      t &&
+      t.isInstaPayFee &&
+      (
+        t.linkedTransferId === oldTr.id ||
+        (oldTr.linkedFeeTxnId && t.id === oldTr.linkedFeeTxnId) ||
+        (oldTr.transferGroupId && t.transferGroupId === oldTr.transferGroupId)
+      )
+    );
+
+    let feeTxn = null;
+    let groupId = oldTr.transferGroupId;
+    if (fee > 0) {
+      groupId = groupId || ('ipg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+      if (matchingFeeTxns.length > 0) {
+        feeTxn = matchingFeeTxns[0];
+        feeTxn.date = date;
+        feeTxn.category = 'Bank & Transfer Fees';
+        feeTxn.subcategory = feeMeta.subcategory;
+        feeTxn.icon = window.getCategoryIcon ? window.getCategoryIcon('Bank & Transfer Fees') : '💸';
+        feeTxn.amount = Number(fee.toFixed(2));
+        feeTxn.description = window.sanitizeSensitiveMetadataText(feeMeta.description, 260);
+        feeTxn.type = 'expense';
+        feeTxn.accountId = fromId;
+        feeTxn.paymentMethodId = fromId;
+        feeTxn.transferGroupId = groupId;
+        feeTxn.linkedTransferId = oldTr.id;
+        feeTxn.isInstaPayFee = true;
+        feeTxn.feeSourceMethod = method;
+        delete feeTxn.atmBank;
+        delete feeTxn.atmBankOwner;
+        delete feeTxn.walletScope;
+        delete feeTxn.targetWorkspaceId;
+        delete feeTxn.externalWalletRef;
+        Object.assign(feeTxn, condMeta);
+
+        if (matchingFeeTxns.length > 1) {
+          window.deleteLinkedFeeTransactionsForTransfer(oldTr, matchingFeeTxns.slice(1));
+        }
+      } else {
+        feeTxn = window.normalizeTransactionPaymentAccount({
+          id: 'tx_fee_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          date: date,
+          category: 'Bank & Transfer Fees',
+          subcategory: feeMeta.subcategory,
+          icon: window.getCategoryIcon ? window.getCategoryIcon('Bank & Transfer Fees') : '💸',
+          amount: Number(fee.toFixed(2)),
+          description: window.sanitizeSensitiveMetadataText(feeMeta.description, 260),
+          type: 'expense',
+          accountId: fromId,
+          paymentMethodId: fromId,
+          transferGroupId: groupId,
+          linkedTransferId: oldTr.id,
+          isInstaPayFee: true,
+          feeSourceMethod: method,
+          ...condMeta
+        });
+        window.transactions.push(feeTxn);
+      }
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+        window.ForecasterSupabase.upsertTransaction(feeTxn);
+      }
+    } else {
+      groupId = undefined;
+      if (matchingFeeTxns.length > 0) {
+        window.deleteLinkedFeeTransactionsForTransfer(oldTr, matchingFeeTxns);
+      }
+    }
+
+    // Update existing transfer entry in place and clean stale method-specific attributes
+    delete oldTr.atmBank;
+    delete oldTr.atmBankOwner;
+    delete oldTr.walletScope;
+    delete oldTr.targetWorkspaceId;
+    delete oldTr.externalWalletRef;
+    oldTr.date = date;
+    oldTr.fromId = fromId;
+    oldTr.fromAccountId = fromId;
+    oldTr.toId = toId;
+    oldTr.toAccountId = toId;
+    oldTr.fromLabel = fromLabel;
+    oldTr.toLabel = toLabel;
+    oldTr.amount = Number(amount.toFixed(2));
+    oldTr.fee = Number(fee.toFixed(2));
+    oldTr.method = method;
+    oldTr.notes = (transferData.notes || '').trim() || `Transfer from ${fromLabel} to ${toLabel}`;
+    oldTr.updatedAt = new Date().toISOString();
+    Object.assign(oldTr, condMeta);
+    if (groupId) oldTr.transferGroupId = groupId;
+    else delete oldTr.transferGroupId;
+    if (feeTxn) oldTr.linkedFeeTxnId = feeTxn.id;
+    else delete oldTr.linkedFeeTxnId;
+
+    window.saveTransactionsDatabase();
+    window.saveAccountsDatabase();
+
+    return { transferEntry: oldTr, feeTxn, updated: true };
   };
 
   window.advanceIsoMonth = function(dateStr, monthsToAdd = 1) {
@@ -4406,6 +5300,10 @@ function fpLocalDateKey(date) {
     if (useIpCb) delete useIpCb.dataset.userToggled;
     const feeEl = document.getElementById('edit-expense-instapay-fee');
     if (feeEl) { feeEl.value = ''; delete feeEl.dataset.userEdited; }
+    const editMetaWrap = document.getElementById('edit-expense-transfer-meta-wrap');
+    if (editMetaWrap) editMetaWrap.classList.add('hidden');
+    if (typeof window.resetTransferConditionalFields === 'function') window.resetTransferConditionalFields('edit');
+    if (typeof window.syncTransferMethodConditionalUI === 'function') window.syncTransferMethodConditionalUI('edit', { forceHideAll: true });
     const provSel = document.getElementById('edit-expense-inst-provider');
     if (provSel) delete provSel.dataset.userSelected;
     window.resetInstallmentFieldsControl(window.EDIT_EXPENSE_INST_FIELD_CONFIG);
@@ -5321,11 +6219,8 @@ function fpLocalDateKey(date) {
     if (type === 'transfer') {
       const fromId = document.getElementById('form-transfer-from')?.value || '';
       const toId = document.getElementById('form-transfer-to')?.value || '';
-      const method = document.getElementById('form-transfer-method')?.value || 'Instapay (EBC / Meeza)';
-      const feeInputEl = document.getElementById('form-transfer-instapay-fee');
-      const feeWrapEl = document.getElementById('form-transfer-instapay-fee-wrap');
-      const isInstaPayActive = window.isInstaPayTransferActive(fromId, method);
-      const fee = window.resolveSubmittedInstaPayFee(feeWrapEl, feeInputEl, amount, isInstaPayActive);
+      const editingId = (document.getElementById('form-transfer-editing-id')?.value || '').trim();
+      const condPayload = window.extractTransferFormConditionalPayload('form', amount);
 
       const extPayload = (toId === 'external_handoff') ? {
         recipientType: document.getElementById('form-transfer-ext-type')?.value || 'member',
@@ -5334,21 +6229,25 @@ function fpLocalDateKey(date) {
         settlementMode: document.getElementById('form-transfer-ext-mode')?.value || 'clearing'
       } : {};
 
-      const res = window.recordTransferWithOptionalInstaPayFee({
+      const payload = {
         date,
         fromId,
         toId,
-        method,
         amount,
-        fee,
         notes: desc,
+        ...condPayload,
         ...extPayload
-      });
+      };
+
+      const res = editingId
+        ? window.updateAccountTransferInPlace(editingId, payload)
+        : window.recordTransferWithOptionalInstaPayFee(payload);
       if (!res) return;
 
       if (typeof window.triggerToast === 'function') {
         const isAr = window.getAppLanguageSafe() === 'ar';
-        const feeNote = res.feeTxn ? ` + EGP ${res.feeTxn.amount.toFixed(2)} InstaPay fee split to Bank & Transfer Fees` : '';
+        const feeSubLabel = res.feeTxn?.subcategory || 'Transfer Fee';
+        const feeNote = res.feeTxn ? ` + EGP ${res.feeTxn.amount.toFixed(2)} ${feeSubLabel} split to Bank & Transfer Fees` : '';
         if (res.mode === 'outflow') {
           window.triggerToast(
             isAr
@@ -5364,12 +6263,21 @@ function fpLocalDateKey(date) {
             'info'
           );
         } else {
-          window.triggerToast(`Transfer of EGP ${amount.toFixed(2)}${feeNote} recorded successfully!`, 'success');
+          window.triggerToast(
+            res.updated
+              ? `Transfer updated (EGP ${amount.toFixed(2)}${feeNote})!`
+              : `Transfer of EGP ${amount.toFixed(2)}${feeNote} recorded successfully!`,
+            'success'
+          );
         }
       }
 
       e.target.reset();
-      if (feeInputEl) delete feeInputEl.dataset.userEdited;
+      const editIdEl = document.getElementById('form-transfer-editing-id');
+      if (editIdEl) editIdEl.value = '';
+      const editBanner = document.getElementById('form-transfer-edit-banner');
+      if (editBanner) editBanner.classList.add('hidden');
+      window.resetTransferConditionalFields('form');
       const extModeEl = document.getElementById('form-transfer-ext-mode');
       if (extModeEl) delete extModeEl.dataset.userSelected;
       const useIpCb = document.getElementById('form-txn-use-instapay');
@@ -6050,34 +6958,105 @@ function fpLocalDateKey(date) {
 
       const feeInput = document.getElementById('edit-expense-instapay-fee');
       const editIpCb = document.getElementById('edit-expense-use-instapay');
+      const editIpLabel = document.getElementById('edit-expense-use-instapay-label');
+      const editMetaWrap = document.getElementById('edit-expense-transfer-meta-wrap');
+      const editMethodSel = document.getElementById('edit-expense-transfer-method');
       const pairedFee = (txn.transferGroupId && !txn.isInstaPayFee)
         ? (window.transactions || []).find(t => t.id !== txn.id && (t.transferGroupId === txn.transferGroupId || t.linkedMainTxnId === txn.id) && t.isInstaPayFee)
         : null;
-      if (editIpCb) {
-        if (pairedFee) {
-          editIpCb.checked = true;
-          editIpCb.dataset.userToggled = '1';
-        } else {
-          delete editIpCb.dataset.userToggled;
-        }
-      }
-      if (feeInput) {
-        if (pairedFee) {
-          const existingFeeVal = parseFloat(pairedFee.amount) || 0;
-          feeInput.value = existingFeeVal.toFixed(2);
-          const autoExpected = window.calculateInstaPayFee(txn.amount);
-          if (Math.abs(existingFeeVal - autoExpected) > 0.005) {
-            feeInput.dataset.userEdited = '1';
-          } else {
-            delete feeInput.dataset.userEdited;
+      const isTransferBackedExpense = Boolean(!txn.isInstaPayFee && (txn.transferMethod || txn.handoff));
+      if (editMetaWrap) editMetaWrap.classList.toggle('hidden', !isTransferBackedExpense);
+      if (isTransferBackedExpense) {
+        if (editIpLabel) editIpLabel.classList.add('hidden');
+        if (typeof window.populateAccountBankAndProviderOptions === 'function') window.populateAccountBankAndProviderOptions();
+        const methodVal = txn.transferMethod || 'Instapay (EBC / Meeza)';
+        if (editMethodSel) editMethodSel.value = methodVal;
+        window.resetTransferConditionalFields('edit');
+        const kind = window.classifyTransferMethod(methodVal);
+        const existingFeeVal = pairedFee ? (parseFloat(pairedFee.amount) || 0) : (parseFloat(txn.instaPayFeeAmount) || 0);
+        if (kind === 'atm_withdrawal') {
+          const accBank = window.getAccountBankName(txnAccId);
+          let atmOwner = 'same';
+          if (txn.atmBankOwner === 'same' || txn.atmBankOwner === 'different') {
+            atmOwner = txn.atmBankOwner;
+          } else if (txn.atmBank && !/^__(same|different)_bank__$/i.test(txn.atmBank) && accBank) {
+            atmOwner = window.normalizeBankCompareKey(txn.atmBank) === window.normalizeBankCompareKey(accBank) ? 'same' : 'different';
+          } else if (existingFeeVal > 0) {
+            atmOwner = 'different';
+          }
+          const ownerEl = document.getElementById('edit-expense-atm-owner');
+          if (ownerEl) ownerEl.value = atmOwner;
+          const bankEl = document.getElementById('edit-expense-atm-bank');
+          if (bankEl && txn.atmBank && !/^__(same|different)_bank__$/i.test(txn.atmBank)) {
+            bankEl.value = txn.atmBank;
+          }
+          const atmFeeEl = document.getElementById('edit-expense-atm-fee');
+          if (atmFeeEl && atmOwner === 'different') {
+            atmFeeEl.value = existingFeeVal.toFixed(2);
+            atmFeeEl.dataset.userEdited = '1';
+          }
+        } else if (kind === 'mobile_wallet') {
+          const wScope = ['same_workspace', 'another_workspace', 'external'].includes(txn.walletScope)
+            ? txn.walletScope
+            : (txn.handoff?.recipientType === 'workspace' ? 'another_workspace' : (txn.handoff?.recipientType === 'external' ? 'external' : 'same_workspace'));
+          const scopeEl = document.getElementById('edit-expense-wallet-scope');
+          if (scopeEl) {
+            scopeEl.value = wScope;
+            scopeEl.dataset.userSelected = '1';
+          }
+          const targetWsEl = document.getElementById('edit-expense-wallet-target-ws');
+          if (targetWsEl) targetWsEl.value = txn.targetWorkspaceId || '';
+          const extRefEl = document.getElementById('edit-expense-wallet-ext-ref');
+          if (extRefEl) extRefEl.value = txn.externalWalletRef || '';
+          const wFeeEl = document.getElementById('edit-expense-wallet-fee');
+          if (wFeeEl) {
+            wFeeEl.value = existingFeeVal > 0 ? existingFeeVal.toFixed(2) : '0';
+            wFeeEl.dataset.userEdited = '1';
           }
         } else {
-          feeInput.value = '';
-          delete feeInput.dataset.userEdited;
+          if (editIpCb) {
+            editIpCb.checked = true;
+            editIpCb.dataset.userToggled = '1';
+          }
+          if (feeInput) {
+            feeInput.value = existingFeeVal > 0 ? existingFeeVal.toFixed(2) : (pairedFee ? '0' : '');
+            const autoExpected = window.calculateInstaPayFee(txn.amount);
+            if (Math.abs(existingFeeVal - autoExpected) > 0.005) {
+              feeInput.dataset.userEdited = '1';
+            } else {
+              delete feeInput.dataset.userEdited;
+            }
+          }
         }
-      }
-      if (typeof window.toggleEditExpenseInstaPayFeeVisibility === 'function') {
-        window.toggleEditExpenseInstaPayFeeVisibility(txn, !pairedFee);
+        window.syncEditExpenseTransferConditionalUI();
+        if (typeof window.applyHandoffI18n === 'function') window.applyHandoffI18n();
+      } else {
+        if (editIpCb) {
+          if (pairedFee) {
+            editIpCb.checked = true;
+            editIpCb.dataset.userToggled = '1';
+          } else {
+            delete editIpCb.dataset.userToggled;
+          }
+        }
+        if (feeInput) {
+          if (pairedFee) {
+            const existingFeeVal = parseFloat(pairedFee.amount) || 0;
+            feeInput.value = existingFeeVal.toFixed(2);
+            const autoExpected = window.calculateInstaPayFee(txn.amount);
+            if (Math.abs(existingFeeVal - autoExpected) > 0.005) {
+              feeInput.dataset.userEdited = '1';
+            } else {
+              delete feeInput.dataset.userEdited;
+            }
+          } else {
+            feeInput.value = '';
+            delete feeInput.dataset.userEdited;
+          }
+        }
+        if (typeof window.toggleEditExpenseInstaPayFeeVisibility === 'function') {
+          window.toggleEditExpenseInstaPayFeeVisibility(txn, !pairedFee);
+        }
       }
       const statusSel = document.getElementById('edit-expense-status');
       const dueDateIn = document.getElementById('edit-expense-due-date');
@@ -6443,35 +7422,82 @@ function fpLocalDateKey(date) {
       if (nextChannel) txn.tags = window.upsertOrderingChannelInTags(txn.tags, nextChannel);
       else if (channelEl && Array.isArray(txn.tags)) txn.tags = window.upsertOrderingChannelInTags(txn.tags, '');
 
-      // Sync paired InstaPay fee transaction if applicable
+      // Sync paired InstaPay / ATM / Wallet fee transaction if applicable
       const feeWrap = document.getElementById('edit-expense-instapay-fee-wrap');
       const feeInput = document.getElementById('edit-expense-instapay-fee');
-      if (!txn.isInstaPayFee && feeInput) {
-        const feeVisible = !feeWrap || !feeWrap.classList.contains('hidden');
-        const newFee = feeVisible ? Math.max(0, parseFloat(feeInput.value || '0') || 0) : 0;
-        const pairedIdx = window.transactions.findIndex(t =>
+      const editMetaWrap = document.getElementById('edit-expense-transfer-meta-wrap');
+      const isTransferMetaEdit = Boolean(!txn.isInstaPayFee && editMetaWrap && !editMetaWrap.classList.contains('hidden'));
+      if (!txn.isInstaPayFee && (feeInput || isTransferMetaEdit)) {
+        let newFee = 0;
+        let feeSubcat = 'InstaPay Fee';
+        let feeDesc = window.sanitizeSensitiveMetadataText(`InstaPay Fee — ${safeDesc || cleanCat}`, 260);
+        let condMeta = {};
+        let resolvedMethod = txn.transferMethod || '';
+
+        if (isTransferMetaEdit) {
+          const extracted = window.extractTransferFormConditionalPayload('edit', amount);
+          const norm = window.normalizeTransferConditionalMeta({ ...extracted, fromId: accountId });
+          newFee = norm.fee;
+          resolvedMethod = norm.method;
+          condMeta = norm.meta;
+          txn.transferMethod = resolvedMethod;
+          delete txn.atmBank;
+          delete txn.atmBankOwner;
+          delete txn.walletScope;
+          delete txn.targetWorkspaceId;
+          delete txn.externalWalletRef;
+          Object.assign(txn, condMeta);
+
+          const fromAccObj = (window.accounts || []).find(a => a && a.id === accountId);
+          const fromLbl = fromAccObj ? fromAccObj.label : (accountId || 'Account');
+          const toLbl = txn.handoff?.recipientName || safeDesc || cleanCat;
+          const feeMeta = window.getTransferFeeMetadata(resolvedMethod, fromLbl, toLbl, {
+            isHandoff: Boolean(txn.handoff),
+            atmBank: condMeta.atmBank
+          });
+          feeSubcat = feeMeta.subcategory;
+          feeDesc = window.sanitizeSensitiveMetadataText(feeMeta.description, 260);
+        } else {
+          const feeVisible = !feeWrap || !feeWrap.classList.contains('hidden');
+          newFee = feeVisible ? Math.max(0, parseFloat(feeInput?.value || '0') || 0) : 0;
+        }
+
+        const pairedTxns = window.transactions.filter(t =>
+          t &&
           t.id !== txn.id &&
           ((txn.transferGroupId && t.transferGroupId === txn.transferGroupId) || t.linkedMainTxnId === txn.id) &&
           t.isInstaPayFee
         );
 
+        let syncedFeeId = undefined;
         if (newFee > 0) {
           const groupId = txn.transferGroupId || generateOpaqueGroupId('ipg');
           txn.transferGroupId = groupId;
           txn.isInstaPayFee = false;
           txn.instaPayFeeAmount = Number(newFee.toFixed(2));
-          const feeDesc = window.sanitizeSensitiveMetadataText(`InstaPay Fee — ${safeDesc || cleanCat}`, 260);
 
-          if (pairedIdx !== -1) {
-            const pTxn = window.transactions[pairedIdx];
+          if (pairedTxns.length > 0) {
+            const pTxn = pairedTxns[0];
             pTxn.date = date;
+            pTxn.subcategory = feeSubcat;
             pTxn.amount = Number(newFee.toFixed(2));
             pTxn.accountId = accountId;
             pTxn.paymentMethodId = accountId;
             pTxn.description = feeDesc;
             pTxn.transferGroupId = groupId;
+            if (resolvedMethod) pTxn.feeSourceMethod = resolvedMethod;
+            delete pTxn.atmBank;
+            delete pTxn.atmBankOwner;
+            delete pTxn.walletScope;
+            delete pTxn.targetWorkspaceId;
+            delete pTxn.externalWalletRef;
+            Object.assign(pTxn, condMeta);
             if (txn.installmentPlanId) pTxn.installmentPlanId = txn.installmentPlanId;
             else delete pTxn.installmentPlanId;
+            syncedFeeId = pTxn.id;
+            if (pairedTxns.length > 1) {
+              window.deleteLinkedFeeTransactionsForTransfer(null, pairedTxns.slice(1));
+            }
             if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
               window.ForecasterSupabase.upsertTransaction(pTxn);
             }
@@ -6480,7 +7506,7 @@ function fpLocalDateKey(date) {
               id: 'tx_fee_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
               date: date,
               category: 'Bank & Transfer Fees',
-              subcategory: 'InstaPay Fee',
+              subcategory: feeSubcat,
               icon: window.getCategoryIcon ? window.getCategoryIcon('Bank & Transfer Fees') : '💸',
               amount: Number(newFee.toFixed(2)),
               description: feeDesc,
@@ -6490,19 +7516,47 @@ function fpLocalDateKey(date) {
               transferGroupId: groupId,
               isInstaPayFee: true,
               linkedMainTxnId: txn.id,
+              ...(txn.linkedTransferId ? { linkedTransferId: txn.linkedTransferId } : {}),
+              ...(resolvedMethod ? { feeSourceMethod: resolvedMethod } : {}),
+              ...condMeta,
               installmentPlanId: txn.installmentPlanId || undefined
             });
+            syncedFeeId = feeTxn.id;
             window.transactions.push(feeTxn);
             if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
               window.ForecasterSupabase.upsertTransaction(feeTxn);
             }
           }
-        } else if (pairedIdx !== -1) {
-          const removedFee = window.transactions.splice(pairedIdx, 1)[0];
+        } else if (pairedTxns.length > 0) {
+          window.deleteLinkedFeeTransactionsForTransfer(null, pairedTxns);
           txn.instaPayFeeAmount = 0;
           delete txn.transferGroupId;
-          if (removedFee && window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
-            window.ForecasterSupabase.deleteTransaction(removedFee.id);
+        } else {
+          txn.instaPayFeeAmount = 0;
+          delete txn.transferGroupId;
+        }
+
+        if (txn.linkedTransferId && Array.isArray(window.accountTransfers)) {
+          const linkedTr = window.accountTransfers.find(tr => tr && tr.id === txn.linkedTransferId);
+          if (linkedTr) {
+            linkedTr.date = date;
+            linkedTr.amount = Number(txn.amount.toFixed(2));
+            linkedTr.fee = Number(newFee.toFixed(2));
+            if (resolvedMethod) linkedTr.method = resolvedMethod;
+            delete linkedTr.atmBank;
+            delete linkedTr.atmBankOwner;
+            delete linkedTr.walletScope;
+            delete linkedTr.targetWorkspaceId;
+            delete linkedTr.externalWalletRef;
+            Object.assign(linkedTr, condMeta);
+            if (syncedFeeId) {
+              linkedTr.linkedFeeTxnId = syncedFeeId;
+              linkedTr.transferGroupId = txn.transferGroupId;
+            } else {
+              delete linkedTr.linkedFeeTxnId;
+              delete linkedTr.transferGroupId;
+            }
+            window.saveAccountsDatabase();
           }
         }
       } else if (txn.isInstaPayFee && txn.linkedTransferId && Array.isArray(window.accountTransfers)) {
@@ -8432,6 +9486,11 @@ function fpLocalDateKey(date) {
       description: tr.notes || `${tr.fromLabel || tr.fromId} ➜ ${tr.toLabel || tr.toId}`,
       amount: parseFloat(tr.amount) || 0,
       fee: parseFloat(tr.fee) || 0,
+      atmBank: tr.atmBank || '',
+      atmBankOwner: tr.atmBankOwner || '',
+      walletScope: tr.walletScope || '',
+      targetWorkspaceId: tr.targetWorkspaceId || '',
+      externalWalletRef: tr.externalWalletRef || '',
       accountId: tr.fromId,
       fromId: tr.fromId,
       toId: tr.toId,
@@ -8472,6 +9531,10 @@ function fpLocalDateKey(date) {
           dispSub.includes(searchVal) ||
           provMeta.includes(searchVal) ||
           handoffRecip.includes(searchVal) ||
+          (r.walletScope || '').toLowerCase().includes(searchVal) ||
+          (r.targetWorkspaceId || '').toLowerCase().includes(searchVal) ||
+          (r.externalWalletRef || '').toLowerCase().includes(searchVal) ||
+          (r.atmBank || '').toLowerCase().includes(searchVal) ||
           (r.notes || '').toLowerCase().includes(searchVal) ||
           (!r.isTransfer && window.extractOrderingChannel(r).toLowerCase().includes(searchVal)) ||
           (r.isTransfer && (
@@ -8493,6 +9556,21 @@ function fpLocalDateKey(date) {
     records.forEach(r => {
       if (r.isTransfer) {
         const safeTrId = window.escapeHtml(r.id);
+        let scopeChipHtml = '';
+        if (r.walletScope === 'same_workspace') {
+          scopeChipHtml = `<span class="ml-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 px-1.5 py-0.5 rounded border border-indigo-200 dark:border-indigo-800">${isAr ? 'نفس مساحة العمل' : 'Same Workspace'}</span>`;
+        } else if (r.walletScope === 'another_workspace') {
+          const wsSuffix = r.targetWorkspaceId ? `: ${window.escapeHtml(r.targetWorkspaceId)}` : '';
+          scopeChipHtml = `<span class="ml-1 text-[10px] font-bold text-purple-600 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/40 px-1.5 py-0.5 rounded border border-purple-200 dark:border-purple-800">${isAr ? 'مساحة عمل أخرى' : 'Another Workspace'}${wsSuffix}</span>`;
+        } else if (r.walletScope === 'external') {
+          const refSuffix = r.externalWalletRef ? `: ${window.escapeHtml(r.externalWalletRef)}` : '';
+          scopeChipHtml = `<span class="ml-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">${isAr ? 'خارجي' : 'External'}${refSuffix}</span>`;
+        } else if (r.atmBankOwner === 'same') {
+          scopeChipHtml = `<span class="ml-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">${isAr ? 'نفس البنك' : 'Same Bank ATM'}</span>`;
+        } else if (r.atmBankOwner === 'different') {
+          const atmLbl = (r.atmBank && !/^__(same|different)_bank__$/i.test(r.atmBank)) ? `: ${window.escapeHtml(r.atmBank)}` : '';
+          scopeChipHtml = `<span class="ml-1 text-[10px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800">${isAr ? 'بنك مختلف' : 'Different Bank ATM'}${atmLbl}</span>`;
+        }
         tbody.innerHTML += `
           <tr class="hover:bg-slate-50 dark:hover:bg-slate-800 transition border-b border-slate-100 dark:border-slate-800 font-medium">
             <td class="py-3 px-2 whitespace-nowrap text-slate-500 font-bold">${window.escapeHtml(r.date)}</td>
@@ -8509,7 +9587,7 @@ function fpLocalDateKey(date) {
               </span>
             </td>
             <td class="py-3 px-2 text-slate-900 dark:text-slate-100">
-              ${window.escapeHtml(r.description)}
+              ${window.escapeHtml(r.description)}${scopeChipHtml}
               ${r.fee > 0 ? `<span class="ml-1.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-900">(Fee: EGP ${r.fee.toFixed(2)})</span>` : ''}
             </td>
             <td class="py-3 px-2 whitespace-nowrap text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -16813,8 +17891,12 @@ function fpLocalDateKey(date) {
     if (dateInput) dateInput.value = today;
     const feeEl = document.getElementById('input-instapay-fee');
     if (feeEl) { feeEl.value = ''; delete feeEl.dataset.userEdited; }
-    const trFeeEl = document.getElementById('input-transfer-instapay-fee');
-    if (trFeeEl) { trFeeEl.value = ''; delete trFeeEl.dataset.userEdited; }
+    if (typeof window.resetTransferConditionalFields === 'function') {
+      window.resetTransferConditionalFields('modal');
+    } else {
+      const trFeeEl = document.getElementById('input-transfer-instapay-fee');
+      if (trFeeEl) { trFeeEl.value = ''; delete trFeeEl.dataset.userEdited; }
+    }
     const cb = document.getElementById('input-use-instapay');
     if (cb) delete cb.dataset.userToggled;
     ['input-inst-remaining', 'input-inst-monthly'].forEach(id => {
@@ -16833,6 +17915,7 @@ function fpLocalDateKey(date) {
     if (expRadio) expRadio.checked = true;
     window.setQuickAddPurchaseMode?.('direct', { silent: true });
     window.toggleFormType('expense');
+    if (typeof window.applyHandoffI18n === 'function') window.applyHandoffI18n();
   };
 
   window.closeAddTransactionModal = function() {
@@ -16847,8 +17930,7 @@ function fpLocalDateKey(date) {
     if (form) form.reset();
     const feeEl = document.getElementById('input-instapay-fee');
     if (feeEl) delete feeEl.dataset.userEdited;
-    const trFeeEl = document.getElementById('input-transfer-instapay-fee');
-    if (trFeeEl) delete trFeeEl.dataset.userEdited;
+    window.resetTransferConditionalFields('modal');
     const extModeEl = document.getElementById('modal-transfer-ext-mode');
     if (extModeEl) delete extModeEl.dataset.userSelected;
     const modalExtWrap = document.getElementById('modal-transfer-external-fields');
@@ -16958,13 +18040,7 @@ function fpLocalDateKey(date) {
     if (type === 'transfer') {
       const fromId = document.getElementById('modal-transfer-from')?.value || '';
       const toId = document.getElementById('modal-transfer-to')?.value || '';
-      const method = document.getElementById('modal-transfer-method')?.value || 'Instapay (EBC / Meeza)';
-      const fee = window.resolveSubmittedInstaPayFee(
-        document.getElementById('modal-transfer-instapay-fee-wrap'),
-        document.getElementById('input-transfer-instapay-fee'),
-        amount,
-        window.isInstaPayTransferActive(fromId, method)
-      );
+      const condPayload = window.extractTransferFormConditionalPayload('modal', amount);
       const extPayload = (toId === 'external_handoff') ? {
         recipientType: document.getElementById('modal-transfer-ext-type')?.value || 'member',
         recipientName: document.getElementById('modal-transfer-ext-name')?.value || '',
@@ -16975,16 +18051,16 @@ function fpLocalDateKey(date) {
         date,
         fromId,
         toId,
-        method,
         amount,
-        fee,
         notes: description,
+        ...condPayload,
         ...extPayload
       });
       if (!res) return;
       window.closeAddTransactionModal();
       const isAr = window.getAppLanguageSafe() === 'ar';
-      const feeNote = res.feeTxn ? ` + EGP ${res.feeTxn.amount.toFixed(2)} InstaPay fee split to Bank & Transfer Fees` : '';
+      const feeSubLabel = res.feeTxn?.subcategory || 'Transfer Fee';
+      const feeNote = res.feeTxn ? ` + EGP ${res.feeTxn.amount.toFixed(2)} ${feeSubLabel} split to Bank & Transfer Fees` : '';
       if (res.mode === 'outflow') {
         window.triggerToast(
           isAr
