@@ -492,6 +492,10 @@
     <a class="nav-link hidden flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0" href="javascript:void(0)" data-desktop-auth-nav="true" onclick="switchView('stock', this); setStockPharmacyModule('inventory')" data-view="stock" id="nav-tab-stock"><span>📦</span> <span id="desktop-nav-stock-label">Stock</span></a>
     <a class="nav-link hidden flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0" href="javascript:void(0)" data-desktop-auth-nav="true" onclick="switchView('accounts', this)"><span>💳</span> Accounts</a>
     <a class="nav-link hidden flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0" href="javascript:void(0)" data-desktop-auth-nav="true" onclick="switchView('reports', this)"><span>📄</span> Reports</a>
+    <button id="desktop-nav-assistant-btn" type="button" data-desktop-auth-nav="true" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-200 dark:border-blue-800/80 bg-blue-50/90 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-200 text-xs font-bold transition shrink-0 shadow-sm cursor-pointer" onclick="window.ForecasterExpenseBot?.openDrawer()" title="Expense Assistant">
+      <span aria-hidden="true">💬</span>
+      <span id="desktop-nav-assistant-label">Assistant</span>
+    </button>
     <button id="desktop-nav-profile-btn" type="button" aria-expanded="false" aria-haspopup="menu" aria-controls="profile-dropdown-menu" class="inline-flex items-center gap-2 ms-auto px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/95 dark:bg-slate-800/95 backdrop-blur-xs hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition shrink-0 shadow-xs cursor-pointer" onclick="window.ForecasterAuth.toggleProfileDropdown(event, 'desktop')" title="Profile &amp; Workspace Menu">
       <span id="desktop-nav-profile-avatar" class="w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-[9px] leading-none flex items-center justify-center shadow-xs shrink-0 overflow-hidden" aria-hidden="true">
         <svg class="w-3.5 h-3.5 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
@@ -2553,6 +2557,10 @@
         </div>
       </div>
     </div>
+    <button type="button" id="expense-assistant-fab" onclick="window.ForecasterExpenseBot?.openDrawer()" class="fixed bottom-20 start-3 md:bottom-6 md:end-6 md:start-auto z-[38] min-h-[44px] px-3.5 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-lg hover:shadow-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition" title="Expense Assistant" aria-label="Open Expense Assistant">
+      <span aria-hidden="true">💬</span>
+      <span id="expense-assistant-fab-label">Assistant</span>
+    </button>
   </main>
 
   <!-- =================== APPLICATION FOOTER =================== -->
@@ -5999,6 +6007,7 @@
   <script src="/scripts/cloud-sync.js"></script>
   <script src="/scripts/legal-modal.js"></script>
   <script src="/scripts/workspace-controls.js"></script>
+  <script src="/scripts/expense-assistant.js"></script>
   <script src="/scripts/auth-manager.js"></script>
   <script type="module">
     (function () {
