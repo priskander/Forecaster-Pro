@@ -2875,10 +2875,28 @@ function fpLocalDateKey(date) {
     const feeEl = document.getElementById('edit-expense-instapay-fee');
     if (feeEl) delete feeEl.dataset.userEdited;
     window.toggleEditExpenseInstaPayFeeVisibility(null, true);
+    if (typeof window.syncEditExpensePurchaseAccountState === 'function') {
+      window.syncEditExpensePurchaseAccountState();
+    }
   };
 
   window.handleEditExpenseAmountInstaPaySync = function() {
     window.toggleEditExpenseInstaPayFeeVisibility(null, false);
+  };
+
+  window.handleEditExpenseAmountChange = function() {
+    window.handleEditExpenseAmountInstaPaySync();
+    const formEl = document.getElementById('edit-expense-form');
+    const modeInput = document.getElementById('edit-expense-purchase-mode');
+    const totalEl = document.getElementById('edit-expense-inst-total');
+    const amtEl = document.getElementById('edit-expense-amount');
+    const isChildInst = formEl?.dataset?.isChildInstallment === '1';
+    if (modeInput?.value === 'installment' && !isChildInst && totalEl && amtEl && totalEl.dataset.userEdited !== '1') {
+      totalEl.value = amtEl.value;
+      if (typeof window.recalcEditExpenseInstallmentPreview === 'function') {
+        window.recalcEditExpenseInstallmentPreview('principal');
+      }
+    }
   };
 
   /* =========================================================================
@@ -3911,7 +3929,12 @@ function fpLocalDateKey(date) {
       .filter(t => window.isPendingTransaction(t))
       .sort((a, b) => String(a.dueDate || a.date || '').localeCompare(String(b.dueDate || b.date || '')));
 
-    const paidSum = settledTxns.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0);
+    const paidSum = settledTxns.reduce((sum, t) => {
+      if (t && t.installmentMeta && t.installmentMeta.isPlanAnchor) {
+        return sum + Math.max(0, Math.min(parseFloat(t.amount) || 0, parseFloat(t.installmentMeta.downPayment) || 0));
+      }
+      return sum + (parseFloat(t.amount) || 0);
+    }, 0);
     const total = Math.max(0, parseFloat(plan.totalAmount) || 0);
     plan.totalAmount = Number(total.toFixed(2));
     plan.paidAmount = Number(Math.max(0, paidSum).toFixed(2));
@@ -3937,11 +3960,16 @@ function fpLocalDateKey(date) {
     }
   };
 
+  window.normalizeCalendarDateKey = function(val) {
+    const m = String(val || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[1]}-${m[2]}-${m[3]}` : '';
+  };
+
   window.syncUnifiedInstallmentDueDateDefault = function(force = false) {
     const dueEl = document.getElementById('form-txn-inst-due-date');
     if (!dueEl) return;
     if (force || !dueEl.value) {
-      const baseDate = document.getElementById('form-txn-date')?.value || window.toLocalIsoDate(new Date());
+      const baseDate = window.normalizeCalendarDateKey(document.getElementById('form-txn-date')?.value) || window.toLocalIsoDate(new Date());
       dueEl.value = window.addLocalMonths(baseDate, 1);
     }
   };
@@ -3950,7 +3978,16 @@ function fpLocalDateKey(date) {
     const dueEl = document.getElementById('input-inst-due-date');
     if (!dueEl) return;
     if (force || !dueEl.value) {
-      const baseDate = document.getElementById('input-date')?.value || window.toLocalIsoDate(new Date());
+      const baseDate = window.normalizeCalendarDateKey(document.getElementById('input-date')?.value) || window.toLocalIsoDate(new Date());
+      dueEl.value = window.addLocalMonths(baseDate, 1);
+    }
+  };
+
+  window.syncEditExpenseInstallmentDueDateDefault = function(force = false) {
+    const dueEl = document.getElementById('edit-expense-inst-due-date');
+    if (!dueEl) return;
+    if (force || !dueEl.value) {
+      const baseDate = window.normalizeCalendarDateKey(document.getElementById('edit-expense-date')?.value) || window.toLocalIsoDate(new Date());
       dueEl.value = window.addLocalMonths(baseDate, 1);
     }
   };
@@ -3967,14 +4004,25 @@ function fpLocalDateKey(date) {
     if (customIn) customIn.classList.toggle('hidden', sel?.value !== 'Custom');
   };
 
-  window.recalcUnifiedInstallmentPreview = function(sourceField) {
-    const pEl = document.getElementById('form-txn-inst-total');
-    const dpEl = document.getElementById('form-txn-inst-downpayment');
-    const nEl = document.getElementById('form-txn-inst-count');
-    const fEl = document.getElementById('form-txn-inst-fee');
-    const fmEl = document.getElementById('form-txn-inst-fee-mode');
-    const rEl = document.getElementById('form-txn-inst-remaining');
-    const mEl = document.getElementById('form-txn-inst-monthly');
+  window.handleEditExpenseInstallmentProviderChange = function() {
+    const sel = document.getElementById('edit-expense-inst-provider');
+    const customWrap = document.getElementById('edit-expense-inst-provider-custom-wrap');
+    const customIn = document.getElementById('edit-expense-inst-provider-custom');
+    const modeInput = document.getElementById('edit-expense-purchase-mode');
+    const isInst = modeInput?.value === 'installment';
+    const isCustom = sel?.value === 'Custom';
+    if (customWrap) customWrap.classList.toggle('hidden', !isCustom);
+    if (customIn) customIn.required = Boolean(isInst && isCustom);
+  };
+
+  window.recalcInstallmentPreviewByIds = function(ids, sourceField) {
+    const pEl = document.getElementById(ids.principalId);
+    const dpEl = document.getElementById(ids.downPaymentId);
+    const nEl = document.getElementById(ids.tenureId);
+    const fEl = document.getElementById(ids.feeId);
+    const fmEl = document.getElementById(ids.feeModeId);
+    const rEl = document.getElementById(ids.remainingId);
+    const mEl = document.getElementById(ids.monthlyId);
     if (!pEl || !rEl || !mEl) return;
 
     if (sourceField && sourceField !== 'remaining' && sourceField !== 'monthly') {
@@ -3992,90 +4040,57 @@ function fpLocalDateKey(date) {
     if (mEl.dataset.userEdited !== '1') {
       mEl.value = calc.monthly > 0 || (parseFloat(pEl.value) > 0) ? calc.monthly.toFixed(2) : '';
     }
+  };
+
+  window.recalcUnifiedInstallmentPreview = function(sourceField) {
+    window.recalcInstallmentPreviewByIds({
+      principalId: 'form-txn-inst-total',
+      downPaymentId: 'form-txn-inst-downpayment',
+      tenureId: 'form-txn-inst-count',
+      feeId: 'form-txn-inst-fee',
+      feeModeId: 'form-txn-inst-fee-mode',
+      remainingId: 'form-txn-inst-remaining',
+      monthlyId: 'form-txn-inst-monthly'
+    }, sourceField);
     if (typeof window.toggleExpenseInstaPayFeeVisibility === 'function') {
       window.toggleExpenseInstaPayFeeVisibility(false);
     }
   };
 
   window.recalcQuickAddInstallmentPreview = function(sourceField) {
-    const pEl = document.getElementById('input-inst-total');
-    const dpEl = document.getElementById('input-inst-downpayment');
-    const nEl = document.getElementById('input-inst-count');
-    const fEl = document.getElementById('input-inst-fee');
-    const fmEl = document.getElementById('input-inst-fee-mode');
-    const rEl = document.getElementById('input-inst-remaining');
-    const mEl = document.getElementById('input-inst-monthly');
-    if (!pEl || !rEl || !mEl) return;
-
-    if (sourceField && sourceField !== 'remaining' && sourceField !== 'monthly') {
-      delete rEl.dataset.userEdited;
-      delete mEl.dataset.userEdited;
-    } else if (sourceField === 'remaining') {
-      delete mEl.dataset.userEdited;
-    }
-
-    const remOverride = (rEl.dataset.userEdited === '1' && rEl.value !== '') ? rEl.value : undefined;
-    const calc = window.computeInstallmentMath(pEl.value, dpEl?.value || 0, nEl?.value || 1, fEl?.value || 0, fmEl?.value || 'flat', remOverride);
-    if (rEl.dataset.userEdited !== '1') {
-      rEl.value = calc.remaining > 0 || (parseFloat(pEl.value) > 0) ? calc.remaining.toFixed(2) : '';
-    }
-    if (mEl.dataset.userEdited !== '1') {
-      mEl.value = calc.monthly > 0 || (parseFloat(pEl.value) > 0) ? calc.monthly.toFixed(2) : '';
-    }
+    window.recalcInstallmentPreviewByIds({
+      principalId: 'input-inst-total',
+      downPaymentId: 'input-inst-downpayment',
+      tenureId: 'input-inst-count',
+      feeId: 'input-inst-fee',
+      feeModeId: 'input-inst-fee-mode',
+      remainingId: 'input-inst-remaining',
+      monthlyId: 'input-inst-monthly'
+    }, sourceField);
     if (typeof window.toggleQuickAddInstaPayFeeVisibility === 'function') {
       window.toggleQuickAddInstaPayFeeVisibility(false);
     }
   };
 
-  window.syncUnifiedPurchaseAccountState = function() {
-    const type = document.getElementById('form-txn-type')?.value || 'expense';
-    const accId = document.getElementById('form-txn-account')?.value || '';
-    const modeInput = document.getElementById('form-txn-purchase-mode');
-    const instBtn = document.getElementById('form-purchase-mode-installment');
-    const ccHint = document.getElementById('form-txn-cc-pending-hint');
-    const eligible = window.isInstallmentEligibleAccount(accId);
-    const isDirect = !modeInput || modeInput.value !== 'installment';
-
-    if (instBtn) {
-      instBtn.disabled = !eligible;
-      instBtn.classList.toggle('opacity-40', !eligible);
-      instBtn.classList.toggle('cursor-not-allowed', !eligible);
-    }
-    if (!eligible && modeInput && modeInput.value === 'installment') {
-      window.setUnifiedPurchaseMode('direct', { silent: true });
-    }
-    if (ccHint) {
-      const showCc = (type === 'expense') && isDirect && window.isCreditCardAccount(accId);
-      ccHint.classList.toggle('hidden', !showCc);
+  window.recalcEditExpenseInstallmentPreview = function(sourceField) {
+    window.recalcInstallmentPreviewByIds({
+      principalId: 'edit-expense-inst-total',
+      downPaymentId: 'edit-expense-inst-downpayment',
+      tenureId: 'edit-expense-inst-count',
+      feeId: 'edit-expense-inst-fee',
+      feeModeId: 'edit-expense-inst-fee-mode',
+      remainingId: 'edit-expense-inst-remaining',
+      monthlyId: 'edit-expense-inst-monthly'
+    }, sourceField);
+    if (typeof window.toggleEditExpenseInstaPayFeeVisibility === 'function') {
+      window.toggleEditExpenseInstaPayFeeVisibility(null, false);
     }
   };
 
-  window.syncQuickAddPurchaseAccountState = function() {
-    const type = document.querySelector('input[name="entry-type"]:checked')?.value || 'expense';
-    const accId = document.getElementById('input-account')?.value || '';
-    const modeInput = document.getElementById('input-purchase-mode');
-    const instBtn = document.getElementById('modal-purchase-mode-installment');
-    const ccHint = document.getElementById('modal-txn-cc-pending-hint');
-    const eligible = window.isInstallmentEligibleAccount(accId);
-    const isDirect = !modeInput || modeInput.value !== 'installment';
-
-    if (instBtn) {
-      instBtn.disabled = !eligible;
-      instBtn.classList.toggle('opacity-40', !eligible);
-      instBtn.classList.toggle('cursor-not-allowed', !eligible);
-    }
-    if (!eligible && modeInput && modeInput.value === 'installment') {
-      window.setQuickAddPurchaseMode('direct', { silent: true });
-    }
-    if (ccHint) {
-      const showCc = (type === 'expense') && isDirect && window.isCreditCardAccount(accId);
-      ccHint.classList.toggle('hidden', !showCc);
-    }
-  };
-
-  window.setUnifiedPurchaseMode = function(mode, opts = {}) {
-    const accId = document.getElementById('form-txn-account')?.value || '';
-    if (mode === 'installment' && !window.isInstallmentEligibleAccount(accId)) {
+  // Shared Purchase Mode selector, account-state sync, hydration, and reset helpers
+  window.applyPurchaseModeSelectorControl = function(cfg, mode, opts = {}) {
+    const accId = document.getElementById(cfg.accountId)?.value || '';
+    if (mode === 'installment' && !opts.allowIneligible && !window.isInstallmentEligibleAccount(accId)) {
       if (!opts.silent && typeof window.triggerToast === 'function') {
         const isAr = window.getAppLanguageSafe() === 'ar';
         window.triggerToast(isAr ? 'خطط التقسيط متاحة للحسابات البنكية والمحافظ والبطاقات فقط.' : 'Installment plans require a bank, wallet, or card account.', 'warning');
@@ -4083,18 +4098,195 @@ function fpLocalDateKey(date) {
       mode = 'direct';
     }
     const targetMode = (mode === 'installment') ? 'installment' : 'direct';
-    const hiddenEl = document.getElementById('form-txn-purchase-mode');
-    const cbEl = document.getElementById('form-txn-link-installment');
-    const directBtn = document.getElementById('form-purchase-mode-direct');
-    const instBtn = document.getElementById('form-purchase-mode-installment');
+    const hiddenEl = document.getElementById(cfg.modeInputId);
+    const cbEl = cfg.checkboxId ? document.getElementById(cfg.checkboxId) : null;
+    const directBtn = document.getElementById(cfg.directBtnId);
+    const instBtn = document.getElementById(cfg.instBtnId);
 
     if (hiddenEl) hiddenEl.value = targetMode;
     if (cbEl) cbEl.checked = (targetMode === 'installment');
 
-    const activeCls = "py-2 px-3 border-2 border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer";
-    const inactiveCls = "py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer";
-    if (directBtn) directBtn.className = (targetMode === 'direct') ? activeCls : inactiveCls;
-    if (instBtn) instBtn.className = (targetMode === 'installment') ? activeCls : inactiveCls;
+    if (directBtn) {
+      directBtn.className = (targetMode === 'direct') ? cfg.activeClass : cfg.inactiveClass;
+      directBtn.setAttribute('aria-pressed', targetMode === 'direct' ? 'true' : 'false');
+    }
+    if (instBtn) {
+      instBtn.className = (targetMode === 'installment') ? cfg.activeClass : cfg.inactiveClass;
+      instBtn.setAttribute('aria-pressed', targetMode === 'installment' ? 'true' : 'false');
+    }
+    return targetMode;
+  };
+
+  window.syncPurchaseAccountStateControl = function(cfg) {
+    const type = typeof cfg.getType === 'function' ? cfg.getType() : 'expense';
+    const accId = document.getElementById(cfg.accountId)?.value || '';
+    const modeInput = document.getElementById(cfg.modeInputId);
+    const instBtn = document.getElementById(cfg.instBtnId);
+    const ccHint = document.getElementById(cfg.ccHintId);
+    const eligible = window.isInstallmentEligibleAccount(accId);
+    const isDirect = !modeInput || modeInput.value !== 'installment';
+
+    if (instBtn) {
+      instBtn.disabled = !eligible;
+      instBtn.classList.toggle('opacity-40', !eligible);
+      instBtn.classList.toggle('cursor-not-allowed', !eligible);
+    }
+    if (!eligible && modeInput && modeInput.value === 'installment' && typeof cfg.onForceDirect === 'function') {
+      cfg.onForceDirect();
+    }
+    if (ccHint) {
+      const showCc = (type === 'expense') && isDirect && window.isCreditCardAccount(accId);
+      ccHint.classList.toggle('hidden', !showCc);
+    }
+  };
+
+  window.hydrateInstallmentFieldsControl = function(cfg, data = {}) {
+    const provSel = document.getElementById(cfg.providerId);
+    const customProvEl = document.getElementById(cfg.customProviderId);
+    const pEl = document.getElementById(cfg.principalId);
+    const dpEl = document.getElementById(cfg.downPaymentId);
+    const nEl = document.getElementById(cfg.tenureId);
+    const fEl = document.getElementById(cfg.feeId);
+    const fmEl = document.getElementById(cfg.feeModeId);
+    const rEl = document.getElementById(cfg.remainingId);
+    const mEl = document.getElementById(cfg.monthlyId);
+    const dueEl = document.getElementById(cfg.firstDueDateId);
+
+    const presetProviders = ['Halan / MNT-Halan', 'Fawry', 'ValU', 'Card Installment'];
+    const provider = String(data.provider || '').trim();
+    if (provSel) {
+      if (provider && presetProviders.includes(provider)) {
+        provSel.value = provider;
+        if (customProvEl) customProvEl.value = '';
+      } else if (provider) {
+        provSel.value = 'Custom';
+        if (customProvEl) customProvEl.value = provider;
+      } else {
+        provSel.value = data.defaultProvider || 'Halan / MNT-Halan';
+        if (customProvEl) customProvEl.value = '';
+      }
+    }
+
+    if (pEl) {
+      delete pEl.dataset.userEdited;
+      const pVal = parseFloat(data.principal);
+      pEl.value = Number.isFinite(pVal) && pVal > 0 ? pVal.toFixed(2) : '';
+    }
+    if (dpEl) {
+      const dpVal = parseFloat(data.downPayment);
+      dpEl.value = Number.isFinite(dpVal) && dpVal >= 0 ? String(dpVal) : '0';
+    }
+    if (nEl) {
+      const nVal = parseInt(data.tenure, 10);
+      nEl.value = Number.isFinite(nVal) && nVal >= 1 ? String(nVal) : '6';
+    }
+    if (fmEl) {
+      fmEl.value = (data.feeMode === 'apr') ? 'apr' : 'flat';
+    }
+    if (fEl) {
+      const fVal = parseFloat(data.feeVal);
+      fEl.value = Number.isFinite(fVal) && fVal > 0 ? String(fVal) : '';
+    }
+    if (dueEl) {
+      const cleanDue = window.normalizeCalendarDateKey(data.firstDueDate);
+      if (cleanDue) dueEl.value = cleanDue;
+      else dueEl.value = '';
+    }
+    if (rEl) delete rEl.dataset.userEdited;
+    if (mEl) delete mEl.dataset.userEdited;
+
+    const calc = window.computeInstallmentMath(
+      pEl?.value || 0,
+      dpEl?.value || 0,
+      nEl?.value || 1,
+      fEl?.value || 0,
+      fmEl?.value || 'flat'
+    );
+    if (rEl) {
+      const hasRem = data.remaining !== undefined && data.remaining !== null && data.remaining !== '' && Number.isFinite(parseFloat(data.remaining));
+      const remVal = hasRem ? Math.max(0, parseFloat(data.remaining)) : calc.remaining;
+      rEl.value = (remVal > 0 || (parseFloat(pEl?.value || '0') > 0)) ? remVal.toFixed(2) : '';
+      if (hasRem && Math.abs(remVal - calc.remaining) > 0.01) {
+        rEl.dataset.userEdited = '1';
+      }
+    }
+    if (mEl) {
+      const hasMon = data.monthly !== undefined && data.monthly !== null && data.monthly !== '' && Number.isFinite(parseFloat(data.monthly));
+      const monVal = hasMon ? Math.max(0, parseFloat(data.monthly)) : calc.monthly;
+      mEl.value = (monVal > 0 || (parseFloat(pEl?.value || '0') > 0)) ? monVal.toFixed(2) : '';
+      if (hasMon && Math.abs(monVal - calc.monthly) > 0.01) {
+        mEl.dataset.userEdited = '1';
+      }
+    }
+  };
+
+  window.resetInstallmentFieldsControl = function(cfg) {
+    const provSel = document.getElementById(cfg.providerId);
+    const customProvEl = document.getElementById(cfg.customProviderId);
+    const pEl = document.getElementById(cfg.principalId);
+    const dpEl = document.getElementById(cfg.downPaymentId);
+    const nEl = document.getElementById(cfg.tenureId);
+    const fEl = document.getElementById(cfg.feeId);
+    const fmEl = document.getElementById(cfg.feeModeId);
+    const rEl = document.getElementById(cfg.remainingId);
+    const mEl = document.getElementById(cfg.monthlyId);
+    const dueEl = document.getElementById(cfg.firstDueDateId);
+
+    if (provSel) provSel.value = 'Halan / MNT-Halan';
+    if (customProvEl) { customProvEl.value = ''; customProvEl.required = false; }
+    if (pEl) { pEl.value = ''; pEl.required = false; delete pEl.dataset.userEdited; }
+    if (dpEl) dpEl.value = '0';
+    if (nEl) { nEl.value = '6'; nEl.required = false; }
+    if (fEl) fEl.value = '';
+    if (fmEl) fmEl.value = 'flat';
+    if (rEl) { rEl.value = ''; delete rEl.dataset.userEdited; }
+    if (mEl) { mEl.value = ''; delete mEl.dataset.userEdited; }
+    if (dueEl) { dueEl.value = ''; dueEl.required = false; }
+  };
+
+  window.syncUnifiedPurchaseAccountState = function() {
+    window.syncPurchaseAccountStateControl({
+      getType: () => document.getElementById('form-txn-type')?.value || 'expense',
+      accountId: 'form-txn-account',
+      modeInputId: 'form-txn-purchase-mode',
+      instBtnId: 'form-purchase-mode-installment',
+      ccHintId: 'form-txn-cc-pending-hint',
+      onForceDirect: () => window.setUnifiedPurchaseMode('direct', { silent: true })
+    });
+  };
+
+  window.syncQuickAddPurchaseAccountState = function() {
+    window.syncPurchaseAccountStateControl({
+      getType: () => document.querySelector('input[name="entry-type"]:checked')?.value || 'expense',
+      accountId: 'input-account',
+      modeInputId: 'input-purchase-mode',
+      instBtnId: 'modal-purchase-mode-installment',
+      ccHintId: 'modal-txn-cc-pending-hint',
+      onForceDirect: () => window.setQuickAddPurchaseMode('direct', { silent: true })
+    });
+  };
+
+  window.syncEditExpensePurchaseAccountState = function() {
+    window.syncPurchaseAccountStateControl({
+      getType: () => 'expense',
+      accountId: 'edit-expense-account',
+      modeInputId: 'edit-expense-purchase-mode',
+      instBtnId: 'edit-expense-mode-installment',
+      ccHintId: 'edit-expense-cc-pending-hint',
+      onForceDirect: () => window.setEditExpensePurchaseMode('direct', { silent: true })
+    });
+  };
+
+  window.setUnifiedPurchaseMode = function(mode, opts = {}) {
+    const targetMode = window.applyPurchaseModeSelectorControl({
+      accountId: 'form-txn-account',
+      modeInputId: 'form-txn-purchase-mode',
+      checkboxId: 'form-txn-link-installment',
+      directBtnId: 'form-purchase-mode-direct',
+      instBtnId: 'form-purchase-mode-installment',
+      activeClass: "py-2 px-3 border-2 border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer",
+      inactiveClass: "py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+    }, mode, opts);
 
     if (targetMode === 'installment') {
       window.syncUnifiedInstallmentDueDateDefault();
@@ -4107,28 +4299,18 @@ function fpLocalDateKey(date) {
   };
 
   window.setQuickAddPurchaseMode = function(mode, opts = {}) {
-    const accId = document.getElementById('input-account')?.value || '';
-    if (mode === 'installment' && !window.isInstallmentEligibleAccount(accId)) {
-      if (!opts.silent && typeof window.triggerToast === 'function') {
-        const isAr = window.getAppLanguageSafe() === 'ar';
-        window.triggerToast(isAr ? 'خطط التقسيط متاحة للحسابات البنكية والمحافظ والبطاقات فقط.' : 'Installment plans require a bank, wallet, or card account.', 'warning');
-      }
-      mode = 'direct';
-    }
-    const targetMode = (mode === 'installment') ? 'installment' : 'direct';
-    const hiddenEl = document.getElementById('input-purchase-mode');
-    const directBtn = document.getElementById('modal-purchase-mode-direct');
-    const instBtn = document.getElementById('modal-purchase-mode-installment');
+    const targetMode = window.applyPurchaseModeSelectorControl({
+      accountId: 'input-account',
+      modeInputId: 'input-purchase-mode',
+      directBtnId: 'modal-purchase-mode-direct',
+      instBtnId: 'modal-purchase-mode-installment',
+      activeClass: "py-1.5 px-2.5 border-2 border-blue-500 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold cursor-pointer",
+      inactiveClass: "py-1.5 px-2.5 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-bold cursor-pointer"
+    }, mode, opts);
+
     const instWrap = document.getElementById('modal-txn-installment-wrap');
     const amtWrap = document.getElementById('modal-txn-amount-wrap');
     const amtInput = document.getElementById('input-amount');
-
-    if (hiddenEl) hiddenEl.value = targetMode;
-    const activeCls = "py-1.5 px-2.5 border-2 border-blue-500 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold cursor-pointer";
-    const inactiveCls = "py-1.5 px-2.5 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-bold cursor-pointer";
-    if (directBtn) directBtn.className = (targetMode === 'direct') ? activeCls : inactiveCls;
-    if (instBtn) instBtn.className = (targetMode === 'installment') ? activeCls : inactiveCls;
-
     const isInst = (targetMode === 'installment') && (document.querySelector('input[name="entry-type"]:checked')?.value === 'expense');
     if (instWrap) instWrap.classList.toggle('hidden', !isInst);
     if (amtWrap) amtWrap.classList.toggle('hidden', isInst);
@@ -4140,6 +4322,94 @@ function fpLocalDateKey(date) {
     }
     window.syncQuickAddPurchaseAccountState();
     window.toggleQuickAddInstaPayFeeVisibility(false);
+  };
+
+  window.EDIT_EXPENSE_INST_FIELD_CONFIG = {
+    providerId: 'edit-expense-inst-provider',
+    customProviderId: 'edit-expense-inst-provider-custom',
+    principalId: 'edit-expense-inst-total',
+    downPaymentId: 'edit-expense-inst-downpayment',
+    tenureId: 'edit-expense-inst-count',
+    feeId: 'edit-expense-inst-fee',
+    feeModeId: 'edit-expense-inst-fee-mode',
+    remainingId: 'edit-expense-inst-remaining',
+    monthlyId: 'edit-expense-inst-monthly',
+    firstDueDateId: 'edit-expense-inst-due-date'
+  };
+
+  window.setEditExpensePurchaseMode = function(mode, opts = {}) {
+    const targetMode = window.applyPurchaseModeSelectorControl({
+      accountId: 'edit-expense-account',
+      modeInputId: 'edit-expense-purchase-mode',
+      directBtnId: 'edit-expense-mode-direct',
+      instBtnId: 'edit-expense-mode-installment',
+      activeClass: "w-full min-h-[44px] py-2.5 px-3 border-2 border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer",
+      inactiveClass: "w-full min-h-[44px] py-2.5 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+    }, mode, opts);
+
+    const isInst = targetMode === 'installment';
+    const instWrap = document.getElementById('edit-expense-installment-wrap');
+    const totalEl = document.getElementById('edit-expense-inst-total');
+    const countEl = document.getElementById('edit-expense-inst-count');
+    const dueEl = document.getElementById('edit-expense-inst-due-date');
+    const amtEl = document.getElementById('edit-expense-amount');
+
+    if (instWrap) instWrap.classList.toggle('hidden', !isInst);
+    // Dynamic validation: never block Direct Purchase when installment fields are hidden/empty
+    if (totalEl) totalEl.required = isInst;
+    if (countEl) countEl.required = isInst;
+    if (dueEl) dueEl.required = isInst;
+
+    if (isInst && !opts.preserveValues) {
+      const curTotal = parseFloat(totalEl?.value || '0') || 0;
+      const stdAmt = parseFloat(amtEl?.value || '0') || 0;
+      if (totalEl && curTotal <= 0 && stdAmt > 0) {
+        totalEl.value = stdAmt.toFixed(2);
+        delete totalEl.dataset.userEdited;
+      }
+      if (countEl && !(parseInt(countEl.value || '0', 10) >= 1)) {
+        countEl.value = '6';
+      }
+      const dpEl = document.getElementById('edit-expense-inst-downpayment');
+      if (dpEl && dpEl.value === '') dpEl.value = '0';
+      const provSel = document.getElementById('edit-expense-inst-provider');
+      const accId = document.getElementById('edit-expense-account')?.value || '';
+      if (provSel && !provSel.dataset.userSelected && window.isCreditCardAccount(accId)) {
+        provSel.value = 'Card Installment';
+      }
+      window.syncEditExpenseInstallmentDueDateDefault();
+      window.handleEditExpenseInstallmentProviderChange();
+      window.recalcEditExpenseInstallmentPreview();
+    } else {
+      window.handleEditExpenseInstallmentProviderChange();
+    }
+
+    if (!opts.allowIneligible) {
+      window.syncEditExpensePurchaseAccountState();
+    } else {
+      const ccHint = document.getElementById('edit-expense-cc-pending-hint');
+      const accId = document.getElementById('edit-expense-account')?.value || '';
+      if (ccHint) ccHint.classList.toggle('hidden', !(!isInst && window.isCreditCardAccount(accId)));
+    }
+    if (typeof window.toggleEditExpenseInstaPayFeeVisibility === 'function') {
+      window.toggleEditExpenseInstaPayFeeVisibility(null, false);
+    }
+  };
+
+  window.resetEditExpenseModalState = function() {
+    const formEl = document.getElementById('edit-expense-form');
+    if (formEl) {
+      delete formEl.dataset.isChildInstallment;
+      delete formEl.dataset.initialPurchaseMode;
+    }
+    const useIpCb = document.getElementById('edit-expense-use-instapay');
+    if (useIpCb) delete useIpCb.dataset.userToggled;
+    const feeEl = document.getElementById('edit-expense-instapay-fee');
+    if (feeEl) { feeEl.value = ''; delete feeEl.dataset.userEdited; }
+    const provSel = document.getElementById('edit-expense-inst-provider');
+    if (provSel) delete provSel.dataset.userSelected;
+    window.resetInstallmentFieldsControl(window.EDIT_EXPENSE_INST_FIELD_CONFIG);
+    window.setEditExpensePurchaseMode('direct', { silent: true, preserveValues: true, allowIneligible: true });
   };
 
   window.toggleUnifiedInstallmentFields = function() {
@@ -4238,6 +4508,42 @@ function fpLocalDateKey(date) {
     setT('lbl-inst-existing-plan', 'اختر الخطة النشطة', 'Select Active Plan');
     setT('form-txn-cc-pending-hint-text', 'مشتريات البطاقة الائتمانية المباشرة تُسجل كمعلقة افتراضياً بدورة تأكيد ٥٥ يوماً.', 'Direct credit card purchases default to Pending with a 55-day confirmation cycle.');
     setT('lbl-filter-txn-status', 'حالة التأكيد', 'Status Filter');
+
+    // Edit Expense Modal parity i18n
+    setT('lbl-edit-expense-title', 'تعديل سجل المصروف', 'Modify Expense Log');
+    setT('lbl-edit-income-title', 'تعديل سجل الدخل', 'Modify Income Log');
+    setT('lbl-edit-expense-date', 'تاريخ العملية', 'Transaction Date');
+    setT('lbl-edit-expense-account', 'حساب الدفع', 'Payment Account');
+    setT('lbl-edit-expense-purchase-mode', 'نمط الشراء', 'Purchase Mode');
+    setT('lbl-edit-mode-direct', 'شراء مباشر', 'Direct Purchase');
+    setT('lbl-edit-mode-installment', 'خطة تقسيط', 'Installment Plan');
+    setT('lbl-edit-inst-provider', 'مزود التقسيط', 'Installment Provider');
+    setT('lbl-edit-inst-total', 'إجمالي السعر / الأصل', 'Total Price / Principal');
+    setT('lbl-edit-inst-downpayment', 'المقدم المدفوع (ج.م)', 'Down Payment Paid (EGP)');
+    setT('lbl-edit-inst-tenure', 'عدد الأشهر', 'Tenure (Months)');
+    setT('lbl-edit-inst-fee', 'مصاريف إدارية / فائدة', 'Admin Fee / APR (Opt.)');
+    setT('lbl-edit-inst-remaining', 'الرصيد المتبقي (ج.م)', 'Remaining Balance (EGP)');
+    setT('lbl-edit-inst-monthly', 'القسط الشهري', 'Monthly Installment');
+    setT('lbl-edit-inst-due-date', 'تاريخ أول قسط', 'First Billing Date');
+    setT('lbl-edit-expense-category', 'الفئة', 'Category');
+    setT('lbl-edit-expense-subcategory', 'الفئة الفرعية', 'Subcategory');
+    setT('lbl-edit-expense-amount', 'المبلغ (ج.م)', 'Amount (EGP)');
+    setT('lbl-edit-expense-desc', 'الوصف', 'Description');
+    setT('lbl-edit-expense-channel', 'قناة الطلب', 'Ordering Channel');
+    setT('lbl-edit-expense-order-fee', 'رسوم التوصيل / الضريبة (ج.م)', 'Delivery / Tax Fee (EGP)');
+    setT('lbl-edit-expense-status', 'حالة التأكيد', 'Confirmation Status');
+    setT('lbl-edit-expense-due-date', 'تاريخ الاستحقاق (اختياري)', 'Due Date (Optional)');
+    setT('btn-edit-expense-cancel', 'إلغاء', 'Cancel');
+    setT('btn-edit-expense-save', 'حفظ التعديلات', 'Save Modifications');
+    setT('edit-expense-cc-pending-hint-text', 'مشتريات البطاقة الائتمانية المباشرة تُسجل كمعلقة افتراضياً بدورة تأكيد ٥٥ يوماً.', 'Direct credit card purchases default to Pending with a 55-day confirmation cycle.');
+
+    const editCustomProv = document.getElementById('edit-expense-inst-provider-custom');
+    if (editCustomProv) editCustomProv.placeholder = isAr ? 'أدخل اسم مزود التقسيط...' : 'Enter custom provider name...';
+    const editStatusSel = document.getElementById('edit-expense-status');
+    if (editStatusSel && editStatusSel.options.length >= 2) {
+      editStatusSel.options[0].textContent = isAr ? '✓ مؤكد' : '✓ Confirmed';
+      editStatusSel.options[1].textContent = isAr ? '⏳ معلق' : '⏳ Pending';
+    }
 
     const instModeSel = document.getElementById('form-txn-inst-mode');
     if (instModeSel && instModeSel.options.length >= 2) {
@@ -4906,6 +5212,7 @@ function fpLocalDateKey(date) {
       principalAmount: math.principal,
       adminFee: math.adminFee,
       feeMode: math.feeMode,
+      feeInputVal: Math.max(0, parseFloat(feeVal) || 0),
       totalAmount: math.totalAmount,
       downPayment: math.downPayment,
       paidAmount: 0,
@@ -4913,6 +5220,7 @@ function fpLocalDateKey(date) {
       installmentCount: math.tenure,
       monthlyAmount: monthlyAmt,
       startDate: date,
+      firstDueDate: startDue,
       nextDueDate: startDue,
       status: 'active',
       linkedTransactionIds: [],
@@ -4984,7 +5292,10 @@ function fpLocalDateKey(date) {
             principal: math.principal,
             adminFee: math.adminFee,
             feeMode: math.feeMode,
-            downPayment: math.downPayment
+            feeInputVal: plan.feeInputVal,
+            downPayment: math.downPayment,
+            monthlyAmount: monthlyAmt,
+            firstDueDate: startDue
           }
         }, 0);
       }
@@ -5640,6 +5951,9 @@ function fpLocalDateKey(date) {
       const el = document.getElementById(id);
       if (el) el.classList.add('hidden');
     });
+    if (typeof window.resetEditExpenseModalState === 'function') {
+      window.resetEditExpenseModalState();
+    }
   };
 
   window.syncRentOptionForEdit = function(selectEl, shouldHaveRent, catValue = 'Rent') {
@@ -5695,8 +6009,13 @@ function fpLocalDateKey(date) {
     }
     const role = window.getPropertyRole();
     const txnAccId = txn.paymentMethodId || txn.accountId || '';
+    const calDate = window.normalizeCalendarDateKey(txn.date) || window.toLocalIsoDate(new Date());
+    const calDueDate = window.normalizeCalendarDateKey(txn.dueDate);
 
     if (txn.type === 'expense') {
+      if (typeof window.resetEditExpenseModalState === 'function') {
+        window.resetEditExpenseModalState();
+      }
       document.getElementById('edit-expense-modal').classList.remove('hidden');
       document.getElementById('edit-income-modal').classList.add('hidden');
 
@@ -5704,11 +6023,11 @@ function fpLocalDateKey(date) {
       window.populateEditCategorySelect(expCategorySelect, 'expense', txn.category);
       window.syncRentOptionForEdit(expCategorySelect, true, 'Rent');
       document.getElementById('edit-expense-id').value = txn.id;
-      document.getElementById('edit-expense-date').value = txn.date;
+      document.getElementById('edit-expense-date').value = calDate;
       document.getElementById('edit-expense-category').value = txn.category;
       window.updateSubcategoryOptions(txn.category, txn.subcategory || '', 'edit-expense-subcategory');
       document.getElementById('edit-expense-amount').value = txn.amount;
-      document.getElementById('edit-expense-desc').value = txn.description;
+      document.getElementById('edit-expense-desc').value = txn.description || '';
       const editChannelEl = document.getElementById('edit-expense-channel');
       if (editChannelEl) {
         const extractedCh = window.extractOrderingChannel ? window.extractOrderingChannel(txn) : '';
@@ -5763,7 +6082,70 @@ function fpLocalDateKey(date) {
       const statusSel = document.getElementById('edit-expense-status');
       const dueDateIn = document.getElementById('edit-expense-due-date');
       if (statusSel) statusSel.value = window.isPendingTransaction(txn) ? 'pending' : 'confirmed';
-      if (dueDateIn) dueDateIn.value = txn.dueDate || '';
+      if (dueDateIn) dueDateIn.value = calDueDate;
+
+      // Hydrate Purchase Mode & Installment fields from existing transaction / linked plan
+      const linkedPlan = txn.installmentPlanId
+        ? (window.installmentPlans || []).find(p => p && p.id === txn.installmentPlanId)
+        : null;
+      const meta = (txn.installmentMeta && typeof txn.installmentMeta === 'object') ? txn.installmentMeta : {};
+      const isInstallmentTxn = (txn.purchaseMode === 'installment') || Boolean(txn.installmentPlanId) || Boolean(linkedPlan);
+      const initialMode = isInstallmentTxn ? 'installment' : 'direct';
+
+      const formEl = document.getElementById('edit-expense-form');
+      if (formEl) {
+        formEl.dataset.initialPurchaseMode = initialMode;
+        const isChildInstallment = Boolean(
+          linkedPlan &&
+          !meta.isPlanAnchor &&
+          (txn.installmentNumber || (Array.isArray(linkedPlan.linkedTransactionIds) && linkedPlan.linkedTransactionIds.length > 1))
+        );
+        formEl.dataset.isChildInstallment = isChildInstallment ? '1' : '0';
+      }
+
+      if (isInstallmentTxn) {
+        const principalVal = linkedPlan?.principalAmount ?? meta.principal ?? txn.amount;
+        const dpVal = linkedPlan?.downPayment ?? meta.downPayment ?? 0;
+        const tenureVal = txn.installmentCount || meta.installmentCount || linkedPlan?.installmentCount || 6;
+        const feeModeVal = linkedPlan?.feeMode || meta.feeMode || 'flat';
+        let feeInputVal = linkedPlan?.feeInputVal ?? meta.feeInputVal;
+        if (feeInputVal === undefined) {
+          const rawAdminFee = parseFloat(linkedPlan?.adminFee ?? meta.adminFee ?? 0) || 0;
+          if (feeModeVal === 'apr' && rawAdminFee > 0) {
+            const financedBase = Math.max(0, (parseFloat(principalVal) || 0) - (parseFloat(dpVal) || 0));
+            feeInputVal = (financedBase > 0 && tenureVal > 0)
+              ? Number(((rawAdminFee / (financedBase * (tenureVal / 12))) * 100).toFixed(2))
+              : 0;
+          } else {
+            feeInputVal = rawAdminFee;
+          }
+        }
+        const firstDueVal = window.normalizeCalendarDateKey(
+          meta.firstDueDate || linkedPlan?.firstDueDate || linkedPlan?.nextDueDate || calDueDate || window.addLocalMonths(calDate, 1)
+        ) || window.addLocalMonths(calDate, 1);
+
+        window.hydrateInstallmentFieldsControl(window.EDIT_EXPENSE_INST_FIELD_CONFIG, {
+          provider: meta.provider || linkedPlan?.provider || '',
+          defaultProvider: window.isCreditCardAccount(txnAccId) ? 'Card Installment' : 'Halan / MNT-Halan',
+          principal: principalVal,
+          downPayment: dpVal,
+          tenure: tenureVal,
+          feeVal: feeInputVal,
+          feeMode: feeModeVal,
+          remaining: linkedPlan?.remainingAmount ?? meta.remainingAmount,
+          monthly: linkedPlan?.monthlyAmount ?? meta.monthlyAmount ?? (meta.isDownPayment ? undefined : txn.amount),
+          firstDueDate: firstDueVal
+        });
+      }
+
+      if (typeof window.applyPurchaseFlowI18n === 'function') {
+        window.applyPurchaseFlowI18n();
+      }
+      window.setEditExpensePurchaseMode(initialMode, {
+        silent: true,
+        preserveValues: isInstallmentTxn,
+        allowIneligible: isInstallmentTxn
+      });
     } else {
       document.getElementById('edit-income-modal').classList.remove('hidden');
       document.getElementById('edit-expense-modal').classList.add('hidden');
@@ -5772,7 +6154,7 @@ function fpLocalDateKey(date) {
       window.populateEditCategorySelect(incCategorySelect, 'income', txn.category);
       window.syncRentOptionForEdit(incCategorySelect, role === 'landlord' || role === 'both' || txn.category === 'Rental Income', 'Rental Income');
       document.getElementById('edit-income-id').value = txn.id;
-      document.getElementById('edit-income-date').value = txn.date;
+      document.getElementById('edit-income-date').value = calDate;
       document.getElementById('edit-income-category').value = txn.category;
       window.updateSubcategoryOptions(txn.category, txn.subcategory || '', 'edit-income-subcategory');
       document.getElementById('edit-income-amount').value = txn.amount;
@@ -5790,20 +6172,105 @@ function fpLocalDateKey(date) {
       return;
     }
     const id = document.getElementById('edit-expense-id').value;
-    const date = document.getElementById('edit-expense-date').value;
+    const rawDate = document.getElementById('edit-expense-date').value;
+    const date = window.normalizeCalendarDateKey(rawDate);
     const category = document.getElementById('edit-expense-category').value;
     const subcategory = document.getElementById('edit-expense-subcategory')?.value || '';
     const amount = parseFloat(document.getElementById('edit-expense-amount').value);
     const desc = document.getElementById('edit-expense-desc').value.trim();
     const accountId = document.getElementById('edit-expense-account')?.value || '';
+    const purchaseMode = (document.getElementById('edit-expense-purchase-mode')?.value === 'installment') ? 'installment' : 'direct';
 
     const index = window.transactions.findIndex(t => t.id === id);
     if (index !== -1) {
+      if (!date) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Please select a valid transaction date.', 'error');
+        return;
+      }
       if (!window.isFiniteMoney(amount, false)) {
         if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a valid finite amount greater than zero.', 'error');
         return;
       }
+
+      // Dynamic validation for Installment mode only (never blocks Direct Purchase)
+      let instPayload = null;
+      if (purchaseMode === 'installment') {
+        const isAr = window.getAppLanguageSafe() === 'ar';
+        if (!window.isInstallmentEligibleAccount(accountId)) {
+          if (typeof window.triggerToast === 'function') {
+            window.triggerToast(isAr ? 'خطط التقسيط متاحة للحسابات البنكية والمحافظ والبطاقات فقط.' : 'Installment plans require a bank, wallet, or card account.', 'warning');
+          }
+          return;
+        }
+        const provSel = document.getElementById('edit-expense-inst-provider')?.value || 'Card Installment';
+        const customProv = (document.getElementById('edit-expense-inst-provider-custom')?.value || '').trim();
+        if (provSel === 'Custom' && !customProv) {
+          if (typeof window.triggerToast === 'function') {
+            window.triggerToast(isAr ? 'يرجى إدخال اسم مزود التقسيط المخصص.' : 'Please enter a custom installment provider name.', 'error');
+          }
+          return;
+        }
+        const provider = (provSel === 'Custom') ? customProv : provSel;
+        const principal = parseFloat(document.getElementById('edit-expense-inst-total')?.value || '0');
+        const dpRaw = document.getElementById('edit-expense-inst-downpayment')?.value ?? '0';
+        const downPayment = dpRaw === '' ? 0 : parseFloat(dpRaw);
+        const tenure = parseInt(document.getElementById('edit-expense-inst-count')?.value || '0', 10);
+        const feeRaw = document.getElementById('edit-expense-inst-fee')?.value ?? '0';
+        const feeVal = feeRaw === '' ? 0 : parseFloat(feeRaw);
+        const feeMode = document.getElementById('edit-expense-inst-fee-mode')?.value === 'apr' ? 'apr' : 'flat';
+        const remEl = document.getElementById('edit-expense-inst-remaining');
+        const monEl = document.getElementById('edit-expense-inst-monthly');
+        const remainingOverride = (remEl && remEl.dataset.userEdited === '1' && remEl.value !== '') ? remEl.value : undefined;
+        const monthlyOverride = (monEl && monEl.dataset.userEdited === '1' && monEl.value !== '') ? monEl.value : undefined;
+        const firstDueDate = window.normalizeCalendarDateKey(document.getElementById('edit-expense-inst-due-date')?.value) || window.addLocalMonths(date, 1);
+
+        if (!window.isFiniteMoney(principal, false)) {
+          if (typeof window.triggerToast === 'function') {
+            window.triggerToast(isAr ? 'يرجى إدخال إجمالي سعر/أصل أكبر من صفر.' : 'Please enter a Total Price / Principal greater than zero.', 'error');
+          }
+          return;
+        }
+        if (!window.isFiniteMoney(downPayment, true) || !window.isFiniteMoney(feeVal, true)) {
+          if (typeof window.triggerToast === 'function') {
+            window.triggerToast(isAr ? 'يرجى إدخال قيم صحيحة للمقدم والرسوم.' : 'Please enter valid non-negative down payment and fee amounts.', 'error');
+          }
+          return;
+        }
+        if (!Number.isInteger(tenure) || tenure < 1 || tenure > 120) {
+          if (typeof window.triggerToast === 'function') {
+            window.triggerToast(isAr ? 'يرجى إدخال عدد أشهر صحيح (١–١٢٠).' : 'Please enter a valid number of months (1–120).', 'error');
+          }
+          return;
+        }
+        if (remainingOverride !== undefined && !window.isFiniteMoney(remainingOverride, true)) {
+          if (typeof window.triggerToast === 'function') {
+            window.triggerToast(isAr ? 'يرجى إدخال رصيد متبقي صحيح.' : 'Please enter a valid remaining balance.', 'error');
+          }
+          return;
+        }
+        if (monthlyOverride !== undefined && !window.isFiniteMoney(monthlyOverride, true)) {
+          if (typeof window.triggerToast === 'function') {
+            window.triggerToast(isAr ? 'يرجى إدخال قيمة قسط شهري صحيحة.' : 'Please enter a valid monthly payment amount.', 'error');
+          }
+          return;
+        }
+
+        const math = window.computeInstallmentMath(principal, downPayment, tenure, feeVal, feeMode, remainingOverride);
+        const monthlyAmt = (monthlyOverride !== undefined)
+          ? Math.max(0, Math.round(parseFloat(monthlyOverride) * 100) / 100)
+          : math.monthly;
+
+        instPayload = {
+          provider: window.sanitizeSensitiveMetadataText(provider, 60),
+          feeVal: Math.max(0, feeVal),
+          math,
+          monthlyAmt,
+          firstDueDate
+        };
+      }
+
       const txn = window.transactions[index];
+      const oldPlanId = txn.installmentPlanId || '';
       const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(category) : category;
       const notesEl = document.getElementById('edit-expense-notes');
       const channelEl = document.getElementById('edit-expense-channel');
@@ -5834,17 +6301,143 @@ function fpLocalDateKey(date) {
           delete txn.snoozedUntil;
         }
       }
-      if (dueDateIn) {
-        const nextDue = (dueDateIn.value || '').trim();
-        if (nextDue) {
-          txn.dueDate = nextDue;
-        } else if (txn.status === 'pending' && window.isCreditCardAccount(accountId) && !txn.installmentPlanId) {
-          txn.thresholdDays = Number(txn.thresholdDays) || window.CC_THRESHOLD_DAYS || 55;
-          txn.dueDate = window.addLocalDays(date, txn.thresholdDays);
-        } else {
-          delete txn.dueDate;
+
+      const rawDueVal = dueDateIn ? window.normalizeCalendarDateKey(dueDateIn.value) : window.normalizeCalendarDateKey(txn.dueDate);
+      if (purchaseMode === 'direct') {
+        txn.purchaseMode = 'direct';
+        if (dueDateIn) {
+          if (rawDueVal) {
+            txn.dueDate = rawDueVal;
+            if (txn.status === 'pending' && window.isCreditCardAccount(accountId)) {
+              txn.thresholdDays = Number(txn.thresholdDays) || window.CC_THRESHOLD_DAYS || 55;
+            }
+          } else if (txn.status === 'pending' && window.isCreditCardAccount(accountId)) {
+            txn.thresholdDays = Number(txn.thresholdDays) || window.CC_THRESHOLD_DAYS || 55;
+            txn.dueDate = window.addLocalDays(date, txn.thresholdDays);
+          } else {
+            delete txn.dueDate;
+          }
         }
+        // Installment -> Direct: clear stale installment schedule/plan metadata while preserving amount/account/category/reminder metadata
+        delete txn.installmentPlanId;
+        delete txn.installmentMeta;
+        delete txn.installmentNumber;
+        delete txn.installmentCount;
+
+        if (oldPlanId) {
+          (window.transactions || []).forEach(other => {
+            if (
+              other &&
+              other.id !== txn.id &&
+              other.installmentPlanId === oldPlanId &&
+              (other.linkedMainTxnId === txn.id || (txn.transferGroupId && other.transferGroupId === txn.transferGroupId) || (txn.orderGroupId && other.orderGroupId === txn.orderGroupId))
+            ) {
+              delete other.installmentPlanId;
+            }
+          });
+          if (Array.isArray(window.installmentPlans)) {
+            const oldPlanIdx = window.installmentPlans.findIndex(p => p && p.id === oldPlanId);
+            if (oldPlanIdx !== -1) {
+              const oldPlan = window.installmentPlans[oldPlanIdx];
+              if (Array.isArray(oldPlan.linkedTransactionIds)) {
+                oldPlan.linkedTransactionIds = oldPlan.linkedTransactionIds.filter(lid => lid !== txn.id);
+              }
+              window.recalculateInstallmentPlan(oldPlan);
+              if (oldPlan.originTxnId === txn.id && (!oldPlan.linkedTransactionIds || oldPlan.linkedTransactionIds.length === 0)) {
+                window.installmentPlans.splice(oldPlanIdx, 1);
+              }
+              window.saveInstallmentPlansDatabase();
+            }
+          }
+        }
+      } else {
+        // Installment mode (Direct -> Installment or Installment -> Installment)
+        txn.purchaseMode = 'installment';
+        txn.installmentCount = instPayload.math.tenure;
+        if (dueDateIn) {
+          if (rawDueVal) {
+            txn.dueDate = rawDueVal;
+          } else if (txn.status === 'pending') {
+            txn.dueDate = instPayload.firstDueDate;
+          } else {
+            delete txn.dueDate;
+          }
+        }
+
+        if (!Array.isArray(window.installmentPlans)) window.installmentPlans = [];
+        let linkedPlan = oldPlanId ? window.installmentPlans.find(p => p && p.id === oldPlanId) : null;
+        if (linkedPlan) {
+          linkedPlan.provider = instPayload.provider;
+          linkedPlan.accountId = accountId;
+          linkedPlan.paymentMethodId = accountId;
+          linkedPlan.principalAmount = instPayload.math.principal;
+          linkedPlan.downPayment = instPayload.math.downPayment;
+          linkedPlan.adminFee = instPayload.math.adminFee;
+          linkedPlan.feeMode = instPayload.math.feeMode;
+          linkedPlan.feeInputVal = instPayload.feeVal;
+          linkedPlan.installmentCount = instPayload.math.tenure;
+          linkedPlan.monthlyAmount = instPayload.monthlyAmt;
+          linkedPlan.totalAmount = instPayload.math.totalAmount;
+          linkedPlan.firstDueDate = instPayload.firstDueDate;
+          linkedPlan.nextDueDate = instPayload.firstDueDate;
+          if (linkedPlan.originTxnId === txn.id || (Array.isArray(linkedPlan.linkedTransactionIds) && linkedPlan.linkedTransactionIds.length <= 1)) {
+            linkedPlan.category = cleanCat;
+            linkedPlan.providerCategoryId = cleanCat;
+            linkedPlan.title = window.sanitizeSensitiveMetadataText(safeDesc || `${cleanCat} (${instPayload.provider})`, 140);
+          }
+        } else {
+          const planTitle = window.sanitizeSensitiveMetadataText(safeDesc || `${cleanCat} (${instPayload.provider})`, 140);
+          linkedPlan = {
+            id: 'inst_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            title: planTitle,
+            category: cleanCat,
+            provider: instPayload.provider,
+            providerCategoryId: cleanCat,
+            principalAmount: instPayload.math.principal,
+            adminFee: instPayload.math.adminFee,
+            feeMode: instPayload.math.feeMode,
+            feeInputVal: instPayload.feeVal,
+            totalAmount: instPayload.math.totalAmount,
+            downPayment: instPayload.math.downPayment,
+            paidAmount: 0,
+            remainingAmount: instPayload.math.remaining,
+            installmentCount: instPayload.math.tenure,
+            monthlyAmount: instPayload.monthlyAmt,
+            startDate: date,
+            firstDueDate: instPayload.firstDueDate,
+            nextDueDate: instPayload.firstDueDate,
+            status: 'active',
+            linkedTransactionIds: [txn.id],
+            originTxnId: txn.id,
+            accountId,
+            paymentMethodId: accountId,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          };
+          window.installmentPlans.unshift(linkedPlan);
+        }
+
+        const existingMeta = (txn.installmentMeta && typeof txn.installmentMeta === 'object') ? txn.installmentMeta : {};
+        txn.installmentPlanId = linkedPlan.id;
+        txn.installmentMeta = {
+          ...existingMeta,
+          provider: instPayload.provider,
+          planId: linkedPlan.id,
+          planTitle: linkedPlan.title,
+          installmentCount: instPayload.math.tenure,
+          principal: instPayload.math.principal,
+          downPayment: instPayload.math.downPayment,
+          adminFee: instPayload.math.adminFee,
+          feeMode: instPayload.math.feeMode,
+          feeInputVal: instPayload.feeVal,
+          monthlyAmount: instPayload.monthlyAmt,
+          firstDueDate: instPayload.firstDueDate,
+          ...(linkedPlan.originTxnId === txn.id ? { isPlanAnchor: true } : {})
+        };
+        window.recalculateInstallmentPlan(linkedPlan);
+        window.saveInstallmentPlansDatabase();
       }
+
       if (nextNotes) txn.notes = nextNotes;
       else if (notesEl || channelEl) delete txn.notes;
       if (nextChannel) txn.tags = window.upsertOrderingChannelInTags(txn.tags, nextChannel);
@@ -5877,6 +6470,8 @@ function fpLocalDateKey(date) {
             pTxn.paymentMethodId = accountId;
             pTxn.description = feeDesc;
             pTxn.transferGroupId = groupId;
+            if (txn.installmentPlanId) pTxn.installmentPlanId = txn.installmentPlanId;
+            else delete pTxn.installmentPlanId;
             if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
               window.ForecasterSupabase.upsertTransaction(pTxn);
             }
@@ -5944,6 +6539,8 @@ function fpLocalDateKey(date) {
             oFeeTxn.paymentMethodId = accountId;
             oFeeTxn.description = oFeeDesc;
             oFeeTxn.orderGroupId = oGroupId;
+            if (txn.installmentPlanId) oFeeTxn.installmentPlanId = txn.installmentPlanId;
+            else delete oFeeTxn.installmentPlanId;
             if (nextNotes) oFeeTxn.notes = nextNotes;
             if (nextChannel) oFeeTxn.tags = window.upsertOrderingChannelInTags(oFeeTxn.tags, nextChannel);
             if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
@@ -5964,6 +6561,7 @@ function fpLocalDateKey(date) {
               orderGroupId: oGroupId,
               isOrderFee: true,
               linkedMainTxnId: txn.id,
+              ...(txn.installmentPlanId ? { installmentPlanId: txn.installmentPlanId } : {}),
               ...(nextNotes ? { notes: nextNotes } : {}),
               ...(nextChannel ? { tags: window.upsertOrderingChannelInTags(undefined, nextChannel) } : {})
             });
@@ -5999,13 +6597,14 @@ function fpLocalDateKey(date) {
       if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
         window.ForecasterSupabase.upsertTransaction(txn);
       }
-      if (txn.installmentPlanId && typeof window.recalculateAllInstallmentPlans === 'function') {
+      if ((oldPlanId || txn.installmentPlanId) && typeof window.recalculateAllInstallmentPlans === 'function') {
         window.recalculateAllInstallmentPlans();
       }
       window.triggerToast("Expense modified successfully!", "success");
     }
     window.closeModal();
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
+    if (typeof window.renderPendingDueBanner === 'function') window.renderPendingDueBanner();
   };
 
   window.handleEditIncomeSubmit = function(e) {

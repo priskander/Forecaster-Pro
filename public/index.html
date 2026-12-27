@@ -2864,58 +2864,151 @@
   <!-- Settings & Preferences are consolidated into the User Profile Dropdown and #unified-settings-modal -->
 
   <!-- =================== DIALOG MODALS OVERLAY SYSTEM =================== -->
-  <div class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4" id="custom-modal" style="display: none;">
+  <div class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-2 sm:p-4" id="custom-modal" style="display: none;">
     <!-- EDIT EXPENSE MODAL -->
-    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl relative text-slate-900 dark:text-white" id="edit-expense-modal">
-      <h3 class="text-base font-black mb-4"><i class="fa-solid fa-pen-to-square mr-2 text-blue-600"></i>Modify Expense Log</h3>
-      <form class="space-y-4" id="edit-expense-form" onsubmit="handleEditExpenseSubmit(event)">
-        <input id="edit-expense-id" type="hidden"/>
-        <div><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Transaction Date</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-date" required="" type="date"/></div>
-        <div>
-          <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Category</label>
-          <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-category" required="" onchange="window.handleEditCategoryChange('expense')">
-            <option value="Groceries">🥦 Groceries</option><option value="Utilities">Utilities</option><option value="Rent">Rent</option><option value="Entertainment">Entertainment</option><option value="Medical">💊 Medical</option><option value="God Savings">God Savings</option><option value="Tobacco">🚬 Tobacco</option><option value="Pet Supplies">Pet Supplies</option><option value="Transportation">🚗 Transportation</option><option value="Subscriptions">📺 Subscriptions</option><option value="Education">🎓 Education</option><option value="Savings / Investments">💰 Savings / Investments</option><option value="Fast Food / Work Meals">🍔 Fast Food / Work Meals</option><option value="Others">Others</option>
-          </select>
+    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full shadow-2xl relative text-slate-900 dark:text-white overflow-hidden" id="edit-expense-modal" role="dialog" aria-modal="true" aria-labelledby="lbl-edit-expense-title">
+      <form class="flex flex-col max-h-[90dvh] min-h-0" id="edit-expense-form" onsubmit="handleEditExpenseSubmit(event)">
+        <div class="shrink-0 flex items-center justify-between gap-2 px-4 sm:px-6 pt-4 pb-3 border-b border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-800">
+          <h3 class="text-base font-black flex items-center gap-2 min-w-0">
+            <i class="fa-solid fa-pen-to-square text-blue-600 shrink-0"></i>
+            <span id="lbl-edit-expense-title" class="truncate">Modify Expense Log</span>
+          </h3>
+          <button type="button" onclick="closeModal()" class="min-w-[44px] min-h-[44px] -me-2 inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60 transition cursor-pointer text-xl leading-none" aria-label="Close">&times;</button>
         </div>
-        <div>
-          <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Subcategory</label>
-          <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-subcategory"></select>
-        </div>
-        <div class="hidden" id="edit-expense-utility-wrap"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Utility Type</label><select class="utility-type-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-utility-type"></select></div>
-        <div class="hidden" id="edit-expense-utility-duedate-wrap"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Due Date</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-utility-duedate" type="date"/></div>
-        <div><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Amount (EGP)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-amount" min="0.01" oninput="window.handleEditExpenseAmountInstaPaySync?.()" required="" step="0.01" type="number"/></div>
-        <div><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Description</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-desc" type="text"/></div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" id="edit-expense-order-wrap">
-          <div><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-channel">Ordering Channel</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-medium" id="edit-expense-channel" list="ordering-channel-presets" maxlength="64" placeholder="Talabat, Carrefour..." type="text"/></div>
-          <div id="edit-expense-order-fee-wrap"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-order-fee">Delivery / Tax Fee (EGP)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-order-fee" min="0" placeholder="0.00" step="0.01" type="number"/></div>
-        </div>
-        <div>
-          <div class="flex items-center justify-between mb-1">
-            <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400">Payment Account</label>
-            <label class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-600 dark:text-amber-400 cursor-pointer select-none" id="edit-expense-use-instapay-label">
-              <input class="rounded border-slate-300 text-amber-600 focus:ring-amber-500" id="edit-expense-use-instapay" onchange="this.dataset.userToggled='1'; window.toggleEditExpenseInstaPayFeeVisibility?.()" type="checkbox"/>
-              <span>⚡ Via InstaPay</span>
-            </label>
+        <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar px-4 sm:px-6 py-4 space-y-4">
+          <input id="edit-expense-id" type="hidden"/>
+          <div class="min-w-0">
+            <label id="lbl-edit-expense-date" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-date">Transaction Date</label>
+            <input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-date" required="" type="date" onchange="window.syncEditExpenseInstallmentDueDateDefault?.()"/>
           </div>
-          <select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-account" onchange="window.onEditExpenseAccountChange?.()"></select>
-        </div>
-        <div class="hidden" id="edit-expense-instapay-fee-wrap"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Linked InstaPay Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(0.1%, min 0.50 / max 20)</span></label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-instapay-fee" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/></div>
-        <div class="grid grid-cols-2 gap-3" id="edit-expense-status-wrap">
-          <div>
-            <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Confirmation Status</label>
-            <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-status">
-              <option value="confirmed">✓ Confirmed</option>
-              <option value="pending">⏳ Pending</option>
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <label id="lbl-edit-expense-account" class="block text-xs font-semibold text-slate-500 dark:text-slate-400" for="edit-expense-account">Payment Account</label>
+              <label class="inline-flex items-center gap-1.5 min-h-[32px] text-[11px] font-bold text-amber-600 dark:text-amber-400 cursor-pointer select-none" id="edit-expense-use-instapay-label">
+                <input class="rounded border-slate-300 text-amber-600 focus:ring-amber-500 w-4 h-4" id="edit-expense-use-instapay" onchange="this.dataset.userToggled='1'; window.toggleEditExpenseInstaPayFeeVisibility?.()" type="checkbox"/>
+                <span>⚡ Via InstaPay</span>
+              </label>
+            </div>
+            <select class="payment-account-select w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold text-slate-800 dark:text-slate-100" id="edit-expense-account" onchange="window.onEditExpenseAccountChange?.()"></select>
+            <div id="edit-expense-cc-pending-hint" class="hidden mt-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] font-semibold text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
+              <span>💳</span>
+              <span id="edit-expense-cc-pending-hint-text">Direct credit card purchases default to Pending with a 55-day confirmation cycle.</span>
+            </div>
+          </div>
+          <div class="hidden min-w-0" id="edit-expense-instapay-fee-wrap">
+            <label id="lbl-edit-expense-instapay-fee" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-instapay-fee">Linked InstaPay Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(0.1%, min 0.50 / max 20)</span></label>
+            <input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-instapay-fee" inputmode="decimal" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/>
+          </div>
+          <!-- PURCHASE MODE (Parity with Add Transaction; decoupled from Category) -->
+          <div id="edit-expense-purchase-mode-wrap" class="space-y-1.5 min-w-0">
+            <label id="lbl-edit-expense-purchase-mode" class="block text-xs font-bold text-slate-500 dark:text-slate-400">Purchase Mode</label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button type="button" id="edit-expense-mode-direct" onclick="window.setEditExpensePurchaseMode('direct')" aria-pressed="true" class="w-full min-h-[44px] py-2.5 px-3 border-2 border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer">
+                <span>💳</span> <span id="lbl-edit-mode-direct">Direct Purchase</span>
+              </button>
+              <button type="button" id="edit-expense-mode-installment" onclick="window.setEditExpensePurchaseMode('installment')" aria-pressed="false" class="w-full min-h-[44px] py-2.5 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer">
+                <span>📆</span> <span id="lbl-edit-mode-installment">Installment Plan</span>
+              </button>
+            </div>
+            <input type="hidden" id="edit-expense-purchase-mode" value="direct"/>
+          </div>
+          <!-- EXPANDABLE INSTALLMENT PLAN FIELDS -->
+          <div id="edit-expense-installment-wrap" class="hidden p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-2.5 min-w-0">
+            <div class="min-w-0">
+              <label id="lbl-edit-inst-provider" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-provider">Installment Provider</label>
+              <select id="edit-expense-inst-provider" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100" onchange="this.dataset.userSelected='1'; window.handleEditExpenseInstallmentProviderChange?.()">
+                <option value="Halan / MNT-Halan">💳 Halan / MNT-Halan</option>
+                <option value="Fawry">🧾 Fawry</option>
+                <option value="ValU">💠 ValU</option>
+                <option value="Card Installment">🏦 Card Installment</option>
+                <option value="Custom">✨ Custom Provider</option>
+              </select>
+            </div>
+            <div id="edit-expense-inst-provider-custom-wrap" class="hidden min-w-0">
+              <input id="edit-expense-inst-provider-custom" type="text" maxlength="60" placeholder="Enter custom provider name..." class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div class="min-w-0">
+                <label id="lbl-edit-inst-total" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-total">Total Price / Principal</label>
+                <input id="edit-expense-inst-total" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcEditExpenseInstallmentPreview?.('principal')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+              </div>
+              <div class="min-w-0">
+                <label id="lbl-edit-inst-downpayment" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-downpayment">Down Payment Paid (EGP)</label>
+                <input id="edit-expense-inst-downpayment" type="number" inputmode="decimal" min="0" step="0.01" value="0" oninput="window.recalcEditExpenseInstallmentPreview?.('downpayment')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div class="min-w-0">
+                <label id="lbl-edit-inst-tenure" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-count">Tenure (Months)</label>
+                <input id="edit-expense-inst-count" type="number" inputmode="numeric" min="1" max="120" step="1" value="6" oninput="window.recalcEditExpenseInstallmentPreview?.('tenure')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+              </div>
+              <div class="min-w-0">
+                <label id="lbl-edit-inst-fee" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-fee">Admin Fee / APR (Opt.)</label>
+                <div class="flex gap-1.5">
+                  <input id="edit-expense-inst-fee" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0" oninput="window.recalcEditExpenseInstallmentPreview?.('fee')" class="w-full min-w-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                  <select id="edit-expense-inst-fee-mode" onchange="window.recalcEditExpenseInstallmentPreview?.('fee')" class="shrink-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2 text-[11px] font-bold">
+                    <option value="flat">EGP</option>
+                    <option value="apr">% APR</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div class="min-w-0">
+                <label id="lbl-edit-inst-remaining" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-remaining">Remaining Balance (EGP)</label>
+                <input id="edit-expense-inst-remaining" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcEditExpenseInstallmentPreview?.('remaining')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+              </div>
+              <div class="min-w-0">
+                <label id="lbl-edit-inst-monthly" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-monthly">Monthly Installment</label>
+                <input id="edit-expense-inst-monthly" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+              </div>
+            </div>
+            <div class="min-w-0">
+              <label id="lbl-edit-inst-due-date" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-due-date">First Billing Date</label>
+              <input id="edit-expense-inst-due-date" type="date" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+            </div>
+          </div>
+          <div class="min-w-0">
+            <label id="lbl-edit-expense-category" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-category">Category</label>
+            <select class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-category" required="" onchange="window.handleEditCategoryChange('expense')">
+              <option value="Groceries">🥦 Groceries</option><option value="Utilities">Utilities</option><option value="Rent">Rent</option><option value="Entertainment">Entertainment</option><option value="Medical">💊 Medical</option><option value="God Savings">God Savings</option><option value="Tobacco">🚬 Tobacco</option><option value="Pet Supplies">Pet Supplies</option><option value="Transportation">🚗 Transportation</option><option value="Subscriptions">📺 Subscriptions</option><option value="Education">🎓 Education</option><option value="Savings / Investments">💰 Savings / Investments</option><option value="Fast Food / Work Meals">🍔 Fast Food / Work Meals</option><option value="Others">Others</option>
             </select>
           </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Due Date (Optional)</label>
-            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-due-date" type="date"/>
+          <div class="min-w-0">
+            <label id="lbl-edit-expense-subcategory" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-subcategory">Subcategory</label>
+            <select class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-subcategory"></select>
+          </div>
+          <div class="hidden min-w-0" id="edit-expense-utility-wrap"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Utility Type</label><select class="utility-type-select w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-utility-type"></select></div>
+          <div class="hidden min-w-0" id="edit-expense-utility-duedate-wrap"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Due Date</label><input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-utility-duedate" type="date"/></div>
+          <div class="min-w-0">
+            <label id="lbl-edit-expense-amount" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-amount">Amount (EGP)</label>
+            <input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-amount" inputmode="decimal" min="0.01" oninput="window.handleEditExpenseAmountChange?.()" required="" step="0.01" type="number"/>
+          </div>
+          <div class="min-w-0">
+            <label id="lbl-edit-expense-desc" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-desc">Description</label>
+            <input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-desc" type="text"/>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" id="edit-expense-order-wrap">
+            <div class="min-w-0"><label id="lbl-edit-expense-channel" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-channel">Ordering Channel</label><input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-medium" id="edit-expense-channel" list="ordering-channel-presets" maxlength="64" placeholder="Talabat, Carrefour..." type="text"/></div>
+            <div class="min-w-0" id="edit-expense-order-fee-wrap"><label id="lbl-edit-expense-order-fee" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-order-fee">Delivery / Tax Fee (EGP)</label><input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-order-fee" inputmode="decimal" min="0" placeholder="0.00" step="0.01" type="number"/></div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" id="edit-expense-status-wrap">
+            <div class="min-w-0">
+              <label id="lbl-edit-expense-status" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-status">Confirmation Status</label>
+              <select class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-status">
+                <option value="confirmed">✓ Confirmed</option>
+                <option value="pending">⏳ Pending</option>
+              </select>
+            </div>
+            <div class="min-w-0">
+              <label id="lbl-edit-expense-due-date" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-due-date">Due Date (Optional)</label>
+              <input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-expense-due-date" type="date"/>
+            </div>
           </div>
         </div>
-        <div class="flex gap-2 justify-end pt-2">
-          <button class="bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-4 py-2 rounded-xl text-sm font-semibold" onclick="closeModal()" type="button">Cancel</button>
-          <button class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-sm font-semibold" type="submit">Save Modifications</button>
+        <div class="shrink-0 sticky bottom-0 z-10 flex flex-col-reverse sm:flex-row gap-2 sm:justify-end px-4 sm:px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-slate-100 dark:border-slate-700 bg-white/95 dark:bg-slate-800/95 backdrop-blur-sm">
+          <button id="btn-edit-expense-cancel" class="w-full sm:w-auto min-h-[44px] bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-300 px-4 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer" onclick="closeModal()" type="button">Cancel</button>
+          <button id="btn-edit-expense-save" class="w-full sm:w-auto min-h-[44px] bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition cursor-pointer" type="submit">Save Modifications</button>
         </div>
       </form>
     </div>
@@ -2944,22 +3037,30 @@
     </div>
 
     <!-- EDIT INCOME MODAL -->
-    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl relative text-slate-900 dark:text-white" id="edit-income-modal">
-      <h3 class="text-base font-black mb-4"><i class="fa-solid fa-pen-to-square mr-2 text-emerald-600"></i>Modify Income Log</h3>
-      <form class="space-y-4" id="edit-income-form" onsubmit="handleEditIncomeSubmit(event)">
-        <input id="edit-income-id" type="hidden"/>
-        <div><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Date</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-date" required="" type="date"/></div>
-        <div><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Category</label><select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-category" required="" onchange="window.handleEditCategoryChange('income')"><option value="Salary">Salary</option><option value="Freelance">Freelance</option><option value="Investments">Investments</option><option value="Gifts">Gifts</option><option value="Others">Others</option></select></div>
-        <div>
-          <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Subcategory</label>
-          <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-subcategory"></select>
+    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full shadow-2xl relative text-slate-900 dark:text-white overflow-hidden" id="edit-income-modal" role="dialog" aria-modal="true" aria-labelledby="lbl-edit-income-title">
+      <form class="flex flex-col max-h-[90dvh] min-h-0" id="edit-income-form" onsubmit="handleEditIncomeSubmit(event)">
+        <div class="shrink-0 flex items-center justify-between gap-2 px-4 sm:px-6 pt-4 pb-3 border-b border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-800">
+          <h3 class="text-base font-black flex items-center gap-2 min-w-0">
+            <i class="fa-solid fa-pen-to-square text-emerald-600 shrink-0"></i>
+            <span id="lbl-edit-income-title" class="truncate">Modify Income Log</span>
+          </h3>
+          <button type="button" onclick="closeModal()" class="min-w-[44px] min-h-[44px] -me-2 inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60 transition cursor-pointer text-xl leading-none" aria-label="Close">&times;</button>
         </div>
-        <div><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Amount (EGP)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-amount" min="0.01" required="" step="0.01" type="number"/></div>
-        <div><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Description</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-desc" type="text"/></div>
-        <div><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Payment Account</label><select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-account"></select></div>
-        <div class="flex gap-2 justify-end pt-2">
-          <button class="bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-4 py-2 rounded-xl text-sm font-semibold" onclick="closeModal()" type="button">Cancel</button>
-          <button class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-sm font-semibold" type="submit">Save Modifications</button>
+        <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar px-4 sm:px-6 py-4 space-y-4">
+          <input id="edit-income-id" type="hidden"/>
+          <div class="min-w-0"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-income-date">Date</label><input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-date" required="" type="date"/></div>
+          <div class="min-w-0"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-income-category">Category</label><select class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-category" required="" onchange="window.handleEditCategoryChange('income')"><option value="Salary">Salary</option><option value="Freelance">Freelance</option><option value="Investments">Investments</option><option value="Gifts">Gifts</option><option value="Others">Others</option></select></div>
+          <div class="min-w-0">
+            <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-income-subcategory">Subcategory</label>
+            <select class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-subcategory"></select>
+          </div>
+          <div class="min-w-0"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-income-amount">Amount (EGP)</label><input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-amount" inputmode="decimal" min="0.01" required="" step="0.01" type="number"/></div>
+          <div class="min-w-0"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-income-desc">Description</label><input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-desc" type="text"/></div>
+          <div class="min-w-0"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-income-account">Payment Account</label><select class="payment-account-select w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-account"></select></div>
+        </div>
+        <div class="shrink-0 sticky bottom-0 z-10 flex flex-col-reverse sm:flex-row gap-2 sm:justify-end px-4 sm:px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-slate-100 dark:border-slate-700 bg-white/95 dark:bg-slate-800/95 backdrop-blur-sm">
+          <button class="w-full sm:w-auto min-h-[44px] bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-300 px-4 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer" onclick="closeModal()" type="button">Cancel</button>
+          <button class="w-full sm:w-auto min-h-[44px] bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition cursor-pointer" type="submit">Save Modifications</button>
         </div>
       </form>
     </div>
