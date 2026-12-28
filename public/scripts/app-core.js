@@ -6827,10 +6827,10 @@ function fpLocalDateKey(date) {
   }
 
   function stockResolveSubcategory(item, explicitSub) {
-    const raw = String(explicitSub || item?.subcategory || '').trim().toLowerCase();
+    const raw = String(explicitSub || item?.storageSubcategory || item?.subcategory || '').trim().toLowerCase();
     if (raw === 'pharmacy' || raw === 'med') return 'pharmacy';
     if (raw === 'spare_parts' || raw === 'spareparts' || raw === 'spare_part' || raw === 'spare-parts') return 'spare_parts';
-    if (raw === 'inventory') return 'inventory';
+    if (raw === 'inventory' || raw === 'household' || raw === 'groceries' || raw === 'grocery') return 'inventory';
     if (stockIsSparePartRecord(item)) return 'spare_parts';
     if (
       item?.item_type === 'pharmacy' ||
@@ -6844,6 +6844,479 @@ function fpLocalDateKey(date) {
     }
     return 'inventory';
   }
+
+  function stockNormalizeForClassification(name) {
+    return String(name || '')
+      .normalize('NFKC')
+      // Strip Arabic diacritics/harakat, superscript alef, Quranic marks, and tatweel
+      .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
+      // Normalize Arabic letter variants
+      .replace(/[أإآٱ]/g, 'ا')
+      .replace(/ى/g, 'ي')
+      .replace(/ة/g, 'ه')
+      .replace(/ؤ/g, 'و')
+      .replace(/ئ/g, 'ي')
+      .toLowerCase()
+      // Fold punctuation to spaces while keeping Arabic/Latin letters and digits
+      .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function stockGetCategoryDisplayLabel(category, subcategory) {
+    const ar = stockIsUiArabic();
+    const cat = String(category || '').trim();
+    const sub = String(subcategory || '').trim().toLowerCase();
+    if (cat === 'Household Supplies' || sub === 'household') {
+      return ar ? 'مستلزمات منزلية' : 'Household Supplies';
+    }
+    if (cat === 'Medical' || sub === 'pharmacy') {
+      return ar ? 'الصيدلية / طبي' : 'Pharmacy / Medical';
+    }
+    if (cat === 'Spare Parts' || sub === 'spare_parts') {
+      return ar ? 'قطع الغيار' : 'Spare Parts';
+    }
+    return ar ? 'بقالة ومشتريات' : 'Groceries';
+  }
+
+  function stockResolveManualCategoryProfile(manualChoice, defaultStorageSub, sparePartType) {
+    const choice = String(manualChoice || '').trim().toLowerCase();
+    if (!choice || choice === 'auto') return null;
+
+    if (choice === 'household' || choice === 'household supplies' || choice === 'مستلزمات منزلية') {
+      return {
+        category: 'Household Supplies',
+        subcategory: 'household',
+        storageSubcategory: 'inventory',
+        allocationBucket: 'Household Supplies',
+        expenseCategory: 'Household Supplies',
+        expenseSubcategory: 'General Household Supplies',
+        detectionSource: 'manual',
+        matchedRule: 'manual_override',
+        labelEn: 'Household Supplies',
+        labelAr: 'مستلزمات منزلية'
+      };
+    }
+    if (choice === 'pharmacy' || choice === 'medical' || choice === 'pro_pharmacy' || choice === 'صيدلية' || choice === 'طبي') {
+      return {
+        category: 'Medical',
+        subcategory: 'pharmacy',
+        storageSubcategory: 'pharmacy',
+        allocationBucket: 'Medical',
+        expenseCategory: 'Medical',
+        expenseSubcategory: 'Prescription Drugs',
+        detectionSource: 'manual',
+        matchedRule: 'manual_override',
+        labelEn: 'Pharmacy / Medical',
+        labelAr: 'الصيدلية / طبي'
+      };
+    }
+    if (choice === 'spare_parts' || choice === 'spare parts' || choice === 'spare-parts' || choice === 'قطع غيار' || choice === 'قطع الغيار') {
+      const isVeh = sparePartType !== 'residential-spare-part';
+      return {
+        category: 'Spare Parts',
+        subcategory: 'spare_parts',
+        storageSubcategory: 'spare_parts',
+        allocationBucket: 'Spare Parts',
+        expenseCategory: isVeh ? 'Transportation' : 'Others',
+        expenseSubcategory: isVeh ? 'Vehicle Maintenance' : 'Residential Maintenance',
+        detectionSource: 'manual',
+        matchedRule: 'manual_override',
+        labelEn: 'Spare Parts',
+        labelAr: 'قطع الغيار'
+      };
+    }
+    if (choice === 'groceries' || choice === 'grocery' || choice === 'inventory' || choice === 'بقالة' || choice === 'بقاله') {
+      return {
+        category: 'Groceries',
+        subcategory: 'groceries',
+        storageSubcategory: 'inventory',
+        allocationBucket: 'Groceries',
+        expenseCategory: 'Groceries',
+        expenseSubcategory: 'General Groceries',
+        detectionSource: 'manual',
+        matchedRule: 'manual_override',
+        labelEn: 'Groceries',
+        labelAr: 'بقالة ومشتريات'
+      };
+    }
+    return null;
+  }
+
+  function detectStockCategoryFromParentName(parentItemName, defaultStorageSub, manualOverride, opts) {
+    const options = opts || {};
+    const formSub = stockResolveSubcategory(null, defaultStorageSub || 'inventory');
+    const spType = options.sparePartType || 'vehicle-spare-part';
+
+    // Explicit manual selection always wins and must never be overwritten
+    const manualProfile = stockResolveManualCategoryProfile(manualOverride, formSub, spType);
+    if (manualProfile) {
+      return {
+        ...manualProfile,
+        normalizedName: stockNormalizeForClassification(parentItemName)
+      };
+    }
+
+    const norm = stockNormalizeForClassification(parentItemName);
+    const pad = ` ${norm} `;
+    const hasPhrase = (phrases) => phrases.some(ph => pad.includes(` ${ph} `));
+
+    // Precedence 1: Household Supplies (checked before broad Groceries/Pharmacy buckets)
+    const householdEn = /\b(facial tissues?|toilet papers?|paper towels?|kitchen towels?|wet wipes?|baby wipes?|disinfectant wipes?|cleaning wipes?|wipes?|tissues?|trash bags?|garbage bags?|rubbish bags?|bin liners?|aluminum foils?|aluminium foils?|cling films?|plastic wraps?|foils?|detergents?|dish soaps?|dishwashing|dishwasher|laundry|fabric softeners?|sponges?|scourers?|disinfectants?|bleach|cleansers?|cleaners?|sanitizers?|napkins?|paper plates?|paper cups?)\b/;
+    const householdAr = /(?:^|\s)(?:ال)?(?:مناديل|منديل|ورق\s+تواليت|ورق\s+حمام|ورق\s+مطبخ|مناشف\s+ورق(?:يه)?|اكياس\s+قمامه|كيس\s+قمامه|اكياس\s+زباله|منظف(?:ات)?|مسحوق\s+غسيل|صابون\s+مواعين|صابون\s+اطباق|صابون\s+سائل|سائل\s+جلي|مطهر(?:ات)?|معقم(?:ات)?|كلور|فويل|ورق\s+المونيوم|استرتش|سفنج(?:ه)?|ليفه)(?=\s|$)/;
+    if (norm && (householdEn.test(norm) || householdAr.test(norm))) {
+      return {
+        category: 'Household Supplies',
+        subcategory: 'household',
+        storageSubcategory: 'inventory',
+        allocationBucket: 'Household Supplies',
+        expenseCategory: 'Household Supplies',
+        expenseSubcategory: 'General Household Supplies',
+        detectionSource: 'rule',
+        matchedRule: 'household',
+        labelEn: 'Household Supplies',
+        labelAr: 'مستلزمات منزلية',
+        normalizedName: norm
+      };
+    }
+
+    // Precedence 2: Pharmacy / Medical (medications, dosages, strips, antibiotics, antiseptics, bandages)
+    const groceryLiquidHint = /\b(milk|juice|water|oil|sauce|soda|coffee|tea|broth|soup|yogurt|yoghurt|cream|honey|syrup\s+maple|maple\s+syrup|chocolate\s+syrup|pancake\s+syrup)\b|(?:^|\s)(?:ال)?(?:لبن|حليب|عصير|مياه|زيت|قهوه|شاي|زبادي|عسل)(?=\s|$)/;
+    const pharmacyEnStrong = /\b(antibiotics?|antiseptics?|bandages?|band\s*aids?|gauze|medical\s+plasters?|adhesive\s+bandages?|tablets?|capsules?|cough\s+syrups?|medical\s+syrups?|oral\s+syrups?|antihistamines?|painkillers?|analgesics?|paracetamol|acetaminophen|ibuprofen|diclofenac|amoxicillin|augmentin|azithromycin|panadol|catafast|concor|brufen|voltaren|vitamins?|insulin|suppositor(?:y|ies)|ampoules?|ampules?|vials?|sachets?|lozenges?|effervescent|inhalers?|nasal\s+sprays?|eye\s+drops?|ear\s+drops?|oin?tments?|medications?|medicines?|pharmac(?:y|eutical)|prescriptions?|probiotics?|antacids?|strips?|tablets?\s+box)\b|\b\d+(?:\.\d+)?\s*(?:mg|mcg|iu)\b|\b(?:mg|mcg|iu)\b/;
+    const pharmacyEnSyrup = /\bsyrups?\b/.test(norm) && !/\b(maple|chocolate|pancake|caramel|strawberry|simple|corn|coffee|flavored|flavoured)\s+syrups?\b/.test(norm);
+    const pharmacyEnMl = (/\b\d+(?:\.\d+)?\s*ml\b|\bml\b/.test(norm)) && !groceryLiquidHint.test(norm);
+    const pharmacyAr = /(?:^|\s)(?:ال)?(?:دواء|ادويه|اقراص|قرص|كبسول(?:ه|ات)?|مضاد\s+حيوي|مطهر\s+جروح|ضماد(?:ه|ات)?|شاش|لصقه\s+طبيه|شريط\s+دواء|شرايط|شريط|امبول(?:ات)?|فيال|لبوس|فوار|قطر(?:ه|ات)|بخاخ\s+انف|مسكن(?:ات)?|فيتامين(?:ات)?|انسولين|مرهم|بنادول|باراسيتامول|ايبوبروفين|اوميجا|ماغنسيوم|كتافاست|كونكور|ملجم|مجم|ميكروجرام)(?=\s|$)/;
+    if (norm && (pharmacyEnStrong.test(norm) || pharmacyEnSyrup || pharmacyEnMl || pharmacyAr.test(norm) || (hasPhrase(['box']) && /\b(tabs?|caps?|pills?|meds?|medicine|medication)\b/.test(norm)))) {
+      return {
+        category: 'Medical',
+        subcategory: 'pharmacy',
+        storageSubcategory: 'pharmacy',
+        allocationBucket: 'Medical',
+        expenseCategory: 'Medical',
+        expenseSubcategory: 'Prescription Drugs',
+        detectionSource: 'rule',
+        matchedRule: 'pharmacy',
+        labelEn: 'Pharmacy / Medical',
+        labelAr: 'الصيدلية / طبي',
+        normalizedName: norm
+      };
+    }
+
+    // Precedence 3: Spare Parts (automotive & residential mechanical replacements)
+    const spareEn = /\b(oil\s+filters?|air\s+filters?|cabin\s+filters?|fuel\s+filters?|brake\s+pads?|brake\s+discs?|brake\s+rotors?|brake\s+shoes?|spark\s+plugs?|glow\s+plugs?|bearings?|timing\s+belts?|serpentine\s+belts?|drive\s+belts?|fan\s+belts?|v\s*belts?|belts?|gaskets?|wipers?|wiper\s+blades?|oxygen\s+sensors?|o2\s+sensors?|sensors?|shock\s+absorbers?|struts?|alternators?|starter\s+motors?|radiators?|thermostats?|bushings?|ball\s+joints?|tie\s+rods?|clutch(?:es)?|brake\s+fluids?|coolants?|antifreeze|headlights?|taillights?|fuses?|relays?|valves?|hoses?|carburetors?|injectors?|water\s+pumps?|fuel\s+pumps?|spare\s+parts?|replacement\s+parts?|compressors?|capacitors?|oem\s+parts?)\b/;
+    const spareAr = /(?:^|\s)(?:ال)?(?:فلتر\s+زيت|فلتر\s+هواء|فلتر\s+تكييف|فلتر\s+بنزين|فلتر\s+وقود|تيل\s+فرامل|فرامل|بوجيه(?:ات)?|شمعه\s+احتراق|رمان\s+بلي|سير\s+كاتينه|سير\s+دينامو|سير\s+مروحه|سير|جوان(?:ات)?|مساح(?:ه|ات)\s+زجاج|مساحات|حساس(?:ات)?|مساعد(?:ين)?|دينامو|مارش|رادياتير|ثرموستات|طلمبه\s+بنزين|طلمبه\s+مياه|قطع(?:ه)?\s+غيار|بطاريه\s+سياره|مكثف|كباس)(?=\s|$)/;
+    if (norm && (spareEn.test(norm) || spareAr.test(norm))) {
+      const isVeh = spType !== 'residential-spare-part';
+      return {
+        category: 'Spare Parts',
+        subcategory: 'spare_parts',
+        storageSubcategory: 'spare_parts',
+        allocationBucket: 'Spare Parts',
+        expenseCategory: isVeh ? 'Transportation' : 'Others',
+        expenseSubcategory: isVeh ? 'Vehicle Maintenance' : 'Residential Maintenance',
+        detectionSource: 'rule',
+        matchedRule: 'spare_parts',
+        labelEn: 'Spare Parts',
+        labelAr: 'قطع الغيار',
+        normalizedName: norm
+      };
+    }
+
+    // Precedence 4: Groceries (evaluated strictly after Household, Pharmacy, and Spare Parts)
+    const groceriesEn = /\b(milk|dairy|cheeses?|yogurts?|yoghurts?|butters?|ghee|eggs?|breads?|loaves?|loaf|bakery|flours?|sugars?|rice|pasta|noodles?|produce|vegetables?|fruits?|tomato(?:es)?|potato(?:es)?|onions?|apples?|bananas?|meats?|chicken|beef|lamb|fish|seafood|tuna|beverages?|juices?|waters?|sodas?|coffee|tea|olive\s+oil|cooking\s+oil|sunflower\s+oil|corn\s+oil|honey|jams?|cereals?|oats?|snacks?|chocolates?|biscuits?|grocer(?:y|ies)|foods?|pantry)\b/;
+    const groceriesAr = /(?:^|\s)(?:ال)?(?:لبن|حليب|جبن(?:ه)?|زبادي|زبده|سمن(?:ه)?|بيض|خبز|عيش|مخبوزات|دقيق|سكر|ارز|رز|مكرونه|خضار|خضروات|فاكه(?:ه)?|فواكه|طماطم|بطاطس|بصل|تفاح|موز|لحم(?:ه)?|فراخ|دجاج|سمك|تونه|مشروبات|عصير|مياه|قهوه|شاي|زيت\s+زيتون|زيت\s+طبخ|عسل|مربي|شوفان|بسكويت|شوكولات(?:ه)?|بقاله|طعام)(?=\s|$)/;
+    if (norm && (groceriesEn.test(norm) || groceriesAr.test(norm))) {
+      return {
+        category: 'Groceries',
+        subcategory: 'groceries',
+        storageSubcategory: 'inventory',
+        allocationBucket: 'Groceries',
+        expenseCategory: 'Groceries',
+        expenseSubcategory: 'General Groceries',
+        detectionSource: 'rule',
+        matchedRule: 'groceries',
+        labelEn: 'Groceries',
+        labelAr: 'بقالة ومشتريات',
+        normalizedName: norm
+      };
+    }
+
+    // Precedence 5: Fallback based on active registration form
+    if (formSub === 'pharmacy') {
+      return {
+        category: 'Medical',
+        subcategory: 'pharmacy',
+        storageSubcategory: 'pharmacy',
+        allocationBucket: 'Medical',
+        expenseCategory: 'Medical',
+        expenseSubcategory: 'Prescription Drugs',
+        detectionSource: 'fallback',
+        matchedRule: 'fallback_pharmacy',
+        labelEn: 'Pharmacy / Medical',
+        labelAr: 'الصيدلية / طبي',
+        normalizedName: norm
+      };
+    }
+    if (formSub === 'spare_parts') {
+      const isVeh = spType !== 'residential-spare-part';
+      return {
+        category: 'Spare Parts',
+        subcategory: 'spare_parts',
+        storageSubcategory: 'spare_parts',
+        allocationBucket: 'Spare Parts',
+        expenseCategory: isVeh ? 'Transportation' : 'Others',
+        expenseSubcategory: isVeh ? 'Vehicle Maintenance' : 'Residential Maintenance',
+        detectionSource: 'fallback',
+        matchedRule: 'fallback_spare_parts',
+        labelEn: 'Spare Parts',
+        labelAr: 'قطع الغيار',
+        normalizedName: norm
+      };
+    }
+    return {
+      category: 'Groceries',
+      subcategory: 'groceries',
+      storageSubcategory: 'inventory',
+      allocationBucket: 'Groceries',
+      expenseCategory: 'Groceries',
+      expenseSubcategory: 'General Groceries',
+      detectionSource: 'fallback',
+      matchedRule: 'fallback_inventory',
+      labelEn: 'Groceries',
+      labelAr: 'بقالة ومشتريات',
+      normalizedName: norm
+    };
+  }
+
+  function computeDynamicBufferLimit(parent, storageSub, opts) {
+    const options = opts || {};
+    const p = (parent && typeof parent === 'object') ? parent : {};
+    const sub = stockResolveSubcategory(p, storageSub);
+
+    const rawManualSeed = Number(
+      p.manualBufferLimit !== undefined && p.manualBufferLimit !== null
+        ? p.manualBufferLimit
+        : (p.bufferLimit !== undefined && p.bufferLimit !== null ? p.bufferLimit : p.threshold)
+    );
+    const manualSeed = (Number.isFinite(rawManualSeed) && rawManualSeed >= 0) ? window.roundStock6(rawManualSeed) : 0;
+
+    const rawPrev = Number(
+      p.bufferLimit !== undefined && p.bufferLimit !== null
+        ? p.bufferLimit
+        : (p.threshold !== undefined && p.threshold !== null ? p.threshold : manualSeed)
+    );
+    const previousBuffer = (Number.isFinite(rawPrev) && rawPrev >= 0) ? window.roundStock6(rawPrev) : manualSeed;
+
+    const ar = stockIsUiArabic();
+    const safeReturnFallback = (reasonText) => ({
+      previousBuffer,
+      manualBufferLimit: manualSeed,
+      recommendedBuffer: manualSeed,
+      bufferLimit: manualSeed,
+      bufferMode: 'auto',
+      bufferCalculationSource: 'manual_seed',
+      usedFallback: true,
+      dailyRate: 0,
+      leadDays: 7,
+      allocationFactor: 1,
+      historySource: 'none',
+      reason: reasonText || (ar
+        ? 'لا توجد بيانات استهلاك أو توقعات كافية — تم الاحتفاظ بحد الأمان اليدوي.'
+        : 'Insufficient consumption/forecast history — retaining manual seed buffer.')
+    });
+
+    // 1. Gather real-time & historical consumption logs
+    const logs = (Array.isArray(p.consumptionLogs) ? p.consumptionLogs : [])
+      .concat(Array.isArray(options.extraLogs) ? options.extraLogs : [])
+      .filter(l => l && (l.type === 'consumed' || l.type === 'consumed_schedule' || l.type === 'consumed_manual'));
+
+    let totalConsumed = 0;
+    const validTimestamps = [];
+    logs.forEach(l => {
+      const amt = Number(l.amount);
+      if (Number.isFinite(amt) && amt > 0) totalConsumed += amt;
+      const ts = l.date ? Date.parse(l.date) : NaN;
+      if (Number.isFinite(ts)) validTimestamps.push(ts);
+    });
+
+    let dailyRate = 0;
+    let historySource = 'none';
+    if (totalConsumed > 0) {
+      let spanDays = 7;
+      if (validTimestamps.length >= 2) {
+        const minTs = Math.min(...validTimestamps);
+        const maxTs = Math.max(...validTimestamps);
+        spanDays = Math.max(1, Math.ceil((maxTs - minTs) / (1000 * 60 * 60 * 24)));
+      }
+      dailyRate = totalConsumed / spanDays;
+      historySource = 'consumption_logs';
+    }
+
+    // 2. Fallback rate from active pharmacy schedule when no consumption logs exist yet
+    if (dailyRate <= 0 && sub === 'pharmacy' && Array.isArray(p.schedules) && p.schedules.length > 0) {
+      const doseQty = Number(p.doseQty);
+      if (Number.isFinite(doseQty) && doseQty > 0) {
+        dailyRate = doseQty * p.schedules.length;
+        historySource = 'pharmacy_schedule';
+      }
+    }
+
+    // 3. Batch history frequency & lead-time estimation
+    const batches = sortBatchesFifo(
+      getNormalizedBatchHistoryForItem(p, sub).concat(
+        options.pendingBatchDate ? [{
+          date: options.pendingBatchDate,
+          quantityInitial: Number(options.pendingBatchQty) || 0,
+          quantityRemaining: Number(options.pendingBatchQty) || 0
+        }] : []
+      )
+    );
+    const distinctDates = Array.from(new Set(
+      batches.map(b => String(b?.date || b?.prodDate || '').slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d))
+    )).sort();
+
+    let avgBatchGapDays = 0;
+    if (distinctDates.length >= 2) {
+      const gaps = [];
+      for (let i = 1; i < distinctDates.length; i++) {
+        const d0 = Date.parse(distinctDates[i - 1]);
+        const d1 = Date.parse(distinctDates[i]);
+        if (Number.isFinite(d0) && Number.isFinite(d1) && d1 > d0) {
+          gaps.push((d1 - d0) / (1000 * 60 * 60 * 24));
+        }
+      }
+      if (gaps.length > 0) {
+        avgBatchGapDays = gaps.reduce((s, g) => s + g, 0) / gaps.length;
+      }
+    }
+
+    // Infer depletion rate between restock batches when no manual consumption logs exist
+    if (dailyRate <= 0 && avgBatchGapDays >= 1 && batches.length >= 2) {
+      const priorBatches = batches.slice(0, batches.length - (options.pendingBatchDate ? 1 : 0));
+      const priorDepleted = priorBatches.reduce((sum, b) => {
+        const initQ = Math.max(0, Number(b.quantityInitial) || 0);
+        const remQ = Math.max(0, Number(b.quantityRemaining) || 0);
+        return sum + Math.max(0, initQ - remQ);
+      }, 0);
+      if (priorDepleted > 0) {
+        dailyRate = priorDepleted / Math.max(1, avgBatchGapDays * Math.max(1, distinctDates.length - 1));
+        historySource = 'batch_depletion';
+      }
+    }
+
+    if (!Number.isFinite(dailyRate) || dailyRate <= 0) {
+      return safeReturnFallback();
+    }
+
+    // 4. Forecasting horizon / lead time
+    const alertCfg = (typeof window !== 'undefined' && window.ForecasterSettings && typeof window.ForecasterSettings.getAlertThresholds === 'function')
+      ? window.ForecasterSettings.getAlertThresholds()
+      : null;
+    const lowStockDaysCfg = Math.max(7, Math.min(30, parseInt(alertCfg?.lowStockDays, 10) || 14));
+    let leadDays = Math.max(7, Math.min(21, Math.round(lowStockDaysCfg * 0.5)));
+    if (avgBatchGapDays >= 3) {
+      leadDays = Math.max(7, Math.min(30, Math.round(Math.min(avgBatchGapDays, 90) * 0.4)));
+    }
+
+    // 5. Unit & category allocation context (safe bounded factor [0.85, 1.25])
+    let allocationFactor = 1.0;
+    const allocBucket = String(p.allocationBucket || p.category || '').trim();
+    const allocPct = (typeof window !== 'undefined' && window.budgetAllocations && allocBucket && window.budgetAllocations[allocBucket])
+      ? Number(window.budgetAllocations[allocBucket].pct)
+      : NaN;
+    if (Number.isFinite(allocPct) && allocPct > 0) {
+      // Modest safety weighting aligned with unit/category budget allocation share
+      allocationFactor = Math.max(0.9, Math.min(1.2, 0.95 + (allocPct / 100)));
+    }
+    const explicitUnitAlloc = Number(options.allocatedUnits);
+    const hasExplicitUnitAlloc = Number.isFinite(explicitUnitAlloc) && explicitUnitAlloc > 0;
+
+    let forecastBuffer = dailyRate * leadDays * allocationFactor;
+    if (hasExplicitUnitAlloc) {
+      // Blend forecasted demand with unit allocation cap so buffer respects allocated units
+      forecastBuffer = Math.max(dailyRate * 3, Math.min(explicitUnitAlloc * 0.5, forecastBuffer));
+    }
+
+    if (!Number.isFinite(forecastBuffer) || forecastBuffer < 0) {
+      return safeReturnFallback();
+    }
+
+    const recommended = (sub === 'pharmacy' || forecastBuffer < 5)
+      ? Math.max(0.1, stockRound2(forecastBuffer))
+      : Math.max(1, stockRound2(forecastBuffer));
+
+    const sourceLabel = historySource === 'consumption_logs'
+      ? (ar ? 'معدل الاستهلاك الفعلي' : 'consumption velocity')
+      : (historySource === 'pharmacy_schedule'
+        ? (ar ? 'جدول الجرعات النشط' : 'active dosage schedule')
+        : (ar ? 'تاريخ استهلاك الدفعات' : 'batch depletion history'));
+
+    return {
+      previousBuffer,
+      manualBufferLimit: manualSeed,
+      recommendedBuffer: recommended,
+      bufferLimit: recommended,
+      bufferMode: 'auto',
+      bufferCalculationSource: 'forecast_auto',
+      usedFallback: false,
+      dailyRate: stockRound2(dailyRate),
+      leadDays,
+      avgBatchGapDays: avgBatchGapDays > 0 ? stockRound2(avgBatchGapDays) : null,
+      allocationFactor: stockRound2(allocationFactor),
+      historySource,
+      reason: ar
+        ? `محسوب تلقائيًا من ${sourceLabel} (${stockRound2(dailyRate)}/يوم × ${leadDays} يوم${allocBucket ? ` • تخصيص ${allocBucket}` : ''}).`
+        : `Auto-calculated from ${sourceLabel} (${stockRound2(dailyRate)}/day × ${leadDays}d lead${allocBucket ? ` • ${allocBucket} allocation` : ''}).`
+    };
+  }
+
+  window.updateStockCategoryAutoHint = function(formPrefix) {
+    const prefix = formPrefix === 'pharmacy' ? 'pharmacy' : (formPrefix === 'sparepart' ? 'sparepart' : 'stock');
+    const nameEl = document.getElementById(`${prefix}-name`);
+    const overrideEl = document.getElementById(`${prefix}-category-override`);
+    const hintEl = document.getElementById(`${prefix}-category-auto-hint`);
+    if (!hintEl) return;
+
+    const rawName = String(nameEl?.value || '').trim();
+    const manualVal = overrideEl ? overrideEl.value : 'auto';
+    const defaultSub = prefix === 'pharmacy' ? 'pharmacy' : (prefix === 'sparepart' ? 'spare_parts' : 'inventory');
+    const spType = prefix === 'sparepart' ? (document.getElementById('sparepart-type')?.value || 'vehicle-spare-part') : undefined;
+    const ar = stockIsUiArabic();
+
+    if (!rawName && (!manualVal || manualVal === 'auto')) {
+      hintEl.textContent = ar
+        ? 'التصنيف التلقائي: يعتمد على اسم الصنف الرئيسي فقط.'
+        : 'Auto-detects category & subcategory from parent item name.';
+      hintEl.className = 'text-[10px] font-semibold text-slate-400 mt-1';
+      return;
+    }
+
+    const cls = detectStockCategoryFromParentName(rawName, defaultSub, manualVal, { sparePartType: spType });
+    const label = ar ? cls.labelAr : cls.labelEn;
+    if (cls.detectionSource === 'manual') {
+      hintEl.textContent = ar
+        ? `تصنيف يدوي مثبّت: ${label} (${cls.subcategory})`
+        : `Manual override pinned: ${label} (${cls.subcategory})`;
+      hintEl.className = 'text-[10px] font-bold text-indigo-600 dark:text-indigo-400 mt-1';
+    } else if (cls.detectionSource === 'rule') {
+      hintEl.textContent = ar
+        ? `تصنيف تلقائي (قاعدة): ${label} • ${cls.subcategory}`
+        : `Auto-detected (rule): ${label} • ${cls.subcategory}`;
+      hintEl.className = 'text-[10px] font-bold text-emerald-700 dark:text-emerald-400 mt-1';
+    } else {
+      hintEl.textContent = ar
+        ? `تصنيف افتراضي: ${label} • ${cls.subcategory}`
+        : `Default bucket (fallback): ${label} • ${cls.subcategory}`;
+      hintEl.className = 'text-[10px] font-semibold text-slate-500 dark:text-slate-400 mt-1';
+    }
+  };
+
+  window.toggleAddBatchBufferOverride = function() {
+    const cb = document.getElementById('add-batch-override-buffer');
+    const wrap = document.getElementById('add-batch-custom-buffer-wrap');
+    if (wrap) wrap.classList.toggle('hidden', !cb?.checked);
+    if (typeof window.updateAddBatchPreview === 'function') window.updateAddBatchPreview();
+  };
 
   function stockNormalizeOptionalNumber(val) {
     if (val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
@@ -7416,7 +7889,8 @@ function fpLocalDateKey(date) {
 
   function appendBatchToParentRecord(parent, subcategory, batchInput, opts) {
     const options = opts || {};
-    ensureParentBatchHistory(parent, subcategory);
+    const storageSub = stockResolveSubcategory(parent, subcategory);
+    ensureParentBatchHistory(parent, storageSub);
 
     const prevQty = Math.max(0, Number(parent.quantity ?? parent.currentStock ?? 0) || 0);
     const prevWAC = (parent.wac !== undefined && parent.wac !== null && Number.isFinite(Number(parent.wac)))
@@ -7426,14 +7900,43 @@ function fpLocalDateKey(date) {
     const pricing = reconcileStockBatchPricing(batchInput);
     const wacResult = computeNextParentWAC(prevQty, prevWAC, pricing.quantity, pricing.effectiveLineTotal);
 
+    const batchDate = batchInput.date || batchInput.prodDate || fpLocalDateKey();
+    // Strictly preserve parent category/subcategory/detectionSource — batch subItemName never re-classifies parent
+    const parentCls = (parent.category && parent.subcategory)
+      ? {
+          category: parent.category,
+          subcategory: parent.subcategory,
+          allocationBucket: parent.allocationBucket || parent.category,
+          expenseSubcategory: parent.expenseSubcategory || ''
+        }
+      : detectStockCategoryFromParentName(parent.parentItemName || parent.name, storageSub, parent.detectionSource === 'manual' ? parent.category : 'auto', { sparePartType: parent.itemType });
+
+    // Preserve initial manual seed if missing on legacy records
+    if (parent.manualBufferLimit === undefined || parent.manualBufferLimit === null || !Number.isFinite(Number(parent.manualBufferLimit))) {
+      const legacySeed = Number(parent.bufferLimit ?? parent.threshold ?? 0);
+      parent.manualBufferLimit = (Number.isFinite(legacySeed) && legacySeed >= 0) ? window.roundStock6(legacySeed) : 0;
+    }
+
+    const bufferEval = computeDynamicBufferLimit(parent, storageSub, {
+      pendingBatchDate: batchDate,
+      pendingBatchQty: pricing.quantity,
+      allocatedUnits: options.allocatedUnits
+    });
+
+    const hasManualPin = options.manualBufferOverride !== undefined &&
+      options.manualBufferOverride !== null &&
+      options.manualBufferOverride !== '' &&
+      Number.isFinite(Number(options.manualBufferOverride)) &&
+      Number(options.manualBufferOverride) >= 0;
+
     const batchRecord = createBatchHistoryRecord({
-      subcategory,
+      subcategory: storageSub,
       parentItemName: parent.name,
       subItemName: batchInput.subItemName,
       storeName: batchInput.storeName,
       receiptRef: batchInput.receiptRef,
-      date: batchInput.date || batchInput.prodDate || fpLocalDateKey(),
-      prodDate: batchInput.prodDate || batchInput.date || fpLocalDateKey(),
+      date: batchDate,
+      prodDate: batchInput.prodDate || batchDate,
       expDate: batchInput.expDate || '',
       buyStyle: batchInput.buyStyle || 'single',
       packSize: batchInput.packSize || 1,
@@ -7443,44 +7946,76 @@ function fpLocalDateKey(date) {
     });
 
     parent.batchHistory.push(batchRecord);
-    parent.subcategory = subcategory;
-    parent.parentItemName = parent.name;
+    if (!parent.category) parent.category = parentCls.category;
+    if (!parent.subcategory) parent.subcategory = parentCls.subcategory;
+    parent.storageSubcategory = storageSub;
+    if (!parent.allocationBucket) parent.allocationBucket = parentCls.allocationBucket || parent.category;
+    if (!parent.detectionSource) parent.detectionSource = parentCls.detectionSource || 'fallback';
+    parent.parentItemName = parent.parentItemName || parent.name;
     parent.quantity = wacResult.nextQty;
-    if (subcategory === 'pharmacy') {
+    if (storageSub === 'pharmacy') {
       parent.currentStock = wacResult.nextQty;
     }
     parent.wac = wacResult.nextWAC;
     parent.price = wacResult.nextWAC;
     parent.latestReceiptUnitCost = wacResult.effectiveUnitCost;
     parent.preferredStore = computePreferredStoreFromBatches(parent.batchHistory);
+
+    const nowIso = new Date().toISOString();
+    let appliedBuffer;
+    if (hasManualPin) {
+      const pinnedVal = window.roundStock6(Number(options.manualBufferOverride));
+      parent.manualBufferLimit = pinnedVal;
+      parent.bufferLimit = pinnedVal;
+      parent.threshold = pinnedVal;
+      parent.bufferMode = 'manual';
+      parent.bufferCalculationSource = 'manual_override';
+      parent.lastBufferUpdatedAt = nowIso;
+      appliedBuffer = {
+        ...bufferEval,
+        recommendedBuffer: pinnedVal,
+        bufferLimit: pinnedVal,
+        bufferMode: 'manual',
+        bufferCalculationSource: 'manual_override',
+        usedFallback: false
+      };
+    } else {
+      parent.bufferLimit = bufferEval.bufferLimit;
+      parent.threshold = bufferEval.bufferLimit;
+      parent.bufferMode = bufferEval.bufferMode;
+      parent.bufferCalculationSource = bufferEval.bufferCalculationSource;
+      parent.lastBufferUpdatedAt = nowIso;
+      appliedBuffer = bufferEval;
+    }
+
     if (batchRecord.expDate && (!parent.expDate || batchRecord.expDate < parent.expDate)) {
       parent.expDate = batchRecord.expDate;
     }
-    parent.updatedAt = new Date().toISOString();
+    parent.updatedAt = nowIso;
 
-    const storageKey = subcategory === 'pharmacy' ? 'pro_pharmacy' : 'pro_stock';
-    const arr = subcategory === 'pharmacy' ? window.pharmacyData : window.stockData;
+    const storageKey = storageSub === 'pharmacy' ? 'pro_pharmacy' : 'pro_stock';
+    const arr = storageSub === 'pharmacy' ? window.pharmacyData : window.stockData;
     safePersistLocalKey(storageKey, JSON.stringify(arr));
 
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
-      const sbKind = subcategory === 'spare_parts' ? 'spare_part' : subcategory;
+      const sbKind = storageSub === 'spare_parts' ? 'spare_part' : storageSub;
       window.ForecasterSupabase.upsertStockItem(parent, sbKind);
     }
 
     if (options.logExpense && !batchInput.isOldStock && pricing.effectiveLineTotal > 0) {
-      const expCat = subcategory === 'pharmacy'
+      const expCat = storageSub === 'pharmacy'
         ? 'Medical'
-        : (subcategory === 'spare_parts'
+        : (storageSub === 'spare_parts'
           ? (parent.itemType === 'vehicle-spare-part' ? 'Transportation' : 'Others')
-          : 'Groceries');
-      const expSub = subcategory === 'pharmacy'
+          : (parent.category || parentCls.expenseCategory || 'Groceries'));
+      const expSub = storageSub === 'pharmacy'
         ? 'Prescription Drugs'
-        : (subcategory === 'spare_parts'
+        : (storageSub === 'spare_parts'
           ? (parent.itemType === 'vehicle-spare-part' ? 'Vehicle Maintenance' : 'Residential Maintenance')
-          : 'General Groceries');
+          : (parent.expenseSubcategory || (expCat === 'Household Supplies' ? 'General Household Supplies' : 'General Groceries')));
       const expLabel = batchRecord.subItemName && batchRecord.subItemName !== parent.name
         ? `${parent.name} — ${batchRecord.subItemName}`
-        : (subcategory === 'spare_parts' ? `${parent.name} (Spare Part)` : parent.name);
+        : (storageSub === 'spare_parts' ? `${parent.name} (Spare Part)` : parent.name);
       window.logAutomaticExpense(expLabel, pricing.effectiveLineTotal, expCat, batchRecord.accountId || parent.accountId || '', expSub, batchRecord.batchId);
     }
 
@@ -7488,13 +8023,17 @@ function fpLocalDateKey(date) {
       window.ForecasterCloudSync.notifyDataChanged();
     }
 
-    return { batchRecord, pricing, wacResult };
+    return { batchRecord, pricing, wacResult, bufferResult: appliedBuffer };
   }
 
   window.StockBatchEngine = {
     round2: stockRound2,
     normalizeParentKey: stockNormalizeParentKey,
+    normalizeForClassification: stockNormalizeForClassification,
     resolveSubcategory: stockResolveSubcategory,
+    resolveManualCategoryProfile: stockResolveManualCategoryProfile,
+    detectCategoryFromParentName: detectStockCategoryFromParentName,
+    computeDynamicBufferLimit,
     reconcilePricing: reconcileStockBatchPricing,
     computeNextParentWAC,
     createBatchHistoryRecord,
@@ -7504,7 +8043,8 @@ function fpLocalDateKey(date) {
     computeGroupWeightedAverageCost,
     computeGroupLatestReceiptUnitCost,
     getCombinedBatchesForGroup,
-    sortBatchesFifo
+    sortBatchesFifo,
+    appendBatchToParentRecord
   };
 
   window.openAddBatchModal = function(subcategory, parentId, evt) {
@@ -7556,13 +8096,31 @@ function fpLocalDateKey(date) {
     const currentQty = window.roundStock6(parent.quantity ?? parent.currentStock ?? 0);
     const currentWac = computeGroupWeightedAverageCost([parent], sub);
     const prefStore = computePreferredStoreFromBatches(getNormalizedBatchHistoryForItem(parent, sub));
+    const catLabel = stockGetCategoryDisplayLabel(parent.category, parent.subcategory);
+    const detBadge = parent.detectionSource === 'manual' ? (ar ? 'يدوي' : 'manual') : (parent.detectionSource === 'rule' ? (ar ? 'تلقائي' : 'rule') : (ar ? 'افتراضي' : 'default'));
 
     if (titleEl) titleEl.textContent = `${parent.name} (${stockGetSubcategoryLabel(sub)})`;
     if (metaEl) metaEl.textContent = ar
-      ? `الرصيد الحالي: ${window.formatStockQty(currentQty)} ${parent.unit || 'units'} • WAC: EGP ${currentWac.toFixed(2)}`
-      : `Current Stock: ${window.formatStockQty(currentQty)} ${parent.unit || 'units'} • WAC: EGP ${currentWac.toFixed(2)}`;
+      ? `الرصيد الحالي: ${window.formatStockQty(currentQty)} ${parent.unit || 'units'} • WAC: EGP ${currentWac.toFixed(2)} • ${catLabel} (${detBadge})`
+      : `Current Stock: ${window.formatStockQty(currentQty)} ${parent.unit || 'units'} • WAC: EGP ${currentWac.toFixed(2)} • ${catLabel} (${detBadge})`;
     if (prefEl) prefEl.textContent = prefStore.label;
     if (unitHintEl) unitHintEl.textContent = parent.unit || 'units';
+
+    const lockedCatEl = document.getElementById('add-batch-locked-category');
+    if (lockedCatEl) {
+      lockedCatEl.textContent = ar
+        ? `${catLabel} (${detBadge}) — مقفل على الصنف الرئيسي`
+        : `${catLabel} (${detBadge}) — locked to parent item`;
+    }
+    const overrideCb = document.getElementById('add-batch-override-buffer');
+    const overrideWrap = document.getElementById('add-batch-custom-buffer-wrap');
+    const overrideInput = document.getElementById('add-batch-custom-buffer');
+    if (overrideCb) overrideCb.checked = false;
+    if (overrideWrap) overrideWrap.classList.add('hidden');
+    if (overrideInput) {
+      const seedVal = Number(parent.bufferLimit ?? parent.threshold ?? parent.manualBufferLimit ?? 0);
+      overrideInput.value = Number.isFinite(seedVal) && seedVal >= 0 ? String(seedVal) : '0';
+    }
 
     const tpu = sub === 'pharmacy' ? window.getPharmacyTabletsPerUnit(parent) : 1;
     if (pharmPackHintEl) {
@@ -7647,8 +8205,32 @@ function fpLocalDateKey(date) {
     const prevQty = Math.max(0, Number(parent.quantity ?? parent.currentStock ?? 0) || 0);
     const prevWAC = computeGroupWeightedAverageCost([parent], sub);
     const wac = computeNextParentWAC(prevQty, prevWAC, qty, pricing.effectiveLineTotal);
+    const batchDate = document.getElementById('add-batch-date')?.value || fpLocalDateKey();
+    const bufEval = computeDynamicBufferLimit(parent, sub, {
+      pendingBatchDate: batchDate,
+      pendingBatchQty: qty
+    });
+    const overrideChecked = Boolean(document.getElementById('add-batch-override-buffer')?.checked);
+    const customBufRaw = parseFloat(document.getElementById('add-batch-custom-buffer')?.value);
+    const effectiveNextBuf = (overrideChecked && Number.isFinite(customBufRaw) && customBufRaw >= 0)
+      ? window.roundStock6(customBufRaw)
+      : bufEval.recommendedBuffer;
 
     const ar = stockIsUiArabic();
+    const bufPreviewEl = document.getElementById('add-batch-buffer-preview');
+    if (bufPreviewEl) {
+      const modeLabel = overrideChecked
+        ? (ar ? 'مثبّت يدويًا' : 'Manual override')
+        : (bufEval.usedFallback ? (ar ? 'الاحتفاظ بالبذرة اليدوية' : 'Retains manual seed') : (ar ? 'تلقائي من التوقعات' : 'Forecast auto'));
+      bufPreviewEl.innerHTML = `
+        <div class="flex items-center justify-between gap-2 text-[11px]">
+          <span class="font-bold text-slate-600 dark:text-slate-300">${ar ? 'تحديث حد الأمان:' : 'Buffer Limit Update:'}</span>
+          <span class="font-black tabular-nums text-indigo-700 dark:text-indigo-300">${window.formatStockQty(bufEval.previousBuffer)} &rarr; ${window.formatStockQty(effectiveNextBuf)} ${window.escapeHtml(parent.unit || 'units')}</span>
+        </div>
+        <div class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">${window.escapeHtml(modeLabel)} • ${window.escapeHtml(bufEval.reason)}</div>
+      `;
+    }
+
     const reviewHtml = pricing.needsReview
       ? `<div class="mt-2 p-2 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300 text-[11px] font-bold space-y-0.5">
           <div>⚠️ ${ar ? 'يتطلب مراجعة (تعارض في إجمالي الفاتورة)' : 'Needs Review — Receipt Mismatch'}</div>
@@ -7724,8 +8306,13 @@ function fpLocalDateKey(date) {
     const expDate = document.getElementById('add-batch-exp-date')?.value || '';
     const accountId = document.getElementById('add-batch-account')?.value || parent.accountId || '';
     const logExpense = Boolean(document.getElementById('add-batch-log-expense')?.checked);
+    const overrideChecked = Boolean(document.getElementById('add-batch-override-buffer')?.checked);
+    const manualBufferRaw = document.getElementById('add-batch-custom-buffer')?.value;
+    const manualBufferOverride = (overrideChecked && manualBufferRaw !== '' && Number.isFinite(Number(manualBufferRaw)) && Number(manualBufferRaw) >= 0)
+      ? Number(manualBufferRaw)
+      : undefined;
 
-    const { batchRecord, pricing, wacResult } = appendBatchToParentRecord(parent, sub, {
+    const { batchRecord, pricing, wacResult, bufferResult } = appendBatchToParentRecord(parent, sub, {
       subItemName,
       storeName,
       receiptRef,
@@ -7747,13 +8334,14 @@ function fpLocalDateKey(date) {
       taxAmount: document.getElementById('add-batch-tax-amount')?.value,
       feesAmount: document.getElementById('add-batch-fees-amount')?.value,
       grandTotal: document.getElementById('add-batch-grand-total')?.value
-    }, { logExpense });
+    }, { logExpense, manualBufferOverride });
 
     if (typeof window.closeModal === 'function') window.closeModal();
     if (typeof window.triggerToast === 'function') {
       const warn = pricing.needsReview ? ' (flagged: Needs Review)' : '';
+      const bufNote = bufferResult ? ` • Buffer: ${window.formatStockQty(bufferResult.bufferLimit)} ${parent.unit || 'units'}` : '';
       window.triggerToast(
-        `Added batch "${batchRecord.subItemName}" to ${parent.name}. WAC: EGP ${wacResult.nextWAC.toFixed(2)}${warn}`,
+        `Added batch "${batchRecord.subItemName}" to ${parent.name}. WAC: EGP ${wacResult.nextWAC.toFixed(2)}${bufNote}${warn}`,
         pricing.needsReview ? 'info' : 'success'
       );
     }
@@ -7796,7 +8384,7 @@ function fpLocalDateKey(date) {
 
     const existingParent = findParentRecordForSubcategory(name, 'inventory');
     if (existingParent) {
-      const { batchRecord, pricing, wacResult } = appendBatchToParentRecord(existingParent, 'inventory', {
+      const { batchRecord, pricing, wacResult, bufferResult } = appendBatchToParentRecord(existingParent, 'inventory', {
         ...receiptExtra,
         date: prodDate,
         prodDate,
@@ -7809,16 +8397,23 @@ function fpLocalDateKey(date) {
         rawUnitPrice: price
       }, { logExpense: isNew });
       window.triggerToast(
-        `Added batch "${batchRecord.subItemName}" under ${existingParent.name}. WAC: EGP ${wacResult.nextWAC.toFixed(2)}${pricing.needsReview ? ' (Needs Review)' : ''}`,
+        `Added batch "${batchRecord.subItemName}" under ${existingParent.name}. WAC: EGP ${wacResult.nextWAC.toFixed(2)} • Buffer: ${window.formatStockQty(bufferResult.bufferLimit)}${pricing.needsReview ? ' (Needs Review)' : ''}`,
         pricing.needsReview ? 'info' : 'success'
       );
       e.target.reset();
       window.togglePackagingMath('stock');
       if (typeof window.toggleStockOrigin === 'function') window.toggleStockOrigin();
       if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+      if (typeof window.updateStockCategoryAutoHint === 'function') window.updateStockCategoryAutoHint('stock');
       if (typeof window.renderAllViews === 'function') window.renderAllViews();
       return;
     }
+
+    const manualCategoryOverride = document.getElementById('stock-category-override')?.value || 'auto';
+    // Strictly classify from parentItemName (never from receipt subItemName)
+    const cls = detectStockCategoryFromParentName(name, 'inventory', manualCategoryOverride);
+    const manualBufferLimit = (Number.isFinite(threshold) && threshold >= 0) ? window.roundStock6(threshold) : 0;
+    const nowIso = new Date().toISOString();
 
     const pricing = reconcileStockBatchPricing({
       ...receiptExtra,
@@ -7847,14 +8442,24 @@ function fpLocalDateKey(date) {
       id: batchId,
       name,
       parentItemName: name,
-      subcategory: 'inventory',
+      category: cls.category,
+      subcategory: cls.subcategory,
+      storageSubcategory: 'inventory',
+      allocationBucket: cls.allocationBucket,
+      expenseSubcategory: cls.expenseSubcategory,
+      detectionSource: cls.detectionSource,
       quantity,
       unit,
       price: pricing.effectiveUnitCost,
       wac: pricing.effectiveUnitCost,
       latestReceiptUnitCost: pricing.effectiveUnitCost,
       storeName: initialBatch.storeName,
-      threshold,
+      threshold: manualBufferLimit,
+      bufferLimit: manualBufferLimit,
+      manualBufferLimit,
+      bufferMode: 'manual',
+      bufferCalculationSource: 'manual_seed',
+      lastBufferUpdatedAt: nowIso,
       alertMethod,
       prodDate,
       expDate,
@@ -7875,17 +8480,18 @@ function fpLocalDateKey(date) {
     }
 
     if (isNew && pricing.effectiveLineTotal > 0) {
-      window.logAutomaticExpense(name, pricing.effectiveLineTotal, "Groceries", accountId, "General Groceries", batchId);
+      window.logAutomaticExpense(name, pricing.effectiveLineTotal, cls.expenseCategory, accountId, cls.expenseSubcategory, batchId);
     }
 
     window.triggerToast(
-      `Asset ledger record finalized!${pricing.needsReview ? ' (flagged: Needs Review)' : ''}`,
+      `Asset ledger record finalized (${cls.category} / ${cls.detectionSource})!${pricing.needsReview ? ' (flagged: Needs Review)' : ''}`,
       pricing.needsReview ? 'info' : 'success'
     );
     e.target.reset();
     window.togglePackagingMath('stock');
     if (typeof window.toggleStockOrigin === 'function') window.toggleStockOrigin();
     if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+    if (typeof window.updateStockCategoryAutoHint === 'function') window.updateStockCategoryAutoHint('stock');
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
   };
 
@@ -7948,7 +8554,7 @@ function fpLocalDateKey(date) {
         existingParent.tabletsPerUnit = tabletsPerUnit;
         existingParent.trackingUnit = trackingUnit;
       }
-      const { batchRecord, pricing, wacResult } = appendBatchToParentRecord(existingParent, 'pharmacy', {
+      const { batchRecord, pricing, wacResult, bufferResult } = appendBatchToParentRecord(existingParent, 'pharmacy', {
         ...receiptExtra,
         date: prodDate,
         prodDate,
@@ -7961,7 +8567,7 @@ function fpLocalDateKey(date) {
         rawUnitPrice: price
       }, { logExpense: isNew });
       window.triggerToast(
-        `Added batch "${batchRecord.subItemName}" under ${existingParent.name}. WAC: EGP ${wacResult.nextWAC.toFixed(2)}${pricing.needsReview ? ' (Needs Review)' : ''}`,
+        `Added batch "${batchRecord.subItemName}" under ${existingParent.name}. WAC: EGP ${wacResult.nextWAC.toFixed(2)} • Buffer: ${window.formatStockQty(bufferResult.bufferLimit)}${pricing.needsReview ? ' (Needs Review)' : ''}`,
         pricing.needsReview ? 'info' : 'success'
       );
       e.target.reset();
@@ -7974,6 +8580,10 @@ function fpLocalDateKey(date) {
       if (typeof window.renderAllViews === 'function') window.renderAllViews();
       return;
     }
+
+    const cls = detectStockCategoryFromParentName(name, 'pharmacy', 'auto');
+    const manualBufferLimit = Number.isFinite(threshold) && threshold >= 0 ? window.roundStock6(threshold) : 0;
+    const nowIso = new Date().toISOString();
 
     const pricing = reconcileStockBatchPricing({
       ...receiptExtra,
@@ -8002,7 +8612,12 @@ function fpLocalDateKey(date) {
       id: batchId,
       name,
       parentItemName: name,
+      category: 'Medical',
       subcategory: 'pharmacy',
+      storageSubcategory: 'pharmacy',
+      allocationBucket: 'Medical',
+      expenseSubcategory: 'Prescription Drugs',
+      detectionSource: cls.subcategory === 'pharmacy' ? cls.detectionSource : 'fallback',
       quantity,
       currentStock: quantity,
       unit,
@@ -8012,7 +8627,12 @@ function fpLocalDateKey(date) {
       wac: pricing.effectiveUnitCost,
       latestReceiptUnitCost: pricing.effectiveUnitCost,
       storeName: initialBatch.storeName,
-      threshold: Number.isFinite(threshold) ? window.roundStock6(threshold) : 0,
+      threshold: manualBufferLimit,
+      bufferLimit: manualBufferLimit,
+      manualBufferLimit,
+      bufferMode: 'manual',
+      bufferCalculationSource: 'manual_seed',
+      lastBufferUpdatedAt: nowIso,
       alertMethod, prodDate, expDate, dosage,
       doseQty: doseQty,
       schedules: schedules,
@@ -8175,7 +8795,7 @@ function fpLocalDateKey(date) {
 
     const existingParent = findParentRecordForSubcategory(name, 'spare_parts');
     if (existingParent) {
-      const { batchRecord, pricing, wacResult } = appendBatchToParentRecord(existingParent, 'spare_parts', {
+      const { batchRecord, pricing, wacResult, bufferResult } = appendBatchToParentRecord(existingParent, 'spare_parts', {
         ...receiptExtra,
         date: prodDate,
         prodDate,
@@ -8189,7 +8809,7 @@ function fpLocalDateKey(date) {
       }, { logExpense: isNew });
       if (typeof window.triggerToast === 'function') {
         window.triggerToast(
-          `Added batch "${batchRecord.subItemName}" under ${existingParent.name}. WAC: EGP ${wacResult.nextWAC.toFixed(2)}${pricing.needsReview ? ' (Needs Review)' : ''}`,
+          `Added batch "${batchRecord.subItemName}" under ${existingParent.name}. WAC: EGP ${wacResult.nextWAC.toFixed(2)} • Buffer: ${window.formatStockQty(bufferResult.bufferLimit)}${pricing.needsReview ? ' (Needs Review)' : ''}`,
           pricing.needsReview ? 'info' : 'success'
         );
       }
@@ -8205,6 +8825,10 @@ function fpLocalDateKey(date) {
       }
       return;
     }
+
+    const cls = detectStockCategoryFromParentName(name, 'spare_parts', 'auto', { sparePartType: type });
+    const manualBufferLimit = (Number.isFinite(threshold) && threshold >= 0) ? window.roundStock6(threshold) : 1;
+    const nowIso = new Date().toISOString();
 
     const pricing = reconcileStockBatchPricing({
       ...receiptExtra,
@@ -8229,13 +8853,18 @@ function fpLocalDateKey(date) {
       pricing
     });
 
+    const isVehiclePart = (type === 'vehicle-spare-part');
     const part = {
       id: partId,
       name,
       parentItemName: name,
-      subcategory: 'spare_parts',
-      itemType: type, // 'vehicle-spare-part' or 'residential-spare-part'
       category: 'Spare Parts',
+      subcategory: 'spare_parts',
+      storageSubcategory: 'spare_parts',
+      allocationBucket: 'Spare Parts',
+      expenseSubcategory: isVehiclePart ? 'Vehicle Maintenance' : 'Residential Maintenance',
+      detectionSource: cls.subcategory === 'spare_parts' ? cls.detectionSource : 'fallback',
+      itemType: type, // 'vehicle-spare-part' or 'residential-spare-part'
       targetVehicleOrUnit: target,
       quantity,
       unit,
@@ -8243,7 +8872,12 @@ function fpLocalDateKey(date) {
       wac: pricing.effectiveUnitCost,
       latestReceiptUnitCost: pricing.effectiveUnitCost,
       storeName: initialBatch.storeName,
-      threshold,
+      threshold: manualBufferLimit,
+      bufferLimit: manualBufferLimit,
+      manualBufferLimit,
+      bufferMode: 'manual',
+      bufferCalculationSource: 'manual_seed',
+      lastBufferUpdatedAt: nowIso,
       sku,
       lifespan,
       expDate,
@@ -9726,6 +10360,7 @@ function fpLocalDateKey(date) {
     const unitSelect = document.getElementById('edit-stock-unit');
     const priceInput = document.getElementById('edit-stock-price');
     const thInput = document.getElementById('edit-stock-threshold');
+    const catSelect = document.getElementById('edit-stock-category');
     const prodInput = document.getElementById('edit-stock-prod-date');
     const expInput = document.getElementById('edit-stock-exp-date');
     const accountSelect = document.getElementById('edit-stock-account');
@@ -9735,7 +10370,12 @@ function fpLocalDateKey(date) {
     if (qtyInput) qtyInput.value = (item.quantity !== undefined && item.quantity !== null) ? item.quantity : '';
     if (unitSelect) unitSelect.value = item.unit || 'units';
     if (priceInput) priceInput.value = (item.price !== undefined && item.price !== null) ? item.price : '';
-    if (thInput) thInput.value = (item.threshold !== undefined && item.threshold !== null) ? item.threshold : '';
+    if (thInput) thInput.value = (item.bufferLimit !== undefined && item.bufferLimit !== null)
+      ? item.bufferLimit
+      : ((item.threshold !== undefined && item.threshold !== null) ? item.threshold : '');
+    if (catSelect) {
+      catSelect.value = item.detectionSource === 'manual' ? (item.subcategory || item.category || 'auto') : 'auto';
+    }
     if (prodInput) prodInput.value = item.prodDate || '';
     if (expInput) expInput.value = item.expDate || '';
 
@@ -9760,6 +10400,7 @@ function fpLocalDateKey(date) {
     const unit = document.getElementById('edit-stock-unit')?.value || 'units';
     const price = parseFloat(document.getElementById('edit-stock-price')?.value) || 0;
     const threshold = parseFloat(document.getElementById('edit-stock-threshold')?.value) || 0;
+    const catOverride = document.getElementById('edit-stock-category')?.value;
     const prodDate = document.getElementById('edit-stock-prod-date')?.value || '';
     const expDate = document.getElementById('edit-stock-exp-date')?.value || '';
     const accountId = document.getElementById('edit-stock-account')?.value || (window.accounts?.[0]?.id || '');
@@ -9771,10 +10412,33 @@ function fpLocalDateKey(date) {
 
     const oldName = item.name;
     item.name = name;
+    item.parentItemName = name;
     item.quantity = qty;
     item.unit = unit;
     item.price = price;
     item.threshold = threshold;
+    item.bufferLimit = threshold;
+    item.manualBufferLimit = threshold;
+    item.bufferMode = 'manual';
+    item.bufferCalculationSource = 'manual_override';
+    item.lastBufferUpdatedAt = new Date().toISOString();
+
+    if (catOverride && catOverride !== 'auto') {
+      const cls = detectStockCategoryFromParentName(name, stockResolveSubcategory(item), catOverride, { sparePartType: item.itemType });
+      item.category = cls.category;
+      item.subcategory = cls.subcategory;
+      item.allocationBucket = cls.allocationBucket;
+      item.expenseSubcategory = cls.expenseSubcategory;
+      item.detectionSource = 'manual';
+    } else if (item.detectionSource !== 'manual') {
+      const cls = detectStockCategoryFromParentName(name, stockResolveSubcategory(item), 'auto', { sparePartType: item.itemType });
+      item.category = cls.category;
+      item.subcategory = cls.subcategory;
+      item.allocationBucket = cls.allocationBucket;
+      item.expenseSubcategory = cls.expenseSubcategory;
+      item.detectionSource = cls.detectionSource;
+    }
+
     item.prodDate = prodDate;
     item.expDate = expDate;
     item.accountId = accountId;
@@ -9789,7 +10453,7 @@ function fpLocalDateKey(date) {
     if (!Array.isArray(window.transactions)) window.transactions = [];
     let linkedTxn = window.transactions.find(t => t.batchId === item.id);
     if (!linkedTxn) {
-      linkedTxn = window.transactions.find(t => t.category === 'Groceries' && (t.description === `Purchase: ${oldName}` || t.description === `Purchase: ${name}`));
+      linkedTxn = window.transactions.find(t => (t.category === 'Groceries' || t.category === 'Household Supplies' || t.category === item.category) && (t.description === `Purchase: ${oldName}` || t.description === `Purchase: ${name}`));
     }
 
     const computedTotalCost = qty * price;
@@ -9802,7 +10466,8 @@ function fpLocalDateKey(date) {
         window.ForecasterSupabase.upsertTransaction(linkedTxn);
       }
     } else {
-      window.logAutomaticExpense(name, computedTotalCost, "Groceries", accountId, "General Groceries", item.id);
+      const expCat = item.category || 'Groceries';
+      window.logAutomaticExpense(name, computedTotalCost, expCat, accountId, item.expenseSubcategory || (expCat === 'Household Supplies' ? 'General Household Supplies' : 'General Groceries'), item.id);
     }
     window.saveTransactionsDatabase();
 
@@ -11263,6 +11928,10 @@ function fpLocalDateKey(date) {
       const latestCost = computeGroupLatestReceiptUnitCost(items, 'inventory');
       const prefStore = computePreferredStoreFromBatches(allBatchHist);
       const hasReviewFlag = allBatchHist.some(b => b.needsReview);
+      const catLabel = stockGetCategoryDisplayLabel(primary.category, primary.subcategory);
+      const bufModeTag = primary.bufferMode === 'auto'
+        ? (ar ? 'تلقائي' : 'auto')
+        : (ar ? 'يدوي' : 'manual');
       const safeNameAttr = encodeURIComponent(name);
       const consumeInputId = `quick-consume-val-${name.replace(/\s+/g, '-')}`;
 
@@ -11274,7 +11943,7 @@ function fpLocalDateKey(date) {
                 <span>📦</span> <span>${window.escapeHtml(name)}</span>
                 ${hasReviewFlag ? `<span class="text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-700">${ar ? 'مراجعة مطلوبة' : 'Needs Review'}</span>` : ''}
               </h3>
-              <p class="text-[10px] text-slate-400 font-bold uppercase mt-0.5">${allBatchHist.length} ${ar ? 'دفعة مسجلة' : 'Batch(es) registered'}</p>
+              <p class="text-[10px] text-slate-400 font-bold uppercase mt-0.5">${window.escapeHtml(catLabel)} • ${allBatchHist.length} ${ar ? 'دفعة مسجلة' : 'Batch(es) registered'}</p>
             </div>
             <span class="text-xs font-bold border px-3 py-1 rounded-full shrink-0 ${colorBadge}">
               ${window.formatStockQty(totalInStock)} ${window.escapeHtml(unit)} ${ar ? 'متبقي' : 'Remaining'}
@@ -11289,7 +11958,7 @@ function fpLocalDateKey(date) {
                 ${Math.abs(latestCost - wacVal) > 0.01 ? `<span data-privacy-field="money" class="block text-[9px] text-slate-400">${ar ? 'آخر فاتورة (للعرض):' : 'Last receipt (ref):'} EGP ${latestCost.toFixed(2)}</span>` : ''}
               </div>
               <div class="space-y-0.5 text-right">
-                <span class="text-[10px] text-slate-400 block uppercase font-bold">${ar ? 'حد الأمان' : 'Buffer Limit'}</span>
+                <span class="text-[10px] text-slate-400 block uppercase font-bold">${ar ? 'حد الأمان' : 'Buffer Limit'} <span class="text-[9px] font-semibold lowercase text-slate-400">(${bufModeTag})</span></span>
                 <span class="font-extrabold text-rose-600">${window.formatStockQty(totalThreshold)} ${window.escapeHtml(unit)}</span>
               </div>
             </div>
@@ -17208,8 +17877,10 @@ function fpLocalDateKey(date) {
         consolidatedMap.set(key, {
           id: s.id,
           name: s.name,
-          subcategory: sub,
+          subcategory: s.subcategory || sub,
+          storageSubcategory: sub,
           category: s.category || (sub === 'spare_parts' ? 'Spare Parts' : 'Groceries'),
+          allocationBucket: s.allocationBucket || s.category || (sub === 'spare_parts' ? 'Spare Parts' : 'Groceries'),
           quantity: 0,
           logs: [],
           items: [],
@@ -17221,7 +17892,7 @@ function fpLocalDateKey(date) {
       }
       const grp = consolidatedMap.get(key);
       grp.quantity = window.roundStock6(grp.quantity + Number(s.quantity ?? s.currentStock ?? 0));
-      grp.threshold = window.roundStock6(grp.threshold + Number(s.threshold ?? s.minStock ?? 0));
+      grp.threshold = window.roundStock6(grp.threshold + Number(s.bufferLimit ?? s.threshold ?? s.minStock ?? 0));
       grp.logs = grp.logs.concat(s.consumptionLogs || []);
       grp.items.push(s);
     });
