@@ -1205,8 +1205,12 @@
             if (Array.isArray(remote.customCategories)) {
               localStorage.setItem('pro_custom_categories', JSON.stringify(remote.customCategories));
             }
-            if (Array.isArray(remote.customSubcategories)) {
-              localStorage.setItem('pro_custom_subcategories', JSON.stringify(remote.customSubcategories));
+            if (remote.customSubcategories && (Array.isArray(remote.customSubcategories) || typeof remote.customSubcategories === 'object')) {
+              const normSubs = (typeof window.normalizeCustomSubcategoriesMap === 'function')
+                ? window.normalizeCustomSubcategoriesMap(remote.customSubcategories)
+                : (Array.isArray(remote.customSubcategories) ? {} : remote.customSubcategories);
+              window.customSubcategories = normSubs;
+              localStorage.setItem('pro_custom_subcategories', JSON.stringify(normSubs));
             }
             if (Array.isArray(remote.installmentPlans)) {
               window.installmentPlans = remote.installmentPlans;
@@ -1387,7 +1391,19 @@
         allocationsMode: localStorage.getItem('pro_allocations_mode') || 'envelope',
         allocationsMonth: localStorage.getItem('pro_allocations_month') || '',
         customCategories: A('pro_custom_categories'),
-        customSubcategories: A('pro_custom_subcategories'),
+        customSubcategories: (() => {
+          if (typeof window.serializeCustomSubcategoriesForBackup === 'function') {
+            return window.serializeCustomSubcategoriesForBackup(O('pro_custom_subcategories', window.customSubcategories || {}));
+          }
+          const rawSubs = O('pro_custom_subcategories', window.customSubcategories || {});
+          if (Array.isArray(rawSubs)) return rawSubs;
+          if (rawSubs && typeof rawSubs === 'object') {
+            return Object.entries(rawSubs)
+              .filter(([cat, subs]) => cat && Array.isArray(subs) && subs.length > 0)
+              .map(([cat, subs]) => ({ id: `subcat:${cat}`, category: cat, subcategories: [...subs] }));
+          }
+          return [];
+        })(),
         categoryIconOverrides: (window.categoryIconOverrides && typeof window.categoryIconOverrides === 'object') ? window.categoryIconOverrides : O('pro_category_icon_overrides_v1', {}),
         // 3 & 4. Inventory, Stock, Spare Parts & Hidden Items
         stockData: stockItems,
@@ -1599,11 +1615,20 @@
           changed = true;
         }
       }
-      if (Array.isArray(remoteVault.customSubcategories) && !hasPendingLocal) {
-        let curSub = [];
-        try { curSub = JSON.parse(localStorage.getItem('pro_custom_subcategories') || '[]'); } catch(e){}
-        if (isDiff(curSub, remoteVault.customSubcategories)) {
-          localStorage.setItem('pro_custom_subcategories', JSON.stringify(remoteVault.customSubcategories));
+      if (remoteVault.customSubcategories && (Array.isArray(remoteVault.customSubcategories) || typeof remoteVault.customSubcategories === 'object') && !hasPendingLocal) {
+        let curSub = {};
+        try {
+          const parsedCur = JSON.parse(localStorage.getItem('pro_custom_subcategories') || '{}');
+          curSub = (typeof window.normalizeCustomSubcategoriesMap === 'function')
+            ? window.normalizeCustomSubcategoriesMap(parsedCur)
+            : ((parsedCur && typeof parsedCur === 'object' && !Array.isArray(parsedCur)) ? parsedCur : {});
+        } catch(e){}
+        const remSub = (typeof window.normalizeCustomSubcategoriesMap === 'function')
+          ? window.normalizeCustomSubcategoriesMap(remoteVault.customSubcategories)
+          : (Array.isArray(remoteVault.customSubcategories) ? {} : remoteVault.customSubcategories);
+        if (isDiff(curSub, remSub)) {
+          window.customSubcategories = remSub;
+          localStorage.setItem('pro_custom_subcategories', JSON.stringify(remSub));
           changed = true;
         }
       }

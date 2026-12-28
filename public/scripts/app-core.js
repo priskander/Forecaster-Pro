@@ -279,12 +279,16 @@ function fpLocalDateKey(date) {
   window.expenseAllocationBlueprint = {
     "Rent": { pct: 35, color: "#8b5cf6" },
     "Groceries": { pct: 15, color: "#10b981" },
+    "Household Supplies": { pct: 4, color: "#0d9488", costType: "variable", bucket: "essentials" },
     "Utilities": { pct: 10, color: "#f59e0b" },
     "Medical": { pct: 10, color: "#3b82f6" },
+    "Personal Care": { pct: 3, color: "#f472b6", costType: "variable", bucket: "essentials" },
     "God Savings": { pct: 10, color: "#06b6d4" },
     "Tobacco": { pct: 5, color: "#64748b" },
     "Pet Supplies": { pct: 5, color: "#ec4899" },
     "Entertainment": { pct: 5, color: "#f43f5e" },
+    "Shopping & Clothing": { pct: 4, color: "#a855f7", costType: "variable", bucket: "wants" },
+    "Gifts & Occasions": { pct: 2, color: "#fb7185", costType: "variable", bucket: "wants" },
     "Others": { pct: 5, color: "#14b8a6" },
     "Transportation": { pct: 8, color: "#6366f1" },
     "Subscriptions": { pct: 3, color: "#d946ef" },
@@ -292,6 +296,7 @@ function fpLocalDateKey(date) {
     "Savings / Investments": { pct: 6, color: "#0ea5e9" },
     "Fast Food / Work Meals": { pct: 4, color: "#f97316" },
     "Electronics": { pct: 5, color: "#0284c7" },
+    "Fees & Taxes": { pct: 2, color: "#475569", costType: "variable", bucket: "essentials" },
     "Bank & Transfer Fees": { pct: 0, color: "#ef4444" },
     "Transfers Out / Settlements": { pct: 0, color: "#6366f1" }
   };
@@ -814,7 +819,10 @@ function fpLocalDateKey(date) {
 
     try {
       const rawCustomSubs = localStorage.getItem('pro_custom_subcategories');
-      window.customSubcategories = rawCustomSubs ? (JSON.parse(rawCustomSubs) || {}) : {};
+      const parsedCustomSubs = rawCustomSubs ? JSON.parse(rawCustomSubs) : {};
+      window.customSubcategories = typeof window.normalizeCustomSubcategoriesMap === 'function'
+        ? window.normalizeCustomSubcategoriesMap(parsedCustomSubs)
+        : ((parsedCustomSubs && typeof parsedCustomSubs === 'object' && !Array.isArray(parsedCustomSubs)) ? parsedCustomSubs : {});
     } catch (_) { window.customSubcategories = {}; }
     if (!window.customSubcategories || typeof window.customSubcategories !== 'object' || Array.isArray(window.customSubcategories)) {
       window.customSubcategories = {};
@@ -956,15 +964,21 @@ function fpLocalDateKey(date) {
   window.inferFallbackExpenseCategory = function(descOrTitle, extraText) {
     const hay = `${String(descOrTitle || '')} ${String(extraText || '')}`.toLowerCase();
     if (!hay.trim()) return 'Others';
+    if (/(tissue|tissues|paper towel|detergent|dish soap|trash bag|garbage bag|bleach|cleaner|sponge|foil|cling film|cleaning suppl|household suppl|مناديل|مناشف ورق|مسحوق غسيل|صابون أطباق|منظف|منظفات|أكياس قمامة|مستلزمات منزل)/.test(hay)) return 'Household Supplies';
+    if (/(toiletries|shampoo|conditioner|body wash|deodorant|skincare|lotion|toothpaste|toothbrush|pocket tissue|razor|grooming|barber|salon|haircut|hygiene|مستحضرات تجميل|عناية شخصية|شامبو|معجون أسنان|عناية بالبشرة|حلاقة)/.test(hay)) return 'Personal Care';
     if (/(grocery|groceries|supermarket|carrefour|food|kitchen|بقالة|سوبر)/.test(hay)) return 'Groceries';
     if (/(phone|iphone|samsung|laptop|macbook|pc|monitor|tv|tablet|ipad|camera|console|ps5|playstation|electronics|appliance|fridge|washer|ac |air cond|هاتف|موبايل|لابتوب|إلكترونيات|شاشة|أجهزة)/.test(hay)) return 'Electronics';
     if (/(clinic|hospital|medical|pharmacy|doctor|medicine|dental|صحة|طبي|صيدلية|علاج|أسنان)/.test(hay)) return 'Medical';
-    if (/(car|fuel|petrol|uber|careem|transport|tire|service|maintenance|سيارة|بنزين|مواصلات|صيانة)/.test(hay)) return 'Transportation';
+    if (/(car|fuel|petrol|uber|careem|transport|tire|service|maintenance|toll|parking|سيارة|بنزين|مواصلات|صيانة|إطارات|جراج)/.test(hay)) return 'Transportation';
     if (/(electric|water|gas|internet|wifi|utility|utilities|كهرباء|مياه|غاز|إنترنت|فواتير)/.test(hay)) return 'Utilities';
-    if (/(tuition|school|university|course|education|books|مدرسة|جامعة|تعليم|كتب)/.test(hay)) return 'Education';
-    if (/(rent|lease|إيجار)/.test(hay)) return 'Rent';
+    if (/(tuition|school|university|course|education|books|nursery|childcare|مدرسة|حضانة|جامعة|تعليم|كتب)/.test(hay)) return 'Education';
+    if (/(rent|lease|gatekeeper|doorman|building maint|إيجار|بواب|صيانة مبنى)/.test(hay)) return 'Rent';
+    if (/(pet food|cat litter|vet|veterinary|pet |dog |cat |طعام حيوان|رمل قطط|بيطري|حيوانات أليفة)/.test(hay)) return 'Pet Supplies';
+    if (/(clothing|apparel|shirt|shoes|sneakers|jacket|dress|fashion|shopping|mall|ملابس|أحذية|تسوق)/.test(hay)) return 'Shopping & Clothing';
+    if (/(tax|fine|traffic ticket|government fee|stamp fee|ضريبة|غرامة|مخالفة|رسوم حكومية)/.test(hay)) return 'Fees & Taxes';
+    if (/(gift|present|birthday|wedding|occasion gift|هدية|هدايا|مناسبة)/.test(hay)) return 'Gifts & Occasions';
     if (/(travel|trip|cinema|entertainment|dining|restaurant|سفر|ترفيه|مطعم)/.test(hay)) return 'Entertainment';
-    if (/(subscription|netflix|spotify|gym|اشتراك)/.test(hay)) return 'Subscriptions';
+    if (/(subscription|netflix|spotify|icloud|google one|app store|gym|اشتراك|نتفليكس|سبوتيفاي)/.test(hay)) return 'Subscriptions';
     return 'Others';
   };
 
@@ -1425,13 +1439,27 @@ function fpLocalDateKey(date) {
     const filterCat = document.getElementById('filter-txn-cat');
     if (!filterCat) return;
     const currentVal = filterCat.value;
-    filterCat.innerHTML = '<option value="">All Categories</option>';
-    
-    const standardCats = [...new Set([...Object.keys(window.incomeAllocationBlueprint || {}), ...Object.keys(window.expenseAllocationBlueprint || {})])];
+    const lang = window.getAppLanguageSafe ? window.getAppLanguageSafe() : 'en';
+    const isAr = lang === 'ar';
+    filterCat.innerHTML = `<option value="">${isAr ? 'كل الفئات' : 'All Categories'}</option>`;
+
+    const customCats = Array.isArray(window.customCategories) ? window.customCategories : [];
+    const customNamesLower = new Set(customCats.map(c => String(c?.name || '').trim().toLowerCase()).filter(Boolean));
+    const txCats = (Array.isArray(window.transactions) ? window.transactions : [])
+      .map(t => (t && t.category) ? (window.cleanCategoryLabel ? window.cleanCategoryLabel(t.category) : String(t.category).trim()) : '')
+      .filter(c => c && c.toLowerCase() !== 'transfer' && !customNamesLower.has(c.toLowerCase()));
+
+    const standardCats = [...new Set([
+      ...(typeof window.incomeCategoriesForPropertyRole === 'function' ? window.incomeCategoriesForPropertyRole() : Object.keys(window.incomeAllocationBlueprint || {})),
+      ...(typeof window.expenseCategoriesForPropertyRole === 'function' ? window.expenseCategoriesForPropertyRole() : Object.keys(window.expenseAllocationBlueprint || {})),
+      ...Object.keys(window.incomeAllocationBlueprint || {}),
+      ...Object.keys(window.expenseAllocationBlueprint || {}),
+      ...txCats
+    ])];
     
     if (standardCats.length > 0) {
       const stdGroup = document.createElement('optgroup');
-      stdGroup.label = 'Standard Categories';
+      stdGroup.label = isAr ? 'الفئات الأساسية' : 'Standard Categories';
       standardCats.forEach(cat => {
         const opt = document.createElement('option');
         opt.value = cat;
@@ -1443,11 +1471,11 @@ function fpLocalDateKey(date) {
       filterCat.appendChild(stdGroup);
     }
 
-    const customCats = window.customCategories || [];
     if (customCats.length > 0) {
       const custGroup = document.createElement('optgroup');
-      custGroup.label = 'Custom Categories';
+      custGroup.label = isAr ? 'الفئات المخصصة' : 'Custom Categories';
       customCats.forEach(c => {
+        if (!c || !c.name) return;
         const opt = document.createElement('option');
         opt.value = c.name;
         opt.textContent = `${c.icon || '🏷️'} ${c.name}`;
@@ -1456,7 +1484,12 @@ function fpLocalDateKey(date) {
       filterCat.appendChild(custGroup);
     }
 
-    if (currentVal) filterCat.value = currentVal;
+    if (currentVal) {
+      const cleanCurr = window.cleanCategoryLabel ? window.cleanCategoryLabel(currentVal) : currentVal;
+      const hasExact = Array.from(filterCat.options).some(o => o.value === currentVal);
+      const hasClean = Array.from(filterCat.options).some(o => o.value === cleanCurr);
+      filterCat.value = hasExact ? currentVal : (hasClean ? cleanCurr : '');
+    }
   };
 
   window.roundStock6 = function(val) {
@@ -1843,6 +1876,10 @@ function fpLocalDateKey(date) {
     { icon: '💧', name: 'Water', group: 'home' },
     { icon: '🛋️', name: 'Furniture', group: 'home' },
     { icon: '🧹', name: 'Cleaning', group: 'home' },
+    { icon: '🧻', name: 'Tissues & Paper Goods', group: 'home' },
+    { icon: '🧴', name: 'Soaps & Toiletries', group: 'home' },
+    { icon: '🧽', name: 'Dish Soap & Sponges', group: 'home' },
+    { icon: '🧺', name: 'Laundry & Detergent', group: 'home' },
     { icon: '🛠️', name: 'Repairs', group: 'home' },
     { icon: '🔑', name: 'Maintenance', group: 'home' },
     { icon: '🪴', name: 'Garden & Plants', group: 'home' },
@@ -1855,6 +1892,7 @@ function fpLocalDateKey(date) {
     { icon: '🏋️', name: 'Gym & Fitness', group: 'health' },
     { icon: '🧘', name: 'Wellness', group: 'health' },
     { icon: '💇', name: 'Hair & Beauty', group: 'health' },
+    { icon: '🪥', name: 'Personal Hygiene', group: 'health' },
     { icon: '👶', name: 'Baby & Kids', group: 'health' },
     { icon: '🐶', name: 'Pets', group: 'health' },
     { icon: '🐾', name: 'Pet Care', group: 'health' },
@@ -1904,15 +1942,21 @@ function fpLocalDateKey(date) {
 
   const DEFAULT_CATEGORY_ICONS = {
     "Groceries": "🥦",
+    "Household Supplies": "🧻",
+    "Household": "🧻",
+    "Personal Care": "🧴",
     "Utilities": "⚡",
     "Rent": "🏠",
     "Rental Income": "🏠",
     "Entertainment": "🎬",
+    "Shopping & Clothing": "👕",
+    "Gifts & Occasions": "🎁",
     "God Savings": "🙏",
     "Tobacco": "🚬",
     "Pet Supplies": "🐾",
     "Medical": "💊",
     "Transportation": "🚗",
+    "Vehicle Maintenance": "🔧",
     "Subscriptions": "📱",
     "Education": "📚",
     "Electronics": "💻",
@@ -1935,6 +1979,7 @@ function fpLocalDateKey(date) {
     "Investments": "📈",
     "Gifts": "🎁",
     "Spare Parts": "🧰",
+    "Hardware": "🛠️",
     "General": "🏷️"
   };
 
@@ -1954,33 +1999,79 @@ function fpLocalDateKey(date) {
 
   const DEFAULT_CATEGORY_SUBCATEGORIES = {
     "Groceries": ["Fresh Produce", "Dairy & Eggs", "Meat & Poultry", "Bakery", "Beverages", "Snacks", "Pantry Essentials", "General Groceries"],
-    "Utilities": ["Electricity", "Water", "Natural Gas", "Internet & Wi-Fi", "Mobile Phone", "Waste & Maintenance"],
-    "Rent": ["Monthly Lease", "Building Maintenance", "Security Deposit", "Parking Space"],
+    "Household Supplies": ["Tissues & Paper Towels", "Laundry Detergent", "Dish Soap & Cleaners", "Trash Bags & Foil", "Surface & Bathroom Cleaners", "General Household Supplies"],
+    "Household": ["Tissues & Paper Towels", "Laundry Detergent", "Dish Soap & Cleaners", "Trash Bags & Foil", "General Household Supplies"],
+    "Personal Care": ["Toiletries & Bath", "Skincare & Personal Hygiene", "Pocket Tissues & Cotton", "Grooming & Haircut", "Oral Care"],
+    "Utilities": ["Electricity", "Water", "Natural Gas", "Internet & Wi-Fi", "Mobile Phone", "Waste & Maintenance", "Building Services & HOA"],
+    "Rent": ["Monthly Lease", "Building Maintenance", "Gatekeeper / Security Fees", "Security Deposit", "Parking Space"],
     "Rental Income": ["Monthly Rent", "Monthly Lease", "Security Deposit", "Utilities Settlement", "Maintenance Fee", "Contract Renewal"],
     "Entertainment": ["Dining Out & Cafes", "Streaming & Media", "Gaming", "Movies & Events", "Outings & Hobbies"],
+    "Shopping & Clothing": ["Apparel & Clothing", "Footwear & Accessories", "Bags & Leather Goods", "Seasonal Wardrobe"],
+    "Gifts & Occasions": ["Family & Friends Gifts", "Holiday & Occasion Gifts", "Charity & Community Gifts", "Wrapping & Cards"],
     "God Savings": ["Charity & Donations", "Zakat / Sadaqah", "Tithe / Church Offering", "Community Aid"],
     "Tobacco": ["Cigarettes", "Vape / Pods", "Tobacco Supplies"],
-    "Pet Supplies": ["Pet Food", "Veterinary Care", "Medications & Grooming", "Pet Toys & Gear"],
+    "Pet Supplies": ["Pet Food", "Veterinary Care", "Litter & Pet Hygiene", "Medications & Grooming", "Pet Accessories & Boarding", "Pet Toys & Gear"],
     "Medical": ["Prescription Drugs", "Doctor Consultation", "Lab & Diagnostics", "Dental Care", "Health Insurance"],
-    "Transportation": ["Vehicle Maintenance", "Fuel & Petrol", "Vehicle Repairs & Wash", "Public Transit / Metro", "Ride Hailing (Uber/Careem)", "Parking & Tolls"],
-    "Subscriptions": ["Software / SaaS", "Cloud Storage", "Gym & Fitness", "News & Subscriptions"],
-    "Education": ["Tuition Fees", "Books & Study Supplies", "Courses & Certifications"],
+    "Transportation": ["Fuel & Petrol", "10,000 km / Periodic Service", "Vehicle Maintenance", "Vehicle Repairs & Wash", "Spare Parts & Tires", "Vehicle Licensing & Insurance", "Public Transit / Metro", "Ride Hailing (Uber/Careem)", "Parking & Tolls"],
+    "Vehicle Maintenance": ["10,000 km / Periodic Service", "Vehicle Maintenance", "Spare Parts & Tires"],
+    "Subscriptions": ["Streaming & Media", "Cloud Storage", "Mobile Apps & Store", "Software / SaaS", "Gym & Fitness", "News & Subscriptions"],
+    "Education": ["Tuition Fees", "Childcare & Nursery", "School Supplies", "Books & Study Supplies", "Courses & Certifications", "School Activities & Trips"],
     "Electronics": ["Smartphones & Tablets", "Laptops & PCs", "Home Appliances", "Accessories & Audio"],
     "Savings / Investments": ["Emergency Reserve", "Stocks & Index Funds", "Gold & Metals", "Retirement Pool"],
     "Fast Food / Work Meals": ["Work Lunches", "Takeaway & Delivery", "Coffee & Drinks"],
-    "Bank & Transfer Fees": ["InstaPay Fee", "Wire / ACH Fee", "ATM / Card Fee", "Wallet Transfer Fee"],
+    "Bank & Transfer Fees": ["InstaPay Fee", "Wire / ACH Fee", "ATM / Card Fee", "ATM Different-Bank Fee", "Wallet Transfer Fee", "Card Annual & FX Fees"],
     "Transfers Out / Settlements": ["External User", "Workspace Member", "Other Workspace", "Pending Handoff", "Settlement"],
     "Delivery & Shipping Fees": ["Delivery Fee", "Shipping Fee", "Service Fee", "Order Tax"],
-    "Fees & Taxes": ["Delivery & Shipping Fees", "Service Fee", "Order Tax / VAT", "Platform Fee"],
+    "Fees & Taxes": ["Government & Official Fees", "Income & Stamp Taxes", "Traffic & Administrative Fines", "Delivery & Shipping Fees", "Service Fee", "Order Tax / VAT", "Platform Fee"],
     "Rental / Property Taxes": ["Rental Tax", "Property Tax", "VAT on Rent", "Withholding Tax"],
     "Property / Rental Taxes": ["Rental Tax", "Property Tax", "VAT on Rent", "Withholding Tax"],
     "Spare Parts": ["Vehicle Parts", "Residential Maintenance", "Hardware & Tools"],
-    "Others": ["General Miscellaneous", "Gifts & Shopping", "Household Sundries"],
+    "Others": ["General Miscellaneous", "Gifts & Shopping", "Household Sundries", "Reimbursements & Refunds"],
     "Salary": ["Base Salary", "Performance Bonus", "Overtime Pay", "Allowance"],
     "Freelance": ["Client Projects", "Consulting", "Retainer Work"],
     "Investments": ["Stock Dividends", "Interest", "Rental Yield", "Capital Gain"],
     "Gifts": ["Family Support", "Holiday Gifts", "Prizes & Grants"],
     "General": ["General"]
+  };
+
+  window.normalizeCustomSubcategoriesMap = function(rawInput) {
+    const out = {};
+    const addEntry = (cat, items) => {
+      const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(cat) : String(cat || '').trim();
+      if (!cleanCat) return;
+      const list = Array.isArray(items) ? items : (typeof items === 'string' ? [items] : []);
+      list.forEach((s) => {
+        const cleanSub = String(s || '').trim();
+        if (!cleanSub) return;
+        if (!Array.isArray(out[cleanCat])) out[cleanCat] = [];
+        if (!out[cleanCat].includes(cleanSub)) out[cleanCat].push(cleanSub);
+      });
+    };
+    if (!rawInput || typeof rawInput !== 'object') return out;
+    if (Array.isArray(rawInput)) {
+      rawInput.forEach((entry) => {
+        if (!entry || typeof entry !== 'object') return;
+        const cat = entry.category || entry.cat || entry.name || '';
+        const subs = Array.isArray(entry.subcategories) ? entry.subcategories : (entry.subcategory ? [entry.subcategory] : []);
+        addEntry(cat, subs);
+      });
+      return out;
+    }
+    Object.entries(rawInput).forEach(([cat, items]) => addEntry(cat, items));
+    return out;
+  };
+
+  window.serializeCustomSubcategoriesForBackup = function(rawInput) {
+    const map = window.normalizeCustomSubcategoriesMap(
+      rawInput !== undefined ? rawInput : (window.customSubcategories || {})
+    );
+    return Object.entries(map)
+      .filter(([cat, subs]) => cat && Array.isArray(subs) && subs.length > 0)
+      .map(([cat, subs]) => ({
+        id: `subcat:${cat}`,
+        category: cat,
+        subcategories: [...subs]
+      }));
   };
 
   function loadCustomCategories() {
@@ -1999,7 +2090,7 @@ function fpLocalDateKey(date) {
       if (typeof window.isDemoUser === 'function' && window.isDemoUser()) return {};
       if (!hasActiveClientSession()) return {};
       const raw = localStorage.getItem('pro_custom_subcategories');
-      return raw ? JSON.parse(raw) : {};
+      return raw ? window.normalizeCustomSubcategoriesMap(JSON.parse(raw)) : {};
     } catch (e) {
       return {};
     }
@@ -2051,13 +2142,19 @@ function fpLocalDateKey(date) {
     if (lang === 'ar') {
       const arMap = {
         'Groceries': 'بقالة ومشتريات',
+        'Household Supplies': 'مستلزمات منزلية',
+        'Household': 'منزلية',
+        'Personal Care': 'العناية الشخصية',
         'Utilities': 'المرافق والفواتير',
         'Entertainment': 'ترفيه',
+        'Shopping & Clothing': 'التسوق والملابس',
+        'Gifts & Occasions': 'هدايا ومناسبات',
         'God Savings': 'صدقات وتبرعات',
         'Tobacco': 'تبغ',
         'Pet Supplies': 'مستلزمات الحيوانات',
         'Medical': 'صحة وعلاج',
         'Transportation': 'مواصلات ومركبات',
+        'Vehicle Maintenance': 'صيانة المركبات',
         'Subscriptions': 'اشتراكات',
         'Education': 'تعليم',
         'Electronics': 'إلكترونيات وأجهزة',
@@ -2067,12 +2164,21 @@ function fpLocalDateKey(date) {
         'Transfers Out / Settlements': 'تحويلات صادرة / تسويات',
         'Delivery & Shipping Fees': 'رسوم التوصيل والشحن',
         'Fees & Taxes': 'رسوم وضرائب',
+        'Rental / Property Taxes': 'ضرائب الإيجار / العقار',
+        'Property / Rental Taxes': 'ضرائب العقار / الإيجار',
         'Others': 'أخرى',
         'Salary': 'الراتب',
         'Freelance': 'عمل حر',
         'Investments': 'استثمارات',
         'Gifts': 'هدايا',
-        'Spare Parts': 'قطع غيار'
+        'Spare Parts': 'قطع غيار',
+        'Hardware': 'أدوات ومعدات',
+        'General': 'عام',
+        'Food & Dining': 'الطعام والمطاعم',
+        'Transport & Fuel': 'المواصلات والوقود',
+        'Utilities & Bills': 'المرافق والفواتير',
+        'Housing & Rent': 'السكن والإيجار',
+        'Healthcare & Pharmacy': 'الصحة والصيدلية'
       };
       if (arMap[clean]) return arMap[clean];
     }
@@ -2090,6 +2196,9 @@ function fpLocalDateKey(date) {
       }
       if (cleanSub === 'Building Maintenance') {
         return lang === 'ar' ? 'صيانة المبنى' : 'Building Maintenance';
+      }
+      if (cleanSub === 'Gatekeeper / Security Fees') {
+        return lang === 'ar' ? 'رسوم البواب والأمن' : 'Gatekeeper / Security Fees';
       }
       if (cleanSub === 'Security Deposit') {
         return lang === 'ar' ? 'مبلغ التأمين' : 'Security Deposit';
@@ -2120,8 +2229,163 @@ function fpLocalDateKey(date) {
     if (!cleanCat || cleanCat === 'Bank & Transfer Fees') {
       if (cleanSub === 'InstaPay Fee') return lang === 'ar' ? 'رسوم إنستاباي' : 'InstaPay Fee';
       if (cleanSub === 'ATM / Card Fee') return lang === 'ar' ? 'رسوم ماكينة الصراف / البطاقة' : 'ATM / Card Fee';
+      if (cleanSub === 'ATM Different-Bank Fee') return lang === 'ar' ? 'رسوم سحب من بنك آخر' : 'ATM Different-Bank Fee';
       if (cleanSub === 'Wallet Transfer Fee') return lang === 'ar' ? 'رسوم تحويل المحفظة' : 'Wallet Transfer Fee';
       if (cleanSub === 'Wire / ACH Fee') return lang === 'ar' ? 'رسوم التحويل البنكي' : 'Wire / ACH Fee';
+      if (cleanSub === 'Card Annual & FX Fees') return lang === 'ar' ? 'رسوم البطاقة السنوية والعملات' : 'Card Annual & FX Fees';
+    }
+    if (lang === 'ar') {
+      const arSubMap = {
+        // Groceries
+        'Fresh Produce': 'خضروات وفواكه طازجة',
+        'Dairy & Eggs': 'ألبان وبيض',
+        'Meat & Poultry': 'لحوم ودواجن',
+        'Bakery': 'مخبوزات',
+        'Beverages': 'مشروبات',
+        'Snacks': 'وجبات خفيفة',
+        'Pantry Essentials': 'أساسيات المطبخ',
+        'General Groceries': 'بقالة عامة',
+        'Weekly Market': 'مشتريات الأسبوع',
+        'Restock Purchase': 'إعادة تعبئة المخزون',
+        // Household Supplies
+        'Tissues & Paper Towels': 'مناديل ومناشف ورقية',
+        'Laundry Detergent': 'مسحوق ومنظفات الغسيل',
+        'Dish Soap & Cleaners': 'صابون أطباق ومنظفات',
+        'Trash Bags & Foil': 'أكياس قمامة وفويل وتغليف',
+        'Surface & Bathroom Cleaners': 'منظفات الأسطح والحمام',
+        'General Household Supplies': 'مستلزمات منزلية عامة',
+        // Personal Care
+        'Toiletries & Bath': 'مستلزمات استحمام ونظافة',
+        'Skincare & Personal Hygiene': 'العناية بالبشرة والنظافة الشخصية',
+        'Pocket Tissues & Cotton': 'مناديل جيب وقطن',
+        'Grooming & Haircut': 'حلاقة وعناية بالشعر',
+        'Oral Care': 'العناية بالفم والأسنان',
+        // Utilities
+        'Electricity': 'كهرباء',
+        'Water': 'مياه',
+        'Natural Gas': 'غاز طبيعي',
+        'Internet & Wi-Fi': 'إنترنت وواي فاي',
+        'Mobile Phone': 'هاتف محمول',
+        'Waste & Maintenance': 'نظافة وصيانة',
+        'Building Services & HOA': 'خدمات العمارة والاتحاد',
+        // Entertainment
+        'Dining Out & Cafes': 'مطاعم وكافيهات',
+        'Streaming & Media': 'بث ووسائط رقمية',
+        'Gaming': 'ألعاب إلكترونية',
+        'Movies & Events': 'سينما وفعاليات',
+        'Outings & Hobbies': 'نزهات وهوايات',
+        // Shopping & Clothing
+        'Apparel & Clothing': 'ملابس وأزياء',
+        'Footwear & Accessories': 'أحذية وإكسسوارات',
+        'Bags & Leather Goods': 'حقائب ومصنوعات جلدية',
+        'Seasonal Wardrobe': 'ملابس موسمية',
+        // Gifts & Occasions / God Savings
+        'Family & Friends Gifts': 'هدايا العائلة والأصدقاء',
+        'Holiday & Occasion Gifts': 'هدايا الأعياد والمناسبات',
+        'Charity & Community Gifts': 'صدقات وهدايا خيرية',
+        'Wrapping & Cards': 'تغليف وكروت هدايا',
+        'Charity & Donations': 'صدقات وتبرعات',
+        'Zakat / Sadaqah': 'زكاة / صدقة',
+        'Tithe / Church Offering': 'عشور / تبرعات',
+        'Community Aid': 'مساعدات مجتمعية',
+        // Tobacco
+        'Cigarettes': 'سجائر',
+        'Vape / Pods': 'فيب / بودز',
+        'Tobacco Supplies': 'مستلزمات التبغ',
+        // Pet Supplies
+        'Pet Food': 'طعام الحيوانات الأليفة',
+        'Veterinary Care': 'رعاية بيطرية',
+        'Litter & Pet Hygiene': 'رمل ونظافة الحيوانات',
+        'Medications & Grooming': 'أدوية وتنظيف الحيوانات',
+        'Pet Accessories & Boarding': 'إكسسوارات واستضافة',
+        'Pet Toys & Gear': 'ألعاب ومستلزمات',
+        // Medical
+        'Prescription Drugs': 'أدوية بوصفة طبية',
+        'Doctor Consultation': 'كشف طبيب',
+        'Lab & Diagnostics': 'تحاليل وأشعة',
+        'Dental Care': 'عناية بالأسنان',
+        'Health Insurance': 'تأمين صحي',
+        'OTC & Supplements': 'أدوية ومكملات بدون وصفة',
+        // Transportation
+        'Fuel & Petrol': 'وقود وبنزين',
+        '10,000 km / Periodic Service': 'صيانة دورية / ١٠ آلاف كم',
+        'Vehicle Maintenance': 'صيانة المركبة',
+        'Vehicle Repairs & Wash': 'إصلاحات وغسيل',
+        'Spare Parts & Tires': 'قطع غيار وإطارات',
+        'Vehicle Licensing & Insurance': 'ترخيص وتأمين المركبة',
+        'Public Transit / Metro': 'مواصلات عامة / مترو',
+        'Ride Hailing (Uber/Careem)': 'أوبر / كريم وتوصيل',
+        'Parking & Tolls': 'ركن وكارتات طرق',
+        // Subscriptions
+        'Cloud Storage': 'تخزين سحابي',
+        'Mobile Apps & Store': 'تطبيقات الهواتف والمتاجر',
+        'Software / SaaS': 'برامج واشتراكات',
+        'Gym & Fitness': 'نادي رياضي ولياقة',
+        'News & Subscriptions': 'أخبار ومجلات',
+        // Education
+        'Tuition Fees': 'مصاريف دراسية',
+        'Childcare & Nursery': 'حضانة ورعاية أطفال',
+        'School Supplies': 'مستلزمات مدرسية',
+        'Books & Study Supplies': 'كتب وأدوات دراسة',
+        'Courses & Certifications': 'دورات وشهادات',
+        'School Activities & Trips': 'أنشطة ورحلات',
+        // Electronics
+        'Smartphones & Tablets': 'هواتف وتابلت',
+        'Laptops & PCs': 'لابتوب وكمبيوتر',
+        'Home Appliances': 'أجهزة منزلية',
+        'Accessories & Audio': 'إكسسوارات وصوتيات',
+        // Savings / Investments
+        'Emergency Reserve': 'صندوق الطوارئ',
+        'Stocks & Index Funds': 'أسهم وصناديق',
+        'Gold & Metals': 'ذهب ومعادن',
+        'Retirement Pool': 'مدخرات التقاعد',
+        // Fast Food / Work Meals
+        'Work Lunches': 'غداء العمل',
+        'Takeaway & Delivery': 'وجبات جاهزة وتوصيل',
+        'Coffee & Drinks': 'قهوة ومشروبات',
+        // Fees, Taxes & Delivery
+        'Delivery Fee': 'رسوم توصيل',
+        'Shipping Fee': 'رسوم شحن',
+        'Service Fee': 'رسوم خدمة',
+        'Order Tax': 'ضريبة الطلب',
+        'Government & Official Fees': 'رسوم حكومية ورسمية',
+        'Income & Stamp Taxes': 'ضرائب دخل ودمغة',
+        'Traffic & Administrative Fines': 'غرامات مرورية وإدارية',
+        'Delivery & Shipping Fees': 'رسوم توصيل وشحن',
+        'Order Tax / VAT': 'ضريبة قيمة مضافة',
+        'Platform Fee': 'رسوم منصة',
+        'Rental Tax': 'ضريبة الإيجار',
+        'Property Tax': 'ضريبة العقار',
+        'VAT on Rent': 'ضريبة قيمة مضافة على الإيجار',
+        'Withholding Tax': 'ضريبة خصم من المنبع',
+        // Spare Parts
+        'Vehicle Parts': 'قطع غيار سيارات',
+        'Residential Maintenance': 'صيانة منزلية',
+        'Hardware & Tools': 'عدد وأدوات',
+        // Others
+        'General Miscellaneous': 'متنوعات عامة',
+        'Gifts & Shopping': 'هدايا وتسوق',
+        'Household Sundries': 'متفرقات منزلية',
+        'Reimbursements & Refunds': 'استردادات وتعويضات',
+        // Income
+        'Base Salary': 'الراتب الأساسي',
+        'Monthly Salary': 'الراتب الشهري',
+        'Performance Bonus': 'مكافأة أداء',
+        'Overtime Pay': 'عمل إضافي',
+        'Allowance': 'بدلات',
+        'Client Projects': 'مشاريع عملاء',
+        'Consulting': 'استشارات',
+        'Retainer Work': 'عقد استشاري شهري',
+        'Stock Dividends': 'توزيعات أرباح',
+        'Interest': 'فوائد / عوائد',
+        'Rental Yield': 'عائد إيجاري',
+        'Capital Gain': 'أرباح رأسمالية',
+        'Family Support': 'دعم عائلي',
+        'Holiday Gifts': 'هدايا أعياد',
+        'Prizes & Grants': 'جوائز ومنح',
+        'General': 'عام'
+      };
+      if (arSubMap[cleanSub]) return arSubMap[cleanSub];
     }
     return cleanSub;
   };
@@ -2180,9 +2444,10 @@ function fpLocalDateKey(date) {
     });
 
     if (targetSelectId === 'form-txn-subcategory') {
+      const isAr = (window.getAppLanguageSafe ? window.getAppLanguageSafe() : 'en') === 'ar';
       const customOpt = document.createElement('option');
       customOpt.value = '__new_custom_subcat__';
-      customOpt.textContent = '✨ + Add Custom Subcategory...';
+      customOpt.textContent = isAr ? '✨ + إضافة فئة فرعية مخصصة...' : '✨ + Add Custom Subcategory...';
       selectEl.appendChild(customOpt);
 
       const customWrap = document.getElementById('form-txn-custom-subcat-wrap');
@@ -2478,10 +2743,12 @@ function fpLocalDateKey(date) {
 
   window.expenseCategoriesForPropertyRole = function() {
     return [
-      "Groceries", "Utilities", "Rent", "Entertainment", "God Savings",
-      "Tobacco", "Pet Supplies", "Medical", "Transportation", "Subscriptions",
-      "Education", "Electronics", "Savings / Investments", "Fast Food / Work Meals",
-      "Bank & Transfer Fees", "Transfers Out / Settlements", "Others"
+      "Groceries", "Household Supplies", "Utilities", "Rent", "Personal Care",
+      "Medical", "Transportation", "Fast Food / Work Meals", "Entertainment",
+      "Shopping & Clothing", "Gifts & Occasions", "God Savings", "Tobacco",
+      "Pet Supplies", "Subscriptions", "Education", "Electronics",
+      "Savings / Investments", "Fees & Taxes", "Bank & Transfer Fees",
+      "Transfers Out / Settlements", "Others"
     ];
   };
 
@@ -2555,12 +2822,16 @@ function fpLocalDateKey(date) {
       if (transferFields) transferFields.classList.add('hidden');
 
       if (selectEl) {
+        const prevCat = selectEl.value;
+        const prevSubEl = document.getElementById('form-txn-subcategory');
+        const prevSub = prevSubEl ? prevSubEl.value : '';
+        const isAr = (window.getAppLanguageSafe ? window.getAppLanguageSafe() : 'en') === 'ar';
         selectEl.innerHTML = '';
         if (type === 'expense') {
           if (tipEl) tipEl.classList.remove('hidden');
           const expCats = window.expenseCategoriesForPropertyRole();
           const stdGroup = document.createElement('optgroup');
-          stdGroup.label = 'Standard Categories';
+          stdGroup.label = isAr ? 'الفئات الأساسية' : 'Standard Categories';
           expCats.forEach(cat => {
             const opt = document.createElement('option');
             opt.value = cat;
@@ -2574,7 +2845,7 @@ function fpLocalDateKey(date) {
           const customCats = (window.customCategories || []).filter(c => !c.type || c.type === 'expense');
           if (customCats.length > 0) {
             const custGroup = document.createElement('optgroup');
-            custGroup.label = 'Custom Categories';
+            custGroup.label = isAr ? 'الفئات المخصصة' : 'Custom Categories';
             customCats.forEach(c => {
               const opt = document.createElement('option');
               opt.value = c.name;
@@ -2587,7 +2858,7 @@ function fpLocalDateKey(date) {
 
           const addCustomOpt = document.createElement('option');
           addCustomOpt.value = '__new_custom__';
-          addCustomOpt.textContent = '✨ + Add Custom Category...';
+          addCustomOpt.textContent = isAr ? '✨ + إضافة فئة مخصصة...' : '✨ + Add Custom Category...';
           selectEl.appendChild(addCustomOpt);
         } else {
           if (tipEl) tipEl.classList.add('hidden');
@@ -2595,7 +2866,7 @@ function fpLocalDateKey(date) {
           if (utilityDueDateWrap) utilityDueDateWrap.classList.add('hidden');
           const incCats = window.incomeCategoriesForPropertyRole();
           const stdGroup = document.createElement('optgroup');
-          stdGroup.label = 'Standard Categories';
+          stdGroup.label = isAr ? 'الفئات الأساسية' : 'Standard Categories';
           incCats.forEach(cat => {
             const opt = document.createElement('option');
             opt.value = cat;
@@ -2609,7 +2880,7 @@ function fpLocalDateKey(date) {
           const customCats = (window.customCategories || []).filter(c => c.type === 'income');
           if (customCats.length > 0) {
             const custGroup = document.createElement('optgroup');
-            custGroup.label = 'Custom Categories';
+            custGroup.label = isAr ? 'الفئات المخصصة' : 'Custom Categories';
             customCats.forEach(c => {
               const opt = document.createElement('option');
               opt.value = c.name;
@@ -2622,12 +2893,16 @@ function fpLocalDateKey(date) {
 
           const addCustomOpt = document.createElement('option');
           addCustomOpt.value = '__new_custom__';
-          addCustomOpt.textContent = '✨ + Add Custom Category...';
+          addCustomOpt.textContent = isAr ? '✨ + إضافة فئة مخصصة...' : '✨ + Add Custom Category...';
           selectEl.appendChild(addCustomOpt);
         }
 
-        if (selectEl.value) {
-          window.updateSubcategoryOptions(selectEl.value);
+        if (prevCat && prevCat !== '__new_custom__' && Array.from(selectEl.options).some(o => o.value === prevCat)) {
+          selectEl.value = prevCat;
+        }
+        if (selectEl.value && selectEl.value !== '__new_custom__') {
+          const validSub = (prevSub && prevSub !== '__new_custom_subcat__' && selectEl.value === prevCat) ? prevSub : '';
+          window.updateSubcategoryOptions(selectEl.value, validSub);
         }
       }
     }
@@ -6928,12 +7203,13 @@ function fpLocalDateKey(date) {
       document.getElementById('edit-income-modal').classList.add('hidden');
 
       const expCategorySelect = document.getElementById('edit-expense-category');
-      window.populateEditCategorySelect(expCategorySelect, 'expense', txn.category);
+      const safeExpCat = txn.category || 'Others';
+      window.populateEditCategorySelect(expCategorySelect, 'expense', safeExpCat);
       window.syncRentOptionForEdit(expCategorySelect, true, 'Rent');
       document.getElementById('edit-expense-id').value = txn.id;
       document.getElementById('edit-expense-date').value = calDate;
-      document.getElementById('edit-expense-category').value = txn.category;
-      window.updateSubcategoryOptions(txn.category, txn.subcategory || '', 'edit-expense-subcategory');
+      document.getElementById('edit-expense-category').value = safeExpCat;
+      window.updateSubcategoryOptions(safeExpCat, txn.subcategory || '', 'edit-expense-subcategory');
       document.getElementById('edit-expense-amount').value = txn.amount;
       document.getElementById('edit-expense-desc').value = txn.description || '';
       const editChannelEl = document.getElementById('edit-expense-channel');
@@ -7130,14 +7406,15 @@ function fpLocalDateKey(date) {
       document.getElementById('edit-expense-modal').classList.add('hidden');
 
       const incCategorySelect = document.getElementById('edit-income-category');
-      window.populateEditCategorySelect(incCategorySelect, 'income', txn.category);
-      window.syncRentOptionForEdit(incCategorySelect, role === 'landlord' || role === 'both' || txn.category === 'Rental Income', 'Rental Income');
+      const safeIncCat = txn.category || 'Others';
+      window.populateEditCategorySelect(incCategorySelect, 'income', safeIncCat);
+      window.syncRentOptionForEdit(incCategorySelect, role === 'landlord' || role === 'both' || safeIncCat === 'Rental Income', 'Rental Income');
       document.getElementById('edit-income-id').value = txn.id;
       document.getElementById('edit-income-date').value = calDate;
-      document.getElementById('edit-income-category').value = txn.category;
-      window.updateSubcategoryOptions(txn.category, txn.subcategory || '', 'edit-income-subcategory');
+      document.getElementById('edit-income-category').value = safeIncCat;
+      window.updateSubcategoryOptions(safeIncCat, txn.subcategory || '', 'edit-income-subcategory');
       document.getElementById('edit-income-amount').value = txn.amount;
-      document.getElementById('edit-income-desc').value = txn.description;
+      document.getElementById('edit-income-desc').value = txn.description || '';
       if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
       const incAccSel = document.getElementById('edit-income-account');
       if (incAccSel && txnAccId) incAccSel.value = txnAccId;
@@ -9509,7 +9786,16 @@ function fpLocalDateKey(date) {
     } else if (filterStatus === 'overdue') {
       records = records.filter(r => !r.isTransfer && window.isPendingTransaction(r) && overdueTxnIds.has(r.id));
     }
-    if (filterCat) records = records.filter(r => r.category === filterCat);
+    if (filterCat) {
+      const cleanFilterCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(filterCat) : filterCat;
+      records = records.filter(r => {
+        if (!r || !r.category) return false;
+        if (r.category === filterCat) return true;
+        if (r.isTransfer) return false;
+        const cleanRowCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(r.category) : r.category;
+        return cleanRowCat === cleanFilterCat;
+      });
+    }
     if (filterAccount) {
       records = records.filter(r => {
         if (r.isTransfer) {
@@ -16649,8 +16935,10 @@ function fpLocalDateKey(date) {
       const catTotals = {};
       Object.keys(blueprint).forEach(c => { catTotals[c] = 0; });
       expenseTxns.forEach(t => {
-        const cat = t.category || 'Other';
-        catTotals[cat] = (catTotals[cat] || 0) + parseFloat(t.amount || 0);
+        if (!t) return;
+        const rawCat = t.category ? (window.cleanCategoryLabel ? window.cleanCategoryLabel(t.category) : String(t.category).trim()) : 'Others';
+        const cat = rawCat || 'Others';
+        catTotals[cat] = (catTotals[cat] || 0) + (parseFloat(t.amount || 0) || 0);
       });
 
       const sortedCats = Object.entries(catTotals).sort((a, b) => b[1] - a[1]);
@@ -16845,10 +17133,11 @@ function fpLocalDateKey(date) {
     } else if (activeId === 'living-costs') {
       const propRole = typeof window.getPropertyRole === 'function' ? window.getPropertyRole() : 'tenant';
       const livingTxns = expenseTxns.filter(t => {
+        if (!t) return false;
         const c = (t.category || '').toLowerCase();
-        return c.includes('rent') || c.includes('util') || c.includes('grocer') || c.includes('house') || c.includes('home') || c.includes('maintenance');
+        return c.includes('rent') || c.includes('util') || c.includes('grocer') || c.includes('house') || c.includes('home') || c.includes('maintenance') || c.includes('personal care');
       });
-      const totalLiving = livingTxns.reduce((sum, t) => sum + parseFloat(t.amount || 0), 0);
+      const totalLiving = livingTxns.reduce((sum, t) => sum + (parseFloat(t?.amount || 0) || 0), 0);
 
       container.innerHTML = `
         <div class="space-y-4 font-medium animate-in fade-in duration-200">
@@ -17296,7 +17585,11 @@ function fpLocalDateKey(date) {
             allocationsMode: isBud ? (local.allocationsMode || localStorage.getItem('pro_allocations_mode') || 'envelope') : null,
             allocationsMonth: isBud ? (local.allocationsMonth || localStorage.getItem('pro_allocations_month') || '') : null,
             customCategories: isBud ? (local.customCategories || A('pro_custom_categories')) : [],
-            customSubcategories: isBud ? (local.customSubcategories || A('pro_custom_subcategories')) : [],
+            customSubcategories: isBud
+              ? (typeof window.serializeCustomSubcategoriesForBackup === 'function'
+                ? window.serializeCustomSubcategoriesForBackup(local.customSubcategories !== undefined ? local.customSubcategories : window.customSubcategories)
+                : [])
+              : [],
             categoryIconOverrides: isBud ? (local.categoryIconOverrides || O('pro_category_icon_overrides_v1', {})) : {}
           },
           inventory: {
@@ -19134,10 +19427,18 @@ function fpLocalDateKey(date) {
   var DEFAULTS = {
     'rent': ['fixed', 'essentials'],
     'groceries': ['variable', 'essentials'],
+    'household supplies': ['variable', 'essentials'],
+    'household': ['variable', 'essentials'],
+    'personal care': ['variable', 'essentials'],
     'utilities': ['variable', 'essentials'],
     'medical': ['variable', 'essentials'],
     'transportation': ['variable', 'essentials'],
+    'vehicle maintenance': ['variable', 'essentials'],
+    'spare parts': ['variable', 'essentials'],
     'education': ['variable', 'essentials'],
+    'fees & taxes': ['variable', 'essentials'],
+    'rental / property taxes': ['variable', 'essentials'],
+    'property / rental taxes': ['variable', 'essentials'],
     'halan installment': ['fixed', 'essentials'],
     'fawry installment': ['fixed', 'essentials'],
     'valu installment': ['fixed', 'essentials'],
@@ -19147,8 +19448,12 @@ function fpLocalDateKey(date) {
     'tobacco': ['variable', 'wants'],
     'pet supplies': ['variable', 'wants'],
     'entertainment': ['variable', 'wants'],
+    'shopping & clothing': ['variable', 'wants'],
+    'gifts & occasions': ['variable', 'wants'],
     'subscriptions': ['fixed', 'wants'],
     'fast food / work meals': ['variable', 'wants'],
+    'delivery & shipping fees': ['variable', 'wants'],
+    'transfers out / settlements': ['variable', 'wants'],
     'others': ['variable', 'wants'],
     'electronics': ['variable', 'wants'],
     'god savings': ['variable', 'savings'],
@@ -19156,9 +19461,9 @@ function fpLocalDateKey(date) {
   };
 
   // Keyword inference for custom / unmapped names (English + Arabic).
-  var SAVINGS_RE = /(saving|emergency|invest|pension|retire|ادخار|مدخر|طوارئ|استثمار|معاش)/i;
-  var ESSENTIAL_RE = /(rent|housing|mortgage|electric|water|gas bill|utilit|internet|grocer|supermarket|transport|fuel|petrol|gasoline|uber|taxi|\bbus\b|metro|medic|pharmac|doctor|hospital|clinic|health|insurance|loan|installment|debt|credit card|tuition|school|إيجار|سكن|كهرباء|مياه|غاز|إنترنت|بقالة|سوبر|مواصلات|بنزين|وقود|صيدلية|دواء|علاج|طبيب|مستشفى|تأمين|قسط|أقساط|دين|قرض|مصروفات مدرسية)/i;
-  var WANTS_RE = /(dining|restaurant|cafe|coffee|entertain|shopping|cloth|fashion|subscription|netflix|game|travel|vacation|gift|hobby|beauty|salon|ترفيه|مطعم|كافيه|قهوة|تسوق|ملابس|اشتراك|سفر|هدايا)/i;
+  var SAVINGS_RE = /(saving|emergency|invest|pension|retire|charity|zakat|sadaqah|ادخار|مدخر|طوارئ|استثمار|معاش|صدقات|زكاة)/i;
+  var ESSENTIAL_RE = /(rent|housing|mortgage|electric|water|gas bill|utilit|internet|grocer|supermarket|household|tissue|paper towel|detergent|dish soap|trash bag|cleaning|personal care|toiletries|hygiene|transport|fuel|petrol|gasoline|uber|taxi|\bbus\b|metro|medic|pharmac|doctor|hospital|clinic|health|insurance|loan|installment|debt|credit card|tuition|school|tax|fine|fee|إيجار|سكن|كهرباء|مياه|غاز|إنترنت|بقالة|سوبر|مستلزمات منزل|مناديل|مسحوق|منظفات|العناية الشخصية|مواصلات|بنزين|وقود|صيدلية|دواء|علاج|طبيب|مستشفى|تأمين|قسط|أقساط|دين|قرض|مصروفات مدرسية|ضرائب|رسوم)/i;
+  var WANTS_RE = /(dining|restaurant|cafe|coffee|entertain|shopping|cloth|fashion|subscription|netflix|game|travel|vacation|gift|occasion|hobby|beauty|salon|ترفيه|مطعم|كافيه|قهوة|تسوق|ملابس|اشتراك|سفر|هدايا|مناسبات)/i;
   var FIXED_RE = /(rent|mortgage|installment|loan|subscription|insurance|tuition|internet|إيجار|قسط|أقساط|قرض|اشتراك|تأمين)/i;
 
   var L = {

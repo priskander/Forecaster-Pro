@@ -2940,7 +2940,7 @@ function fpLocalDateKey(date) {
         ? accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.label || a.name || a.id)}</option>`).join('')
         : '<option value="">Unassigned Account</option>';
 
-      const categories = ['Groceries', 'Medical', 'Spare Parts', 'Utilities', 'Transportation', 'Pet Supplies', 'Others'];
+      const baseCategories = ['Groceries', 'Household Supplies', 'Personal Care', 'Medical', 'Spare Parts', 'Utilities', 'Transportation', 'Pet Supplies', 'Shopping & Clothing', 'Fees & Taxes', 'Others'];
 
       const buildCardHtml = (chk, compact = false) => {
         const checkedItems = (Array.isArray(chk.items) ? chk.items : [])
@@ -2961,6 +2961,9 @@ function fpLocalDateKey(date) {
             <div class="space-y-2">
               ${checkedItems.map(({ item, idx }) => {
                 const uid = `${chk.share_token}_${idx}`;
+                const itemCategories = (item.category && !baseCategories.includes(item.category))
+                  ? [item.category, ...baseCategories]
+                  : baseCategories;
                 return `
                   <div class="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2">
                     <div class="flex items-center justify-between gap-2 text-xs">
@@ -2972,7 +2975,7 @@ function fpLocalDateKey(date) {
                         <div>
                           <label class="block text-[10px] font-bold text-slate-500">Category</label>
                           <select id="apr-cat-${esc(uid)}" class="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-1.5 font-semibold text-slate-900 dark:text-white">
-                            ${categories.map((c) => `<option value="${esc(c)}" ${c === item.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+                            ${itemCategories.map((c) => `<option value="${esc(c)}" ${c === item.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}
                           </select>
                         </div>
                         <div>
