@@ -1405,6 +1405,16 @@
                 <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Item Name</label>
                 <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="stock-name" placeholder="E.g., Almond Milk" required="" type="text"/>
               </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Receipt Sub-Item Name <span class="font-normal text-slate-400">(Optional)</span></label>
+                  <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-medium" id="stock-sub-item-name" maxlength="160" placeholder="Defaults to Item Name" type="text"/>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Store / Supplier <span class="font-normal text-slate-400">(Optional)</span></label>
+                  <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-medium" id="stock-store-name" list="stock-store-suggestions" maxlength="64" placeholder="E.g., Carrefour" type="text"/>
+                </div>
+              </div>
               <div class="grid grid-cols-2 gap-3">
                 <div>
                   <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Purchase Style</label>
@@ -1481,6 +1491,53 @@
                 <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Payment Account</label>
                 <select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="stock-account"></select>
               </div>
+              <details class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 px-3 py-2">
+                <summary class="text-[11px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer select-none">Receipt Discounts &amp; Totals (Optional)</summary>
+                <div class="space-y-2 pt-2.5">
+                  <div class="grid grid-cols-2 gap-2">
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Line Discount (EGP)</label>
+                      <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="stock-line-discount-amt" min="0" placeholder="0.00" step="0.01" type="number"/>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Line Discount (%)</label>
+                      <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="stock-line-discount-rate" max="100" min="0" placeholder="0" step="0.01" type="number"/>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Printed Line Total</label>
+                      <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="stock-printed-line-total" min="0" placeholder="Optional" step="0.01" type="number"/>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Receipt Subtotal</label>
+                      <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="stock-receipt-subtotal" min="0" placeholder="Optional" step="0.01" type="number"/>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Receipt Discount (EGP)</label>
+                      <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="stock-receipt-discount-amt" min="0" placeholder="0.00" step="0.01" type="number"/>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Receipt Discount (%)</label>
+                      <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="stock-receipt-discount-rate" max="100" min="0" placeholder="0" step="0.01" type="number"/>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Tax (Separate)</label>
+                      <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="stock-tax-amount" min="0" placeholder="0.00" step="0.01" type="number"/>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Fees (Separate)</label>
+                      <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="stock-fees-amount" min="0" placeholder="0.00" step="0.01" type="number"/>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Grand Total</label>
+                      <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="stock-grand-total" min="0" placeholder="Optional" step="0.01" type="number"/>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Receipt Ref #</label>
+                      <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="stock-receipt-ref" maxlength="80" placeholder="Optional" type="text"/>
+                    </div>
+                  </div>
+                </div>
+              </details>
               <button class="w-full bg-blue-600 text-white font-bold p-3 rounded-xl hover:bg-blue-700 transition" type="submit">Log Asset Stock</button>
             </form>
           </div>
@@ -1543,6 +1600,16 @@
             <div>
               <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Medication Name</label>
               <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="pharmacy-name" placeholder="E.g., Concor" required="" type="text"/>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Receipt Sub-Item Name <span class="font-normal text-slate-400">(Optional)</span></label>
+                <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-medium" id="pharmacy-sub-item-name" maxlength="160" placeholder="Defaults to Medication Name" type="text"/>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Pharmacy / Supplier <span class="font-normal text-slate-400">(Optional)</span></label>
+                <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-medium" id="pharmacy-store-name" list="stock-store-suggestions" maxlength="64" placeholder="E.g., El Ezaby" type="text"/>
+              </div>
             </div>
             <div class="grid grid-cols-2 gap-3">
               <div>
@@ -1707,6 +1774,53 @@
               <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="pharmacy-account-label">Payment Account</label>
               <select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="pharmacy-account"></select>
             </div>
+            <details class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 px-3 py-2">
+              <summary class="text-[11px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer select-none">Receipt Discounts &amp; Totals (Optional)</summary>
+              <div class="space-y-2 pt-2.5">
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Line Discount (EGP)</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="pharmacy-line-discount-amt" min="0" placeholder="0.00" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Line Discount (%)</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="pharmacy-line-discount-rate" max="100" min="0" placeholder="0" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Printed Line Total</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="pharmacy-printed-line-total" min="0" placeholder="Optional" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Receipt Subtotal</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="pharmacy-receipt-subtotal" min="0" placeholder="Optional" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Receipt Discount (EGP)</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="pharmacy-receipt-discount-amt" min="0" placeholder="0.00" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Receipt Discount (%)</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="pharmacy-receipt-discount-rate" max="100" min="0" placeholder="0" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Tax (Separate)</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="pharmacy-tax-amount" min="0" placeholder="0.00" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Fees (Separate)</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="pharmacy-fees-amount" min="0" placeholder="0.00" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Grand Total</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="pharmacy-grand-total" min="0" placeholder="Optional" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Receipt Ref #</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="pharmacy-receipt-ref" maxlength="80" placeholder="Optional" type="text"/>
+                  </div>
+                </div>
+              </div>
+            </details>
             <button class="w-full bg-blue-600 text-white font-bold p-3 rounded-xl hover:bg-blue-700 transition" type="submit">Register Medication</button>
           </form>
         </div>
@@ -1905,6 +2019,16 @@
               <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Spare Part Name</label>
               <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="sparepart-name" placeholder="E.g., Brake Pads Front Ceramic" required="" type="text"/>
             </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Receipt Sub-Item Name <span class="font-normal text-slate-400">(Optional)</span></label>
+                <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-medium" id="sparepart-sub-item-name" maxlength="160" placeholder="Defaults to Part Name" type="text"/>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Supplier / Store <span class="font-normal text-slate-400">(Optional)</span></label>
+                <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-medium" id="sparepart-store-name" list="stock-store-suggestions" maxlength="64" placeholder="E.g., Tawfikia" type="text"/>
+              </div>
+            </div>
             <div class="grid grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Domain Typology</label>
@@ -2010,6 +2134,53 @@
               <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="sparepart-account-label">Payment Account</label>
               <select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="sparepart-account"></select>
             </div>
+            <details class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 px-3 py-2">
+              <summary class="text-[11px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer select-none">Receipt Discounts &amp; Totals (Optional)</summary>
+              <div class="space-y-2 pt-2.5">
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Line Discount (EGP)</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="sparepart-line-discount-amt" min="0" placeholder="0.00" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Line Discount (%)</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="sparepart-line-discount-rate" max="100" min="0" placeholder="0" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Printed Line Total</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="sparepart-printed-line-total" min="0" placeholder="Optional" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Receipt Subtotal</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="sparepart-receipt-subtotal" min="0" placeholder="Optional" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Receipt Discount (EGP)</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="sparepart-receipt-discount-amt" min="0" placeholder="0.00" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Receipt Discount (%)</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="sparepart-receipt-discount-rate" max="100" min="0" placeholder="0" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Tax (Separate)</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="sparepart-tax-amount" min="0" placeholder="0.00" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Fees (Separate)</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="sparepart-fees-amount" min="0" placeholder="0.00" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Grand Total</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="sparepart-grand-total" min="0" placeholder="Optional" step="0.01" type="number"/>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Receipt Ref #</label>
+                    <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="sparepart-receipt-ref" maxlength="80" placeholder="Optional" type="text"/>
+                  </div>
+                </div>
+              </div>
+            </details>
             <button class="w-full bg-blue-600 text-white font-bold p-3 rounded-xl hover:bg-blue-700 transition" type="submit">Register Spare Part</button>
           </form>
         </div>
@@ -3694,6 +3865,135 @@
         <div class="flex gap-2 justify-end pt-3 border-t border-slate-100 dark:border-slate-700">
           <button class="bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-600 transition" onclick="window.closeModal()" type="button">Cancel</button>
           <button class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-xs font-bold transition shadow-sm" type="submit">Save Modifications</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- ADD SUBSEQUENT BATCH MODAL (INVENTORY, PHARMACY & SPARE PARTS) -->
+    <datalist id="stock-store-suggestions"></datalist>
+    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-lg w-full p-6 shadow-2xl relative text-slate-900 dark:text-white my-4" id="add-batch-modal">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
+        <div>
+          <span class="text-[10px] uppercase font-black tracking-wider text-blue-600 dark:text-blue-400">Stock Hub Batch Entry</span>
+          <h3 class="text-base font-black flex items-center gap-2" id="add-batch-parent-title">Add Batch</h3>
+        </div>
+        <button class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xl leading-none" onclick="window.closeModal()" type="button">&times;</button>
+      </div>
+      <div class="mt-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 text-xs space-y-1">
+        <div class="font-bold text-slate-700 dark:text-slate-200" id="add-batch-parent-meta">—</div>
+        <div class="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+          <span>Preferred Store (Read-Only):</span>
+          <span class="font-extrabold text-emerald-700 dark:text-emerald-400" id="add-batch-preferred-store">No store recorded</span>
+        </div>
+        <div class="hidden text-[11px] font-bold text-indigo-600 dark:text-indigo-400" id="add-batch-pharmacy-pack-hint"></div>
+      </div>
+      <form class="space-y-3 pt-3" id="add-batch-form" onsubmit="window.handleAddBatchSubmit(event)">
+        <input id="add-batch-parent-id" type="hidden"/>
+        <input id="add-batch-subcategory" type="hidden"/>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" for="add-batch-sub-item-name">Receipt Sub-Item Name</label>
+          <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="add-batch-sub-item-name" maxlength="160" placeholder="Type exact description from receipt (defaults to parent name)" type="text"/>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" for="add-batch-store-name">Store / Supplier <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="add-batch-store-name" list="stock-store-suggestions" maxlength="64" placeholder="E.g., Carrefour, Seoudi" type="text"/>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" for="add-batch-receipt-ref">Receipt Ref # <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="add-batch-receipt-ref" maxlength="80" placeholder="Invoice / receipt code" type="text"/>
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1" for="add-batch-buy-style">Buy Style</label>
+            <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-xs font-semibold" id="add-batch-buy-style" onchange="window.updateAddBatchPreview()">
+              <option value="single">Single</option>
+              <option value="pack">Pack / Box</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1" for="add-batch-quantity">Quantity (<span id="add-batch-unit-hint">units</span>)</label>
+            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-semibold" id="add-batch-quantity" min="0.0001" oninput="window.updateAddBatchPreview()" placeholder="1" required="" step="any" type="number"/>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1" for="add-batch-raw-price">Raw Unit Price</label>
+            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-semibold" id="add-batch-raw-price" min="0" oninput="window.updateAddBatchPreview()" placeholder="0.00" required="" step="0.01" type="number"/>
+          </div>
+        </div>
+        <div class="hidden" id="add-batch-pack-size-wrap">
+          <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1" for="add-batch-pack-size">Units per Pack / Box</label>
+          <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-semibold" id="add-batch-pack-size" min="1" oninput="window.updateAddBatchPreview()" step="any" type="number" value="10"/>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1" for="add-batch-date">Receipt Date</label>
+            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-1.5 text-[11px]" id="add-batch-date" required="" type="date"/>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1" for="add-batch-prod-date">Prod Date</label>
+            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-1.5 text-[11px]" id="add-batch-prod-date" type="date"/>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1" for="add-batch-exp-date">Expiry Date</label>
+            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-1.5 text-[11px]" id="add-batch-exp-date" type="date"/>
+          </div>
+        </div>
+        <div class="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-2">
+          <div class="text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">Receipt Pricing &amp; Discounts (Optional)</div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[10px] font-bold text-slate-500 mb-0.5" for="add-batch-line-discount-amt">Line Discount (EGP)</label>
+              <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="add-batch-line-discount-amt" min="0" oninput="window.updateAddBatchPreview()" placeholder="0.00" step="0.01" type="number"/>
+            </div>
+            <div>
+              <label class="block text-[10px] font-bold text-slate-500 mb-0.5" for="add-batch-line-discount-rate">Line Discount (%)</label>
+              <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="add-batch-line-discount-rate" max="100" min="0" oninput="window.updateAddBatchPreview()" placeholder="0" step="0.01" type="number"/>
+            </div>
+            <div>
+              <label class="block text-[10px] font-bold text-slate-500 mb-0.5" for="add-batch-printed-line-total">Printed Line Total</label>
+              <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="add-batch-printed-line-total" min="0" oninput="window.updateAddBatchPreview()" placeholder="Optional" step="0.01" type="number"/>
+            </div>
+            <div>
+              <label class="block text-[10px] font-bold text-slate-500 mb-0.5" for="add-batch-receipt-subtotal">Receipt Subtotal</label>
+              <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="add-batch-receipt-subtotal" min="0" oninput="window.updateAddBatchPreview()" placeholder="Optional" step="0.01" type="number"/>
+            </div>
+            <div>
+              <label class="block text-[10px] font-bold text-slate-500 mb-0.5" for="add-batch-receipt-discount-amt">Receipt Discount (EGP)</label>
+              <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="add-batch-receipt-discount-amt" min="0" oninput="window.updateAddBatchPreview()" placeholder="0.00" step="0.01" type="number"/>
+            </div>
+            <div>
+              <label class="block text-[10px] font-bold text-slate-500 mb-0.5" for="add-batch-receipt-discount-rate">Receipt Discount (%)</label>
+              <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="add-batch-receipt-discount-rate" max="100" min="0" oninput="window.updateAddBatchPreview()" placeholder="0" step="0.01" type="number"/>
+            </div>
+            <div>
+              <label class="block text-[10px] font-bold text-slate-500 mb-0.5" for="add-batch-tax-amount">Tax Amount (Separate)</label>
+              <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="add-batch-tax-amount" min="0" oninput="window.updateAddBatchPreview()" placeholder="0.00" step="0.01" type="number"/>
+            </div>
+            <div>
+              <label class="block text-[10px] font-bold text-slate-500 mb-0.5" for="add-batch-fees-amount">Fees Amount (Separate)</label>
+              <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="add-batch-fees-amount" min="0" oninput="window.updateAddBatchPreview()" placeholder="0.00" step="0.01" type="number"/>
+            </div>
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold text-slate-500 mb-0.5" for="add-batch-grand-total">Printed Grand Total (For Reconciliation)</label>
+            <input class="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs" id="add-batch-grand-total" min="0" oninput="window.updateAddBatchPreview()" placeholder="Optional" step="0.01" type="number"/>
+          </div>
+        </div>
+        <div class="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800" id="add-batch-recon-preview"></div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1" for="add-batch-account">Payment Account</label>
+            <select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-semibold" id="add-batch-account"></select>
+          </div>
+          <label class="flex items-center gap-2 p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold cursor-pointer">
+            <input checked="" class="rounded text-blue-600" id="add-batch-log-expense" type="checkbox"/>
+            <span>Log auto-expense (net)</span>
+          </label>
+        </div>
+        <div class="flex gap-2 justify-end pt-3 border-t border-slate-100 dark:border-slate-700">
+          <button class="bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-600 transition" onclick="window.closeModal()" type="button">Cancel</button>
+          <button class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-xs font-bold transition shadow-sm" type="submit">Add Batch &amp; Update WAC</button>
         </div>
       </form>
     </div>

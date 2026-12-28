@@ -6800,6 +6800,967 @@ function fpLocalDateKey(date) {
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
   };
 
+  /* =========================================================================
+   * STOCK HUB PARENT-ITEM BATCH, WAC, FIFO & PREFERRED STORE ENGINE
+   * Preserves existing pro_stock / pro_pharmacy / pro_spare_parts schemas.
+   * ========================================================================= */
+  function stockRound2(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || Math.abs(n) < 1e-12) return 0;
+    return Math.round((n + Number.EPSILON * (n >= 0 ? 1 : -1)) * 100) / 100;
+  }
+
+  function stockNormalizeParentKey(name) {
+    return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  }
+
+  function stockIsSparePartRecord(item) {
+    return Boolean(
+      item && (
+        item.itemType === 'vehicle-spare-part' ||
+        item.itemType === 'residential-spare-part' ||
+        item.item_type === 'spare_part' ||
+        item.category === 'Spare Parts' ||
+        String(item.id || '').startsWith('part_')
+      )
+    );
+  }
+
+  function stockResolveSubcategory(item, explicitSub) {
+    const raw = String(explicitSub || item?.subcategory || '').trim().toLowerCase();
+    if (raw === 'pharmacy' || raw === 'med') return 'pharmacy';
+    if (raw === 'spare_parts' || raw === 'spareparts' || raw === 'spare_part' || raw === 'spare-parts') return 'spare_parts';
+    if (raw === 'inventory') return 'inventory';
+    if (stockIsSparePartRecord(item)) return 'spare_parts';
+    if (
+      item?.item_type === 'pharmacy' ||
+      item?.itemType === 'pharmacy' ||
+      item?.category === 'Medical' ||
+      Array.isArray(item?.schedules) ||
+      String(item?.id || '').startsWith('med_') ||
+      String(item?.id || '').startsWith('phm_')
+    ) {
+      return 'pharmacy';
+    }
+    return 'inventory';
+  }
+
+  function stockNormalizeOptionalNumber(val) {
+    if (val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 0 || n >= 1e12) return null;
+    return stockRound2(n);
+  }
+
+  function stockNormalizeOptionalRate(val) {
+    if (val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return stockRound2(Math.min(100, Math.max(0, n)));
+  }
+
+  function stockNormalizeStoreName(raw) {
+    if (raw === null || raw === undefined) return '';
+    return normalizeChannelLabel(raw);
+  }
+
+  function stockNormalizeSubItemName(raw, fallbackParentName) {
+    const clean = typeof window.sanitizeSensitiveMetadataText === 'function'
+      ? window.sanitizeSensitiveMetadataText(raw, 160)
+      : String(raw || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    if (clean) return clean;
+    const fallback = typeof window.sanitizeSensitiveMetadataText === 'function'
+      ? window.sanitizeSensitiveMetadataText(fallbackParentName, 160)
+      : String(fallbackParentName || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    return fallback;
+  }
+
+  function stockNormalizeReceiptRef(raw) {
+    if (raw === null || raw === undefined) return '';
+    return (typeof window.sanitizeSensitiveMetadataText === 'function'
+      ? window.sanitizeSensitiveMetadataText(raw, 80)
+      : String(raw || '').replace(/[<>]/g, '').trim().slice(0, 80));
+  }
+
+  function stockIsUiArabic() {
+    try {
+      if (window.ForecasterI18n && typeof window.ForecasterI18n.getLang === 'function') {
+        return window.ForecasterI18n.getLang() === 'ar';
+      }
+      if (typeof window.getMedicalLang === 'function' && window.getMedicalLang() === 'ar') return true;
+      return localStorage.getItem('forecaster_lang') === 'ar';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function stockGetSubcategoryLabel(sub) {
+    const ar = stockIsUiArabic();
+    if (sub === 'pharmacy') return ar ? 'الصيدلية' : 'Pharmacy';
+    if (sub === 'spare_parts') return ar ? 'قطع الغيار' : 'Spare Parts';
+    return ar ? 'المخزون' : 'Inventory';
+  }
+
+  function reconcileStockBatchPricing(input) {
+    const safeIn = (input && typeof input === 'object') ? window.safeMergeNoProto({}, input) : {};
+    const rawQty = Number(safeIn.quantity);
+    const qty = (Number.isFinite(rawQty) && rawQty > 0) ? window.roundStock6(rawQty) : 0;
+    const rawPriceNum = Number(safeIn.rawUnitPrice);
+    const rawUnitPrice = (Number.isFinite(rawPriceNum) && rawPriceNum >= 0) ? rawPriceNum : 0;
+    const grossLineTotal = stockRound2(qty * rawUnitPrice);
+
+    const parsedLineDiscAmt = stockNormalizeOptionalNumber(safeIn.lineDiscountAmount);
+    const parsedLineDiscRate = stockNormalizeOptionalRate(safeIn.lineDiscountRate);
+
+    let lineDiscountAmount = 0;
+    let lineDiscountRate = parsedLineDiscRate;
+    if (parsedLineDiscAmt !== null) {
+      lineDiscountAmount = parsedLineDiscAmt;
+    } else if (parsedLineDiscRate !== null) {
+      lineDiscountAmount = stockRound2(qty * rawUnitPrice * (parsedLineDiscRate / 100));
+    }
+
+    const hasLineDiscount = Boolean(
+      (parsedLineDiscAmt !== null && parsedLineDiscAmt > 0) ||
+      (parsedLineDiscRate !== null && parsedLineDiscRate > 0)
+    );
+
+    const printedLineTotal = stockNormalizeOptionalNumber(safeIn.lineTotal);
+    const subtotal = stockNormalizeOptionalNumber(safeIn.subtotal);
+    const parsedReceiptDiscAmt = stockNormalizeOptionalNumber(safeIn.receiptDiscountAmount);
+    const parsedReceiptDiscRate = stockNormalizeOptionalRate(safeIn.receiptDiscountRate);
+    const taxAmount = stockNormalizeOptionalNumber(safeIn.taxAmount) || 0;
+    const feesAmount = stockNormalizeOptionalNumber(safeIn.feesAmount) || 0;
+    const grandTotal = stockNormalizeOptionalNumber(safeIn.grandTotal);
+    const includeTaxInCost = Boolean(safeIn.includeTaxInCost);
+    const includeFeesInCost = Boolean(safeIn.includeFeesInCost);
+
+    const receiptBaseSubtotal = (subtotal !== null && subtotal > 0) ? subtotal : grossLineTotal;
+    let receiptDiscountTotal = 0;
+    if (parsedReceiptDiscAmt !== null) {
+      receiptDiscountTotal = parsedReceiptDiscAmt;
+    } else if (parsedReceiptDiscRate !== null && receiptBaseSubtotal > 0) {
+      receiptDiscountTotal = stockRound2(receiptBaseSubtotal * (parsedReceiptDiscRate / 100));
+    }
+
+    // Allocate receipt-level discount proportionally by line weight ONLY when no line-level discount is set
+    let allocatedReceiptDiscount = 0;
+    if (!hasLineDiscount && receiptDiscountTotal > 0 && receiptBaseSubtotal > 0 && grossLineTotal > 0) {
+      const lineWeight = Math.min(1, Math.max(0, grossLineTotal / receiptBaseSubtotal));
+      allocatedReceiptDiscount = stockRound2(receiptDiscountTotal * lineWeight);
+    }
+
+    let effectiveLineTotal = Math.max(0, stockRound2(grossLineTotal - lineDiscountAmount - allocatedReceiptDiscount));
+    if (includeTaxInCost && taxAmount > 0) {
+      effectiveLineTotal = stockRound2(effectiveLineTotal + taxAmount);
+    }
+    if (includeFeesInCost && feesAmount > 0) {
+      effectiveLineTotal = stockRound2(effectiveLineTotal + feesAmount);
+    }
+
+    const effectiveUnitCost = qty > 0
+      ? Math.max(0, stockRound2(effectiveLineTotal / qty))
+      : 0;
+
+    // Reconciliation total check (keeps tax & fees separate from stock WAC by default, never double-counts discounts)
+    const computedTotal = subtotal !== null
+      ? Math.max(0, stockRound2(subtotal - receiptDiscountTotal + taxAmount + feesAmount))
+      : Math.max(0, stockRound2((grossLineTotal - lineDiscountAmount - allocatedReceiptDiscount) + taxAmount + feesAmount));
+
+    const reviewReasons = [];
+    let needsReview = false;
+
+    if (printedLineTotal !== null && Math.abs(printedLineTotal - grossLineTotal) > 0.01) {
+      needsReview = true;
+      const matchesEffective = Math.abs(printedLineTotal - effectiveLineTotal) <= 0.01;
+      reviewReasons.push(
+        matchesEffective
+          ? `Printed line total (${printedLineTotal.toFixed(2)}) differs from qty × raw price (${grossLineTotal.toFixed(2)}) — appears to reflect post-discount total.`
+          : `Printed line total (${printedLineTotal.toFixed(2)}) conflicts with qty × raw price (${grossLineTotal.toFixed(2)}).`
+      );
+    }
+
+    if (grandTotal !== null && Math.abs(computedTotal - grandTotal) > 0.01) {
+      needsReview = true;
+      reviewReasons.push(`Computed total (${computedTotal.toFixed(2)}) differs from receipt grand total (${grandTotal.toFixed(2)}).`);
+    }
+
+    return {
+      quantity: qty,
+      rawUnitPrice: stockRound2(rawUnitPrice),
+      grossLineTotal,
+      lineDiscountAmount: stockRound2(lineDiscountAmount),
+      lineDiscountRate,
+      hasLineDiscount,
+      allocatedReceiptDiscount: stockRound2(allocatedReceiptDiscount),
+      effectiveLineTotal: Number.isFinite(effectiveLineTotal) ? effectiveLineTotal : 0,
+      effectiveUnitCost: Number.isFinite(effectiveUnitCost) ? effectiveUnitCost : 0,
+      printedLineTotal,
+      subtotal,
+      receiptDiscountAmount: parsedReceiptDiscAmt,
+      receiptDiscountRate: parsedReceiptDiscRate,
+      receiptDiscountTotal: stockRound2(receiptDiscountTotal),
+      taxAmount: stockRound2(taxAmount),
+      feesAmount: stockRound2(feesAmount),
+      grandTotal,
+      computedTotal,
+      needsReview,
+      reviewReasons
+    };
+  }
+
+  function computeNextParentWAC(prevQty, prevWAC, addQty, effectiveLineTotal) {
+    const pQty = (Number.isFinite(Number(prevQty)) && Number(prevQty) > 0) ? Number(prevQty) : 0;
+    const pWac = (Number.isFinite(Number(prevWAC)) && Number(prevWAC) >= 0) ? Number(prevWAC) : 0;
+    const aQty = (Number.isFinite(Number(addQty)) && Number(addQty) > 0) ? Number(addQty) : 0;
+    const effTotal = (Number.isFinite(Number(effectiveLineTotal)) && Number(effectiveLineTotal) >= 0) ? Number(effectiveLineTotal) : 0;
+
+    const effectiveUnitCost = aQty > 0 ? Math.max(0, stockRound2(effTotal / aQty)) : 0;
+    const nextQty = window.roundStock6(pQty + aQty);
+    const rawNextWac = nextQty > 0 ? ((pQty * pWac) + effTotal) / nextQty : 0;
+    const nextWAC = (Number.isFinite(rawNextWac) && rawNextWac >= 0) ? stockRound2(rawNextWac) : 0;
+
+    return {
+      prevQty: window.roundStock6(pQty),
+      prevWAC: stockRound2(pWac),
+      effectiveUnitCost,
+      nextQty,
+      nextWAC
+    };
+  }
+
+  function createBatchHistoryRecord(params) {
+    const p = window.safeMergeNoProto({}, params);
+    const subcategory = stockResolveSubcategory(null, p.subcategory);
+    const parentItemName = String(p.parentItemName || '').trim();
+    const subItemName = stockNormalizeSubItemName(p.subItemName, parentItemName);
+    const storeName = stockNormalizeStoreName(p.storeName);
+    const receiptRef = stockNormalizeReceiptRef(p.receiptRef);
+    const localDate = window.normalizeCalendarDateKey ? (window.normalizeCalendarDateKey(p.date) || fpLocalDateKey()) : (p.date || fpLocalDateKey());
+    const prodDate = p.prodDate ? (window.normalizeCalendarDateKey ? (window.normalizeCalendarDateKey(p.prodDate) || localDate) : p.prodDate) : localDate;
+    const expDate = p.expDate ? (window.normalizeCalendarDateKey ? (window.normalizeCalendarDateKey(p.expDate) || '') : String(p.expDate)) : '';
+    const batchId = p.batchId || ('batch_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+    const pricing = p.pricing || reconcileStockBatchPricing(p);
+
+    const record = {
+      batchId,
+      subcategory,
+      parentItemName,
+      subItemName,
+      quantityInitial: window.roundStock6(pricing.quantity),
+      quantityRemaining: window.roundStock6(
+        p.quantityRemaining !== undefined && p.quantityRemaining !== null
+          ? Math.max(0, Number(p.quantityRemaining) || 0)
+          : pricing.quantity
+      ),
+      rawUnitPrice: pricing.rawUnitPrice,
+      lineDiscountAmount: pricing.lineDiscountAmount,
+      lineDiscountRate: pricing.lineDiscountRate,
+      allocatedReceiptDiscount: pricing.allocatedReceiptDiscount,
+      effectiveLineTotal: pricing.effectiveLineTotal,
+      effectiveUnitCost: pricing.effectiveUnitCost,
+      storeName,
+      date: localDate,
+      prodDate,
+      expDate,
+      buyStyle: p.buyStyle || 'single',
+      packSize: (Number.isFinite(Number(p.packSize)) && Number(p.packSize) > 0) ? Number(p.packSize) : 1,
+      needsReview: Boolean(pricing.needsReview),
+      reviewReasons: Array.isArray(pricing.reviewReasons) ? pricing.reviewReasons.slice() : []
+    };
+
+    if (receiptRef) record.receiptRef = receiptRef;
+    if (pricing.printedLineTotal !== null) record.printedLineTotal = pricing.printedLineTotal;
+    if (pricing.subtotal !== null) record.subtotal = pricing.subtotal;
+    if (pricing.receiptDiscountAmount !== null) record.receiptDiscountAmount = pricing.receiptDiscountAmount;
+    if (pricing.receiptDiscountRate !== null) record.receiptDiscountRate = pricing.receiptDiscountRate;
+    if (pricing.taxAmount > 0) record.taxAmount = pricing.taxAmount;
+    if (pricing.feesAmount > 0) record.feesAmount = pricing.feesAmount;
+    if (pricing.grandTotal !== null) record.grandTotal = pricing.grandTotal;
+    if (p.accountId) record.accountId = String(p.accountId);
+    if (p.isOldStock) record.isOldStock = true;
+    return record;
+  }
+
+  function getNormalizedBatchHistoryForItem(item, explicitSub) {
+    if (!item || typeof item !== 'object') return [];
+    const sub = stockResolveSubcategory(item, explicitSub);
+    if (Array.isArray(item.batchHistory) && item.batchHistory.length > 0) {
+      return item.batchHistory.map(b => {
+        if (!b || typeof b !== 'object') return null;
+        const safe = window.safeMergeNoProto({}, b);
+        if (!safe.subcategory) safe.subcategory = sub;
+        if (!safe.parentItemName) safe.parentItemName = item.parentItemName || item.name || '';
+        if (!safe.subItemName) safe.subItemName = safe.parentItemName;
+        if (!Number.isFinite(Number(safe.quantityRemaining))) safe.quantityRemaining = 0;
+        safe.quantityRemaining = Math.max(0, window.roundStock6(safe.quantityRemaining));
+        if (!Number.isFinite(Number(safe.quantityInitial))) safe.quantityInitial = safe.quantityRemaining;
+        if (!Number.isFinite(Number(safe.effectiveUnitCost))) {
+          safe.effectiveUnitCost = Number.isFinite(Number(safe.rawUnitPrice)) ? stockRound2(safe.rawUnitPrice) : stockRound2(item.price || 0);
+        }
+        return safe;
+      }).filter(Boolean);
+    }
+
+    // Legacy record synthesis (non-mutating)
+    const qty = Math.max(0, window.roundStock6(item.quantity ?? item.currentStock ?? 0));
+    const unitPrice = Number.isFinite(Number(item.price ?? item.unitPrice)) ? Math.max(0, stockRound2(item.price ?? item.unitPrice)) : 0;
+    const effTotal = stockRound2(qty * unitPrice);
+    return [{
+      batchId: item.id || ('legacy_' + stockNormalizeParentKey(item.name || 'item').replace(/\s+/g, '_')),
+      subcategory: sub,
+      parentItemName: item.parentItemName || item.name || '',
+      subItemName: stockNormalizeSubItemName(item.subItemName, item.parentItemName || item.name || ''),
+      quantityInitial: qty,
+      quantityRemaining: qty,
+      rawUnitPrice: unitPrice,
+      lineDiscountAmount: 0,
+      lineDiscountRate: null,
+      allocatedReceiptDiscount: 0,
+      effectiveLineTotal: effTotal,
+      effectiveUnitCost: unitPrice,
+      storeName: stockNormalizeStoreName(item.storeName || item.supplier || ''),
+      date: item.prodDate || (item.createdAt ? String(item.createdAt).slice(0, 10) : fpLocalDateKey()),
+      prodDate: item.prodDate || '',
+      expDate: item.expDate || '',
+      needsReview: false,
+      reviewReasons: [],
+      isLegacySynthetic: true
+    }];
+  }
+
+  function ensureParentBatchHistory(parent, explicitSub) {
+    if (!parent || typeof parent !== 'object') return [];
+    const sub = stockResolveSubcategory(parent, explicitSub);
+    if (!Array.isArray(parent.batchHistory) || parent.batchHistory.length === 0) {
+      parent.batchHistory = getNormalizedBatchHistoryForItem(parent, sub).map(b => {
+        const copy = window.safeMergeNoProto({}, b);
+        delete copy.isLegacySynthetic;
+        return copy;
+      });
+    }
+    return parent.batchHistory;
+  }
+
+  function sortBatchesFifo(batches) {
+    return batches.slice().sort((a, b) => {
+      const da = String(a?.date || a?.prodDate || '9999-12-31');
+      const db = String(b?.date || b?.prodDate || '9999-12-31');
+      if (da !== db) return da < db ? -1 : 1;
+      const ba = String(a?.batchId || '');
+      const bb = String(b?.batchId || '');
+      if (ba !== bb) return ba < bb ? -1 : 1;
+      return 0;
+    });
+  }
+
+  function consumeFromParentBatchHistory(parent, amountToDeduct, explicitSub) {
+    if (!parent || typeof parent !== 'object') return [];
+    const req = window.roundStock6(amountToDeduct);
+    if (!Number.isFinite(req) || req <= 0) return [];
+    const history = ensureParentBatchHistory(parent, explicitSub);
+    const ordered = sortBatchesFifo(history.filter(b => b && Number(b.quantityRemaining) > 0));
+    let remainingDeficit = req;
+    const deductions = [];
+
+    for (let i = 0; i < ordered.length && remainingDeficit > 1e-9; i++) {
+      const batch = ordered[i];
+      const avail = Math.max(0, window.roundStock6(batch.quantityRemaining || 0));
+      if (avail <= 0) continue;
+      const take = avail >= remainingDeficit ? remainingDeficit : avail;
+      batch.quantityRemaining = Math.max(0, window.roundStock6(avail - take));
+      remainingDeficit = Math.max(0, window.roundStock6(remainingDeficit - take));
+      deductions.push({
+        batchId: batch.batchId || '',
+        subItemName: batch.subItemName || parent.name || '',
+        amount: window.roundStock6(take)
+      });
+    }
+
+    // Never allow negative quantityRemaining anywhere
+    history.forEach(b => {
+      if (b && (!Number.isFinite(Number(b.quantityRemaining)) || Number(b.quantityRemaining) < 0)) {
+        b.quantityRemaining = 0;
+      }
+    });
+    return deductions;
+  }
+
+  function getCombinedBatchesForGroup(items, explicitSub) {
+    const seen = new Set();
+    const all = [];
+    (Array.isArray(items) ? items : []).forEach(item => {
+      const hist = getNormalizedBatchHistoryForItem(item, explicitSub);
+      hist.forEach(b => {
+        const key = String(b.batchId || '') + '|' + String(b.date || '') + '|' + String(b.subItemName || '');
+        if (!seen.has(key)) {
+          seen.add(key);
+          all.push(b);
+        }
+      });
+    });
+    return sortBatchesFifo(all);
+  }
+
+  function computePreferredStoreFromBatches(batches) {
+    const ar = stockIsUiArabic();
+    const storeMap = new Map();
+
+    (Array.isArray(batches) ? batches : []).forEach(b => {
+      if (!b || typeof b !== 'object') return;
+      const storeDisplay = stockNormalizeStoreName(b.storeName || '');
+      if (!storeDisplay) return;
+      const unitCost = Number(b.effectiveUnitCost);
+      if (!Number.isFinite(unitCost) || unitCost < 0) return;
+
+      const key = storeDisplay.toLowerCase();
+      if (!storeMap.has(key)) {
+        storeMap.set(key, {
+          storeName: storeDisplay,
+          costs: [],
+          totalCost: 0,
+          sampleCount: 0,
+          minCost: unitCost,
+          maxCost: unitCost,
+          latestDate: ''
+        });
+      }
+      const stat = storeMap.get(key);
+      stat.costs.push(unitCost);
+      stat.totalCost += unitCost;
+      stat.sampleCount += 1;
+      if (unitCost < stat.minCost) stat.minCost = unitCost;
+      if (unitCost > stat.maxCost) stat.maxCost = unitCost;
+      const bDate = String(b.date || b.prodDate || '');
+      if (bDate && bDate > stat.latestDate) stat.latestDate = bDate;
+    });
+
+    const stats = Array.from(storeMap.values()).map(s => ({
+      storeName: s.storeName,
+      avgUnitCost: stockRound2(s.sampleCount > 0 ? s.totalCost / s.sampleCount : 0),
+      spread: stockRound2(s.maxCost - s.minCost),
+      sampleCount: s.sampleCount,
+      latestDate: s.latestDate
+    }));
+
+    if (stats.length === 0) {
+      return {
+        status: 'none',
+        storeName: '',
+        label: ar ? 'لا يوجد متجر مسجل' : 'No store recorded',
+        avgUnitCost: null,
+        sampleCount: 0,
+        comparedCount: 0
+      };
+    }
+
+    if (stats.length === 1) {
+      const only = stats[0];
+      return {
+        status: 'single',
+        storeName: only.storeName,
+        label: ar ? `${only.storeName} (المتجر الوحيد)` : `${only.storeName} (only store)`,
+        avgUnitCost: only.avgUnitCost,
+        sampleCount: only.sampleCount,
+        latestDate: only.latestDate,
+        comparedCount: 1
+      };
+    }
+
+    stats.sort((a, b) => {
+      // Primary: consistently lower effective unit cost (0.01 EGP tolerance)
+      if (Math.abs(a.avgUnitCost - b.avgUnitCost) > 0.01) {
+        return a.avgUnitCost - b.avgUnitCost;
+      }
+      // Tie-break 1: more recorded batches (sample count)
+      if (a.sampleCount !== b.sampleCount) {
+        return b.sampleCount - a.sampleCount;
+      }
+      // Tie-break 2: tighter cost consistency (lower spread)
+      if (Math.abs(a.spread - b.spread) > 0.01) {
+        return a.spread - b.spread;
+      }
+      // Tie-break 3: most recent purchase date
+      if (a.latestDate !== b.latestDate) {
+        return a.latestDate > b.latestDate ? -1 : 1;
+      }
+      return a.storeName.localeCompare(b.storeName);
+    });
+
+    const winner = stats[0];
+    const runnerUp = stats[1];
+    return {
+      status: 'preferred',
+      storeName: winner.storeName,
+      label: winner.storeName,
+      avgUnitCost: winner.avgUnitCost,
+      sampleCount: winner.sampleCount,
+      latestDate: winner.latestDate,
+      comparedCount: stats.length,
+      savingsVsNext: stockRound2(Math.max(0, runnerUp.avgUnitCost - winner.avgUnitCost))
+    };
+  }
+
+  function computeGroupWeightedAverageCost(items, explicitSub) {
+    const arr = Array.isArray(items) ? items.filter(Boolean) : [];
+    if (arr.length === 0) return 0;
+
+    let totalQty = 0;
+    let totalVal = 0;
+    arr.forEach(item => {
+      const qty = Math.max(0, Number(item.quantity ?? item.currentStock ?? 0) || 0);
+      const unitWac = (item.wac !== undefined && item.wac !== null && Number.isFinite(Number(item.wac)) && Number(item.wac) >= 0)
+        ? Number(item.wac)
+        : (Number.isFinite(Number(item.price ?? item.unitPrice)) ? Math.max(0, Number(item.price ?? item.unitPrice)) : 0);
+      totalQty += qty;
+      totalVal += qty * unitWac;
+    });
+
+    if (totalQty > 0) {
+      const avg = totalVal / totalQty;
+      return Number.isFinite(avg) ? stockRound2(avg) : 0;
+    }
+
+    // Fallback when all stock is depleted: latest batch effectiveUnitCost or stored wac/price
+    const combined = getCombinedBatchesForGroup(arr, explicitSub);
+    if (combined.length > 0) {
+      const last = combined[combined.length - 1];
+      if (Number.isFinite(Number(last.effectiveUnitCost)) && Number(last.effectiveUnitCost) >= 0) {
+        return stockRound2(last.effectiveUnitCost);
+      }
+    }
+    const first = arr[0];
+    const fallback = Number(first.wac ?? first.price ?? first.unitPrice ?? 0);
+    return (Number.isFinite(fallback) && fallback >= 0) ? stockRound2(fallback) : 0;
+  }
+
+  function computeGroupLatestReceiptUnitCost(items, explicitSub) {
+    const arr = Array.isArray(items) ? items.filter(Boolean) : [];
+    const combined = getCombinedBatchesForGroup(arr, explicitSub);
+    if (combined.length > 0) {
+      const latest = combined[combined.length - 1];
+      if (Number.isFinite(Number(latest.effectiveUnitCost)) && Number(latest.effectiveUnitCost) >= 0) {
+        return stockRound2(latest.effectiveUnitCost);
+      }
+    }
+    for (let i = arr.length - 1; i >= 0; i--) {
+      if (arr[i].latestReceiptUnitCost !== undefined && Number.isFinite(Number(arr[i].latestReceiptUnitCost))) {
+        return stockRound2(arr[i].latestReceiptUnitCost);
+      }
+    }
+    return computeGroupWeightedAverageCost(arr, explicitSub);
+  }
+
+  function getKnownStockStoreNames() {
+    const stores = new Set();
+    const collect = (arr, sub) => {
+      (Array.isArray(arr) ? arr : []).forEach(item => {
+        if (!item) return;
+        const s = stockNormalizeStoreName(item.storeName || '');
+        if (s) stores.add(s);
+        getNormalizedBatchHistoryForItem(item, sub).forEach(b => {
+          const bs = stockNormalizeStoreName(b.storeName || '');
+          if (bs) stores.add(bs);
+        });
+      });
+    };
+    collect(window.stockData, null);
+    collect(window.pharmacyData, 'pharmacy');
+    if (typeof window.transactions !== 'undefined' && Array.isArray(window.transactions)) {
+      window.transactions.forEach(t => {
+        const ch = window.extractOrderingChannel ? window.extractOrderingChannel(t) : '';
+        if (ch && ch !== DEFAULT_ORDERING_CHANNEL) {
+          const norm = stockNormalizeStoreName(ch);
+          if (norm) stores.add(norm);
+        }
+      });
+    }
+    return Array.from(stores).sort((a, b) => a.localeCompare(b));
+  }
+
+  function readOptionalReceiptFieldsFromForm(prefix) {
+    const readVal = (suffix) => {
+      const el = document.getElementById(`${prefix}-${suffix}`);
+      return el ? el.value : '';
+    };
+    return {
+      subItemName: readVal('sub-item-name'),
+      storeName: readVal('store-name'),
+      receiptRef: readVal('receipt-ref'),
+      lineDiscountAmount: readVal('line-discount-amt'),
+      lineDiscountRate: readVal('line-discount-rate'),
+      lineTotal: readVal('printed-line-total'),
+      subtotal: readVal('receipt-subtotal'),
+      receiptDiscountAmount: readVal('receipt-discount-amt'),
+      receiptDiscountRate: readVal('receipt-discount-rate'),
+      taxAmount: readVal('tax-amount'),
+      feesAmount: readVal('fees-amount'),
+      grandTotal: readVal('grand-total')
+    };
+  }
+
+  function findParentRecordForSubcategory(name, subcategory) {
+    const targetKey = stockNormalizeParentKey(name);
+    if (!targetKey) return null;
+    if (subcategory === 'pharmacy') {
+      return (Array.isArray(window.pharmacyData) ? window.pharmacyData : [])
+        .find(m => m && !m.isHidden && stockNormalizeParentKey(m.name) === targetKey) || null;
+    }
+    if (subcategory === 'spare_parts') {
+      return (Array.isArray(window.stockData) ? window.stockData : [])
+        .find(p => p && !p.isHidden && stockIsSparePartRecord(p) && stockNormalizeParentKey(p.name) === targetKey) || null;
+    }
+    return (Array.isArray(window.stockData) ? window.stockData : [])
+      .find(s => s && !s.isHidden && !stockIsSparePartRecord(s) && stockNormalizeParentKey(s.name) === targetKey) || null;
+  }
+
+  function appendBatchToParentRecord(parent, subcategory, batchInput, opts) {
+    const options = opts || {};
+    ensureParentBatchHistory(parent, subcategory);
+
+    const prevQty = Math.max(0, Number(parent.quantity ?? parent.currentStock ?? 0) || 0);
+    const prevWAC = (parent.wac !== undefined && parent.wac !== null && Number.isFinite(Number(parent.wac)))
+      ? Math.max(0, Number(parent.wac))
+      : (Number.isFinite(Number(parent.price)) ? Math.max(0, Number(parent.price)) : 0);
+
+    const pricing = reconcileStockBatchPricing(batchInput);
+    const wacResult = computeNextParentWAC(prevQty, prevWAC, pricing.quantity, pricing.effectiveLineTotal);
+
+    const batchRecord = createBatchHistoryRecord({
+      subcategory,
+      parentItemName: parent.name,
+      subItemName: batchInput.subItemName,
+      storeName: batchInput.storeName,
+      receiptRef: batchInput.receiptRef,
+      date: batchInput.date || batchInput.prodDate || fpLocalDateKey(),
+      prodDate: batchInput.prodDate || batchInput.date || fpLocalDateKey(),
+      expDate: batchInput.expDate || '',
+      buyStyle: batchInput.buyStyle || 'single',
+      packSize: batchInput.packSize || 1,
+      accountId: batchInput.accountId || parent.accountId || '',
+      isOldStock: Boolean(batchInput.isOldStock),
+      pricing
+    });
+
+    parent.batchHistory.push(batchRecord);
+    parent.subcategory = subcategory;
+    parent.parentItemName = parent.name;
+    parent.quantity = wacResult.nextQty;
+    if (subcategory === 'pharmacy') {
+      parent.currentStock = wacResult.nextQty;
+    }
+    parent.wac = wacResult.nextWAC;
+    parent.price = wacResult.nextWAC;
+    parent.latestReceiptUnitCost = wacResult.effectiveUnitCost;
+    parent.preferredStore = computePreferredStoreFromBatches(parent.batchHistory);
+    if (batchRecord.expDate && (!parent.expDate || batchRecord.expDate < parent.expDate)) {
+      parent.expDate = batchRecord.expDate;
+    }
+    parent.updatedAt = new Date().toISOString();
+
+    const storageKey = subcategory === 'pharmacy' ? 'pro_pharmacy' : 'pro_stock';
+    const arr = subcategory === 'pharmacy' ? window.pharmacyData : window.stockData;
+    safePersistLocalKey(storageKey, JSON.stringify(arr));
+
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
+      const sbKind = subcategory === 'spare_parts' ? 'spare_part' : subcategory;
+      window.ForecasterSupabase.upsertStockItem(parent, sbKind);
+    }
+
+    if (options.logExpense && !batchInput.isOldStock && pricing.effectiveLineTotal > 0) {
+      const expCat = subcategory === 'pharmacy'
+        ? 'Medical'
+        : (subcategory === 'spare_parts'
+          ? (parent.itemType === 'vehicle-spare-part' ? 'Transportation' : 'Others')
+          : 'Groceries');
+      const expSub = subcategory === 'pharmacy'
+        ? 'Prescription Drugs'
+        : (subcategory === 'spare_parts'
+          ? (parent.itemType === 'vehicle-spare-part' ? 'Vehicle Maintenance' : 'Residential Maintenance')
+          : 'General Groceries');
+      const expLabel = batchRecord.subItemName && batchRecord.subItemName !== parent.name
+        ? `${parent.name} — ${batchRecord.subItemName}`
+        : (subcategory === 'spare_parts' ? `${parent.name} (Spare Part)` : parent.name);
+      window.logAutomaticExpense(expLabel, pricing.effectiveLineTotal, expCat, batchRecord.accountId || parent.accountId || '', expSub, batchRecord.batchId);
+    }
+
+    if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
+      window.ForecasterCloudSync.notifyDataChanged();
+    }
+
+    return { batchRecord, pricing, wacResult };
+  }
+
+  window.StockBatchEngine = {
+    round2: stockRound2,
+    normalizeParentKey: stockNormalizeParentKey,
+    resolveSubcategory: stockResolveSubcategory,
+    reconcilePricing: reconcileStockBatchPricing,
+    computeNextParentWAC,
+    createBatchHistoryRecord,
+    getNormalizedBatchHistoryForItem,
+    consumeFromParentBatchHistory,
+    computePreferredStoreFromBatches,
+    computeGroupWeightedAverageCost,
+    computeGroupLatestReceiptUnitCost,
+    getCombinedBatchesForGroup,
+    sortBatchesFifo
+  };
+
+  window.openAddBatchModal = function(subcategory, parentId, evt) {
+    if (evt) {
+      if (typeof evt.preventDefault === 'function') evt.preventDefault();
+      if (typeof evt.stopPropagation === 'function') evt.stopPropagation();
+    }
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
+      return;
+    }
+
+    const sub = stockResolveSubcategory(null, subcategory);
+    const collection = sub === 'pharmacy' ? window.pharmacyData : window.stockData;
+    const parent = (Array.isArray(collection) ? collection : []).find(x => x && x.id === parentId);
+    if (!parent) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Parent item not found.', 'error');
+      return;
+    }
+
+    if (typeof window.closeModal === 'function') window.closeModal();
+    const customModal = document.getElementById('custom-modal');
+    const modal = document.getElementById('add-batch-modal');
+    if (!customModal || !modal) return;
+
+    if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+
+    customModal.classList.remove('hidden');
+    if (customModal.style) customModal.style.display = 'flex';
+    modal.classList.remove('hidden');
+
+    const ar = stockIsUiArabic();
+    const idEl = document.getElementById('add-batch-parent-id');
+    const subEl = document.getElementById('add-batch-subcategory');
+    const titleEl = document.getElementById('add-batch-parent-title');
+    const metaEl = document.getElementById('add-batch-parent-meta');
+    const prefEl = document.getElementById('add-batch-preferred-store');
+    const unitHintEl = document.getElementById('add-batch-unit-hint');
+    const pharmPackHintEl = document.getElementById('add-batch-pharmacy-pack-hint');
+    const dateEl = document.getElementById('add-batch-date');
+    const prodEl = document.getElementById('add-batch-prod-date');
+    const expEl = document.getElementById('add-batch-exp-date');
+    const form = document.getElementById('add-batch-form');
+
+    if (form) form.reset();
+    if (idEl) idEl.value = parent.id;
+    if (subEl) subEl.value = sub;
+
+    const currentQty = window.roundStock6(parent.quantity ?? parent.currentStock ?? 0);
+    const currentWac = computeGroupWeightedAverageCost([parent], sub);
+    const prefStore = computePreferredStoreFromBatches(getNormalizedBatchHistoryForItem(parent, sub));
+
+    if (titleEl) titleEl.textContent = `${parent.name} (${stockGetSubcategoryLabel(sub)})`;
+    if (metaEl) metaEl.textContent = ar
+      ? `الرصيد الحالي: ${window.formatStockQty(currentQty)} ${parent.unit || 'units'} • WAC: EGP ${currentWac.toFixed(2)}`
+      : `Current Stock: ${window.formatStockQty(currentQty)} ${parent.unit || 'units'} • WAC: EGP ${currentWac.toFixed(2)}`;
+    if (prefEl) prefEl.textContent = prefStore.label;
+    if (unitHintEl) unitHintEl.textContent = parent.unit || 'units';
+
+    const tpu = sub === 'pharmacy' ? window.getPharmacyTabletsPerUnit(parent) : 1;
+    if (pharmPackHintEl) {
+      if (sub === 'pharmacy' && tpu > 1) {
+        const medT = typeof window.getMedicalI18n === 'function' ? window.getMedicalI18n() : null;
+        pharmPackHintEl.textContent = ar
+          ? `التحويل: 1 ${parent.unit} = ${tpu} ${medT?.pillsWord || 'قرص'}`
+          : `Conversion: 1 ${parent.unit} = ${tpu} ${medT?.pillsWord || 'pills'}`;
+        pharmPackHintEl.classList.remove('hidden');
+      } else {
+        pharmPackHintEl.classList.add('hidden');
+      }
+    }
+
+    const today = fpLocalDateKey();
+    if (dateEl) dateEl.value = today;
+    if (prodEl) prodEl.value = today;
+    if (expEl) expEl.value = '';
+
+    const buyStyleEl = document.getElementById('add-batch-buy-style');
+    const packWrapEl = document.getElementById('add-batch-pack-size-wrap');
+    if (buyStyleEl) buyStyleEl.value = 'single';
+    if (packWrapEl) packWrapEl.classList.add('hidden');
+
+    const accEl = document.getElementById('add-batch-account');
+    if (accEl) accEl.value = parent.accountId || (window.accounts?.[0]?.id || '');
+
+    const logExpEl = document.getElementById('add-batch-log-expense');
+    if (logExpEl) logExpEl.checked = true;
+
+    const dl = document.getElementById('stock-store-suggestions');
+    if (dl) {
+      dl.innerHTML = getKnownStockStoreNames()
+        .map(s => `<option value="${window.escapeHtml(s)}"></option>`)
+        .join('');
+    }
+
+    window.updateAddBatchPreview();
+    setTimeout(() => {
+      const subInput = document.getElementById('add-batch-sub-item-name');
+      if (subInput && typeof subInput.focus === 'function') {
+        try { subInput.focus({ preventScroll: true }); } catch (_) {}
+      }
+    }, 30);
+  };
+
+  window.updateAddBatchPreview = function() {
+    const parentId = document.getElementById('add-batch-parent-id')?.value || '';
+    const sub = stockResolveSubcategory(null, document.getElementById('add-batch-subcategory')?.value || 'inventory');
+    const collection = sub === 'pharmacy' ? window.pharmacyData : window.stockData;
+    const parent = (Array.isArray(collection) ? collection : []).find(x => x && x.id === parentId);
+    const previewEl = document.getElementById('add-batch-recon-preview');
+    const packWrapEl = document.getElementById('add-batch-pack-size-wrap');
+    const buyStyle = document.getElementById('add-batch-buy-style')?.value || 'single';
+    if (packWrapEl) packWrapEl.classList.toggle('hidden', buyStyle !== 'pack');
+
+    if (!parent || !previewEl) return;
+
+    const rawQty = parseFloat(document.getElementById('add-batch-quantity')?.value);
+    const rawPrice = parseFloat(document.getElementById('add-batch-raw-price')?.value);
+    const packSize = buyStyle === 'pack'
+      ? Math.max(1, parseFloat(document.getElementById('add-batch-pack-size')?.value) || 1)
+      : 1;
+
+    const qty = (Number.isFinite(rawQty) && rawQty > 0) ? window.roundStock6(rawQty * packSize) : 0;
+    const unitRawPrice = (Number.isFinite(rawPrice) && rawPrice >= 0) ? (rawPrice / packSize) : 0;
+
+    const pricing = reconcileStockBatchPricing({
+      quantity: qty,
+      rawUnitPrice: unitRawPrice,
+      lineDiscountAmount: document.getElementById('add-batch-line-discount-amt')?.value,
+      lineDiscountRate: document.getElementById('add-batch-line-discount-rate')?.value,
+      lineTotal: document.getElementById('add-batch-printed-line-total')?.value,
+      subtotal: document.getElementById('add-batch-receipt-subtotal')?.value,
+      receiptDiscountAmount: document.getElementById('add-batch-receipt-discount-amt')?.value,
+      receiptDiscountRate: document.getElementById('add-batch-receipt-discount-rate')?.value,
+      taxAmount: document.getElementById('add-batch-tax-amount')?.value,
+      feesAmount: document.getElementById('add-batch-fees-amount')?.value,
+      grandTotal: document.getElementById('add-batch-grand-total')?.value
+    });
+
+    const prevQty = Math.max(0, Number(parent.quantity ?? parent.currentStock ?? 0) || 0);
+    const prevWAC = computeGroupWeightedAverageCost([parent], sub);
+    const wac = computeNextParentWAC(prevQty, prevWAC, qty, pricing.effectiveLineTotal);
+
+    const ar = stockIsUiArabic();
+    const reviewHtml = pricing.needsReview
+      ? `<div class="mt-2 p-2 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300 text-[11px] font-bold space-y-0.5">
+          <div>⚠️ ${ar ? 'يتطلب مراجعة (تعارض في إجمالي الفاتورة)' : 'Needs Review — Receipt Mismatch'}</div>
+          ${pricing.reviewReasons.map(r => `<div class="font-medium">• ${window.escapeHtml(r)}</div>`).join('')}
+        </div>`
+      : '';
+
+    const noteReceiptDisc = pricing.hasLineDiscount && pricing.receiptDiscountTotal > 0
+      ? `<div class="text-[10px] text-slate-500 dark:text-slate-400 mt-1">${ar ? 'ملاحظة: خصم الفاتورة لم يُوزَّع لأن خصم السطر مُدخل بالفعل (تجنب الازدواج).' : 'Note: Receipt discount not allocated because a line-level discount is set.'}</div>`
+      : '';
+
+    previewEl.innerHTML = `
+      <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+        <span class="text-slate-500 dark:text-slate-400">${ar ? 'الكمية المضافة:' : 'Batch Qty:'}</span>
+        <span class="font-bold text-right tabular-nums">${window.formatStockQty(qty)} ${window.escapeHtml(parent.unit || 'units')}</span>
+        <span class="text-slate-500 dark:text-slate-400">${ar ? 'خصم السطر / الموزع:' : 'Line / Alloc. Discount:'}</span>
+        <span class="font-bold text-right tabular-nums">EGP ${pricing.lineDiscountAmount.toFixed(2)} / ${pricing.allocatedReceiptDiscount.toFixed(2)}</span>
+        <span class="text-slate-500 dark:text-slate-400">${ar ? 'صافي السطر الفعلي:' : 'Effective Line Total:'}</span>
+        <span class="font-extrabold text-right tabular-nums text-emerald-700 dark:text-emerald-400">EGP ${pricing.effectiveLineTotal.toFixed(2)}</span>
+        <span class="text-slate-500 dark:text-slate-400">${ar ? 'التكلفة الفعلية للوحدة:' : 'Effective Unit Cost:'}</span>
+        <span class="font-bold text-right tabular-nums">EGP ${pricing.effectiveUnitCost.toFixed(2)}</span>
+        <span class="text-slate-500 dark:text-slate-400">${ar ? 'الكمية الجديدة للأصل:' : 'Next Parent Qty:'}</span>
+        <span class="font-bold text-right tabular-nums">${window.formatStockQty(wac.nextQty)} ${window.escapeHtml(parent.unit || 'units')}</span>
+        <span class="text-slate-500 dark:text-slate-400">${ar ? 'المتوسط المرجح الجديد (WAC):' : 'Next Parent WAC:'}</span>
+        <span class="font-black text-right tabular-nums text-blue-700 dark:text-blue-300">EGP ${wac.nextWAC.toFixed(2)}</span>
+        <span class="text-slate-500 dark:text-slate-400">${ar ? 'آخر سعر فاتورة (للعرض فقط):' : 'Latest Receipt Cost (display):'}</span>
+        <span class="font-semibold text-right tabular-nums text-slate-600 dark:text-slate-300">EGP ${wac.effectiveUnitCost.toFixed(2)}</span>
+      </div>
+      ${noteReceiptDisc}
+      ${reviewHtml}
+    `;
+  };
+
+  window.handleAddBatchSubmit = function(e) {
+    e.preventDefault();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
+      return;
+    }
+
+    const parentId = document.getElementById('add-batch-parent-id')?.value || '';
+    const sub = stockResolveSubcategory(null, document.getElementById('add-batch-subcategory')?.value || 'inventory');
+    const collection = sub === 'pharmacy' ? window.pharmacyData : window.stockData;
+    const parent = (Array.isArray(collection) ? collection : []).find(x => x && x.id === parentId);
+    if (!parent) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Unable to locate parent item.', 'error');
+      return;
+    }
+
+    const buyStyle = document.getElementById('add-batch-buy-style')?.value || 'single';
+    const rawQty = parseFloat(document.getElementById('add-batch-quantity')?.value);
+    const rawPrice = parseFloat(document.getElementById('add-batch-raw-price')?.value);
+    const packSize = buyStyle === 'pack'
+      ? Math.max(1, parseFloat(document.getElementById('add-batch-pack-size')?.value) || 1)
+      : 1;
+
+    if (!Number.isFinite(rawQty) || rawQty <= 0) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a valid batch quantity (> 0).', 'error');
+      return;
+    }
+    if (!Number.isFinite(rawPrice) || rawPrice < 0) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Please enter a valid raw unit price (>= 0).', 'error');
+      return;
+    }
+
+    const qty = window.roundStock6(rawQty * packSize);
+    const unitRawPrice = rawPrice / packSize;
+    const subItemName = document.getElementById('add-batch-sub-item-name')?.value || '';
+    const storeName = document.getElementById('add-batch-store-name')?.value || '';
+    const receiptRef = document.getElementById('add-batch-receipt-ref')?.value || '';
+    const date = document.getElementById('add-batch-date')?.value || fpLocalDateKey();
+    const prodDate = document.getElementById('add-batch-prod-date')?.value || date;
+    const expDate = document.getElementById('add-batch-exp-date')?.value || '';
+    const accountId = document.getElementById('add-batch-account')?.value || parent.accountId || '';
+    const logExpense = Boolean(document.getElementById('add-batch-log-expense')?.checked);
+
+    const { batchRecord, pricing, wacResult } = appendBatchToParentRecord(parent, sub, {
+      subItemName,
+      storeName,
+      receiptRef,
+      date,
+      prodDate,
+      expDate,
+      buyStyle,
+      packSize,
+      accountId,
+      isOldStock: !logExpense,
+      quantity: qty,
+      rawUnitPrice: unitRawPrice,
+      lineDiscountAmount: document.getElementById('add-batch-line-discount-amt')?.value,
+      lineDiscountRate: document.getElementById('add-batch-line-discount-rate')?.value,
+      lineTotal: document.getElementById('add-batch-printed-line-total')?.value,
+      subtotal: document.getElementById('add-batch-receipt-subtotal')?.value,
+      receiptDiscountAmount: document.getElementById('add-batch-receipt-discount-amt')?.value,
+      receiptDiscountRate: document.getElementById('add-batch-receipt-discount-rate')?.value,
+      taxAmount: document.getElementById('add-batch-tax-amount')?.value,
+      feesAmount: document.getElementById('add-batch-fees-amount')?.value,
+      grandTotal: document.getElementById('add-batch-grand-total')?.value
+    }, { logExpense });
+
+    if (typeof window.closeModal === 'function') window.closeModal();
+    if (typeof window.triggerToast === 'function') {
+      const warn = pricing.needsReview ? ' (flagged: Needs Review)' : '';
+      window.triggerToast(
+        `Added batch "${batchRecord.subItemName}" to ${parent.name}. WAC: EGP ${wacResult.nextWAC.toFixed(2)}${warn}`,
+        pricing.needsReview ? 'info' : 'success'
+      );
+    }
+    if (typeof window.renderSparePartsLedger === 'function') window.renderSparePartsLedger();
+    if (typeof window.renderAllViews === 'function') window.renderAllViews();
+  };
+
   window.handleInventoryRegister = function(e) {
     e.preventDefault();
     if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
@@ -6813,16 +7774,17 @@ function fpLocalDateKey(date) {
     const rawPrice = parseFloat(document.getElementById('stock-price').value) || 0;
     const threshold = parseFloat(document.getElementById('stock-threshold').value);
     const alertMethod = document.getElementById('stock-alert-method').value;
-    const prodDate = document.getElementById('stock-prod-date').value;
+    const prodDate = document.getElementById('stock-prod-date').value || fpLocalDateKey();
     const expDate = document.getElementById('stock-exp-date').value;
+    const receiptExtra = readOptionalReceiptFieldsFromForm('stock');
 
-    let quantity = rawQty;
+    let quantity = Number.isFinite(rawQty) ? window.roundStock6(rawQty) : 0;
     let price = rawPrice;
     let packSize = 1;
 
     if (style === 'pack') {
       packSize = parseFloat(document.getElementById('stock-pack-size').value) || 1;
-      quantity = rawQty * packSize;
+      quantity = window.roundStock6(rawQty * packSize);
       price = rawPrice / packSize;
     }
 
@@ -6832,12 +7794,76 @@ function fpLocalDateKey(date) {
       accountId = window.accounts[0].id;
     }
 
+    const existingParent = findParentRecordForSubcategory(name, 'inventory');
+    if (existingParent) {
+      const { batchRecord, pricing, wacResult } = appendBatchToParentRecord(existingParent, 'inventory', {
+        ...receiptExtra,
+        date: prodDate,
+        prodDate,
+        expDate,
+        buyStyle: style,
+        packSize,
+        accountId,
+        isOldStock: !isNew,
+        quantity,
+        rawUnitPrice: price
+      }, { logExpense: isNew });
+      window.triggerToast(
+        `Added batch "${batchRecord.subItemName}" under ${existingParent.name}. WAC: EGP ${wacResult.nextWAC.toFixed(2)}${pricing.needsReview ? ' (Needs Review)' : ''}`,
+        pricing.needsReview ? 'info' : 'success'
+      );
+      e.target.reset();
+      window.togglePackagingMath('stock');
+      if (typeof window.toggleStockOrigin === 'function') window.toggleStockOrigin();
+      if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+      if (typeof window.renderAllViews === 'function') window.renderAllViews();
+      return;
+    }
+
+    const pricing = reconcileStockBatchPricing({
+      ...receiptExtra,
+      quantity,
+      rawUnitPrice: price
+    });
     const batchId = 'stk_' + Date.now();
+    const initialBatch = createBatchHistoryRecord({
+      batchId,
+      subcategory: 'inventory',
+      parentItemName: name,
+      subItemName: receiptExtra.subItemName,
+      storeName: receiptExtra.storeName,
+      receiptRef: receiptExtra.receiptRef,
+      date: prodDate,
+      prodDate,
+      expDate,
+      buyStyle: style,
+      packSize,
+      accountId,
+      isOldStock: !isNew,
+      pricing
+    });
+
     const asset = {
       id: batchId,
-      name, quantity, unit, price, threshold, alertMethod, prodDate, expDate, packSize, buyStyle: style,
+      name,
+      parentItemName: name,
+      subcategory: 'inventory',
+      quantity,
+      unit,
+      price: pricing.effectiveUnitCost,
+      wac: pricing.effectiveUnitCost,
+      latestReceiptUnitCost: pricing.effectiveUnitCost,
+      storeName: initialBatch.storeName,
+      threshold,
+      alertMethod,
+      prodDate,
+      expDate,
+      packSize,
+      buyStyle: style,
       accountId: accountId,
       isOldStock: !isNew,
+      batchHistory: [initialBatch],
+      preferredStore: computePreferredStoreFromBatches([initialBatch]),
       consumptionLogs: []
     };
 
@@ -6848,10 +7874,14 @@ function fpLocalDateKey(date) {
       window.ForecasterSupabase.upsertStockItem(asset, 'inventory');
     }
 
-    const computedCost = rawQty * (style === 'pack' ? rawPrice : price);
-    window.logAutomaticExpense(name, computedCost, "Groceries", accountId, "General Groceries", batchId);
+    if (isNew && pricing.effectiveLineTotal > 0) {
+      window.logAutomaticExpense(name, pricing.effectiveLineTotal, "Groceries", accountId, "General Groceries", batchId);
+    }
 
-    window.triggerToast("Asset ledger record finalized!", "success");
+    window.triggerToast(
+      `Asset ledger record finalized!${pricing.needsReview ? ' (flagged: Needs Review)' : ''}`,
+      pricing.needsReview ? 'info' : 'success'
+    );
     e.target.reset();
     window.togglePackagingMath('stock');
     if (typeof window.toggleStockOrigin === 'function') window.toggleStockOrigin();
@@ -6872,7 +7902,7 @@ function fpLocalDateKey(date) {
     const rawPrice = parseFloat(document.getElementById('pharmacy-price').value) || 0;
     const threshold = parseFloat(document.getElementById('pharmacy-threshold').value);
     const alertMethod = document.getElementById('pharmacy-alert-method').value;
-    const prodDate = document.getElementById('pharmacy-prod-date').value;
+    const prodDate = document.getElementById('pharmacy-prod-date').value || fpLocalDateKey();
     const expDate = document.getElementById('pharmacy-exp-date').value;
     const dosage = document.getElementById('pharmacy-dosage').value.trim();
     const rawDoseQty = parseFloat(document.getElementById('pharmacy-dose-qty')?.value);
@@ -6880,6 +7910,7 @@ function fpLocalDateKey(date) {
     const reason = document.getElementById('pharmacy-reason').value.trim();
     const prescription = document.getElementById('pharmacy-prescription').value;
     const isNew = document.querySelector('input[name="pharmacy-origin"]:checked')?.value !== 'old';
+    const receiptExtra = readOptionalReceiptFieldsFromForm('pharmacy');
 
     const schedCbs = document.querySelectorAll('input[name="pharmacy-schedule"]:checked');
     let schedules = Array.from(schedCbs).map(cb => cb.value);
@@ -6911,19 +7942,85 @@ function fpLocalDateKey(date) {
       }
     }
 
+    const existingParent = findParentRecordForSubcategory(name, 'pharmacy');
+    if (existingParent) {
+      if (tabletsPerUnit > 1 && window.getPharmacyTabletsPerUnit(existingParent) <= 1) {
+        existingParent.tabletsPerUnit = tabletsPerUnit;
+        existingParent.trackingUnit = trackingUnit;
+      }
+      const { batchRecord, pricing, wacResult } = appendBatchToParentRecord(existingParent, 'pharmacy', {
+        ...receiptExtra,
+        date: prodDate,
+        prodDate,
+        expDate,
+        buyStyle: style,
+        packSize,
+        accountId,
+        isOldStock: !isNew,
+        quantity,
+        rawUnitPrice: price
+      }, { logExpense: isNew });
+      window.triggerToast(
+        `Added batch "${batchRecord.subItemName}" under ${existingParent.name}. WAC: EGP ${wacResult.nextWAC.toFixed(2)}${pricing.needsReview ? ' (Needs Review)' : ''}`,
+        pricing.needsReview ? 'info' : 'success'
+      );
+      e.target.reset();
+      const doseQtyEl = document.getElementById('pharmacy-dose-qty');
+      if (doseQtyEl) doseQtyEl.value = '1';
+      window.togglePackagingMath('pharmacy');
+      if (typeof window.togglePharmacyPackUnitField === 'function') window.togglePharmacyPackUnitField('pharmacy');
+      if (typeof window.togglePharmacyOrigin === 'function') window.togglePharmacyOrigin();
+      if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+      if (typeof window.renderAllViews === 'function') window.renderAllViews();
+      return;
+    }
+
+    const pricing = reconcileStockBatchPricing({
+      ...receiptExtra,
+      quantity,
+      rawUnitPrice: price
+    });
     const batchId = 'med_' + Date.now();
+    const initialBatch = createBatchHistoryRecord({
+      batchId,
+      subcategory: 'pharmacy',
+      parentItemName: name,
+      subItemName: receiptExtra.subItemName,
+      storeName: receiptExtra.storeName,
+      receiptRef: receiptExtra.receiptRef,
+      date: prodDate,
+      prodDate,
+      expDate,
+      buyStyle: style,
+      packSize,
+      accountId,
+      isOldStock: !isNew,
+      pricing
+    });
+
     const med = {
       id: batchId,
-      name, quantity, currentStock: quantity, unit,
+      name,
+      parentItemName: name,
+      subcategory: 'pharmacy',
+      quantity,
+      currentStock: quantity,
+      unit,
       trackingUnit,
       tabletsPerUnit,
-      price, threshold: Number.isFinite(threshold) ? window.roundStock6(threshold) : 0,
+      price: pricing.effectiveUnitCost,
+      wac: pricing.effectiveUnitCost,
+      latestReceiptUnitCost: pricing.effectiveUnitCost,
+      storeName: initialBatch.storeName,
+      threshold: Number.isFinite(threshold) ? window.roundStock6(threshold) : 0,
       alertMethod, prodDate, expDate, dosage,
       doseQty: doseQty,
       schedules: schedules,
       reason, prescription, packSize, buyStyle: style,
       accountId: accountId,
       isOldStock: !isNew,
+      batchHistory: [initialBatch],
+      preferredStore: computePreferredStoreFromBatches([initialBatch]),
       consumptionLogs: []
     };
 
@@ -6934,10 +8031,14 @@ function fpLocalDateKey(date) {
       window.ForecasterSupabase.upsertStockItem(med, 'pharmacy');
     }
 
-    const computedCost = rawQty * (style === 'pack' ? rawPrice : price);
-    window.logAutomaticExpense(name, computedCost, "Medical", accountId, "Prescription Drugs", batchId);
+    if (isNew && pricing.effectiveLineTotal > 0) {
+      window.logAutomaticExpense(name, pricing.effectiveLineTotal, "Medical", accountId, "Prescription Drugs", batchId);
+    }
 
-    window.triggerToast(`Medication "${name}" integrated with ${schedules.length} routine schedule(s)!`, "success");
+    window.triggerToast(
+      `Medication "${name}" integrated with ${schedules.length} routine schedule(s)!${pricing.needsReview ? ' (flagged: Needs Review)' : ''}`,
+      pricing.needsReview ? 'info' : 'success'
+    );
     e.target.reset();
     const doseQtyEl = document.getElementById('pharmacy-dose-qty');
     if (doseQtyEl) doseQtyEl.value = '1';
@@ -7056,13 +8157,14 @@ function fpLocalDateKey(date) {
     const expDate = document.getElementById('sparepart-exp-date')?.value || '';
     const isNew = document.querySelector('input[name="sparepart-origin"]:checked')?.value === 'new';
     const accountId = document.getElementById('sparepart-account')?.value;
+    const receiptExtra = readOptionalReceiptFieldsFromForm('sparepart');
 
-    let quantity = rawQty;
+    let quantity = window.roundStock6(rawQty);
     let price = rawPrice;
     let packSize = 1;
     if (style === 'pack') {
       packSize = parseFloat(document.getElementById('sparepart-pack-size')?.value) || 1;
-      quantity = rawQty * packSize;
+      quantity = window.roundStock6(rawQty * packSize);
       price = rawPrice / packSize;
     }
 
@@ -7071,15 +8173,76 @@ function fpLocalDateKey(date) {
       return;
     }
 
+    const existingParent = findParentRecordForSubcategory(name, 'spare_parts');
+    if (existingParent) {
+      const { batchRecord, pricing, wacResult } = appendBatchToParentRecord(existingParent, 'spare_parts', {
+        ...receiptExtra,
+        date: prodDate,
+        prodDate,
+        expDate,
+        buyStyle: style,
+        packSize,
+        accountId,
+        isOldStock: !isNew,
+        quantity,
+        rawUnitPrice: price
+      }, { logExpense: isNew });
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(
+          `Added batch "${batchRecord.subItemName}" under ${existingParent.name}. WAC: EGP ${wacResult.nextWAC.toFixed(2)}${pricing.needsReview ? ' (Needs Review)' : ''}`,
+          pricing.needsReview ? 'info' : 'success'
+        );
+      }
+      e.target.reset();
+      document.getElementById('sparepart-type').value = type;
+      window.toggleSparePartOrigin();
+      window.populateSparePartTargets();
+      if (typeof window.togglePackagingMath === 'function') window.togglePackagingMath('sparepart');
+      if (typeof window.renderSparePartsLedger === 'function') window.renderSparePartsLedger();
+      if (typeof window.renderVehicleManagement === 'function') window.renderVehicleManagement();
+      if (typeof window.ForecasterCloudSync !== 'undefined' && window.ForecasterCloudSync.queueSync) {
+        window.ForecasterCloudSync.queueSync();
+      }
+      return;
+    }
+
+    const pricing = reconcileStockBatchPricing({
+      ...receiptExtra,
+      quantity,
+      rawUnitPrice: price
+    });
+    const partId = 'part_' + Date.now();
+    const initialBatch = createBatchHistoryRecord({
+      batchId: partId,
+      subcategory: 'spare_parts',
+      parentItemName: name,
+      subItemName: receiptExtra.subItemName,
+      storeName: receiptExtra.storeName,
+      receiptRef: receiptExtra.receiptRef,
+      date: prodDate,
+      prodDate,
+      expDate,
+      buyStyle: style,
+      packSize,
+      accountId,
+      isOldStock: !isNew,
+      pricing
+    });
+
     const part = {
-      id: 'part_' + Date.now(),
+      id: partId,
       name,
+      parentItemName: name,
+      subcategory: 'spare_parts',
       itemType: type, // 'vehicle-spare-part' or 'residential-spare-part'
       category: 'Spare Parts',
       targetVehicleOrUnit: target,
       quantity,
       unit,
-      price,
+      price: pricing.effectiveUnitCost,
+      wac: pricing.effectiveUnitCost,
+      latestReceiptUnitCost: pricing.effectiveUnitCost,
+      storeName: initialBatch.storeName,
       threshold,
       sku,
       lifespan,
@@ -7088,6 +8251,10 @@ function fpLocalDateKey(date) {
       alertMethod,
       buyStyle: style,
       packSize,
+      accountId: accountId || '',
+      isOldStock: !isNew,
+      batchHistory: [initialBatch],
+      preferredStore: computePreferredStoreFromBatches([initialBatch]),
       consumptionLogs: []
     };
 
@@ -7098,16 +8265,18 @@ function fpLocalDateKey(date) {
       window.ForecasterSupabase.upsertStockItem(part, 'spare_part');
     }
 
-    if (isNew && rawPrice > 0) {
+    if (isNew && pricing.effectiveLineTotal > 0) {
       const isVehiclePart = (type === 'vehicle-spare-part');
       const expenseCat = isVehiclePart ? 'Transportation' : 'Others';
       const expenseSubcat = isVehiclePart ? 'Vehicle Maintenance' : 'Residential Maintenance';
-      const totalCost = rawQty * (style === 'pack' ? rawPrice : price);
-      window.logAutomaticExpense(`${name} (Spare Part)`, totalCost, expenseCat, accountId, expenseSubcat);
+      window.logAutomaticExpense(`${name} (Spare Part)`, pricing.effectiveLineTotal, expenseCat, accountId, expenseSubcat, partId);
     }
 
     if (typeof window.triggerToast === 'function') {
-      window.triggerToast(`Spare part "${name}" logged successfully!`, 'success');
+      window.triggerToast(
+        `Spare part "${name}" logged successfully!${pricing.needsReview ? ' (flagged: Needs Review)' : ''}`,
+        pricing.needsReview ? 'info' : 'success'
+      );
     }
 
     e.target.reset();
@@ -8190,14 +9359,19 @@ function fpLocalDateKey(date) {
     const item = window.stockData.find(s => s.id === id);
     if (!item) return;
 
-    if (item.quantity < amount) {
+    const reqAmt = window.roundStock6(amount);
+    if (!Number.isFinite(reqAmt) || reqAmt <= 0) return;
+
+    if ((Number(item.quantity) || 0) < reqAmt) {
       window.triggerToast(`Operation cancelled: Only ${item.quantity} ${item.unit} in active stock!`, "error");
       return;
     }
 
-    item.quantity -= amount;
+    const fifoDeductions = consumeFromParentBatchHistory(item, reqAmt, stockResolveSubcategory(item));
+    item.quantity = Math.max(0, window.roundStock6((Number(item.quantity) || 0) - reqAmt));
     const today = fpLocalDateKey();
-    item.consumptionLogs.push({ date: today, amount: amount, type: 'consumed' });
+    if (!Array.isArray(item.consumptionLogs)) item.consumptionLogs = [];
+    item.consumptionLogs.push({ date: today, amount: reqAmt, type: 'consumed', fifoDeductions });
     safePersistLocalKey('pro_stock', JSON.stringify(window.stockData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
       window.ForecasterSupabase.upsertStockItem(item);
@@ -8205,7 +9379,7 @@ function fpLocalDateKey(date) {
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
-    window.triggerToast(`Disbursed ${amount} ${item.unit} of ${item.name} from reserves.`, "success");
+    window.triggerToast(`Disbursed ${reqAmt} ${item.unit} of ${item.name} from reserves.`, "success");
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
   };
 
@@ -8213,14 +9387,20 @@ function fpLocalDateKey(date) {
     const med = window.pharmacyData.find(m => m.id === id);
     if (!med) return;
 
-    if (med.quantity < amount) {
+    const reqAmt = window.roundStock6(amount);
+    if (!Number.isFinite(reqAmt) || reqAmt <= 0) return;
+
+    if ((Number(med.quantity) || 0) < reqAmt) {
       window.triggerToast(`Operation cancelled: Only ${med.quantity} ${med.unit} left!`, "error");
       return;
     }
 
-    med.quantity -= amount;
+    const fifoDeductions = consumeFromParentBatchHistory(med, reqAmt, 'pharmacy');
+    med.quantity = Math.max(0, window.roundStock6((Number(med.quantity) || 0) - reqAmt));
+    med.currentStock = med.quantity;
     const today = fpLocalDateKey();
-    med.consumptionLogs.push({ date: today, amount: amount, type: 'consumed' });
+    if (!Array.isArray(med.consumptionLogs)) med.consumptionLogs = [];
+    med.consumptionLogs.push({ date: today, amount: reqAmt, type: 'consumed', fifoDeductions });
     safePersistLocalKey('pro_pharmacy', JSON.stringify(window.pharmacyData));
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
       window.ForecasterSupabase.upsertStockItem(med, 'pharmacy');
@@ -8228,7 +9408,7 @@ function fpLocalDateKey(date) {
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
-    window.triggerToast(`Administered dosage of ${amount} ${med.unit} for ${med.name}.`, "success");
+    window.triggerToast(`Administered dosage of ${reqAmt} ${med.unit} for ${med.name}.`, "success");
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
   };
 
@@ -10060,56 +11240,74 @@ function fpLocalDateKey(date) {
     const searchVal = (document.getElementById('inventory-search')?.value || '').toLowerCase();
     container.innerHTML = '';
 
-    const isSparePart = s => s && (s.itemType === 'vehicle-spare-part' || s.itemType === 'residential-spare-part' || s.category === 'Spare Parts');
-    const generalStock = (Array.isArray(window.stockData) ? window.stockData : []).filter(s => s && !s.isHidden && !isSparePart(s));
-
-    const grouped = {};
+    const generalStock = (Array.isArray(window.stockData) ? window.stockData : []).filter(s => s && !s.isHidden && !stockIsSparePartRecord(s));
+    const groupedMap = new Map();
     generalStock.forEach(s => {
-      if (!grouped[s.name]) grouped[s.name] = [];
-      grouped[s.name].push(s);
+      const pKey = stockNormalizeParentKey(s.name);
+      if (!groupedMap.has(pKey)) groupedMap.set(pKey, { name: s.name, items: [] });
+      groupedMap.get(pKey).items.push(s);
     });
 
-    Object.entries(grouped).forEach(([name, batches]) => {
-      if (searchVal && !name.toLowerCase().includes(searchVal)) return;
+    const ar = stockIsUiArabic();
+    groupedMap.forEach(({ name, items }) => {
+      if (searchVal && !name.toLowerCase().includes(searchVal) && !getCombinedBatchesForGroup(items, 'inventory').some(b => (b.subItemName || '').toLowerCase().includes(searchVal))) return;
 
-      const totalInStock = batches.reduce((sum, b) => sum + parseFloat(b.quantity), 0);
-      const sample = batches[0];
-      const unit = sample.unit;
-      const totalThreshold = batches.reduce((sum, b) => sum + parseFloat(b.threshold), 0);
+      const primary = items[0];
+      const allBatchHist = getCombinedBatchesForGroup(items, 'inventory');
+      const totalInStock = window.roundStock6(items.reduce((sum, b) => sum + (parseFloat(b.quantity) || 0), 0));
+      const unit = primary.unit;
+      const totalThreshold = window.roundStock6(items.reduce((sum, b) => sum + (parseFloat(b.threshold) || 0), 0));
       const isCritical = totalInStock <= totalThreshold;
       const colorBadge = isCritical ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-blue-50 text-blue-700 border-blue-200';
+      const wacVal = computeGroupWeightedAverageCost(items, 'inventory');
+      const latestCost = computeGroupLatestReceiptUnitCost(items, 'inventory');
+      const prefStore = computePreferredStoreFromBatches(allBatchHist);
+      const hasReviewFlag = allBatchHist.some(b => b.needsReview);
+      const safeNameAttr = encodeURIComponent(name);
+      const consumeInputId = `quick-consume-val-${name.replace(/\s+/g, '-')}`;
 
       let cardHTML = `
         <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between space-y-4">
-          <div class="flex items-start justify-between font-medium">
-            <div>
-              <h3 class="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
-                <span>📦</span> ${name}
+          <div class="flex items-start justify-between font-medium gap-2">
+            <div class="min-w-0">
+              <h3 class="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+                <span>📦</span> <span>${window.escapeHtml(name)}</span>
+                ${hasReviewFlag ? `<span class="text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-700">${ar ? 'مراجعة مطلوبة' : 'Needs Review'}</span>` : ''}
               </h3>
-              <p class="text-[10px] text-slate-400 font-bold uppercase mt-0.5">${batches.length} Batch(es) registered</p>
+              <p class="text-[10px] text-slate-400 font-bold uppercase mt-0.5">${allBatchHist.length} ${ar ? 'دفعة مسجلة' : 'Batch(es) registered'}</p>
             </div>
-            <span class="text-xs font-bold border px-3 py-1 rounded-full ${colorBadge}">
-              ${totalInStock.toFixed(1)} ${unit} Remaining
+            <span class="text-xs font-bold border px-3 py-1 rounded-full shrink-0 ${colorBadge}">
+              ${window.formatStockQty(totalInStock)} ${window.escapeHtml(unit)} ${ar ? 'متبقي' : 'Remaining'}
             </span>
           </div>
           
-          <div class="bg-slate-50 dark:bg-slate-900/50 p-3 rounded-xl flex items-center justify-between text-xs font-medium">
-            <div class="space-y-0.5">
-              <span class="text-[10px] text-slate-400 block uppercase font-bold">Avg Value</span>
-              <span data-privacy-field="money" class="font-extrabold text-slate-900 dark:text-slate-100">EGP ${Number(batches[0]?.price || 0).toFixed(2)} / base</span>
+          <div class="bg-slate-50 dark:bg-slate-900/50 p-3 rounded-xl space-y-2 text-xs font-medium">
+            <div class="flex items-center justify-between">
+              <div class="space-y-0.5">
+                <span class="text-[10px] text-slate-400 block uppercase font-bold">${ar ? 'المتوسط المرجح (WAC)' : 'WAC Cost'}</span>
+                <span data-privacy-field="money" class="font-extrabold text-slate-900 dark:text-slate-100">EGP ${wacVal.toFixed(2)} / ${window.escapeHtml(unit)}</span>
+                ${Math.abs(latestCost - wacVal) > 0.01 ? `<span data-privacy-field="money" class="block text-[9px] text-slate-400">${ar ? 'آخر فاتورة (للعرض):' : 'Last receipt (ref):'} EGP ${latestCost.toFixed(2)}</span>` : ''}
+              </div>
+              <div class="space-y-0.5 text-right">
+                <span class="text-[10px] text-slate-400 block uppercase font-bold">${ar ? 'حد الأمان' : 'Buffer Limit'}</span>
+                <span class="font-extrabold text-rose-600">${window.formatStockQty(totalThreshold)} ${window.escapeHtml(unit)}</span>
+              </div>
             </div>
-            <div class="space-y-0.5 text-right">
-              <span class="text-[10px] text-slate-400 block uppercase font-bold">Buffer Limit</span>
-              <span class="font-extrabold text-rose-600">${totalThreshold.toFixed(1)} ${unit}</span>
+            <div class="flex items-center justify-between pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70 text-[10px]">
+              <span class="text-slate-400 font-bold uppercase">${ar ? 'المتجر المفضل' : 'Preferred Store'}</span>
+              <span class="font-extrabold ${prefStore.status === 'preferred' ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}">${window.escapeHtml(prefStore.label)}${prefStore.status === 'preferred' && prefStore.avgUnitCost !== null ? ` • EGP ${prefStore.avgUnitCost.toFixed(2)}` : ''}</span>
             </div>
           </div>
 
-          <div class="flex gap-2 items-center">
-            <input type="number" id="quick-consume-val-${name.replace(/\s+/g, '-')}" placeholder="Qty" class="w-16 px-2 py-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold" min="0.1" step="0.1" value="1">
-            <button onclick="executeConsolidatedStockConsumption('${name}', ${totalInStock})" class="flex-grow py-1 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-lg transition">
+          <div class="flex gap-1.5 items-center flex-wrap sm:flex-nowrap">
+            <input type="number" id="${window.escapeHtml(consumeInputId)}" placeholder="Qty" class="w-16 px-2 py-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold" min="0.001" step="any" value="1">
+            <button type="button" onclick="executeConsolidatedStockConsumption(decodeURIComponent('${safeNameAttr}'), ${totalInStock})" class="flex-grow py-1 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-lg transition cursor-pointer">
               Disburse Item
             </button>
-            <button onclick="toggleStockGroupCollapse('${name}')" class="p-1 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700">
+            <button type="button" onclick="window.openAddBatchModal('inventory', '${window.escapeHtml(primary.id)}', event)" class="px-2.5 py-1 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-bold rounded-lg transition cursor-pointer shrink-0">
+              + ${ar ? 'دفعة' : 'Batch'}
+            </button>
+            <button type="button" onclick="toggleStockGroupCollapse(decodeURIComponent('${safeNameAttr}'))" class="p-1 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer">
               ${window.expandedStockGroups[name] ? '🔼' : '🔽'}
             </button>
           </div>
@@ -10117,33 +11315,48 @@ function fpLocalDateKey(date) {
 
       if (window.expandedStockGroups[name]) {
         cardHTML += `<div class="border-t border-slate-100 dark:border-slate-700 pt-3 space-y-2 mt-2">
-          <p class="text-[10px] font-black uppercase text-slate-400">Batch Breakdown</p>`;
-        batches.forEach(b => {
+          <p class="text-[10px] font-black uppercase text-slate-400">${ar ? 'سجل الدفعات (FIFO)' : 'FIFO Batch Breakdown'}</p>`;
+        allBatchHist.forEach(b => {
+          const discTotal = stockRound2((Number(b.lineDiscountAmount) || 0) + (Number(b.allocatedReceiptDiscount) || 0));
           cardHTML += `
-            <div class="p-2.5 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-100 dark:border-slate-700 text-[11px] space-y-1 relative font-medium">
-              <div class="flex justify-between font-bold">
-                <span>Batch ID: ${b.id.split('_')[1] || b.id}</span>
-                <span>${b.quantity.toFixed(1)} ${unit}</span>
+            <div class="p-2.5 bg-slate-50 dark:bg-slate-900/60 rounded-xl border ${b.needsReview ? 'border-amber-300 dark:border-amber-700' : 'border-slate-100 dark:border-slate-700'} text-[11px] space-y-1 relative font-medium">
+              <div class="flex justify-between font-bold gap-2">
+                <span class="truncate">${window.escapeHtml(b.subItemName || name)}</span>
+                <span class="shrink-0 tabular-nums">${window.formatStockQty(b.quantityRemaining)} / ${window.formatStockQty(b.quantityInitial)} ${window.escapeHtml(unit)}</span>
               </div>
-              <div class="flex justify-between text-[10px] text-slate-400">
-                <span>Exp: ${b.expDate || 'N/A'}</span>
-                <span>Cost: EGP ${(b.price * (b.packSize || 1)).toFixed(2)}</span>
+              <div class="flex justify-between text-[10px] text-slate-400 flex-wrap gap-1">
+                <span>${window.escapeHtml(b.date || '—')}${b.expDate ? ` • Exp: ${window.escapeHtml(b.expDate)}` : ''}</span>
+                <span data-privacy-field="money">Raw: EGP ${Number(b.rawUnitPrice || 0).toFixed(2)} • Eff: <strong>EGP ${Number(b.effectiveUnitCost || 0).toFixed(2)}</strong></span>
               </div>
-              <div class="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 font-medium pt-0.5">
-                <span>Account:</span>
-                <span class="font-bold text-slate-700 dark:text-slate-300">${(() => {
-                  const acc = (window.accounts || []).find(a => a.id === b.accountId);
-                  return acc ? `${window.accountIcon ? window.accountIcon(acc.type) : '💳'} ${acc.label}` : (b.accountId ? `💳 ${b.accountId}` : '<span class="text-slate-400 font-normal">—</span>');
-                })()}</span>
-              </div>
-              <div class="flex justify-end gap-1.5 pt-1.5">
-                <button type="button" onclick="editStockItem('${b.id}', event)" class="text-[10px] text-blue-600 font-bold hover:underline">Edit Batch</button>
-                <span class="text-slate-300">|</span>
-                <button type="button" onclick="deleteStockItem('${b.id}', event)" class="text-[10px] text-rose-600 font-bold hover:underline">Discard</button>
-              </div>
+              ${(b.storeName || b.receiptRef || discTotal > 0) ? `
+                <div class="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 flex-wrap gap-1">
+                  <span>${b.storeName ? `🏪 ${window.escapeHtml(b.storeName)}` : ''}${b.receiptRef ? ` • #${window.escapeHtml(b.receiptRef)}` : ''}</span>
+                  ${discTotal > 0 ? `<span class="text-emerald-700 dark:text-emerald-400 font-bold">Disc: -EGP ${discTotal.toFixed(2)}</span>` : ''}
+                </div>
+              ` : ''}
+              ${b.needsReview ? `<div class="text-[10px] font-bold text-amber-700 dark:text-amber-300">⚠️ ${window.escapeHtml((b.reviewReasons || ['Needs Review']).join(' '))}</div>` : ''}
             </div>
           `;
         });
+        if (items.length > 0) {
+          cardHTML += `<div class="pt-1 space-y-1">`;
+          items.forEach(rec => {
+            cardHTML += `
+              <div class="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 px-1">
+                <span>Record: ${window.escapeHtml(String(rec.id || '').split('_')[1] || rec.id || '')} • ${(() => {
+                  const acc = (window.accounts || []).find(a => a.id === rec.accountId);
+                  return acc ? `${window.accountIcon ? window.accountIcon(acc.type) : '💳'} ${window.escapeHtml(acc.label)}` : '—';
+                })()}</span>
+                <span class="flex gap-1.5">
+                  <button type="button" onclick="editStockItem('${window.escapeHtml(rec.id)}', event)" class="text-blue-600 font-bold hover:underline cursor-pointer">Edit Batch</button>
+                  <span class="text-slate-300">|</span>
+                  <button type="button" onclick="deleteStockItem('${window.escapeHtml(rec.id)}', event)" class="text-rose-600 font-bold hover:underline cursor-pointer">Discard</button>
+                </span>
+              </div>
+            `;
+          });
+          cardHTML += `</div>`;
+        }
         cardHTML += `</div>`;
       }
 
@@ -10187,11 +11400,14 @@ function fpLocalDateKey(date) {
     container.innerHTML = '';
 
     const allParts = (Array.isArray(window.stockData) ? window.stockData : [])
-      .filter(p => p && !p.isHidden && (p.itemType === 'vehicle-spare-part' || p.itemType === 'residential-spare-part' || p.category === 'Spare Parts'));
+      .filter(p => p && !p.isHidden && stockIsSparePartRecord(p));
 
-    // Update KPIs
+    // Update KPIs using parent WAC
     const totalCount = allParts.reduce((sum, p) => sum + (parseFloat(p.quantity) || 0), 0);
-    const totalVal = allParts.reduce((sum, p) => sum + ((parseFloat(p.quantity) || 0) * (parseFloat(p.price) || 0)), 0);
+    const totalVal = allParts.reduce((sum, p) => {
+      const wac = computeGroupWeightedAverageCost([p], 'spare_parts');
+      return sum + ((parseFloat(p.quantity) || 0) * wac);
+    }, 0);
     const lowCount = allParts.filter(p => (parseFloat(p.quantity) || 0) <= (parseFloat(p.threshold) || 1)).length;
 
     const kpiCount = document.getElementById('spareparts-kpi-count');
@@ -10206,114 +11422,197 @@ function fpLocalDateKey(date) {
     if (kpiLow) kpiLow.textContent = `${lowCount} item${lowCount === 1 ? '' : 's'}`;
 
     const filter = window.sparePartsFilter || 'all';
-    const filtered = allParts.filter(p => {
+    const filteredParts = allParts.filter(p => {
       if (filter === 'vehicle') return p.itemType === 'vehicle-spare-part';
       if (filter === 'residential') return p.itemType === 'residential-spare-part';
       return true;
-    }).filter(p => {
-      if (!searchVal) return true;
-      return (p.name || '').toLowerCase().includes(searchVal) ||
-             (p.sku || '').toLowerCase().includes(searchVal) ||
-             (p.targetVehicleOrUnit || '').toLowerCase().includes(searchVal);
     });
 
-    if (filtered.length === 0) {
-      container.innerHTML = `<div class="col-span-2 text-center py-12 px-4 text-slate-500 dark:text-slate-400 font-semibold bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">No spare parts match your filter yet. Add a part on the left or switch category filters above.</div>`;
-      return;
-    }
+    const groupedMap = new Map();
+    filteredParts.forEach(p => {
+      const key = stockNormalizeParentKey(p.name);
+      if (!groupedMap.has(key)) groupedMap.set(key, { name: p.name, items: [] });
+      groupedMap.get(key).items.push(p);
+    });
 
-    filtered.forEach(p => {
-      const qty = parseFloat(p.quantity) || 0;
-      const th = parseFloat(p.threshold) || 1;
+    const ar = stockIsUiArabic();
+    let renderedCount = 0;
+    groupedMap.forEach(({ name, items }) => {
+      const p = items[0];
+      const allBatchHist = getCombinedBatchesForGroup(items, 'spare_parts');
+      if (searchVal) {
+        const hit = (name || '').toLowerCase().includes(searchVal) ||
+          items.some(x => (x.sku || '').toLowerCase().includes(searchVal) || (x.targetVehicleOrUnit || '').toLowerCase().includes(searchVal)) ||
+          allBatchHist.some(b => (b.subItemName || '').toLowerCase().includes(searchVal));
+        if (!hit) return;
+      }
+      renderedCount++;
+
+      const qty = window.roundStock6(items.reduce((s, x) => s + (parseFloat(x.quantity) || 0), 0));
+      const th = window.roundStock6(items.reduce((s, x) => s + (parseFloat(x.threshold) || 1), 0));
       const isLow = qty <= th;
       const badgeClass = isLow ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200';
       const isVeh = p.itemType === 'vehicle-spare-part';
       const typIcon = isVeh ? '🏎️' : '🏠';
       const typLabel = isVeh ? 'Vehicle Fleet' : 'Property / Home';
+      const wacVal = computeGroupWeightedAverageCost(items, 'spare_parts');
+      const latestCost = computeGroupLatestReceiptUnitCost(items, 'spare_parts');
+      const prefStore = computePreferredStoreFromBatches(allBatchHist);
+      const hasReviewFlag = allBatchHist.some(b => b.needsReview);
+      const collapseKey = `sp::${name}`;
+      const isExpanded = Boolean(window.expandedStockGroups[collapseKey]);
 
-      const card = `
+      let card = `
         <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between space-y-4">
-          <div class="flex items-start justify-between font-medium">
+          <div class="flex items-start justify-between font-medium gap-2">
             <div>
-              <div class="flex items-center gap-1.5">
+              <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="text-sm">${typIcon}</span>
-                <h3 class="text-sm font-black text-slate-900 dark:text-white">${p.name}</h3>
+                <h3 class="text-sm font-black text-slate-900 dark:text-white">${window.escapeHtml(name)}</h3>
+                ${hasReviewFlag ? `<span class="text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-700">${ar ? 'مراجعة مطلوبة' : 'Needs Review'}</span>` : ''}
               </div>
               <div class="flex flex-wrap items-center gap-2 mt-1">
                 <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">${typLabel}</span>
-                ${p.sku ? `<span class="text-[9px] font-mono text-slate-400">SKU: ${p.sku}</span>` : ''}
+                ${p.sku ? `<span class="text-[9px] font-mono text-slate-400">SKU: ${window.escapeHtml(p.sku)}</span>` : ''}
                 ${p.lifespan ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300">⏱️ Lifespan: ${Number(p.lifespan).toLocaleString()} km</span>` : ''}
-                ${p.targetVehicleOrUnit ? `<span class="text-[9px] text-blue-600 dark:text-blue-400 truncate max-w-[140px]">${p.targetVehicleOrUnit}</span>` : ''}
+                ${p.targetVehicleOrUnit ? `<span class="text-[9px] text-blue-600 dark:text-blue-400 truncate max-w-[140px]">${window.escapeHtml(p.targetVehicleOrUnit)}</span>` : ''}
               </div>
             </div>
-            <span class="text-xs font-bold border px-3 py-1 rounded-full ${badgeClass}">
-              ${qty.toFixed(1)} ${p.unit || 'pcs'}
+            <span class="text-xs font-bold border px-3 py-1 rounded-full shrink-0 ${badgeClass}">
+              ${window.formatStockQty(qty)} ${window.escapeHtml(p.unit || 'pcs')}
             </span>
           </div>
 
-          <div class="bg-slate-50 dark:bg-slate-900/50 p-3 rounded-xl flex items-center justify-between text-xs font-medium">
-            <div>
-              <span class="text-[10px] text-slate-400 block uppercase font-bold">Unit Price</span>
-              <span data-privacy-field="money" class="font-extrabold text-slate-900 dark:text-slate-100">EGP ${Number(p.price || 0).toFixed(2)}</span>
+          <div class="bg-slate-50 dark:bg-slate-900/50 p-3 rounded-xl space-y-2 text-xs font-medium">
+            <div class="flex items-center justify-between">
+              <div>
+                <span class="text-[10px] text-slate-400 block uppercase font-bold">${ar ? 'المتوسط المرجح (WAC)' : 'WAC Cost'}</span>
+                <span data-privacy-field="money" class="font-extrabold text-slate-900 dark:text-slate-100">EGP ${wacVal.toFixed(2)}</span>
+                ${Math.abs(latestCost - wacVal) > 0.01 ? `<span data-privacy-field="money" class="block text-[9px] text-slate-400">${ar ? 'آخر فاتورة (للعرض):' : 'Last receipt (ref):'} EGP ${latestCost.toFixed(2)}</span>` : ''}
+              </div>
+              <div class="text-center">
+                <span class="text-[10px] text-slate-400 block uppercase font-bold">Total Value</span>
+                <span data-privacy-field="money" class="font-extrabold text-blue-600 dark:text-blue-400">EGP ${(qty * wacVal).toFixed(2)}</span>
+              </div>
+              <div class="text-right">
+                <span class="text-[10px] text-slate-400 block uppercase font-bold">Reorder Alert</span>
+                <span class="font-extrabold text-amber-600">${window.formatStockQty(th)} ${window.escapeHtml(p.unit || 'pcs')}</span>
+              </div>
             </div>
-            <div class="text-center">
-              <span class="text-[10px] text-slate-400 block uppercase font-bold">Total Value</span>
-              <span data-privacy-field="money" class="font-extrabold text-blue-600 dark:text-blue-400">EGP ${(qty * Number(p.price || 0)).toFixed(2)}</span>
-            </div>
-            <div class="text-right">
-              <span class="text-[10px] text-slate-400 block uppercase font-bold">Reorder Alert</span>
-              <span class="font-extrabold text-amber-600">${th.toFixed(1)} ${p.unit || 'pcs'}</span>
+            <div class="flex items-center justify-between pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70 text-[10px]">
+              <span class="text-slate-400 font-bold uppercase">${ar ? 'المتجر المفضل' : 'Preferred Store'}</span>
+              <span class="font-extrabold ${prefStore.status === 'preferred' ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}">${window.escapeHtml(prefStore.label)}${prefStore.status === 'preferred' && prefStore.avgUnitCost !== null ? ` • EGP ${prefStore.avgUnitCost.toFixed(2)}` : ''}</span>
             </div>
           </div>
 
-          <div class="flex items-center gap-2">
-            <input type="number" id="consume-sparepart-${p.id}" placeholder="Qty" class="w-16 px-2 py-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold" min="0.1" step="0.1" value="1">
-            <button type="button" onclick="window.executeSparePartConsumption('${p.id}', event)" class="flex-grow py-1.5 bg-slate-100 dark:bg-slate-700 hover:bg-blue-600 hover:text-white dark:hover:bg-blue-600 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-lg transition">
+          <div class="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
+            <input type="number" id="consume-sparepart-${window.escapeHtml(p.id)}" placeholder="Qty" class="w-16 px-2 py-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold" min="0.001" step="any" value="1">
+            <button type="button" onclick="window.executeSparePartConsumption('${window.escapeHtml(p.id)}', event)" class="flex-grow py-1.5 bg-slate-100 dark:bg-slate-700 hover:bg-blue-600 hover:text-white dark:hover:bg-blue-600 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-lg transition cursor-pointer">
               Disburse / Use Part
             </button>
-            <button type="button" onclick="window.hideStockBatch('${p.id}')" class="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-bold transition" title="Hide part from view">
+            <button type="button" onclick="window.openAddBatchModal('spare_parts', '${window.escapeHtml(p.id)}', event)" class="px-2 py-1.5 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 rounded-lg text-[11px] font-bold transition cursor-pointer shrink-0">
+              + ${ar ? 'دفعة' : 'Batch'}
+            </button>
+            <button type="button" onclick="toggleStockGroupCollapse(decodeURIComponent('${encodeURIComponent(collapseKey)}'))" class="p-1.5 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-600 dark:text-slate-300 cursor-pointer" title="FIFO Batch History">
+              ${isExpanded ? '🔼' : '🔽'}
+            </button>
+            <button type="button" onclick="window.hideStockBatch('${window.escapeHtml(p.id)}')" class="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-xs font-bold transition cursor-pointer" title="Hide part from view">
               👁️
             </button>
-            <button type="button" onclick="window.deleteStockItem('${p.id}', event)" class="p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg text-xs font-bold transition" title="Discard Part">
+            <button type="button" onclick="window.deleteStockItem('${window.escapeHtml(p.id)}', event)" class="p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg text-xs font-bold transition cursor-pointer" title="Discard Part">
               🗑️
             </button>
           </div>
-        </div>
       `;
+
+      if (isExpanded) {
+        card += `<div class="border-t border-slate-100 dark:border-slate-700 pt-3 space-y-2 mt-2">
+          <p class="text-[10px] font-black uppercase text-slate-400">${ar ? 'سجل الدفعات (FIFO)' : 'FIFO Batch Breakdown'}</p>`;
+        allBatchHist.forEach(b => {
+          const discTotal = stockRound2((Number(b.lineDiscountAmount) || 0) + (Number(b.allocatedReceiptDiscount) || 0));
+          card += `
+            <div class="p-2.5 bg-slate-50 dark:bg-slate-900/60 rounded-xl border ${b.needsReview ? 'border-amber-300 dark:border-amber-700' : 'border-slate-100 dark:border-slate-700'} text-[11px] space-y-1">
+              <div class="flex justify-between font-bold gap-2">
+                <span class="truncate">${window.escapeHtml(b.subItemName || name)}</span>
+                <span class="shrink-0 tabular-nums">${window.formatStockQty(b.quantityRemaining)} / ${window.formatStockQty(b.quantityInitial)} ${window.escapeHtml(p.unit || 'pcs')}</span>
+              </div>
+              <div class="flex justify-between text-[10px] text-slate-400 flex-wrap gap-1">
+                <span>${window.escapeHtml(b.date || '—')}</span>
+                <span data-privacy-field="money">Raw: EGP ${Number(b.rawUnitPrice || 0).toFixed(2)} • Eff: <strong>EGP ${Number(b.effectiveUnitCost || 0).toFixed(2)}</strong></span>
+              </div>
+              ${(b.storeName || b.receiptRef || discTotal > 0) ? `
+                <div class="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 flex-wrap gap-1">
+                  <span>${b.storeName ? `🏪 ${window.escapeHtml(b.storeName)}` : ''}${b.receiptRef ? ` • #${window.escapeHtml(b.receiptRef)}` : ''}</span>
+                  ${discTotal > 0 ? `<span class="text-emerald-700 dark:text-emerald-400 font-bold">Disc: -EGP ${discTotal.toFixed(2)}</span>` : ''}
+                </div>
+              ` : ''}
+              ${b.needsReview ? `<div class="text-[10px] font-bold text-amber-700 dark:text-amber-300">⚠️ ${window.escapeHtml((b.reviewReasons || ['Needs Review']).join(' '))}</div>` : ''}
+            </div>
+          `;
+        });
+        card += `</div>`;
+      }
+
+      card += `</div>`;
       container.innerHTML += card;
     });
+
+    if (renderedCount === 0) {
+      container.innerHTML = `<div class="col-span-2 text-center py-12 px-4 text-slate-500 dark:text-slate-400 font-semibold bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">No spare parts match your filter yet. Add a part on the left or switch category filters above.</div>`;
+    }
+    window.ForecasterPrivacy?.applyMasking?.(container);
   };
 
   window.executeSparePartConsumption = function(partId) {
     const inputEl = document.getElementById(`consume-sparepart-${partId}`);
-    const consumeQty = parseFloat(inputEl?.value) || 1;
-    if (consumeQty <= 0) return;
+    const consumeQty = window.roundStock6(parseFloat(inputEl?.value) || 1);
+    if (!Number.isFinite(consumeQty) || consumeQty <= 0) return;
 
-    const part = (Array.isArray(window.stockData) ? window.stockData : []).find(p => p.id === partId);
+    const part = (Array.isArray(window.stockData) ? window.stockData : []).find(p => p && p.id === partId);
     if (!part) {
       if (typeof window.triggerToast === 'function') window.triggerToast('Part not found.', 'error');
       return;
     }
 
-    if (Number(part.quantity || 0) < consumeQty) {
-      if (typeof window.triggerToast === 'function') window.triggerToast(`Only ${part.quantity} ${part.unit || 'units'} available in stock!`, 'error');
+    const parentKey = stockNormalizeParentKey(part.name);
+    const siblings = (Array.isArray(window.stockData) ? window.stockData : [])
+      .filter(p => p && !p.isHidden && stockIsSparePartRecord(p) && stockNormalizeParentKey(p.name) === parentKey)
+      .sort((a, b) => String(a.prodDate || '').localeCompare(String(b.prodDate || '')));
+    const totalAvail = window.roundStock6(siblings.reduce((s, p) => s + (parseFloat(p.quantity) || 0), 0));
+
+    if (totalAvail < consumeQty) {
+      if (typeof window.triggerToast === 'function') window.triggerToast(`Only ${window.formatStockQty(totalAvail)} ${part.unit || 'units'} available in stock!`, 'error');
       return;
     }
 
-    part.quantity = Number(part.quantity || 0) - consumeQty;
-    if (!Array.isArray(part.consumptionLogs)) part.consumptionLogs = [];
-    part.consumptionLogs.push({
-      date: fpLocalDateKey(),
-      amount: consumeQty,
-      type: 'consumed_manual'
-    });
+    let deficit = consumeQty;
+    const modified = [];
+    for (let i = 0; i < siblings.length && deficit > 1e-9; i++) {
+      const rec = siblings[i];
+      const recQty = Math.max(0, window.roundStock6(rec.quantity || 0));
+      if (recQty <= 0) continue;
+      const take = recQty >= deficit ? deficit : recQty;
+      const fifoDeductions = consumeFromParentBatchHistory(rec, take, 'spare_parts');
+      rec.quantity = Math.max(0, window.roundStock6(recQty - take));
+      deficit = Math.max(0, window.roundStock6(deficit - take));
+      if (!Array.isArray(rec.consumptionLogs)) rec.consumptionLogs = [];
+      rec.consumptionLogs.push({
+        date: fpLocalDateKey(),
+        amount: take,
+        type: 'consumed_manual',
+        fifoDeductions
+      });
+      modified.push(rec);
+    }
 
     safePersistLocalKey('pro_stock', JSON.stringify(window.stockData));
-    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItems === 'function' && modified.length > 0) {
+      window.ForecasterSupabase.upsertStockItems(modified, 'spare_part');
+    } else if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertStockItem === 'function') {
       window.ForecasterSupabase.upsertStockItem(part, 'spare_part');
     }
     if (typeof window.triggerToast === 'function') {
-      window.triggerToast(`Disbursed ${consumeQty} ${part.unit || 'pcs'} of ${part.name}. Remaining: ${part.quantity}`, 'success');
+      window.triggerToast(`Disbursed ${window.formatStockQty(consumeQty)} ${part.unit || 'pcs'} of ${part.name}. Remaining: ${window.formatStockQty(totalAvail - consumeQty)}`, 'success');
     }
 
     window.renderSparePartsLedger();
@@ -10324,30 +11623,34 @@ function fpLocalDateKey(date) {
   };
 
   window.executeConsolidatedStockConsumption = function(name, currentTotal) {
-    const inputVal = parseFloat(document.getElementById(`quick-consume-val-${name.replace(/\s+/g, '-')}`)?.value) || 0;
-    if (inputVal <= 0) return;
+    const inputVal = window.roundStock6(parseFloat(document.getElementById(`quick-consume-val-${name.replace(/\s+/g, '-')}`)?.value) || 0);
+    if (!Number.isFinite(inputVal) || inputVal <= 0) return;
 
-    if (currentTotal < inputVal) {
+    const targetKey = stockNormalizeParentKey(name);
+    const matchedBatches = (Array.isArray(window.stockData) ? window.stockData : [])
+      .filter(s => s && !s.isHidden && !stockIsSparePartRecord(s) && stockNormalizeParentKey(s.name) === targetKey)
+      .sort((a, b) => String(a.prodDate || '').localeCompare(String(b.prodDate || '')));
+    const actualAvail = window.roundStock6(matchedBatches.reduce((sum, b) => sum + Math.max(0, Number(b.quantity) || 0), 0));
+    const effectiveAvail = Math.max(0, Math.min(actualAvail, Number.isFinite(Number(currentTotal)) ? Number(currentTotal) : actualAvail));
+
+    if (actualAvail < inputVal) {
       window.triggerToast(`Not enough cumulative stock of ${name} left!`, "error");
       return;
     }
 
     let deficit = inputVal;
-    const matchedBatches = window.stockData.filter(s => s.name === name).sort((a,b) => new Date(a.prodDate) - new Date(b.prodDate));
     const modifiedBatches = [];
 
-    for (let i = 0; i < matchedBatches.length; i++) {
-      if (deficit <= 0) break;
+    for (let i = 0; i < matchedBatches.length && deficit > 1e-9; i++) {
       const batch = matchedBatches[i];
-      if (batch.quantity >= deficit) {
-        batch.quantity -= deficit;
-        batch.consumptionLogs.push({ date: fpLocalDateKey(), amount: deficit, type: 'consumed' });
-        deficit = 0;
-      } else {
-        deficit -= batch.quantity;
-        batch.consumptionLogs.push({ date: fpLocalDateKey(), amount: batch.quantity, type: 'consumed' });
-        batch.quantity = 0;
-      }
+      const bQty = Math.max(0, window.roundStock6(batch.quantity || 0));
+      if (bQty <= 0) continue;
+      const take = bQty >= deficit ? deficit : bQty;
+      const fifoDeductions = consumeFromParentBatchHistory(batch, take, 'inventory');
+      batch.quantity = Math.max(0, window.roundStock6(bQty - take));
+      deficit = Math.max(0, window.roundStock6(deficit - take));
+      if (!Array.isArray(batch.consumptionLogs)) batch.consumptionLogs = [];
+      batch.consumptionLogs.push({ date: fpLocalDateKey(), amount: take, type: 'consumed', fifoDeductions });
       modifiedBatches.push(batch);
     }
 
@@ -10358,7 +11661,7 @@ function fpLocalDateKey(date) {
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
-    window.triggerToast(`Disbursed ${inputVal} total of ${name} across active batches.`, "success");
+    window.triggerToast(`Disbursed ${window.formatStockQty(inputVal)} total of ${name} across active batches. Remaining: ${window.formatStockQty(Math.max(0, effectiveAvail - inputVal))}`, "success");
     window.renderAllViews();
   };
 
@@ -10417,12 +11720,15 @@ function fpLocalDateKey(date) {
 
   window.deductMedicineStock = function(medName, doseQty, scheduleLabel = 'Manual Routine') {
     if (!medName || !Number.isFinite(Number(doseQty)) || doseQty <= 0) return { success: false, reason: 'Invalid parameters' };
-    const matchedBatches = (window.pharmacyData || []).filter(m => m && !m.isHidden && m.name === medName).sort((a,b) => {
-      if (a.expDate && b.expDate) return new Date(a.expDate) - new Date(b.expDate);
-      return new Date(a.prodDate || 0) - new Date(b.prodDate || 0);
-    });
+    const targetKey = stockNormalizeParentKey(medName);
+    const matchedBatches = (window.pharmacyData || [])
+      .filter(m => m && !m.isHidden && stockNormalizeParentKey(m.name) === targetKey)
+      .sort((a, b) => {
+        if (a.expDate && b.expDate && a.expDate !== b.expDate) return String(a.expDate).localeCompare(String(b.expDate));
+        return String(a.prodDate || '').localeCompare(String(b.prodDate || ''));
+      });
 
-    const totalAvailable = window.roundStock6(matchedBatches.reduce((s, b) => s + (parseFloat(b.quantity) || 0), 0));
+    const totalAvailable = window.roundStock6(matchedBatches.reduce((s, b) => s + Math.max(0, parseFloat(b.quantity) || 0), 0));
     if (totalAvailable < doseQty) {
       return { success: false, reason: `Insufficient stock for ${medName}. Available: ${window.formatStockQty(totalAvailable)}, needed: ${window.formatStockQty(doseQty)}` };
     }
@@ -10432,41 +11738,29 @@ function fpLocalDateKey(date) {
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const modifiedBatches = [];
 
-    for (let i = 0; i < matchedBatches.length; i++) {
-      if (deficit <= 0) break;
+    for (let i = 0; i < matchedBatches.length && deficit > 1e-9; i++) {
       const batch = matchedBatches[i];
-      const batchQty = parseFloat(batch.quantity) || 0;
-      if (batchQty >= deficit) {
-        batch.quantity = window.roundStock6(batchQty - deficit);
-        batch.currentStock = batch.quantity;
-        if (!Array.isArray(batch.consumptionLogs)) batch.consumptionLogs = [];
-        batch.consumptionLogs.push({
-          date: today,
-          time: nowTime,
-          amount: deficit,
-          type: 'consumed_schedule',
-          schedule: scheduleLabel,
-          reason: `Routine dose (${scheduleLabel})`
-        });
-        deficit = 0;
-      } else {
-        deficit = window.roundStock6(deficit - batchQty);
-        if (!Array.isArray(batch.consumptionLogs)) batch.consumptionLogs = [];
-        batch.consumptionLogs.push({
-          date: today,
-          time: nowTime,
-          amount: batchQty,
-          type: 'consumed_schedule',
-          schedule: scheduleLabel,
-          reason: `Routine dose (${scheduleLabel})`
-        });
-        batch.quantity = 0;
-        batch.currentStock = 0;
-      }
+      const batchQty = Math.max(0, window.roundStock6(parseFloat(batch.quantity) || 0));
+      if (batchQty <= 0) continue;
+      const take = batchQty >= deficit ? deficit : batchQty;
+      const fifoDeductions = consumeFromParentBatchHistory(batch, take, 'pharmacy');
+      batch.quantity = Math.max(0, window.roundStock6(batchQty - take));
+      batch.currentStock = batch.quantity;
+      if (!Array.isArray(batch.consumptionLogs)) batch.consumptionLogs = [];
+      batch.consumptionLogs.push({
+        date: today,
+        time: nowTime,
+        amount: take,
+        type: 'consumed_schedule',
+        schedule: scheduleLabel,
+        reason: `Routine dose (${scheduleLabel})`,
+        fifoDeductions
+      });
+      deficit = Math.max(0, window.roundStock6(deficit - take));
       modifiedBatches.push(batch);
     }
 
-    return { success: true, remaining: window.roundStock6(totalAvailable - doseQty), modifiedBatches };
+    return { success: true, remaining: Math.max(0, window.roundStock6(totalAvailable - doseQty)), modifiedBatches };
   };
 
   window.consumeSingleScheduleMed = function(medName, doseQty, schedId) {
@@ -10820,17 +12114,21 @@ function fpLocalDateKey(date) {
     const searchVal = (document.getElementById('pharmacy-search')?.value || '').toLowerCase();
     container.innerHTML = '';
 
-    const grouped = {};
-    window.pharmacyData.forEach(m => {
-      if (!grouped[m.name]) grouped[m.name] = [];
-      grouped[m.name].push(m);
+    const groupedMap = new Map();
+    (Array.isArray(window.pharmacyData) ? window.pharmacyData : []).forEach(m => {
+      if (!m || m.isHidden) return;
+      const key = stockNormalizeParentKey(m.name);
+      if (!groupedMap.has(key)) groupedMap.set(key, { name: m.name, batches: [] });
+      groupedMap.get(key).batches.push(m);
     });
 
     const medT = (typeof window.getMedicalI18n === 'function') ? window.getMedicalI18n() : null;
     const pillsWord = medT?.pillsWord || 'pills';
+    const ar = stockIsUiArabic();
 
-    Object.entries(grouped).forEach(([name, batches]) => {
-      if (searchVal && !name.toLowerCase().includes(searchVal)) return;
+    groupedMap.forEach(({ name, batches }) => {
+      const allBatchHist = getCombinedBatchesForGroup(batches, 'pharmacy');
+      if (searchVal && !name.toLowerCase().includes(searchVal) && !allBatchHist.some(b => (b.subItemName || '').toLowerCase().includes(searchVal))) return;
 
       const totalInStock = window.roundStock6(batches.reduce((sum, b) => sum + (parseFloat(b.quantity) || 0), 0));
       const totalPillsEquiv = window.roundStock6(batches.reduce((sum, b) => sum + ((parseFloat(b.quantity) || 0) * window.getPharmacyTabletsPerUnit(b)), 0));
@@ -10840,6 +12138,11 @@ function fpLocalDateKey(date) {
       const totalThreshold = window.roundStock6(batches.reduce((sum, b) => sum + (parseFloat(b.threshold) || 0), 0));
       const isCritical = totalInStock <= totalThreshold;
       const colorBadge = isCritical ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+      const wacVal = computeGroupWeightedAverageCost(batches, 'pharmacy');
+      const latestCost = computeGroupLatestReceiptUnitCost(batches, 'pharmacy');
+      const prefStore = computePreferredStoreFromBatches(allBatchHist);
+      const hasReviewFlag = allBatchHist.some(b => b.needsReview);
+      const safeNameAttr = encodeURIComponent(name);
 
       const scheds = (Array.isArray(sample.schedules) && sample.schedules.length > 0)
         ? sample.schedules
@@ -10853,12 +12156,13 @@ function fpLocalDateKey(date) {
         <div id="${safeDomMedId}" class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between space-y-4 transition">
           <div class="flex items-start justify-between font-medium gap-2">
             <div>
-              <h3 class="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5">
-                <span>💊</span> ${window.escapeHtml(name)}
+              <h3 class="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                <span>💊</span> <span>${window.escapeHtml(name)}</span>
+                ${hasReviewFlag ? `<span class="text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-700">${ar ? 'مراجعة مطلوبة' : 'Needs Review'}</span>` : ''}
               </h3>
               <span class="text-[9px] bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded font-bold uppercase tracking-wider block mt-1 w-fit">${window.escapeHtml(sample.prescription || 'OTC')} medication</span>
             </div>
-            <div class="text-right">
+            <div class="text-right shrink-0">
               <span class="text-xs font-bold border px-3 py-1 rounded-full ${colorBadge} inline-block">
                 ${window.formatStockQty(totalInStock)} ${window.escapeHtml(unit)} Remaining
               </span>
@@ -10878,6 +12182,17 @@ function fpLocalDateKey(date) {
             <div class="flex justify-between">
               <span class="text-slate-400">Clinical Purpose</span>
               <span class="font-extrabold text-slate-900 dark:text-slate-100">${window.escapeHtml(sample.reason || '—')}</span>
+            </div>
+            <div class="flex justify-between pt-1 border-t border-slate-200/60 dark:border-slate-800">
+              <span class="text-slate-400">${ar ? 'المتوسط المرجح (WAC)' : 'WAC Cost'}</span>
+              <span class="text-right">
+                <span data-privacy-field="money" class="font-extrabold text-slate-900 dark:text-slate-100">EGP ${wacVal.toFixed(2)} / ${window.escapeHtml(unit)}</span>
+                ${Math.abs(latestCost - wacVal) > 0.01 ? `<span data-privacy-field="money" class="block text-[9px] text-slate-400">${ar ? 'آخر فاتورة (للعرض):' : 'Last receipt (ref):'} EGP ${latestCost.toFixed(2)}</span>` : ''}
+              </span>
+            </div>
+            <div class="flex justify-between text-[10px]">
+              <span class="text-slate-400 font-bold uppercase">${ar ? 'الصيدلية المفضلة' : 'Preferred Store'}</span>
+              <span class="font-extrabold ${prefStore.status === 'preferred' ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}">${window.escapeHtml(prefStore.label)}${prefStore.status === 'preferred' && prefStore.avgUnitCost !== null ? ` • EGP ${prefStore.avgUnitCost.toFixed(2)}` : ''}</span>
             </div>
             <div class="flex items-center justify-between pt-1 border-t border-slate-200/60 dark:border-slate-800">
               <span class="text-slate-400">Routine Schedules</span>
@@ -10904,50 +12219,68 @@ function fpLocalDateKey(date) {
             ` : ''}
           </div>
 
-          <div class="flex gap-2 items-center">
-            <input type="number" id="med-consume-val-${name.replace(/\s+/g, '-')}" placeholder="Qty" class="w-16 px-2 py-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold" min="0.001" step="any" value="1">
-            <button onclick="executeConsolidatedPharmacyConsumption(decodeURIComponent('${encodeURIComponent(name)}'), ${totalInStock}, '${unit}')" class="flex-grow py-1 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-lg transition">
+          <div class="flex gap-1.5 items-center flex-wrap sm:flex-nowrap">
+            <input type="number" id="med-consume-val-${window.escapeHtml(name.replace(/\s+/g, '-'))}" placeholder="Qty" class="w-16 px-2 py-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold" min="0.001" step="any" value="1">
+            <button type="button" onclick="executeConsolidatedPharmacyConsumption(decodeURIComponent('${safeNameAttr}'), ${totalInStock}, '${window.escapeHtml(unit)}')" class="flex-grow py-1 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-lg transition cursor-pointer">
               Dispense Dose
             </button>
-            <button onclick="toggleMedGroupCollapse('${name}')" class="p-1 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700">
+            <button type="button" onclick="window.openAddBatchModal('pharmacy', '${window.escapeHtml(sample.id)}', event)" class="px-2.5 py-1 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-bold rounded-lg transition cursor-pointer shrink-0">
+              + ${ar ? 'دفعة' : 'Batch'}
+            </button>
+            <button type="button" onclick="toggleMedGroupCollapse(decodeURIComponent('${safeNameAttr}'))" class="p-1 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer">
               ${window.expandedMedGroups[name] ? '🔼' : '🔽'}
             </button>
           </div>
       `;
 
       if (window.expandedMedGroups[name]) {
+        const sampleTabsPerUnit = window.getPharmacyTabletsPerUnit(sample);
         cardHTML += `<div class="border-t border-slate-100 dark:border-slate-700 pt-3 space-y-2 mt-2">
-          <p class="text-[10px] font-black uppercase text-slate-400">Batch Breakdown</p>`;
-        batches.forEach(b => {
-          const bTabsPerUnit = window.getPharmacyTabletsPerUnit(b);
-          const bPillsHint = bTabsPerUnit > 1
-            ? ` (${window.formatStockQty((parseFloat(b.quantity) || 0) * bTabsPerUnit)} ${window.escapeHtml(pillsWord)} • ${bTabsPerUnit}/${window.escapeHtml(unit)})`
+          <p class="text-[10px] font-black uppercase text-slate-400">${ar ? 'سجل الدفعات (FIFO)' : 'FIFO Batch Breakdown'}</p>`;
+        allBatchHist.forEach(b => {
+          const discTotal = stockRound2((Number(b.lineDiscountAmount) || 0) + (Number(b.allocatedReceiptDiscount) || 0));
+          const bPillsHint = sampleTabsPerUnit > 1
+            ? ` (${window.formatStockQty((parseFloat(b.quantityRemaining) || 0) * sampleTabsPerUnit)} ${window.escapeHtml(pillsWord)})`
             : '';
           cardHTML += `
-            <div class="p-2.5 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-100 dark:border-slate-700 text-[11px] space-y-1 relative font-medium">
-              <div class="flex justify-between font-bold">
-                <span>Batch Code: ${b.id.split('_')[1] || b.id}</span>
-                <span>${window.formatStockQty(b.quantity)} ${window.escapeHtml(unit)}${bPillsHint}</span>
+            <div class="p-2.5 bg-slate-50 dark:bg-slate-900/60 rounded-xl border ${b.needsReview ? 'border-amber-300 dark:border-amber-700' : 'border-slate-100 dark:border-slate-700'} text-[11px] space-y-1 relative font-medium">
+              <div class="flex justify-between font-bold gap-2">
+                <span class="truncate">${window.escapeHtml(b.subItemName || name)}</span>
+                <span class="shrink-0 tabular-nums">${window.formatStockQty(b.quantityRemaining)} / ${window.formatStockQty(b.quantityInitial)} ${window.escapeHtml(unit)}${bPillsHint}</span>
               </div>
-              <div class="flex justify-between text-[10px] text-slate-400 font-medium">
-                <span>Exp Date: ${b.expDate || 'N/A'}</span>
-                <span>Price per unit: EGP ${(Number(b.price) || 0).toFixed(2)}</span>
+              <div class="flex justify-between text-[10px] text-slate-400 font-medium flex-wrap gap-1">
+                <span>${window.escapeHtml(b.date || '—')}${b.expDate ? ` • Exp: ${window.escapeHtml(b.expDate)}` : ''}</span>
+                <span data-privacy-field="money">Raw: EGP ${Number(b.rawUnitPrice || 0).toFixed(2)} • Eff: <strong>EGP ${Number(b.effectiveUnitCost || 0).toFixed(2)}</strong></span>
               </div>
-              <div class="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 font-medium pt-0.5">
-                <span>Account:</span>
-                <span class="font-bold text-slate-700 dark:text-slate-300">${(() => {
-                  const acc = (window.accounts || []).find(a => a.id === b.accountId);
-                  return acc ? `${window.accountIcon ? window.accountIcon(acc.type) : '💳'} ${acc.label}` : (b.accountId ? `💳 ${b.accountId}` : '<span class="text-slate-400 font-normal">—</span>');
-                })()}</span>
-              </div>
-              <div class="flex justify-end gap-1.5 pt-1.5">
-                <button type="button" onclick="editPharmacyItem('${b.id}', event)" class="text-[10px] text-blue-600 font-bold hover:underline">Edit Batch</button>
-                <span class="text-slate-300">|</span>
-                <button type="button" onclick="deletePharmacyItem('${b.id}', event)" class="text-[10px] text-rose-600 font-bold hover:underline">Discard</button>
-              </div>
+              ${(b.storeName || b.receiptRef || discTotal > 0) ? `
+                <div class="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 flex-wrap gap-1">
+                  <span>${b.storeName ? `🏪 ${window.escapeHtml(b.storeName)}` : ''}${b.receiptRef ? ` • #${window.escapeHtml(b.receiptRef)}` : ''}</span>
+                  ${discTotal > 0 ? `<span class="text-emerald-700 dark:text-emerald-400 font-bold">Disc: -EGP ${discTotal.toFixed(2)}</span>` : ''}
+                </div>
+              ` : ''}
+              ${b.needsReview ? `<div class="text-[10px] font-bold text-amber-700 dark:text-amber-300">⚠️ ${window.escapeHtml((b.reviewReasons || ['Needs Review']).join(' '))}</div>` : ''}
             </div>
           `;
         });
+        if (batches.length > 0) {
+          cardHTML += `<div class="pt-1 space-y-1">`;
+          batches.forEach(rec => {
+            cardHTML += `
+              <div class="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 px-1">
+                <span>Record: ${window.escapeHtml(String(rec.id || '').split('_')[1] || rec.id || '')} • ${(() => {
+                  const acc = (window.accounts || []).find(a => a.id === rec.accountId);
+                  return acc ? `${window.accountIcon ? window.accountIcon(acc.type) : '💳'} ${window.escapeHtml(acc.label)}` : '—';
+                })()}</span>
+                <span class="flex gap-1.5">
+                  <button type="button" onclick="editPharmacyItem('${window.escapeHtml(rec.id)}', event)" class="text-blue-600 font-bold hover:underline cursor-pointer">Edit Batch</button>
+                  <span class="text-slate-300">|</span>
+                  <button type="button" onclick="deletePharmacyItem('${window.escapeHtml(rec.id)}', event)" class="text-rose-600 font-bold hover:underline cursor-pointer">Discard</button>
+                </span>
+              </div>
+            `;
+          });
+          cardHTML += `</div>`;
+        }
         cardHTML += `</div>`;
       }
 
@@ -10958,13 +12291,19 @@ function fpLocalDateKey(date) {
     if (window.pharmacyData.length === 0) {
       container.innerHTML = `<div class="col-span-2 text-center py-12 px-4 text-slate-500 dark:text-slate-400 font-semibold bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">No medications added yet. Register your first batch on the left to track expiry dates and routine doses.</div>`;
     }
+    window.ForecasterPrivacy?.applyMasking?.(container);
   };
 
   window.executeConsolidatedPharmacyConsumption = function(name, currentTotal, unit = 'units') {
     const rawVal = parseFloat(document.getElementById(`med-consume-val-${name.replace(/\s+/g, '-')}`)?.value);
     if (!Number.isFinite(rawVal) || rawVal <= 0) return;
     const inputVal = window.roundStock6(rawVal);
-    const availTotal = window.roundStock6(currentTotal);
+
+    const targetKey = stockNormalizeParentKey(name);
+    const matchedBatches = (Array.isArray(window.pharmacyData) ? window.pharmacyData : [])
+      .filter(m => m && !m.isHidden && stockNormalizeParentKey(m.name) === targetKey)
+      .sort((a, b) => String(a.prodDate || '').localeCompare(String(b.prodDate || '')));
+    const availTotal = window.roundStock6(matchedBatches.reduce((s, b) => s + Math.max(0, parseFloat(b.quantity) || 0), 0));
 
     if (availTotal < inputVal) {
       window.triggerToast(`Not enough cumulative stock of ${name} left! Available: ${window.formatStockQty(availTotal)} ${unit}`, "error");
@@ -10972,25 +12311,19 @@ function fpLocalDateKey(date) {
     }
 
     let deficit = inputVal;
-    const matchedBatches = window.pharmacyData.filter(m => m.name === name).sort((a,b) => new Date(a.prodDate) - new Date(b.prodDate));
     const modifiedBatches = [];
 
-    for (let i = 0; i < matchedBatches.length; i++) {
-      if (deficit <= 0) break;
+    for (let i = 0; i < matchedBatches.length && deficit > 1e-9; i++) {
       const batch = matchedBatches[i];
       if (!Array.isArray(batch.consumptionLogs)) batch.consumptionLogs = [];
-      const bQty = parseFloat(batch.quantity) || 0;
-      if (bQty >= deficit) {
-        batch.quantity = window.roundStock6(bQty - deficit);
-        batch.currentStock = batch.quantity;
-        batch.consumptionLogs.push({ date: fpLocalDateKey(), amount: deficit, type: 'consumed' });
-        deficit = 0;
-      } else {
-        deficit = window.roundStock6(deficit - bQty);
-        batch.consumptionLogs.push({ date: fpLocalDateKey(), amount: bQty, type: 'consumed' });
-        batch.quantity = 0;
-        batch.currentStock = 0;
-      }
+      const bQty = Math.max(0, window.roundStock6(parseFloat(batch.quantity) || 0));
+      if (bQty <= 0) continue;
+      const take = bQty >= deficit ? deficit : bQty;
+      const fifoDeductions = consumeFromParentBatchHistory(batch, take, 'pharmacy');
+      batch.quantity = Math.max(0, window.roundStock6(bQty - take));
+      batch.currentStock = batch.quantity;
+      batch.consumptionLogs.push({ date: fpLocalDateKey(), amount: take, type: 'consumed', fifoDeductions });
+      deficit = Math.max(0, window.roundStock6(deficit - take));
       modifiedBatches.push(batch);
     }
 
@@ -11001,7 +12334,7 @@ function fpLocalDateKey(date) {
     if (window.ForecasterCloudSync && typeof window.ForecasterCloudSync.notifyDataChanged === 'function') {
       window.ForecasterCloudSync.notifyDataChanged();
     }
-    window.triggerToast(`Disbursed ${window.formatStockQty(inputVal)} ${unit} of ${name}. Remaining: ${window.formatStockQty(availTotal - inputVal)} ${unit}.`, "success");
+    window.triggerToast(`Disbursed ${window.formatStockQty(inputVal)} ${unit} of ${name}. Remaining: ${window.formatStockQty(Math.max(0, availTotal - inputVal))} ${unit}.`, "success");
     window.renderAllViews();
   };
 
@@ -14047,6 +15380,7 @@ function fpLocalDateKey(date) {
         : window.roundStock6(unitMeta.dosageRequested))
       : actualDeduct;
 
+    const fifoDeductions = consumeFromParentBatchHistory(item, actualDeduct, 'pharmacy');
     item.quantity = stockAfter;
     item.currentStock = stockAfter;
     item.updatedAt = nowIso;
@@ -14062,7 +15396,8 @@ function fpLocalDateKey(date) {
       type: 'consumed',
       reason: `Medical Case: ${caseObj.title}`,
       medicalCaseId: caseObj.id,
-      deductionId: dId
+      deductionId: dId,
+      fifoDeductions
     });
 
     const medEntry = {
@@ -14125,12 +15460,25 @@ function fpLocalDateKey(date) {
       if (Array.isArray(item.consumptionLogs) && medEntry.deductionId) {
         const logIdx = item.consumptionLogs.findIndex(l => l && (l.deductionId === medEntry.deductionId || l.id === medEntry.deductionId));
         if (logIdx !== -1) {
-          const curAmt = parseFloat(item.consumptionLogs[logIdx].amount) || 0;
+          const logEntry = item.consumptionLogs[logIdx];
+          if (Array.isArray(logEntry.fifoDeductions) && Array.isArray(item.batchHistory)) {
+            let remRestore = restoreStock;
+            for (let k = logEntry.fifoDeductions.length - 1; k >= 0 && remRestore > 1e-9; k--) {
+              const fd = logEntry.fifoDeductions[k];
+              const targetBatch = item.batchHistory.find(b => b && b.batchId === fd.batchId);
+              if (!targetBatch) continue;
+              const putBack = Math.min(remRestore, Number(fd.amount) || 0);
+              targetBatch.quantityRemaining = window.roundStock6(Math.max(0, (Number(targetBatch.quantityRemaining) || 0) + putBack));
+              fd.amount = window.roundStock6(Math.max(0, (Number(fd.amount) || 0) - putBack));
+              remRestore = window.roundStock6(Math.max(0, remRestore - putBack));
+            }
+          }
+          const curAmt = parseFloat(logEntry.amount) || 0;
           const remAmt = window.roundStock6(curAmt - restoreStock);
           if (remAmt <= 1e-7) {
             item.consumptionLogs.splice(logIdx, 1);
           } else {
-            item.consumptionLogs[logIdx].amount = remAmt;
+            logEntry.amount = remAmt;
           }
         }
       }
@@ -15847,34 +17195,74 @@ function fpLocalDateKey(date) {
 
     tbody.innerHTML = '';
     let cumulativeBudget = 0;
-    const consolidated = {};
+    const consolidatedMap = new Map();
     window._lastShoppingDeficits = [];
     const medT = window.getMedicalI18n();
+    const ar = stockIsUiArabic();
 
-    window.stockData.forEach(s => {
+    (Array.isArray(window.stockData) ? window.stockData : []).forEach(s => {
       if (!s || s.isHidden) return;
-      if (!consolidated[s.name]) {
-        consolidated[s.name] = { id: s.id, name: s.name, category: s.category || 'Groceries', quantity: 0, logs: [], price: Number(s.price ?? s.unitPrice ?? 0), unit: s.unit || 'units', threshold: Number(s.threshold ?? s.minStock ?? 0), tabletsPerUnit: 1, type: 'asset' };
+      const sub = stockResolveSubcategory(s);
+      const key = `${sub}::${stockNormalizeParentKey(s.name)}`;
+      if (!consolidatedMap.has(key)) {
+        consolidatedMap.set(key, {
+          id: s.id,
+          name: s.name,
+          subcategory: sub,
+          category: s.category || (sub === 'spare_parts' ? 'Spare Parts' : 'Groceries'),
+          quantity: 0,
+          logs: [],
+          items: [],
+          unit: s.unit || 'units',
+          threshold: 0,
+          tabletsPerUnit: 1,
+          type: 'asset'
+        });
       }
-      consolidated[s.name].quantity = window.roundStock6(consolidated[s.name].quantity + Number(s.quantity ?? s.currentStock ?? 0));
-      consolidated[s.name].logs = consolidated[s.name].logs.concat(s.consumptionLogs || []);
+      const grp = consolidatedMap.get(key);
+      grp.quantity = window.roundStock6(grp.quantity + Number(s.quantity ?? s.currentStock ?? 0));
+      grp.threshold = window.roundStock6(grp.threshold + Number(s.threshold ?? s.minStock ?? 0));
+      grp.logs = grp.logs.concat(s.consumptionLogs || []);
+      grp.items.push(s);
     });
 
-    window.pharmacyData.forEach(m => {
+    (Array.isArray(window.pharmacyData) ? window.pharmacyData : []).forEach(m => {
       if (!m || m.isHidden) return;
       const tpu = window.getPharmacyTabletsPerUnit(m);
-      if (!consolidated[m.name]) {
-        consolidated[m.name] = { id: m.id, name: m.name, category: 'Medical', quantity: 0, logs: [], price: Number(m.price ?? m.unitPrice ?? 0), unit: m.unit || 'units', threshold: Number(m.threshold ?? m.minStock ?? 0), tabletsPerUnit: tpu, type: 'pharmacy' };
+      const key = `pharmacy::${stockNormalizeParentKey(m.name)}`;
+      if (!consolidatedMap.has(key)) {
+        consolidatedMap.set(key, {
+          id: m.id,
+          name: m.name,
+          subcategory: 'pharmacy',
+          category: 'Medical',
+          quantity: 0,
+          logs: [],
+          items: [],
+          unit: m.unit || 'units',
+          threshold: 0,
+          tabletsPerUnit: tpu,
+          type: 'pharmacy'
+        });
       } else if (tpu > 1) {
-        consolidated[m.name].tabletsPerUnit = tpu;
+        consolidatedMap.get(key).tabletsPerUnit = tpu;
       }
-      consolidated[m.name].quantity = window.roundStock6(consolidated[m.name].quantity + Number(m.quantity ?? m.currentStock ?? 0));
-      consolidated[m.name].logs = consolidated[m.name].logs.concat(m.consumptionLogs || []);
+      const grp = consolidatedMap.get(key);
+      grp.quantity = window.roundStock6(grp.quantity + Number(m.quantity ?? m.currentStock ?? 0));
+      grp.threshold = window.roundStock6(grp.threshold + Number(m.threshold ?? m.minStock ?? 0));
+      grp.logs = grp.logs.concat(m.consumptionLogs || []);
+      grp.items.push(m);
     });
 
-    Object.entries(consolidated).forEach(([name, data]) => {
+    consolidatedMap.forEach((data) => {
+      const name = data.name;
+      const wacPrice = computeGroupWeightedAverageCost(data.items, data.subcategory);
+      const latestCost = computeGroupLatestReceiptUnitCost(data.items, data.subcategory);
+      const allBatches = getCombinedBatchesForGroup(data.items, data.subcategory);
+      const prefStore = computePreferredStoreFromBatches(allBatches);
+
       let velocity = 0;
-      const logs = data.logs.filter(l => l.type === 'consumed');
+      const logs = data.logs.filter(l => l && (l.type === 'consumed' || l.type === 'consumed_schedule' || l.type === 'consumed_manual'));
       if (logs.length > 0) {
         const totalConsumed = logs.reduce((sum, l) => sum + (parseFloat(l.amount) || 0), 0);
         const dates = logs.map(l => new Date(l.date));
@@ -15894,29 +17282,32 @@ function fpLocalDateKey(date) {
         deficit = window.roundStock6(safetyBuffer - data.quantity);
       }
 
-      const estimatedCost = deficit * data.price;
-      cumulativeBudget += estimatedCost;
+      const estimatedCost = stockRound2(deficit * wacPrice);
+      cumulativeBudget = stockRound2(cumulativeBudget + estimatedCost);
 
       if (deficit > 0.01) {
         window._lastShoppingDeficits.push({
           id: data.id,
           name,
+          subcategory: data.subcategory,
           unit: data.unit,
           category: data.category,
           type: data.type,
           deficit: Number(deficit.toFixed(2)),
           estimatedCost: Number(estimatedCost.toFixed(2)),
-          price: data.price
+          price: wacPrice,
+          preferredStore: prefStore.storeName || ''
         });
       }
 
       const pillsSub = data.tabletsPerUnit > 1
         ? ` <span class="text-[10px] font-bold text-indigo-500">(${window.formatStockQty(data.quantity * data.tabletsPerUnit)} ${medT.pillsWord})</span>`
         : '';
+      const storeHint = `<div class="text-[10px] font-semibold ${prefStore.status === 'preferred' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'} mt-0.5">${ar ? 'المتجر المفضل:' : 'Preferred:'} ${window.escapeHtml(prefStore.label)}${Math.abs(latestCost - wacPrice) > 0.01 ? ` • ${ar ? 'آخر فاتورة:' : 'Last:'} EGP ${latestCost.toFixed(2)}` : ''}</div>`;
 
       tbody.innerHTML += `
         <tr class="hover:bg-slate-50 dark:hover:bg-slate-800 border-b border-slate-100 dark:border-slate-800 font-medium">
-          <td class="py-2 px-2 font-bold text-slate-800 dark:text-slate-200">${window.escapeHtml(name)}</td>
+          <td class="py-2 px-2 font-bold text-slate-800 dark:text-slate-200">${window.escapeHtml(name)}${storeHint}</td>
           <td class="py-2 px-2 tabular-nums">${window.formatStockQty(data.quantity)} ${window.escapeHtml(data.unit)}${pillsSub}</td>
           <td class="py-2 px-2 font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">${velocity.toFixed(2)} / day</td>
           <td class="py-2 px-2 font-bold">${daysSupply > 100 ? 'Safe reserve' : daysSupply.toFixed(0) + ' Days'}</td>
@@ -16055,27 +17446,35 @@ function fpLocalDateKey(date) {
     let lowCount = 0;
     const alerts = [];
 
-    const groupedStock = {};
+    const groupedStockMap = new Map();
     (window.stockData || []).forEach(s => {
-      const key = (s.name || '').trim();
-      if (!groupedStock[key]) {
-        groupedStock[key] = { name: s.name, totalQty: 0, totalThreshold: 0, unit: s.unit, batches: [] };
+      if (!s || s.isHidden) return;
+      const sub = stockResolveSubcategory(s);
+      const key = `${sub}::${stockNormalizeParentKey(s.name)}`;
+      if (!groupedStockMap.has(key)) {
+        groupedStockMap.set(key, { name: s.name, totalQty: 0, totalThreshold: 0, unit: s.unit, batches: [] });
       }
-      groupedStock[key].totalQty += parseFloat(s.quantity || 0);
-      groupedStock[key].totalThreshold += parseFloat(s.threshold || 0);
-      groupedStock[key].batches.push(s);
+      const grp = groupedStockMap.get(key);
+      grp.totalQty += parseFloat(s.quantity || 0);
+      grp.totalThreshold += parseFloat(s.threshold || 0);
+      grp.batches.push(s);
     });
 
-    const groupedPharmacy = {};
+    const groupedPharmacyMap = new Map();
     (window.pharmacyData || []).forEach(m => {
-      const key = (m.name || '').trim();
-      if (!groupedPharmacy[key]) {
-        groupedPharmacy[key] = { name: m.name, totalQty: 0, totalThreshold: 0, unit: m.unit, batches: [] };
+      if (!m || m.isHidden) return;
+      const key = stockNormalizeParentKey(m.name);
+      if (!groupedPharmacyMap.has(key)) {
+        groupedPharmacyMap.set(key, { name: m.name, totalQty: 0, totalThreshold: 0, unit: m.unit, batches: [] });
       }
-      groupedPharmacy[key].totalQty += parseFloat(m.quantity || 0);
-      groupedPharmacy[key].totalThreshold += parseFloat(m.threshold || 0);
-      groupedPharmacy[key].batches.push(m);
+      const grp = groupedPharmacyMap.get(key);
+      grp.totalQty += parseFloat(m.quantity || 0);
+      grp.totalThreshold += parseFloat(m.threshold || 0);
+      grp.batches.push(m);
     });
+
+    const groupedStock = Object.fromEntries(groupedStockMap.entries());
+    const groupedPharmacy = Object.fromEntries(groupedPharmacyMap.entries());
 
     const alertCfg = (typeof window !== 'undefined' && window.ForecasterSettings && typeof window.ForecasterSettings.getAlertThresholds === 'function')
       ? window.ForecasterSettings.getAlertThresholds()
