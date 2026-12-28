@@ -2514,20 +2514,117 @@ function fpLocalDateKey(date) {
      * 100% FREE WHATSAPP INTERACTIVE RESTOCK CHECKLIST + APPROVAL GATE
      * ----------------------------------------------------------------------- */
     collectRestockDeficitItems: function () {
+      if (Array.isArray(window._lastWhatsAppChecklistGroups) && window._lastWhatsAppChecklistGroups.length > 0) {
+        const checklistItems = [];
+        window._lastWhatsAppChecklistGroups.forEach((grp, gIdx) => {
+          const parentName = String(grp.parentName || grp.name || 'Item');
+          const cat = grp.type === 'pharmacy' ? 'Medical' : (grp.category || 'Groceries');
+          const subList = Array.isArray(grp.deficientSubItems)
+            ? grp.deficientSubItems.filter((s) => s && s.needsReorder !== false && Number(s.recommendedReorderQty ?? s.deficit ?? 0) > 0)
+            : [];
+          if (grp.hasDistinctSubItems && subList.length > 0) {
+            subList.forEach((sub, sIdx) => {
+              const reqQty = Math.max(1, Math.ceil(Number(sub.recommendedReorderQty ?? sub.deficit ?? 1) || 1));
+              const unitCost = Number(sub.effectiveUnitCost ?? grp.price ?? 0);
+              const estTotal = Number((Number(sub.estimatedReorderCost) > 0
+                ? Number(sub.estimatedReorderCost)
+                : reqQty * (Number.isFinite(unitCost) && unitCost > 0 ? unitCost : 0)).toFixed(2));
+              checklistItems.push({
+                id: `${grp.id || `item_${gIdx}`}_sub_${sIdx}_${Date.now()}`,
+                parentId: grp.id || `item_${gIdx}`,
+                parentName,
+                subItemName: String(sub.subItemName || parentName),
+                name: `${parentName} — ${String(sub.subItemName || parentName)}`,
+                unit: String(sub.unit || grp.unit || 'units'),
+                category: cat,
+                sourceType: grp.type || 'asset',
+                preferredStore: String(sub.preferredStore || grp.preferredStore || ''),
+                requestedQty: reqQty,
+                purchasedQty: reqQty,
+                estimatedPriceEgp: estTotal,
+                actualPriceEgp: estTotal,
+                checked: false,
+                approved: false
+              });
+            });
+          } else {
+            const def = Number(grp.deficit || 0);
+            if (def > 0.01) {
+              const reqQty = Math.max(1, Math.ceil(def));
+              const estTotal = Number((Number(grp.estimatedCost || 0)).toFixed(2));
+              checklistItems.push({
+                id: grp.id || `item_${gIdx}_${Date.now()}`,
+                parentName,
+                name: parentName,
+                unit: String(grp.unit || 'units'),
+                category: cat,
+                sourceType: grp.type || 'asset',
+                preferredStore: String(grp.preferredStore || ''),
+                requestedQty: reqQty,
+                purchasedQty: reqQty,
+                estimatedPriceEgp: estTotal,
+                actualPriceEgp: estTotal,
+                checked: false,
+                approved: false
+              });
+            }
+          }
+        });
+        return checklistItems;
+      }
+
       if (Array.isArray(window._lastShoppingDeficits) && window._lastShoppingDeficits.length > 0) {
-        return window._lastShoppingDeficits.map((d, idx) => ({
-          id: d.id || `item_${idx}_${Date.now()}`,
-          name: String(d.name || 'Item'),
-          unit: String(d.unit || 'units'),
-          category: d.type === 'pharmacy' ? 'Medical' : (d.category || 'Groceries'),
-          sourceType: d.type || 'asset',
-          requestedQty: Math.max(1, Math.ceil(Number(d.deficit || 1))),
-          purchasedQty: Math.max(1, Math.ceil(Number(d.deficit || 1))),
-          estimatedPriceEgp: Number((Number(d.estimatedCost || 0)).toFixed(2)),
-          actualPriceEgp: Number((Number(d.estimatedCost || 0)).toFixed(2)),
-          checked: false,
-          approved: false
-        }));
+        const itemsFromDeficits = [];
+        window._lastShoppingDeficits.forEach((d, idx) => {
+          const parentName = String(d.name || 'Item');
+          const cat = d.type === 'pharmacy' ? 'Medical' : (d.category || 'Groceries');
+          const subList = Array.isArray(d.deficientSubItems)
+            ? d.deficientSubItems.filter((s) => s && s.needsReorder !== false && Number(s.recommendedReorderQty ?? s.deficit ?? 0) > 0)
+            : [];
+          if (d.hasDistinctSubItems && subList.length > 0) {
+            subList.forEach((sub, sIdx) => {
+              const reqQty = Math.max(1, Math.ceil(Number(sub.recommendedReorderQty ?? sub.deficit ?? 1) || 1));
+              const unitCost = Number(sub.effectiveUnitCost ?? d.price ?? 0);
+              const estTotal = Number((Number(sub.estimatedReorderCost) > 0
+                ? Number(sub.estimatedReorderCost)
+                : reqQty * (Number.isFinite(unitCost) && unitCost > 0 ? unitCost : 0)).toFixed(2));
+              itemsFromDeficits.push({
+                id: `${d.id || `item_${idx}`}_sub_${sIdx}_${Date.now()}`,
+                parentId: d.id || `item_${idx}`,
+                parentName,
+                subItemName: String(sub.subItemName || parentName),
+                name: `${parentName} — ${String(sub.subItemName || parentName)}`,
+                unit: String(sub.unit || d.unit || 'units'),
+                category: cat,
+                sourceType: d.type || 'asset',
+                preferredStore: String(sub.preferredStore || d.preferredStore || ''),
+                requestedQty: reqQty,
+                purchasedQty: reqQty,
+                estimatedPriceEgp: estTotal,
+                actualPriceEgp: estTotal,
+                checked: false,
+                approved: false
+              });
+            });
+          } else {
+            itemsFromDeficits.push({
+              id: d.id || `item_${idx}_${Date.now()}`,
+              parentName,
+              name: parentName,
+              unit: String(d.unit || 'units'),
+              category: cat,
+              sourceType: d.type || 'asset',
+              preferredStore: String(d.preferredStore || ''),
+              requestedQty: Math.max(1, Math.ceil(Number(d.deficit || 1))),
+              purchasedQty: Math.max(1, Math.ceil(Number(d.deficit || 1))),
+              estimatedPriceEgp: Number((Number(d.estimatedCost || 0)).toFixed(2)),
+              actualPriceEgp: Number((Number(d.estimatedCost || 0)).toFixed(2)),
+              checked: false,
+              approved: false
+            });
+          }
+        });
+        return itemsFromDeficits;
       }
 
       const items = [];
@@ -2539,18 +2636,20 @@ function fpLocalDateKey(date) {
       mergeList.forEach((entry, idx) => {
         if (!entry || entry.isHidden) return;
         const qty = Number(entry.quantity ?? entry.currentStock ?? 0);
-        const minTarget = Math.max(Number(entry.threshold ?? entry.minStock ?? 0), 3.5);
+        const minTarget = Math.max(Number(entry.bufferLimit ?? entry.threshold ?? entry.minStock ?? 0), 3.5);
         const deficit = Math.max(0, minTarget - qty);
         if (deficit > 0.01) {
-          const unitPrice = Number(entry.price ?? entry.unitPrice ?? 0);
+          const unitPrice = Number(entry.wac ?? entry.price ?? entry.unitPrice ?? 0);
           const reqQty = Math.max(1, Math.ceil(deficit));
           const estTotal = Number((reqQty * unitPrice).toFixed(2));
           items.push({
             id: entry.id || `chk_item_${idx}_${Date.now()}`,
+            parentName: String(entry.name || 'Restock Item'),
             name: String(entry.name || 'Restock Item'),
             unit: String(entry.unit || 'units'),
             category: entry._src === 'pharmacy' ? 'Medical' : (entry.category || 'Groceries'),
             sourceType: entry._src,
+            preferredStore: String(entry.preferredStore || entry.storeName || ''),
             requestedQty: reqQty,
             purchasedQty: reqQty,
             estimatedPriceEgp: estTotal,
@@ -2629,19 +2728,36 @@ function fpLocalDateKey(date) {
       const publicUrl = `${baseUrl}?checklist=${encodeURIComponent(shareToken)}`;
       const totalEst = items.reduce((s, i) => s + Number(i.estimatedPriceEgp || 0), 0);
 
-      const lines = [
-        'Forecaster Pro — Restock Shopping Checklist',
-        `Items Needed (${items.length}):`,
-        ...items.slice(0, 15).map((i, idx) => `${idx + 1}. ${i.name} — ${i.requestedQty} ${i.unit} (Est. EGP ${Number(i.estimatedPriceEgp || 0).toFixed(2)})`),
-        items.length > 15 ? `...and ${items.length - 15} more item(s)` : '',
-        `Estimated Total: EGP ${totalEst.toFixed(2)}`,
-        '',
-        'Tap this link to check off items & enter paid EGP prices:',
-        publicUrl
-      ].filter(Boolean);
+      const checklistGroups = (Array.isArray(window._lastWhatsAppChecklistGroups) && window._lastWhatsAppChecklistGroups.length > 0)
+        ? window._lastWhatsAppChecklistGroups
+        : (Array.isArray(window._lastShoppingDeficits) && window._lastShoppingDeficits.length > 0 ? window._lastShoppingDeficits : items);
 
-      const summaryText = lines.join('\n');
+      let summaryText = '';
+      if (typeof window.buildWhatsAppShoppingChecklistText === 'function') {
+        summaryText = window.buildWhatsAppShoppingChecklistText(checklistGroups, { publicUrl, maxItems: 30 });
+      }
+      if (!summaryText) {
+        const cleanWa = (v) => String(v ?? '').replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim();
+        const lines = [
+          'Forecaster Pro — Restock Shopping Checklist',
+          `Items Needed (${items.length}):`,
+          ...items.slice(0, 15).map((i, idx) => {
+            const storeSuffix = i.preferredStore ? ` (Best: ${cleanWa(i.preferredStore)})` : '';
+            const cleanUnit = cleanWa(i.unit);
+            const qtyPart = cleanUnit && cleanUnit.toLowerCase() !== 'units' ? `${i.requestedQty} ${cleanUnit}` : `${i.requestedQty}`;
+            return `${idx + 1}. ${cleanWa(i.name)} — ${qtyPart} (Est. EGP ${Number(i.estimatedPriceEgp || 0).toFixed(2)})${storeSuffix}`;
+          }),
+          items.length > 15 ? `...and ${items.length - 15} more item(s)` : '',
+          `Estimated Total: EGP ${totalEst.toFixed(2)}`,
+          '',
+          'Tap this link to check off items & enter paid EGP prices:',
+          publicUrl
+        ].filter(Boolean);
+        summaryText = lines.join('\n');
+      }
+
       const waUrl = `https://wa.me/?text=${encodeURIComponent(summaryText)}`;
+      this._lastChecklistSummaryText = summaryText;
 
       this._lastChecklistShareUrl = publicUrl;
       this._lastChecklistWhatsAppUrl = waUrl;
@@ -2692,6 +2808,17 @@ function fpLocalDateKey(date) {
       } catch (_) {
         const input = document.getElementById('wa-checklist-share-url');
         if (input) { input.select(); document.execCommand('copy'); }
+      }
+    },
+
+    copyChecklistSummaryText: async function () {
+      const text = document.getElementById('wa-checklist-summary-preview')?.textContent || this._lastChecklistSummaryText || '';
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        if (typeof window.triggerToast === 'function') window.triggerToast('WhatsApp checklist text copied to clipboard.', 'success');
+      } catch (_) {
+        if (typeof window.triggerToast === 'function') window.triggerToast('Please select and copy the preview text manually.', 'info');
       }
     },
 

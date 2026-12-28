@@ -8026,6 +8026,529 @@ function fpLocalDateKey(date) {
     return { batchRecord, pricing, wacResult, bufferResult: appliedBuffer };
   }
 
+  function getSubItemStatusMeta(statusKey, ar) {
+    switch (statusKey) {
+      case 'out_of_stock':
+        return {
+          key: 'out_of_stock',
+          label: ar ? 'نفد المخزون' : 'Out of Stock',
+          labelEn: 'Out of Stock',
+          labelAr: 'نفد المخزون',
+          badgeClass: 'bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950/70 dark:text-rose-200 dark:border-rose-800',
+          needsReorder: true
+        };
+      case 'deficient':
+        return {
+          key: 'deficient',
+          label: ar ? 'ناقص' : 'Deficient',
+          labelEn: 'Deficient',
+          labelAr: 'ناقص',
+          badgeClass: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-900',
+          needsReorder: true
+        };
+      case 'low':
+        return {
+          key: 'low',
+          label: ar ? 'منخفض' : 'Low',
+          labelEn: 'Low',
+          labelAr: 'منخفض',
+          badgeClass: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800',
+          needsReorder: false
+        };
+      default:
+        return {
+          key: 'stocked',
+          label: ar ? 'متوفر' : 'Stocked',
+          labelEn: 'Stocked',
+          labelAr: 'متوفر',
+          badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
+          needsReorder: false
+        };
+    }
+  }
+
+  function sanitizeWhatsAppText(str) {
+    return String(str ?? '')
+      .replace(/[\u0000-\u001F\u007F]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function formatWhatsAppQty(qty, unit, ar) {
+    const n = Number(qty);
+    const safeQty = (Number.isFinite(n) && n > 0) ? Math.max(1, Math.ceil(n)) : 1;
+    const cleanUnit = sanitizeWhatsAppText(unit || '');
+    const showUnit = Boolean(cleanUnit && cleanUnit.toLowerCase() !== 'units');
+    const expr = showUnit ? `${safeQty} ${cleanUnit}` : `${safeQty}`;
+    return ar ? `\u2066${expr}\u2069` : expr;
+  }
+
+  function formatWhatsAppEgp(amount, ar) {
+    const n = Number(amount);
+    const safeVal = (Number.isFinite(n) && n >= 0) ? n : 0;
+    const expr = `EGP ${safeVal.toFixed(2)}`;
+    return ar ? `\u2066${expr}\u2069` : expr;
+  }
+
+  function computeSubItemForecastsForGroup(groupInput, options = {}) {
+    const g = (groupInput && typeof groupInput === 'object') ? groupInput : {};
+    const parentName = String(g.name || g.parentItemName || '').trim();
+    const parentKey = stockNormalizeParentKey(parentName);
+    const storageSub = stockResolveSubcategory(g, g.storageSubcategory || g.subcategory);
+    const items = Array.isArray(g.items) ? g.items.filter(Boolean) : [];
+    const allBatches = Array.isArray(g.batches)
+      ? sortBatchesFifo(g.batches.filter(Boolean))
+      : getCombinedBatchesForGroup(items, storageSub);
+    const ar = options.lang ? options.lang === 'ar' : stockIsUiArabic();
+
+    const alertCfg = (typeof window !== 'undefined' && window.ForecasterSettings && typeof window.ForecasterSettings.getAlertThresholds === 'function')
+      ? window.ForecasterSettings.getAlertThresholds()
+      : null;
+    const lowStockDays = Math.max(7, Math.min(30, parseInt(alertCfg?.lowStockDays, 10) || 14));
+    const safetyHorizonDays = 7;
+
+    const parentThreshold = Math.max(0, Number(g.threshold ?? g.bufferLimit ?? 0) || 0);
+    const parentWac = Number.isFinite(Number(g.wacPrice)) && Number(g.wacPrice) >= 0
+      ? Number(g.wacPrice)
+      : computeGroupWeightedAverageCost(items, storageSub);
+
+    const subMap = new Map();
+    const batchIdToSubKey = new Map();
+
+    allBatches.forEach(b => {
+      if (!b || typeof b !== 'object') return;
+      const displaySub = stockNormalizeSubItemName(b.subItemName, parentName);
+      const subKey = stockNormalizeParentKey(displaySub) || parentKey || '__default__';
+      if (b.batchId) {
+        batchIdToSubKey.set(String(b.batchId), subKey);
+      }
+      if (!subMap.has(subKey)) {
+        subMap.set(subKey, {
+          subKey,
+          subItemName: displaySub || parentName,
+          quantityRemaining: 0,
+          quantityInitial: 0,
+          weightedRemCostSum: 0,
+          weightedInitCostSum: 0,
+          costSamples: [],
+          explicitThresholdSum: 0,
+          hasExplicitThreshold: false,
+          batches: [],
+          logs: [],
+          batchDates: []
+        });
+      }
+      const bucket = subMap.get(subKey);
+      // Keep the most descriptive/non-empty display casing
+      if ((!bucket.subItemName || bucket.subItemName === parentName) && displaySub) {
+        bucket.subItemName = displaySub;
+      }
+      const rem = Math.max(0, Number(b.quantityRemaining) || 0);
+      const init = Math.max(rem, Number(b.quantityInitial) || 0);
+      const unitCost = Number(b.effectiveUnitCost ?? b.rawUnitPrice);
+      bucket.quantityRemaining = window.roundStock6(bucket.quantityRemaining + rem);
+      bucket.quantityInitial = window.roundStock6(bucket.quantityInitial + init);
+      if (Number.isFinite(unitCost) && unitCost >= 0) {
+        bucket.weightedRemCostSum += rem * unitCost;
+        bucket.weightedInitCostSum += init * unitCost;
+        bucket.costSamples.push(unitCost);
+      }
+      if (b.bufferLimit !== undefined && b.bufferLimit !== null && Number.isFinite(Number(b.bufferLimit)) && Number(b.bufferLimit) >= 0) {
+        bucket.explicitThresholdSum = window.roundStock6(bucket.explicitThresholdSum + Number(b.bufferLimit));
+        bucket.hasExplicitThreshold = true;
+      } else if (b.threshold !== undefined && b.threshold !== null && Number.isFinite(Number(b.threshold)) && Number(b.threshold) >= 0) {
+        bucket.explicitThresholdSum = window.roundStock6(bucket.explicitThresholdSum + Number(b.threshold));
+        bucket.hasExplicitThreshold = true;
+      }
+      const bDate = String(b.date || b.prodDate || '').slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(bDate)) {
+        bucket.batchDates.push(bDate);
+      }
+      bucket.batches.push(b);
+    });
+
+    // Attribute tagged consumption logs (fifoDeductions, subItemName, or batchId) without double-counting
+    const rawLogs = Array.isArray(g.logs)
+      ? g.logs
+      : items.flatMap(it => Array.isArray(it?.consumptionLogs) ? it.consumptionLogs : []);
+    const consumptionLogs = rawLogs.filter(l => l && (l.type === 'consumed' || l.type === 'consumed_schedule' || l.type === 'consumed_manual'));
+
+    consumptionLogs.forEach(l => {
+      if (Array.isArray(l.fifoDeductions) && l.fifoDeductions.length > 0) {
+        l.fifoDeductions.forEach(fd => {
+          if (!fd || typeof fd !== 'object') return;
+          const amt = Number(fd.amount);
+          if (!Number.isFinite(amt) || amt <= 0) return;
+          let targetKey = '';
+          if (fd.subItemName) {
+            targetKey = stockNormalizeParentKey(stockNormalizeSubItemName(fd.subItemName, ''));
+          }
+          if ((!targetKey || !subMap.has(targetKey)) && fd.batchId && batchIdToSubKey.has(String(fd.batchId))) {
+            targetKey = batchIdToSubKey.get(String(fd.batchId));
+          }
+          if (targetKey && subMap.has(targetKey)) {
+            subMap.get(targetKey).logs.push({ date: l.date, amount: amt });
+          }
+        });
+        return;
+      }
+
+      // Direct subItemName or batchId tag on log entry
+      const amt = Number(l.amount);
+      if (!Number.isFinite(amt) || amt <= 0) return;
+      let directKey = '';
+      if (l.subItemName) {
+        directKey = stockNormalizeParentKey(stockNormalizeSubItemName(l.subItemName, ''));
+      }
+      if ((!directKey || !subMap.has(directKey)) && l.batchId && batchIdToSubKey.has(String(l.batchId))) {
+        directKey = batchIdToSubKey.get(String(l.batchId));
+      }
+      if (directKey && subMap.has(directKey)) {
+        subMap.get(directKey).logs.push({ date: l.date, amount: amt });
+      }
+    });
+
+    const distinctCount = subMap.size;
+    const hasDistinctSubItems = distinctCount > 1 || (
+      distinctCount === 1 && Array.from(subMap.keys())[0] !== parentKey
+    );
+
+    const perSubShareThreshold = (parentThreshold > 0 && distinctCount > 0)
+      ? window.roundStock6(parentThreshold / distinctCount)
+      : 0;
+
+    const nowMs = Date.now();
+    const results = [];
+
+    subMap.forEach(bucket => {
+      const qtyRem = Math.max(0, window.roundStock6(bucket.quantityRemaining));
+      const qtyInit = Math.max(qtyRem, window.roundStock6(bucket.quantityInitial));
+      const prefStore = computePreferredStoreFromBatches(bucket.batches);
+
+      let effectiveUnitCost = null;
+      if (qtyRem > 0 && bucket.weightedRemCostSum > 0) {
+        effectiveUnitCost = stockRound2(bucket.weightedRemCostSum / qtyRem);
+      } else if (qtyInit > 0 && bucket.weightedInitCostSum > 0) {
+        effectiveUnitCost = stockRound2(bucket.weightedInitCostSum / qtyInit);
+      } else if (bucket.costSamples.length > 0) {
+        const sum = bucket.costSamples.reduce((a, b) => a + b, 0);
+        effectiveUnitCost = stockRound2(sum / bucket.costSamples.length);
+      }
+      if (effectiveUnitCost !== null && !Number.isFinite(effectiveUnitCost)) {
+        effectiveUnitCost = null;
+      }
+
+      // Compute burn rate safely (fallback to 0 / null daysRemaining when no history exists)
+      let dailyRate = 0;
+      let historySource = 'none';
+      if (bucket.logs.length > 0) {
+        let totalConsumed = 0;
+        const timestamps = [];
+        bucket.logs.forEach(entry => {
+          const amt = Number(entry.amount);
+          if (Number.isFinite(amt) && amt > 0) totalConsumed += amt;
+          const ts = entry.date ? Date.parse(entry.date) : NaN;
+          if (Number.isFinite(ts)) timestamps.push(ts);
+        });
+        if (totalConsumed > 0) {
+          let spanDays = 7;
+          if (timestamps.length >= 2) {
+            const minTs = Math.min(...timestamps);
+            const maxTs = Math.max(...timestamps);
+            spanDays = Math.max(1, Math.ceil((maxTs - minTs) / 86400000));
+          }
+          const rawRate = totalConsumed / spanDays;
+          if (Number.isFinite(rawRate) && rawRate > 0) {
+            dailyRate = window.roundStock6(rawRate);
+            historySource = 'consumption_logs';
+          }
+        }
+      }
+
+      // Fallback rate from observed batch depletion across valid past dates (never invent fake velocity)
+      if (dailyRate <= 0 && qtyInit > qtyRem && bucket.batchDates.length > 0) {
+        const sortedDates = Array.from(new Set(bucket.batchDates)).sort();
+        const earliestTs = Date.parse(sortedDates[0]);
+        const latestTs = Date.parse(sortedDates[sortedDates.length - 1]);
+        const depleted = Math.max(0, window.roundStock6(qtyInit - qtyRem));
+        let spanDays = 0;
+        if (sortedDates.length >= 2 && Number.isFinite(earliestTs) && Number.isFinite(latestTs) && latestTs > earliestTs) {
+          spanDays = Math.max(1, Math.ceil((latestTs - earliestTs) / 86400000));
+        } else if (Number.isFinite(earliestTs) && nowMs > earliestTs) {
+          spanDays = Math.floor((nowMs - earliestTs) / 86400000);
+        }
+        if (depleted > 0 && spanDays >= 1) {
+          const inferred = depleted / Math.min(365, spanDays);
+          if (Number.isFinite(inferred) && inferred > 0) {
+            dailyRate = window.roundStock6(inferred);
+            historySource = 'batch_depletion';
+          }
+        }
+      }
+
+      const daysRemaining = (dailyRate > 0 && Number.isFinite(qtyRem / dailyRate))
+        ? Math.max(0, stockRound2(qtyRem / dailyRate))
+        : null;
+
+      const baseTarget = bucket.hasExplicitThreshold
+        ? bucket.explicitThresholdSum
+        : perSubShareThreshold;
+
+      const forecastTarget = dailyRate > 0 ? window.roundStock6(dailyRate * safetyHorizonDays) : 0;
+      const targetBuffer = window.roundStock6(Math.max(baseTarget, forecastTarget));
+
+      let statusKey = 'stocked';
+      let recommendedReorderQty = 0;
+
+      if (qtyRem <= 1e-9) {
+        statusKey = 'out_of_stock';
+        const fallbackReorder = targetBuffer > 0 ? targetBuffer : (qtyInit > 0 ? Math.max(1, Math.ceil(qtyInit * 0.5)) : 1);
+        recommendedReorderQty = Math.max(1, window.roundStock6(Math.ceil(fallbackReorder)));
+      } else if (dailyRate > 0) {
+        if (qtyRem + 1e-9 < targetBuffer) {
+          statusKey = 'deficient';
+          recommendedReorderQty = Math.max(0, window.roundStock6(targetBuffer - qtyRem));
+        } else if (daysRemaining !== null && daysRemaining <= lowStockDays) {
+          statusKey = 'low';
+          const lowTarget = window.roundStock6(dailyRate * lowStockDays);
+          recommendedReorderQty = Math.max(0, window.roundStock6(lowTarget - qtyRem));
+        } else {
+          statusKey = 'stocked';
+          recommendedReorderQty = 0;
+        }
+      } else if (baseTarget > 0) {
+        if (qtyRem + 1e-9 < baseTarget) {
+          statusKey = 'deficient';
+          recommendedReorderQty = Math.max(0, window.roundStock6(baseTarget - qtyRem));
+        } else if (qtyRem <= baseTarget * 1.25) {
+          statusKey = 'low';
+          recommendedReorderQty = 0;
+        } else {
+          statusKey = 'stocked';
+          recommendedReorderQty = 0;
+        }
+      } else if (qtyInit > 0) {
+        if (qtyRem < qtyInit * 0.25) {
+          statusKey = 'deficient';
+          const refillTo = Math.max(1, Math.ceil(qtyInit * 0.5));
+          recommendedReorderQty = Math.max(1, window.roundStock6(refillTo - qtyRem));
+        } else if (qtyRem <= qtyInit * 0.5) {
+          statusKey = 'low';
+          recommendedReorderQty = 0;
+        } else {
+          statusKey = 'stocked';
+          recommendedReorderQty = 0;
+        }
+      }
+
+      if (!Number.isFinite(recommendedReorderQty) || recommendedReorderQty < 0) {
+        recommendedReorderQty = 0;
+      }
+
+      const statusMeta = getSubItemStatusMeta(statusKey, ar);
+      const unitCostForEst = (effectiveUnitCost !== null && Number.isFinite(effectiveUnitCost))
+        ? effectiveUnitCost
+        : (Number.isFinite(parentWac) ? parentWac : 0);
+
+      results.push({
+        subKey: bucket.subKey,
+        subItemName: bucket.subItemName,
+        quantityRemaining: qtyRem,
+        quantityInitial: qtyInit,
+        unit: String(g.unit || ''),
+        dailyRate: Number.isFinite(dailyRate) ? dailyRate : 0,
+        daysRemaining: (daysRemaining !== null && Number.isFinite(daysRemaining)) ? daysRemaining : null,
+        historySource,
+        targetBuffer: Number.isFinite(targetBuffer) ? targetBuffer : 0,
+        recommendedReorderQty,
+        status: statusMeta.labelEn,
+        statusKey: statusMeta.key,
+        statusLabel: statusMeta.label,
+        statusBadgeClass: statusMeta.badgeClass,
+        needsReorder: statusMeta.needsReorder,
+        effectiveUnitCost,
+        estimatedReorderCost: stockRound2(Math.max(0, recommendedReorderQty) * Math.max(0, unitCostForEst)),
+        preferredStore: prefStore.storeName || '',
+        preferredStoreStatus: prefStore.status,
+        preferredStoreLabel: prefStore.label,
+        batchCount: bucket.batches.length
+      });
+    });
+
+    // Order deficient/out-of-stock first, then low, then stocked; tie-break by name
+    const rank = { out_of_stock: 0, deficient: 1, low: 2, stocked: 3 };
+    results.sort((a, b) => {
+      const ra = rank[a.statusKey] ?? 9;
+      const rb = rank[b.statusKey] ?? 9;
+      if (ra !== rb) return ra - rb;
+      return String(a.subItemName || '').localeCompare(String(b.subItemName || ''));
+    });
+
+    const deficientSubItems = results.filter(r => r.needsReorder && r.recommendedReorderQty > 0);
+    return {
+      hasDistinctSubItems,
+      subItems: results,
+      deficientSubItems,
+      totalSubItemCount: results.length,
+      deficientCount: deficientSubItems.length
+    };
+  }
+
+  function buildWhatsAppShoppingChecklistText(groupsOrItems, options = {}) {
+    const ar = options.lang ? options.lang === 'ar' : stockIsUiArabic();
+    const list = Array.isArray(groupsOrItems) ? groupsOrItems.filter(Boolean) : [];
+    const publicUrl = options.publicUrl ? String(options.publicUrl).trim() : '';
+    const maxItems = Number.isFinite(Number(options.maxItems)) && Number(options.maxItems) > 0
+      ? Math.floor(Number(options.maxItems))
+      : 30;
+
+    const lines = [];
+    lines.push(ar ? 'فوركاستر برو — قائمة مشتريات إعادة التخزين' : 'Forecaster Pro — Restock Shopping Checklist');
+
+    let entryCount = 0;
+    let legacyCount = 0;
+    let totalEst = 0;
+    let truncatedCount = 0;
+
+    list.forEach(entry => {
+      const parentName = sanitizeWhatsAppText(entry.parentName || entry.name || 'Item');
+      const rawCat = entry.category || (entry.type === 'pharmacy' ? 'Medical' : '');
+      const catLabel = sanitizeWhatsAppText(
+        rawCat ? (stockGetCategoryDisplayLabel(rawCat, entry.subcategory) || rawCat) : ''
+      );
+      const unit = sanitizeWhatsAppText(entry.unit || '');
+      const subItems = Array.isArray(entry.deficientSubItems)
+        ? entry.deficientSubItems.filter(s => s && (s.needsReorder !== false) && Number(s.recommendedReorderQty ?? s.deficit ?? 0) > 0)
+        : [];
+      const hasNested = Boolean(entry.hasDistinctSubItems && subItems.length > 0);
+
+      if (hasNested) {
+        if (entryCount >= maxItems) {
+          truncatedCount += subItems.length;
+          return;
+        }
+        lines.push('');
+        lines.push(catLabel ? `*${parentName}* (${catLabel})` : `*${parentName}*`);
+        subItems.forEach(sub => {
+          if (entryCount >= maxItems) {
+            truncatedCount += 1;
+            return;
+          }
+          const subName = sanitizeWhatsAppText(sub.subItemName || sub.name || parentName);
+          const reqQty = Math.max(1, Math.ceil(Number(sub.recommendedReorderQty ?? sub.deficit ?? 1) || 1));
+          const qtyTxt = formatWhatsAppQty(reqQty, sub.unit || unit, ar);
+          const storeName = sanitizeWhatsAppText(sub.preferredStore || entry.preferredStore || '');
+          const storeSuffix = storeName
+            ? (ar ? ` (الأفضل: ${storeName})` : ` (Best: ${storeName})`)
+            : '';
+          const estVal = Number(sub.estimatedReorderCost);
+          const unitCost = Number(sub.effectiveUnitCost ?? entry.price ?? 0);
+          const safeEst = (Number.isFinite(estVal) && estVal > 0)
+            ? estVal
+            : (Number.isFinite(unitCost) && unitCost > 0 ? stockRound2(reqQty * unitCost) : 0);
+          totalEst = stockRound2(totalEst + safeEst);
+
+          lines.push(ar
+            ? `- [ ] ${subName} — الكمية: ${qtyTxt}${storeSuffix}`
+            : `- [ ] ${subName} — Qty: ${qtyTxt}${storeSuffix}`);
+          entryCount += 1;
+        });
+      } else {
+        const deficitQty = Number(entry.deficit ?? entry.requestedQty ?? 0);
+        if (!Number.isFinite(deficitQty) || deficitQty <= 0.01) return;
+        if (entryCount >= maxItems) {
+          truncatedCount += 1;
+          return;
+        }
+        const reqQty = Math.max(1, Math.ceil(deficitQty));
+        const qtyTxt = formatWhatsAppQty(reqQty, unit, ar);
+        const estVal = Number(entry.estimatedCost ?? entry.estimatedPriceEgp ?? 0);
+        const safeEst = Number.isFinite(estVal) && estVal >= 0 ? estVal : 0;
+        totalEst = stockRound2(totalEst + safeEst);
+        const storeName = sanitizeWhatsAppText(entry.preferredStore || '');
+        const storeSuffix = storeName
+          ? (ar ? ` • الأفضل: ${storeName}` : ` • Best: ${storeName}`)
+          : '';
+        const estSuffix = safeEst > 0
+          ? (ar ? ` (${formatWhatsAppEgp(safeEst, true)})` : ` (Est. ${formatWhatsAppEgp(safeEst, false)})`)
+          : '';
+
+        if (entryCount === 0 || (lines[lines.length - 1] && lines[lines.length - 1].startsWith('- [ ]'))) {
+          lines.push('');
+        }
+        entryCount += 1;
+        legacyCount += 1;
+        lines.push(`${legacyCount}. ${parentName} — ${qtyTxt}${estSuffix}${storeSuffix}`);
+      }
+    });
+
+    if (entryCount === 0) {
+      return '';
+    }
+
+    if (truncatedCount > 0) {
+      lines.push(ar ? `...و ${truncatedCount} صنف إضافي` : `...and ${truncatedCount} more item(s)`);
+    }
+
+    lines.push('');
+    lines.push(ar
+      ? `الإجمالي التقديري: ${formatWhatsAppEgp(totalEst, true)}`
+      : `Estimated Total: ${formatWhatsAppEgp(totalEst, false)}`);
+
+    if (publicUrl) {
+      lines.push('');
+      lines.push(ar
+        ? 'اضغط على الرابط لتحديد المشتريات وإدخال الأسعار الفعلية:'
+        : 'Tap this link to check off items & enter paid EGP prices:');
+      lines.push(publicUrl);
+    }
+
+    return lines.join('\n');
+  }
+
+  window.expandedPlannerGroups = window.expandedPlannerGroups || {};
+
+  window.togglePlannerSubItems = function(groupKey) {
+    const key = String(groupKey || '');
+    if (!key) return;
+    window.expandedPlannerGroups[key] = !window.expandedPlannerGroups[key];
+    if (typeof window.renderShoppingPlannerDetails === 'function') {
+      window.renderShoppingPlannerDetails();
+    }
+  };
+
+  window.buildWhatsAppShoppingChecklistText = buildWhatsAppShoppingChecklistText;
+
+  window.copyWhatsAppShoppingChecklist = async function(options = {}) {
+    const groups = Array.isArray(window._lastWhatsAppChecklistGroups) && window._lastWhatsAppChecklistGroups.length > 0
+      ? window._lastWhatsAppChecklistGroups
+      : (Array.isArray(window._lastShoppingDeficits) ? window._lastShoppingDeficits : []);
+    const text = buildWhatsAppShoppingChecklistText(groups, options);
+    const ar = options.lang ? options.lang === 'ar' : stockIsUiArabic();
+    if (!text) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(
+          ar ? 'جميع الأصناف والأصناف الفرعية متوفرة حاليًا ضمن حدود الأمان.' : 'All items and sub-items currently meet safety targets (0 deficient).',
+          'info'
+        );
+      }
+      return '';
+    }
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast(ar ? 'تم نسخ قائمة واتساب بنجاح.' : 'WhatsApp shopping checklist copied to clipboard.', 'success');
+        }
+      }
+    } catch (_) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(ar ? 'تعذر النسخ التلقائي — افتح نافذة واتساب للنسخ.' : 'Clipboard blocked — open WhatsApp share modal to copy.', 'info');
+      }
+    }
+    return text;
+  };
+
   window.StockBatchEngine = {
     round2: stockRound2,
     normalizeParentKey: stockNormalizeParentKey,
@@ -8044,7 +8567,9 @@ function fpLocalDateKey(date) {
     computeGroupLatestReceiptUnitCost,
     getCombinedBatchesForGroup,
     sortBatchesFifo,
-    appendBatchToParentRecord
+    appendBatchToParentRecord,
+    computeSubItemForecastsForGroup,
+    buildWhatsAppShoppingChecklistText
   };
 
   window.openAddBatchModal = function(subcategory, parentId, evt) {
@@ -17866,6 +18391,9 @@ function fpLocalDateKey(date) {
     let cumulativeBudget = 0;
     const consolidatedMap = new Map();
     window._lastShoppingDeficits = [];
+    window._lastWhatsAppChecklistGroups = [];
+    window._lastSubItemForecasts = {};
+    window.expandedPlannerGroups = window.expandedPlannerGroups || {};
     const medT = window.getMedicalI18n();
     const ar = stockIsUiArabic();
 
@@ -17875,6 +18403,7 @@ function fpLocalDateKey(date) {
       const key = `${sub}::${stockNormalizeParentKey(s.name)}`;
       if (!consolidatedMap.has(key)) {
         consolidatedMap.set(key, {
+          groupKey: key,
           id: s.id,
           name: s.name,
           subcategory: s.subcategory || sub,
@@ -17903,10 +18432,13 @@ function fpLocalDateKey(date) {
       const key = `pharmacy::${stockNormalizeParentKey(m.name)}`;
       if (!consolidatedMap.has(key)) {
         consolidatedMap.set(key, {
+          groupKey: key,
           id: m.id,
           name: m.name,
           subcategory: 'pharmacy',
+          storageSubcategory: 'pharmacy',
           category: 'Medical',
+          allocationBucket: 'Medical',
           quantity: 0,
           logs: [],
           items: [],
@@ -17920,32 +18452,38 @@ function fpLocalDateKey(date) {
       }
       const grp = consolidatedMap.get(key);
       grp.quantity = window.roundStock6(grp.quantity + Number(m.quantity ?? m.currentStock ?? 0));
-      grp.threshold = window.roundStock6(grp.threshold + Number(m.threshold ?? m.minStock ?? 0));
+      grp.threshold = window.roundStock6(grp.threshold + Number(m.bufferLimit ?? m.threshold ?? m.minStock ?? 0));
       grp.logs = grp.logs.concat(m.consumptionLogs || []);
       grp.items.push(m);
     });
 
-    consolidatedMap.forEach((data) => {
+    const rowsHtml = [];
+
+    consolidatedMap.forEach((data, groupKey) => {
       const name = data.name;
-      const wacPrice = computeGroupWeightedAverageCost(data.items, data.subcategory);
-      const latestCost = computeGroupLatestReceiptUnitCost(data.items, data.subcategory);
-      const allBatches = getCombinedBatchesForGroup(data.items, data.subcategory);
+      const storageSub = data.storageSubcategory || data.subcategory;
+      const wacPrice = computeGroupWeightedAverageCost(data.items, storageSub);
+      const latestCost = computeGroupLatestReceiptUnitCost(data.items, storageSub);
+      const allBatches = getCombinedBatchesForGroup(data.items, storageSub);
       const prefStore = computePreferredStoreFromBatches(allBatches);
 
       let velocity = 0;
       const logs = data.logs.filter(l => l && (l.type === 'consumed' || l.type === 'consumed_schedule' || l.type === 'consumed_manual'));
       if (logs.length > 0) {
         const totalConsumed = logs.reduce((sum, l) => sum + (parseFloat(l.amount) || 0), 0);
-        const dates = logs.map(l => new Date(l.date));
-        const minDate = new Date(Math.min(...dates));
-        const maxDate = new Date(Math.max(...dates));
-        const timespan = Math.max(1, Math.ceil((maxDate - minDate) / (1000 * 60 * 60 * 24)));
-        velocity = totalConsumed / timespan;
+        const validTimestamps = logs.map(l => Date.parse(l.date)).filter(ts => Number.isFinite(ts));
+        let timespan = 7;
+        if (validTimestamps.length >= 2) {
+          const minDate = Math.min(...validTimestamps);
+          const maxDate = Math.max(...validTimestamps);
+          timespan = Math.max(1, Math.ceil((maxDate - minDate) / (1000 * 60 * 60 * 24)));
+        }
+        velocity = timespan > 0 && Number.isFinite(totalConsumed / timespan) ? (totalConsumed / timespan) : 0;
       } else {
         velocity = data.type === 'pharmacy' ? 1.0 : 0.5;
       }
 
-      const daysSupply = velocity > 0 ? (data.quantity / velocity) : 999;
+      const daysSupply = velocity > 0 && Number.isFinite(data.quantity / velocity) ? (data.quantity / velocity) : 999;
       const safetyBuffer = window.roundStock6(velocity * 7);
 
       let deficit = 0;
@@ -17953,41 +18491,182 @@ function fpLocalDateKey(date) {
         deficit = window.roundStock6(safetyBuffer - data.quantity);
       }
 
+      // Parent row remains the single source of truth for consolidated valuation & budget totals (never double-count sub-items)
       const estimatedCost = stockRound2(deficit * wacPrice);
       cumulativeBudget = stockRound2(cumulativeBudget + estimatedCost);
+
+      // Compute read-only per-subItemName forecast & status breakdown beneath parent
+      const subForecast = computeSubItemForecastsForGroup({
+        ...data,
+        storageSubcategory: storageSub,
+        batches: allBatches,
+        wacPrice
+      });
+      window._lastSubItemForecasts[groupKey] = subForecast;
 
       if (deficit > 0.01) {
         window._lastShoppingDeficits.push({
           id: data.id,
+          groupKey,
           name,
           subcategory: data.subcategory,
+          storageSubcategory: storageSub,
           unit: data.unit,
           category: data.category,
+          allocationBucket: data.allocationBucket || data.category,
           type: data.type,
           deficit: Number(deficit.toFixed(2)),
           estimatedCost: Number(estimatedCost.toFixed(2)),
           price: wacPrice,
-          preferredStore: prefStore.storeName || ''
+          preferredStore: prefStore.storeName || '',
+          hasDistinctSubItems: subForecast.hasDistinctSubItems,
+          subItems: subForecast.subItems,
+          deficientSubItems: subForecast.deficientSubItems
+        });
+      }
+
+      // WhatsApp checklist groups: include parent if it has deficient sub-items OR consolidated deficit
+      if (subForecast.hasDistinctSubItems && subForecast.deficientSubItems.length > 0) {
+        window._lastWhatsAppChecklistGroups.push({
+          id: data.id,
+          groupKey,
+          name,
+          parentName: name,
+          subcategory: data.subcategory,
+          category: data.category,
+          allocationBucket: data.allocationBucket || data.category,
+          unit: data.unit,
+          type: data.type,
+          price: wacPrice,
+          preferredStore: prefStore.storeName || '',
+          hasDistinctSubItems: true,
+          deficientSubItems: subForecast.deficientSubItems
+        });
+      } else if (deficit > 0.01) {
+        window._lastWhatsAppChecklistGroups.push({
+          id: data.id,
+          groupKey,
+          name,
+          parentName: name,
+          subcategory: data.subcategory,
+          category: data.category,
+          allocationBucket: data.allocationBucket || data.category,
+          unit: data.unit,
+          type: data.type,
+          deficit: Number(deficit.toFixed(2)),
+          estimatedCost: Number(estimatedCost.toFixed(2)),
+          price: wacPrice,
+          preferredStore: prefStore.storeName || '',
+          hasDistinctSubItems: false,
+          deficientSubItems: []
         });
       }
 
       const pillsSub = data.tabletsPerUnit > 1
-        ? ` <span class="text-[10px] font-bold text-indigo-500">(${window.formatStockQty(data.quantity * data.tabletsPerUnit)} ${medT.pillsWord})</span>`
+        ? ` <span class="text-[10px] font-bold text-indigo-500" dir="ltr">(${window.formatStockQty(data.quantity * data.tabletsPerUnit)} ${window.escapeHtml(medT.pillsWord)})</span>`
         : '';
-      const storeHint = `<div class="text-[10px] font-semibold ${prefStore.status === 'preferred' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'} mt-0.5">${ar ? 'المتجر المفضل:' : 'Preferred:'} ${window.escapeHtml(prefStore.label)}${Math.abs(latestCost - wacPrice) > 0.01 ? ` • ${ar ? 'آخر فاتورة:' : 'Last:'} EGP ${latestCost.toFixed(2)}` : ''}</div>`;
+      const allocLabel = stockGetCategoryDisplayLabel(data.allocationBucket || data.category, data.subcategory);
+      const storeHint = `<div class="text-[10px] font-semibold ${prefStore.status === 'preferred' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'} mt-0.5">${window.escapeHtml(allocLabel)} • ${ar ? 'المتجر المفضل:' : 'Preferred:'} ${window.escapeHtml(prefStore.label)}${Math.abs(latestCost - wacPrice) > 0.01 ? ` • <span data-privacy-field="money" dir="ltr">${ar ? 'آخر فاتورة:' : 'Last:'} EGP ${latestCost.toFixed(2)}</span>` : ''}</div>`;
 
-      tbody.innerHTML += `
+      const hasSubPanel = subForecast.hasDistinctSubItems && subForecast.subItems.length > 0;
+      const isExpanded = Boolean(window.expandedPlannerGroups[groupKey]);
+      const encodedGroupKey = window.escapeHtml(encodeURIComponent(groupKey));
+      const toggleBtnHtml = hasSubPanel
+        ? ` <button type="button" data-planner-key="${encodedGroupKey}" onclick="window.togglePlannerSubItems(decodeURIComponent(this.getAttribute('data-planner-key') || ''))" aria-expanded="${isExpanded ? 'true' : 'false'}" class="inline-flex items-center gap-1 ml-1.5 mr-1.5 px-1.5 py-0.5 rounded-md border text-[10px] font-bold transition cursor-pointer ${subForecast.deficientCount > 0 ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800' : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-300 dark:border-slate-600'}">
+            <span aria-hidden="true">${isExpanded ? '▴' : '▾'}</span>
+            <span dir="ltr">${subForecast.totalSubItemCount}</span> ${ar ? 'صنف فرعي' : (subForecast.totalSubItemCount === 1 ? 'variant' : 'variants')}${subForecast.deficientCount > 0 ? ` • <span dir="ltr">${subForecast.deficientCount}</span> ${ar ? 'ناقص' : 'deficient'}` : ''}
+          </button>`
+        : '';
+
+      rowsHtml.push(`
         <tr class="hover:bg-slate-50 dark:hover:bg-slate-800 border-b border-slate-100 dark:border-slate-800 font-medium">
-          <td class="py-2 px-2 font-bold text-slate-800 dark:text-slate-200">${window.escapeHtml(name)}${storeHint}</td>
-          <td class="py-2 px-2 tabular-nums">${window.formatStockQty(data.quantity)} ${window.escapeHtml(data.unit)}${pillsSub}</td>
-          <td class="py-2 px-2 font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">${velocity.toFixed(2)} / day</td>
-          <td class="py-2 px-2 font-bold">${daysSupply > 100 ? 'Safe reserve' : daysSupply.toFixed(0) + ' Days'}</td>
-          <td class="py-2 px-2 text-slate-555 tabular-nums">${window.formatStockQty(safetyBuffer)} ${window.escapeHtml(data.unit)}</td>
-          <td class="py-2 px-2 font-bold tabular-nums ${deficit > 0 ? 'text-rose-600' : 'text-emerald-600'}">${window.formatStockQty(deficit)} ${window.escapeHtml(data.unit)}</td>
-          <td data-privacy-field="money" class="py-2 px-2 text-right font-black tabular-nums text-slate-900 dark:text-white">EGP ${estimatedCost.toFixed(2)}</td>
+          <td class="py-2 px-2 font-bold text-slate-800 dark:text-slate-200">
+            <div class="flex items-center flex-wrap gap-1" dir="auto">
+              <span>${window.escapeHtml(name)}</span>${toggleBtnHtml}
+            </div>
+            ${storeHint}
+          </td>
+          <td class="py-2 px-2 tabular-nums" dir="ltr">${window.formatStockQty(data.quantity)} ${window.escapeHtml(data.unit)}${pillsSub}</td>
+          <td class="py-2 px-2 font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums" dir="ltr">${velocity.toFixed(2)} / day</td>
+          <td class="py-2 px-2 font-bold" dir="ltr">${daysSupply > 100 ? (ar ? 'آمن' : 'Safe reserve') : `${daysSupply.toFixed(0)} ${ar ? 'يوم' : 'Days'}`}</td>
+          <td class="py-2 px-2 text-slate-500 dark:text-slate-400 tabular-nums" dir="ltr">${window.formatStockQty(safetyBuffer)} ${window.escapeHtml(data.unit)}</td>
+          <td class="py-2 px-2 font-bold tabular-nums ${deficit > 0 ? 'text-rose-600' : 'text-emerald-600'}" dir="ltr">${window.formatStockQty(deficit)} ${window.escapeHtml(data.unit)}</td>
+          <td data-privacy-field="money" class="py-2 px-2 text-right font-black tabular-nums text-slate-900 dark:text-white" dir="ltr">EGP ${estimatedCost.toFixed(2)}</td>
         </tr>
-      `;
+      `);
+
+      if (hasSubPanel && isExpanded) {
+        const subRowsHtml = subForecast.subItems.map(sub => {
+          const burnTxt = sub.dailyRate > 0
+            ? `${sub.dailyRate.toFixed(2)} / ${ar ? 'يوم' : 'day'}`
+            : (ar ? 'لا يوجد سجل استهلاك' : 'No consumption history');
+          const daysTxt = sub.daysRemaining !== null
+            ? `${sub.daysRemaining > 100 ? (ar ? 'آمن' : 'Safe') : `${Math.round(sub.daysRemaining)} ${ar ? 'يوم' : 'd'}`}`
+            : '—';
+          const reorderTxt = sub.recommendedReorderQty > 0
+            ? `+${window.formatStockQty(sub.recommendedReorderQty)} ${window.escapeHtml(data.unit)}`
+            : '—';
+          const unitCostHtml = sub.effectiveUnitCost !== null
+            ? `<span data-privacy-field="money" dir="ltr" class="tabular-nums text-slate-600 dark:text-slate-300">EGP ${sub.effectiveUnitCost.toFixed(2)}</span>`
+            : '<span class="text-slate-400">—</span>';
+          const prefHintHtml = sub.preferredStore
+            ? `<span class="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400" dir="auto">${ar ? 'الأفضل:' : 'Best:'} ${window.escapeHtml(sub.preferredStore)}</span>`
+            : `<span class="text-[10px] text-slate-400">${ar ? 'لا يوجد متجر' : 'No store'}</span>`;
+
+          return `
+            <div data-subitem-row="true" data-subitem-status="${window.escapeHtml(sub.statusKey)}" class="grid grid-cols-1 md:grid-cols-12 gap-2 items-center px-3 py-2 rounded-lg bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 text-[11px]">
+              <div class="md:col-span-4 min-w-0">
+                <div class="font-bold text-slate-800 dark:text-slate-100 truncate" dir="auto">${window.escapeHtml(sub.subItemName)}</div>
+                <div class="flex items-center flex-wrap gap-2 mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                  ${prefHintHtml}
+                  <span>•</span>
+                  <span>${ar ? 'تكلفة الوحدة:' : 'Unit:'} ${unitCostHtml}</span>
+                </div>
+              </div>
+              <div class="md:col-span-2 flex items-center md:justify-start justify-between gap-2">
+                <span class="text-[10px] text-slate-400 md:hidden">${ar ? 'المتبقي' : 'Remaining'}</span>
+                <span class="font-extrabold tabular-nums text-slate-800 dark:text-slate-100" dir="ltr">${window.formatStockQty(sub.quantityRemaining)} ${window.escapeHtml(data.unit)}</span>
+              </div>
+              <div class="md:col-span-2 flex items-center md:justify-start justify-between gap-2">
+                <span class="text-[10px] text-slate-400 md:hidden">${ar ? 'الحالة' : 'Status'}</span>
+                <span class="inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${sub.statusBadgeClass}">${window.escapeHtml(sub.statusLabel)}</span>
+              </div>
+              <div class="md:col-span-2 flex items-center md:justify-start justify-between gap-2 text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
+                <span class="text-slate-400 md:hidden">${ar ? 'الاستهلاك / المتبقي' : 'Burn / Days'}</span>
+                <span dir="ltr" class="tabular-nums">${window.escapeHtml(burnTxt)}${sub.daysRemaining !== null ? ` • ${window.escapeHtml(daysTxt)}` : ''}</span>
+              </div>
+              <div class="md:col-span-2 flex items-center md:justify-end justify-between gap-2">
+                <span class="text-[10px] text-slate-400 md:hidden">${ar ? 'الكمية المقترحة' : 'Reorder Qty'}</span>
+                <span dir="ltr" class="font-bold tabular-nums ${sub.recommendedReorderQty > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'}">${reorderTxt}</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        rowsHtml.push(`
+          <tr data-subitem-breakdown="true" data-parent-key="${encodedGroupKey}" class="bg-slate-50/90 dark:bg-slate-900/55 border-b border-slate-200 dark:border-slate-700">
+            <td colspan="7" class="px-3 py-2.5">
+              <div class="space-y-1.5 pl-2 border-l-2 border-indigo-300 dark:border-indigo-700">
+                <div class="flex items-center justify-between flex-wrap gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <span>${ar ? 'تفاصيل الأصناف الفرعية (للعرض فقط — مضمنة ضمن إجمالي الصنف الرئيسي)' : 'Sub-item Breakdown (Read-only — already included in parent totals above)'}</span>
+                  <span class="font-semibold normal-case text-slate-400">${ar ? 'الإجمالي والـ WAC والميزانية تُحسب من الصنف الرئيسي فقط' : 'Totals, WAC & budget are computed once from parent'}</span>
+                </div>
+                <div class="hidden md:grid grid-cols-12 gap-2 px-3 text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                  <div class="col-span-4">${ar ? 'الصنف الفرعي / المتجر' : 'Sub-Item / Store'}</div>
+                  <div class="col-span-2">${ar ? 'الرصيد المتبقي' : 'Qty Remaining'}</div>
+                  <div class="col-span-2">${ar ? 'الحالة' : 'Status'}</div>
+                  <div class="col-span-2">${ar ? 'المعدل / الأيام' : 'Burn / Days Left'}</div>
+                  <div class="col-span-2 text-right">${ar ? 'طلب مقترح' : 'Reorder Qty'}</div>
+                </div>
+                ${subRowsHtml}
+              </div>
+            </td>
+          </tr>
+        `);
+      }
     });
+
+    tbody.innerHTML = rowsHtml.join('');
 
     if (totalDisplay) {
       const budgetTxt = `EGP ${cumulativeBudget.toFixed(2)}`;
@@ -18153,27 +18832,66 @@ function fpLocalDateKey(date) {
     const lowStockDaysThreshold = Math.max(1, parseInt(alertCfg.lowStockDays, 10) || 14);
     const expiryHorizonDays = Math.max(14, lowStockDaysThreshold * 2);
 
+    const ar = stockIsUiArabic();
+    const renderSubAlertList = (subForecast, unitLabel) => {
+      if (!subForecast || !subForecast.hasDistinctSubItems || subForecast.subItems.length === 0) return '';
+      const rows = subForecast.subItems.map(sub => {
+        const reorderTxt = sub.recommendedReorderQty > 0
+          ? ` • ${ar ? 'اطلب:' : 'Reorder:'} <span dir="ltr">+${window.formatStockQty(sub.recommendedReorderQty)} ${window.escapeHtml(unitLabel || '')}</span>`
+          : '';
+        return `<li class="flex items-center justify-between gap-2 text-[10px] py-0.5">
+          <span class="truncate" dir="auto">${window.escapeHtml(sub.subItemName)}</span>
+          <span class="shrink-0 flex items-center gap-1.5">
+            <span dir="ltr" class="tabular-nums font-bold">${window.formatStockQty(sub.quantityRemaining)} ${window.escapeHtml(unitLabel || '')}</span>
+            <span class="px-1.5 py-0.2 rounded-full border text-[9px] font-extrabold ${sub.statusBadgeClass}">${window.escapeHtml(sub.statusLabel)}</span>${reorderTxt}
+          </span>
+        </li>`;
+      }).join('');
+      return `<ul class="mt-1.5 pt-1.5 border-t border-current/15 space-y-0.5">${rows}</ul>`;
+    };
+
     Object.values(groupedStock).forEach(group => {
       let avgDailyUse = 0;
       const logs = group.batches.flatMap(b => Array.isArray(b.consumptionLogs) ? b.consumptionLogs : []);
       if (logs.length > 0) {
-        const consumedTotal = logs.reduce((s, l) => s + (parseFloat(l.amount || 0)), 0);
+        const consumedTotal = logs.reduce((s, l) => s + (parseFloat(l.amount || 0) || 0), 0);
         const daysSpan = Math.max(1, logs.length);
-        avgDailyUse = consumedTotal / Math.max(daysSpan, 7);
+        const rawRate = consumedTotal / Math.max(daysSpan, 7);
+        avgDailyUse = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 0;
       }
-      const estDaysLeft = avgDailyUse > 0 ? Math.floor(group.totalQty / avgDailyUse) : null;
+      const estDaysLeft = avgDailyUse > 0 && Number.isFinite(group.totalQty / avgDailyUse)
+        ? Math.floor(group.totalQty / avgDailyUse)
+        : null;
       const velocityLow = estDaysLeft !== null && estDaysLeft <= lowStockDaysThreshold;
-      if (group.totalQty <= group.totalThreshold || velocityLow) {
+      const subForecast = computeSubItemForecastsForGroup({
+        name: group.name,
+        subcategory: stockResolveSubcategory(group.batches[0]),
+        items: group.batches,
+        unit: group.unit,
+        threshold: group.totalThreshold,
+        logs
+      });
+      const hasSubDeficit = subForecast.hasDistinctSubItems && subForecast.deficientCount > 0;
+      if (group.totalQty <= group.totalThreshold || velocityLow || hasSubDeficit) {
         lowCount++;
         const reason = group.totalQty <= group.totalThreshold
-          ? `Low inventory: ${group.totalQty.toFixed(1)} ${group.unit} remaining (Safety threshold: ${group.totalThreshold.toFixed(1)} ${group.unit}). Immediate replenishment advised.`
-          : `Projected depletion in ~${estDaysLeft} day(s) (within ${lowStockDaysThreshold}-day alert window).`;
+          ? (ar
+            ? `مخزون منخفض: ${window.formatStockQty(group.totalQty)} ${group.unit} متبقي (حد الأمان: ${window.formatStockQty(group.totalThreshold)} ${group.unit}).`
+            : `Low inventory: ${window.formatStockQty(group.totalQty)} ${group.unit} remaining (Safety threshold: ${window.formatStockQty(group.totalThreshold)} ${group.unit}). Immediate replenishment advised.`)
+          : (velocityLow
+            ? (ar
+              ? `نفاد متوقع خلال ~${estDaysLeft} يوم (ضمن نافذة التنبيه ${lowStockDaysThreshold} يوم).`
+              : `Projected depletion in ~${estDaysLeft} day(s) (within ${lowStockDaysThreshold}-day alert window).`)
+            : (ar
+              ? `${subForecast.deficientCount} صنف فرعي يحتاج إعادة تعبئة.`
+              : `${subForecast.deficientCount} sub-item(s) need replenishment.`));
         alerts.push(`
           <div class="flex items-start gap-2.5 p-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border border-rose-200/60 dark:border-rose-900/40 text-xs">
             <span class="text-base shrink-0">🚨</span>
-            <div class="min-w-0">
-              <h5 class="font-extrabold text-xs text-rose-900 dark:text-rose-200">Reorder Alert: ${group.name}</h5>
-              <p class="text-[11px] text-rose-700 dark:text-rose-300 mt-0.5">${reason}</p>
+            <div class="min-w-0 flex-1">
+              <h5 class="font-extrabold text-xs text-rose-900 dark:text-rose-200" dir="auto">${ar ? 'تنبيه إعادة طلب:' : 'Reorder Alert:'} ${window.escapeHtml(group.name)}</h5>
+              <p class="text-[11px] text-rose-700 dark:text-rose-300 mt-0.5">${window.escapeHtml(reason)}</p>
+              ${renderSubAlertList(subForecast, group.unit)}
             </div>
           </div>
         `);
@@ -18182,18 +18900,30 @@ function fpLocalDateKey(date) {
 
     const today = new Date();
     Object.values(groupedPharmacy).forEach(group => {
-      if (group.totalQty <= group.totalThreshold + 1e-7) {
+      const subForecast = computeSubItemForecastsForGroup({
+        name: group.name,
+        subcategory: 'pharmacy',
+        items: group.batches,
+        unit: group.unit,
+        threshold: group.totalThreshold
+      });
+      const hasSubDeficit = subForecast.hasDistinctSubItems && subForecast.deficientCount > 0;
+      if (group.totalQty <= group.totalThreshold + 1e-7 || hasSubDeficit) {
         lowCount++;
         const pillsWord = typeof window.getMedicalI18n === 'function' ? window.getMedicalI18n().pillsWord : 'pills';
         const firstPack = (group.batches || []).find(b => window.getPharmacyTabletsPerUnit(b) > 1);
         const tpu = firstPack ? window.getPharmacyTabletsPerUnit(firstPack) : 1;
         const pillsNote = tpu > 1 ? ` (${window.formatStockQty(group.totalQty * tpu)} ${pillsWord})` : '';
+        const medReason = group.totalQty <= group.totalThreshold + 1e-7
+          ? `Low reserve: ${window.formatStockQty(group.totalQty)} ${group.unit}${pillsNote} on hand (Threshold: ${window.formatStockQty(group.totalThreshold)} ${group.unit}).`
+          : `${subForecast.deficientCount} sub-item(s) need replenishment.`;
         alerts.push(`
           <div class="flex items-start gap-2.5 p-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200/60 dark:border-amber-900/40 text-xs">
             <span class="text-base shrink-0">⚠️</span>
-            <div class="min-w-0">
-              <h5 class="font-extrabold text-xs text-amber-900 dark:text-amber-200">Medication Reorder: ${group.name}</h5>
-              <p class="text-[11px] text-amber-700 dark:text-amber-300 mt-0.5">Low reserve: ${window.formatStockQty(group.totalQty)} ${group.unit}${pillsNote} on hand (Threshold: ${window.formatStockQty(group.totalThreshold)} ${group.unit}).</p>
+            <div class="min-w-0 flex-1">
+              <h5 class="font-extrabold text-xs text-amber-900 dark:text-amber-200" dir="auto">${ar ? 'إعادة طلب دواء:' : 'Medication Reorder:'} ${window.escapeHtml(group.name)}</h5>
+              <p class="text-[11px] text-amber-700 dark:text-amber-300 mt-0.5">${window.escapeHtml(medReason)}</p>
+              ${renderSubAlertList(subForecast, group.unit)}
             </div>
           </div>
         `);
@@ -18209,8 +18939,8 @@ function fpLocalDateKey(date) {
               <div class="flex items-start gap-2.5 p-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border border-rose-200/60 dark:border-rose-900/40 text-xs">
                 <span class="text-base shrink-0">🛑</span>
                 <div class="min-w-0">
-                  <h5 class="font-extrabold text-xs text-rose-900 dark:text-rose-200">Expired Medication: ${group.name}</h5>
-                  <p class="text-[11px] text-rose-700 dark:text-rose-300 mt-0.5">Batch [${b.id || 'N/A'}] expired on ${b.expDate}. Safe disposal & replacement required.</p>
+                  <h5 class="font-extrabold text-xs text-rose-900 dark:text-rose-200" dir="auto">Expired Medication: ${window.escapeHtml(group.name)}</h5>
+                  <p class="text-[11px] text-rose-700 dark:text-rose-300 mt-0.5">Batch [${window.escapeHtml(b.id || 'N/A')}] expired on ${window.escapeHtml(b.expDate)}. Safe disposal &amp; replacement required.</p>
                 </div>
               </div>
             `);
@@ -18219,8 +18949,8 @@ function fpLocalDateKey(date) {
               <div class="flex items-start gap-2.5 p-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200/60 dark:border-amber-900/40 text-xs">
                 <span class="text-base shrink-0">⏳</span>
                 <div class="min-w-0">
-                  <h5 class="font-extrabold text-xs text-amber-900 dark:text-amber-200">Predictive Expiry Warning: ${group.name}</h5>
-                  <p class="text-[11px] text-amber-700 dark:text-amber-300 mt-0.5">Expires in ${daysLeft} days (${b.expDate}). Plan consumption or refill.</p>
+                  <h5 class="font-extrabold text-xs text-amber-900 dark:text-amber-200" dir="auto">Predictive Expiry Warning: ${window.escapeHtml(group.name)}</h5>
+                  <p class="text-[11px] text-amber-700 dark:text-amber-300 mt-0.5">Expires in ${daysLeft} days (${window.escapeHtml(b.expDate)}). Plan consumption or refill.</p>
                 </div>
               </div>
             `);

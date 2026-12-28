@@ -763,6 +763,9 @@
             <button type="button" id="btn-load-sample-data" onclick="window.loadGenericSampleData && window.loadGenericSampleData()" class="hidden px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 transition cursor-pointer flex items-center gap-1.5">
               <span>✨</span> Load Generic Sample Data
             </button>
+            <button type="button" onclick="window.copyWhatsAppShoppingChecklist?.()" class="px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 text-xs font-bold transition cursor-pointer flex items-center gap-1.5">
+              <span>📋</span> Copy List
+            </button>
             <button type="button" onclick="window.ForecasterSupabase?.sendChecklistViaWhatsApp()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs transition cursor-pointer flex items-center gap-1.5">
               <span>📲</span> Send Checklist via WhatsApp
             </button>
@@ -6271,8 +6274,9 @@
         <input id="wa-checklist-share-url" type="text" readonly class="flex-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-slate-900 dark:text-white"/>
         <button type="button" onclick="window.ForecasterSupabase?.copyChecklistShareUrl()" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer">Copy Link</button>
       </div>
-      <pre id="wa-checklist-summary-preview" class="max-h-48 overflow-y-auto custom-scrollbar p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] font-mono text-slate-700 dark:text-slate-300 whitespace-pre-wrap"></pre>
-      <div class="flex items-center justify-end gap-2">
+      <pre id="wa-checklist-summary-preview" dir="auto" class="max-h-48 overflow-y-auto custom-scrollbar p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] font-mono text-slate-700 dark:text-slate-300 whitespace-pre-wrap"></pre>
+      <div class="flex items-center justify-end gap-2 flex-wrap">
+        <button type="button" onclick="window.ForecasterSupabase?.copyChecklistSummaryText()" class="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">Copy Text</button>
         <button type="button" onclick="window.ForecasterSupabase?.closeWhatsAppChecklistModal()" class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">Close</button>
         <a id="wa-checklist-launch-link" href="#" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5">
           <span>💬</span> Open WhatsApp Share
