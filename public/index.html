@@ -978,6 +978,43 @@
                 <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">InstaPay Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(0.1%, min 0.50 / max 20 — Bank &amp; Transfer Fees)</span></label>
                 <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-txn-instapay-fee" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/>
               </div>
+              <!-- INCOMING TRANSFER SCOPE (Income Only) -->
+              <div class="hidden space-y-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 min-w-0" id="form-income-scope-wrap">
+                <input id="form-income-editing-transfer-id" type="hidden" value=""/>
+                <div class="hidden flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-xs min-w-0" id="form-income-edit-banner">
+                  <span class="font-bold text-blue-700 dark:text-blue-300 truncate" id="lbl-form-income-edit-banner">Editing Incoming Transfer</span>
+                  <button type="button" id="btn-form-income-cancel-edit" onclick="window.cancelEditAccountTransfer?.()" class="shrink-0 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-blue-200 dark:border-blue-700 text-blue-700 dark:text-blue-300 font-bold hover:bg-blue-100 dark:hover:bg-blue-900/40 transition cursor-pointer">Cancel</button>
+                </div>
+                <div class="min-w-0">
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-form-income-scope" for="form-income-scope">Incoming Transfer Scope</label>
+                  <select class="w-full min-h-[42px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-income-scope" onchange="window.onIncomingScopeChange?.('form')">
+                    <option value="external">External (Income)</option>
+                    <option value="same_workspace">Same Workspace (Internal Transfer)</option>
+                    <option value="another_workspace">Another Workspace (Transfer In)</option>
+                  </select>
+                </div>
+                <p id="form-income-scope-hint" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300">Increases both workspace income and receiving account balance.</p>
+                <div class="hidden min-w-0" id="form-income-from-wrap">
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-form-income-from" for="form-income-from-account">From Account (Sender in Workspace)</label>
+                  <select class="payment-account-select w-full min-h-[42px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-income-from-account"></select>
+                </div>
+                <div class="hidden space-y-2 min-w-0" id="form-income-ws-wrap">
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-form-income-source-ws" for="form-income-source-ws">Source Workspace <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+                  <select class="hidden w-full min-h-[42px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-income-ws-select" onchange="window.onIncomingWorkspaceSelectChange?.('form')"></select>
+                  <input class="w-full min-h-[42px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-medium" id="form-income-source-ws" maxlength="100" placeholder="Source workspace ID or name..." type="text"/>
+                </div>
+                <div class="hidden min-w-0" id="form-income-handoff-wrap">
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-form-income-handoff" for="form-income-handoff-select">Link Pending Cross-Workspace Handoff <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+                  <select class="w-full min-h-[42px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-income-handoff-select"></select>
+                </div>
+                <div class="min-w-0 space-y-1.5" id="form-income-fee-wrap">
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400" id="lbl-form-income-fee" for="form-income-fee">Receiving Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(Optional • 0 = no fee)</span></label>
+                  <input class="w-full min-h-[42px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="form-income-fee" inputmode="decimal" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/>
+                  <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button type="button" id="btn-form-income-fee-zero" onclick="window.setIncomingFeePreset?.('form', 0)" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-300 transition cursor-pointer">Cancel fee (0)</button>
+                  </div>
+                </div>
+              </div>
               <!-- PURCHASE MODE UNDER ACCOUNT (Expense Only) -->
               <div id="form-txn-purchase-mode-wrap" class="space-y-1.5">
                 <label id="lbl-form-txn-purchase-mode" class="block text-xs font-bold text-slate-500 dark:text-slate-400">Purchase Mode</label>
@@ -3346,14 +3383,45 @@
         <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar px-4 sm:px-6 py-4 space-y-4">
           <input id="edit-income-id" type="hidden"/>
           <div class="min-w-0"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-income-date">Date</label><input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-date" required="" type="date"/></div>
-          <div class="min-w-0"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-income-category">Category</label><select class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-category" required="" onchange="window.handleEditCategoryChange('income')"><option value="Salary">Salary</option><option value="Freelance">Freelance</option><option value="Investments">Investments</option><option value="Gifts">Gifts</option><option value="Others">Others</option></select></div>
-          <div class="min-w-0">
+          <div class="space-y-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 min-w-0" id="edit-income-scope-wrap">
+            <div class="min-w-0">
+              <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-edit-income-scope" for="edit-income-scope">Incoming Transfer Scope</label>
+              <select class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-scope" onchange="window.onIncomingScopeChange?.('edit')">
+                <option value="external">External (Income)</option>
+                <option value="same_workspace">Same Workspace (Internal Transfer)</option>
+                <option value="another_workspace">Another Workspace (Transfer In)</option>
+              </select>
+            </div>
+            <p id="edit-income-scope-hint" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300">Increases both workspace income and receiving account balance.</p>
+            <div class="hidden min-w-0" id="edit-income-from-wrap">
+              <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-edit-income-from" for="edit-income-from-account">From Account (Sender in Workspace)</label>
+              <select class="payment-account-select w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-from-account"></select>
+            </div>
+            <div class="hidden space-y-2 min-w-0" id="edit-income-ws-wrap">
+              <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-edit-income-source-ws" for="edit-income-source-ws">Source Workspace <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+              <select class="hidden w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-ws-select" onchange="window.onIncomingWorkspaceSelectChange?.('edit')"></select>
+              <input class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-medium" id="edit-income-source-ws" maxlength="100" placeholder="Source workspace ID or name..." type="text"/>
+            </div>
+            <div class="hidden min-w-0" id="edit-income-handoff-wrap">
+              <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-edit-income-handoff" for="edit-income-handoff-select">Link Pending Cross-Workspace Handoff <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+              <select class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-handoff-select"></select>
+            </div>
+            <div class="min-w-0 space-y-1.5" id="edit-income-fee-wrap">
+              <label class="block text-xs font-bold text-slate-500 dark:text-slate-400" id="lbl-edit-income-fee" for="edit-income-fee">Receiving Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(Optional • 0 = no fee)</span></label>
+              <input class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-fee" inputmode="decimal" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/>
+              <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                <button type="button" id="btn-edit-income-fee-zero" onclick="window.setIncomingFeePreset?.('edit', 0)" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-300 transition cursor-pointer">Cancel fee (0)</button>
+              </div>
+            </div>
+          </div>
+          <div class="min-w-0" id="edit-income-category-wrap"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-income-category">Category</label><select class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-category" required="" onchange="window.handleEditCategoryChange('income')"><option value="Salary">Salary</option><option value="Freelance">Freelance</option><option value="Investments">Investments</option><option value="Gifts">Gifts</option><option value="Reimbursement / Refund">Reimbursement / Refund</option><option value="Loan / Gift">Loan / Gift</option><option value="Others">Others</option></select></div>
+          <div class="min-w-0" id="edit-income-subcategory-wrap">
             <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-income-subcategory">Subcategory</label>
             <select class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-subcategory"></select>
           </div>
           <div class="min-w-0"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-income-amount">Amount (EGP)</label><input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-amount" inputmode="decimal" min="0.01" required="" step="0.01" type="number"/></div>
           <div class="min-w-0"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-income-desc">Description</label><input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-desc" type="text"/></div>
-          <div class="min-w-0"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-income-account">Payment Account</label><select class="payment-account-select w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-account"></select></div>
+          <div class="min-w-0"><label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" id="lbl-edit-income-account" for="edit-income-account">Receiving Account</label><select class="payment-account-select w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="edit-income-account"></select></div>
         </div>
         <div class="shrink-0 sticky bottom-0 z-10 flex flex-col-reverse sm:flex-row gap-2 sm:justify-end px-4 sm:px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-slate-100 dark:border-slate-700 bg-white/95 dark:bg-slate-800/95 backdrop-blur-sm">
           <button class="w-full sm:w-auto min-h-[44px] bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-300 px-4 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer" onclick="closeModal()" type="button">Cancel</button>
@@ -3363,12 +3431,13 @@
     </div>
 
     <!-- QUICK ADD ENTRY MODAL -->
-    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl relative text-slate-900 dark:text-white" id="add-txn-modal">
-      <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-700">
-        <h4 class="text-base font-black">Add Transaction Entry</h4>
-        <button class="text-slate-400 hover:text-slate-600" onclick="closeAddTransactionModal()" type="button"><i class="w-5 h-5" data-lucide="x"></i></button>
-      </div>
-      <form class="space-y-4 pt-2" id="modal-form" onsubmit="handleFormSubmission(event)">
+    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full shadow-2xl relative text-slate-900 dark:text-white overflow-hidden" id="add-txn-modal" role="dialog" aria-modal="true">
+      <form class="flex flex-col max-h-[90dvh] min-h-0" id="modal-form" onsubmit="handleFormSubmission(event)">
+        <div class="shrink-0 flex items-center justify-between gap-2 px-4 sm:px-6 pt-4 pb-3 border-b border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-800">
+          <h4 class="text-base font-black truncate">Add Transaction Entry</h4>
+          <button class="min-w-[44px] min-h-[44px] -me-2 inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60 transition cursor-pointer" onclick="closeAddTransactionModal()" type="button" aria-label="Close"><i class="w-5 h-5" data-lucide="x"></i></button>
+        </div>
+        <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar px-4 sm:px-6 py-4 space-y-4">
         <div class="grid grid-cols-3 gap-2">
           <label class="cursor-pointer border-2 border-blue-500 bg-blue-50 text-blue-700 p-3 rounded-xl flex items-center justify-center space-x-2 font-bold text-xs" id="label-type-expense">
             <input checked="" class="sr-only" name="entry-type" onchange="toggleFormType('expense')" type="radio" value="expense"/>
@@ -3384,20 +3453,52 @@
           </label>
         </div>
         <div class="space-y-3">
-          <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Date</label><input class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-date" required="" type="date" onchange="window.syncQuickAddInstallmentDueDateDefault?.()"/></div>
+          <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Date</label><input class="w-full min-h-[42px] px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-date" required="" type="date" onchange="window.syncQuickAddInstallmentDueDateDefault?.()"/></div>
           <div id="wrapper-account" class="space-y-2.5">
             <div>
               <div class="flex items-center justify-between mb-1">
-                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400">Payment Account</label>
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400" id="lbl-modal-txn-account" for="input-account">Payment Account</label>
                 <label class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-600 dark:text-amber-400 cursor-pointer select-none" id="input-use-instapay-label">
                   <input class="rounded border-slate-300 text-amber-600 focus:ring-amber-500" id="input-use-instapay" onchange="this.dataset.userToggled='1'; window.toggleQuickAddInstaPayFeeVisibility?.()" type="checkbox"/>
                   <span>⚡ Via InstaPay</span>
                 </label>
               </div>
-              <select class="payment-account-select w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-account" onchange="window.onQuickAddAccountChange?.()"></select>
+              <select class="payment-account-select w-full min-h-[42px] px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-account" onchange="window.onQuickAddAccountChange?.()"></select>
               <div id="modal-txn-cc-pending-hint" class="hidden mt-1 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[10px] font-semibold text-amber-800 dark:text-amber-200">💳 Credit card direct purchase defaults to Pending (55-day cycle).</div>
             </div>
-            <div class="hidden" id="modal-txn-instapay-fee-wrap"><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">InstaPay Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(0.1%, min 0.50 / max 20)</span></label><input class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-instapay-fee" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/></div>
+            <div class="hidden" id="modal-txn-instapay-fee-wrap"><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">InstaPay Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(0.1%, min 0.50 / max 20)</span></label><input class="w-full min-h-[42px] px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-instapay-fee" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/></div>
+            <!-- INCOMING TRANSFER SCOPE (Income Only) -->
+            <div class="hidden space-y-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 min-w-0" id="modal-income-scope-wrap">
+              <div class="min-w-0">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-modal-income-scope" for="modal-income-scope">Incoming Transfer Scope</label>
+                <select class="w-full min-h-[42px] px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="modal-income-scope" onchange="window.onIncomingScopeChange?.('modal')">
+                  <option value="external">External (Income)</option>
+                  <option value="same_workspace">Same Workspace (Internal Transfer)</option>
+                  <option value="another_workspace">Another Workspace (Transfer In)</option>
+                </select>
+              </div>
+              <p id="modal-income-scope-hint" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300">Increases both workspace income and receiving account balance.</p>
+              <div class="hidden min-w-0" id="modal-income-from-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-modal-income-from" for="modal-income-from-account">From Account (Sender in Workspace)</label>
+                <select class="payment-account-select w-full min-h-[42px] px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="modal-income-from-account"></select>
+              </div>
+              <div class="hidden space-y-2 min-w-0" id="modal-income-ws-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-modal-income-source-ws" for="modal-income-source-ws">Source Workspace <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+                <select class="hidden w-full min-h-[42px] px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="modal-income-ws-select" onchange="window.onIncomingWorkspaceSelectChange?.('modal')"></select>
+                <input class="w-full min-h-[42px] px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-medium" id="modal-income-source-ws" maxlength="100" placeholder="Source workspace ID or name..." type="text"/>
+              </div>
+              <div class="hidden min-w-0" id="modal-income-handoff-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-modal-income-handoff" for="modal-income-handoff-select">Link Pending Cross-Workspace Handoff <span class="font-normal text-[10px] text-slate-400">(Optional)</span></label>
+                <select class="w-full min-h-[42px] px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="modal-income-handoff-select"></select>
+              </div>
+              <div class="min-w-0 space-y-1.5" id="modal-income-fee-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400" id="lbl-modal-income-fee" for="modal-income-fee">Receiving Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(Optional • 0 = no fee)</span></label>
+                <input class="w-full min-h-[42px] px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="modal-income-fee" inputmode="decimal" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/>
+                <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                  <button type="button" id="btn-modal-income-fee-zero" onclick="window.setIncomingFeePreset?.('modal', 0)" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-300 transition cursor-pointer">Cancel fee (0)</button>
+                </div>
+              </div>
+            </div>
             <div id="modal-txn-purchase-mode-wrap" class="space-y-1.5">
               <label class="block text-xs font-bold text-slate-500 dark:text-slate-400">Purchase Mode</label>
               <div class="grid grid-cols-2 gap-2">
@@ -3519,7 +3620,10 @@
             </div>
           </div>
         </div>
-        <button class="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-md transition" type="submit">Submit Ledger Entry</button>
+        </div>
+        <div class="shrink-0 sticky bottom-0 z-10 px-4 sm:px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-slate-100 dark:border-slate-700 bg-white/95 dark:bg-slate-800/95 backdrop-blur-sm">
+          <button class="w-full min-h-[44px] py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-xl shadow-md transition cursor-pointer" type="submit">Submit Ledger Entry</button>
+        </div>
       </form>
     </div>
 

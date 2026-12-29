@@ -594,8 +594,11 @@
     const totalExpense7d = dailyExpense.reduce((s, v) => s + v, 0);
     const totalIncome7d = days.reduce((sum, d) => {
       const key = dayKey(d);
+      const isEarned = (t) => (typeof window.isExternalEarnedIncomeTransaction === 'function')
+        ? window.isExternalEarnedIncomeTransaction(t)
+        : (t && t.type === 'income' && !t.isCrossWorkspaceTransferIn && t.incomingScope !== 'another_workspace');
       return sum + (window.transactions || [])
-        .filter(t => t && isSettled(t) && t.type === 'income' && t.date === key)
+        .filter(t => t && isSettled(t) && isEarned(t) && t.date === key)
         .reduce((s, t) => s + parseFloat(t.amount || 0), 0);
     }, 0);
 
@@ -1793,6 +1796,11 @@
     if (useIpCb) delete useIpCb.dataset.userToggled;
     const expFeeEl = document.getElementById('form-txn-instapay-fee');
     if (expFeeEl) delete expFeeEl.dataset.userEdited;
+    const incEditTrId = document.getElementById('form-income-editing-transfer-id');
+    if (incEditTrId) incEditTrId.value = '';
+    const incEditBanner = document.getElementById('form-income-edit-banner');
+    if (incEditBanner) incEditBanner.classList.add('hidden');
+    if (typeof window.resetIncomingScopeFields === 'function') window.resetIncomingScopeFields('form');
     if (typeof window.setFormType === 'function') window.setFormType('expense');
     const dateInput = document.getElementById('form-txn-date');
     if (dateInput && typeof window.toLocalIsoDate === 'function') {
@@ -1803,6 +1811,63 @@
   window.editAccountTransfer = function(id) {
     const tr = (window.accountTransfers || []).find(t => t && t.id === id);
     if (!tr) return;
+
+    // Route incoming same_workspace transfers to the Income form so users can switch across all 3 incoming scopes
+    if (tr.direction === 'incoming') {
+      if (typeof window.switchView === 'function') window.switchView('transactions');
+      if (typeof window.resetIncomingScopeFields === 'function') window.resetIncomingScopeFields('form');
+      if (typeof window.setFormType === 'function') window.setFormType('income');
+
+      const editTrIdEl = document.getElementById('form-income-editing-transfer-id');
+      if (editTrIdEl) editTrIdEl.value = tr.id;
+      const editBannerEl = document.getElementById('form-income-edit-banner');
+      if (editBannerEl) editBannerEl.classList.remove('hidden');
+
+      const normDate = (typeof window.normalizeCalendarDateKey === 'function')
+        ? window.normalizeCalendarDateKey(tr.date)
+        : tr.date;
+      const dateInput = document.getElementById('form-txn-date');
+      const amountInput = document.getElementById('form-txn-amount');
+      const descInput = document.getElementById('form-txn-desc');
+      if (dateInput) dateInput.value = normDate || '';
+      if (amountInput) amountInput.value = tr.amount || '';
+      if (descInput) descInput.value = tr.notes || '';
+
+      if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+      const toSel = document.getElementById('form-txn-account');
+      if (toSel) toSel.value = tr.toId || tr.toAccountId || '';
+      const fromSel = document.getElementById('form-income-from-account');
+      if (fromSel) fromSel.value = tr.fromId || tr.fromAccountId || '';
+
+      const scopeSel = document.getElementById('form-income-scope');
+      if (scopeSel) {
+        scopeSel.value = (typeof window.resolveIncomingTransferScope === 'function')
+          ? window.resolveIncomingTransferScope(tr)
+          : 'same_workspace';
+        scopeSel.dataset.userSelected = '1';
+      }
+
+      const pairedFeeTxn = (window.transactions || []).find(t =>
+        t && t.isInstaPayFee && (
+          t.linkedTransferId === id ||
+          (tr.linkedFeeTxnId && t.id === tr.linkedFeeTxnId) ||
+          (tr.transferGroupId && t.transferGroupId === tr.transferGroupId)
+        )
+      );
+      const existingFee = pairedFeeTxn ? (parseFloat(pairedFeeTxn.amount) || 0) : (parseFloat(tr.fee) || 0);
+      const feeEl = document.getElementById('form-income-fee');
+      if (feeEl) {
+        feeEl.value = existingFee > 0 ? existingFee.toFixed(2) : '0';
+        feeEl.dataset.userEdited = '1';
+      }
+      if (typeof window.syncIncomingScopeConditionalUI === 'function') {
+        window.syncIncomingScopeConditionalUI('form');
+      }
+      if (typeof window.applyIncomingScopeI18n === 'function') {
+        window.applyIncomingScopeI18n();
+      }
+      return;
+    }
 
     if (typeof window.switchView === 'function') window.switchView('transactions');
     if (typeof window.setFormType === 'function') window.setFormType('transfer');
@@ -2116,6 +2181,12 @@
             const extraRef = tr.targetWorkspaceId || tr.externalWalletRef || '';
             condChip = `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300">${escHtml(extraRef ? `${scopeLbl}: ${extraRef}` : scopeLbl)}</span>`;
           }
+          const dirChip = tr.direction === 'incoming'
+            ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">${isArTr ? '↓ وارد' : '↓ Incoming'}</span>`
+            : '';
+          if (tr.incomingScope === 'same_workspace' && !condChip) {
+            condChip = `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300">${isArTr ? 'نفس مساحة العمل' : 'Same Workspace'}</span>`;
+          }
           return `
           <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 text-xs min-w-0">
             <div class="flex items-center gap-3 min-w-0">
@@ -2125,13 +2196,14 @@
                   <span class="truncate">${escHtml(tr.fromLabel || tr.fromId)}</span>
                   <span class="text-slate-400">➜</span>
                   <span class="text-blue-600 dark:text-blue-400 font-extrabold truncate">${escHtml(tr.toLabel || tr.toId)}</span>
+                  ${dirChip}
                   ${hoChip}
                   ${condChip}
                 </div>
                 <div class="text-[10px] text-slate-400 font-semibold mt-0.5 flex items-center gap-2 flex-wrap">
                   <span>📅 ${escHtml(tr.date || 'N/A')}</span>
                   <span>• Method: ${escHtml(tr.method || 'Transfer')}</span>
-                  ${tr.fee > 0 ? `<span class="text-amber-600 font-bold">(Fee: EGP ${parseFloat(tr.fee).toFixed(2)})</span>` : ''}
+                  ${tr.fee > 0 ? `<span data-privacy-field="money" dir="ltr" class="text-amber-600 font-bold">(Fee: EGP ${parseFloat(tr.fee).toFixed(2)})</span>` : ''}
                   ${tr.notes ? `<span class="truncate max-w-[220px]">• "${escHtml(tr.notes)}"</span>` : ''}
                 </div>
               </div>

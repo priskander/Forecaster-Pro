@@ -273,6 +273,8 @@ function fpLocalDateKey(date) {
     "Freelance": { pct: 15, color: "#06b6d4" },
     "Investments": { pct: 10, color: "#8b5cf6" },
     "Gifts": { pct: 3, color: "#ec4899" },
+    "Reimbursement / Refund": { pct: 0, color: "#14b8a6" },
+    "Loan / Gift": { pct: 0, color: "#f59e0b" },
     "Others": { pct: 2, color: "#64748b" }
   };
 
@@ -923,6 +925,46 @@ function fpLocalDateKey(date) {
 
   window.isLedgerAccountedTransaction = function(t) {
     return window.isSettledTransaction(t) && !t.isHandoffClearing;
+  };
+
+  window.VALID_INCOMING_SCOPES = ['same_workspace', 'another_workspace', 'external'];
+
+  window.resolveIncomingTransferScope = function(record) {
+    if (!record || typeof record !== 'object') return 'external';
+    const raw = String(record.incomingScope || '').trim().toLowerCase();
+    if (window.VALID_INCOMING_SCOPES.includes(raw)) return raw;
+    const isTransferRow = Boolean(
+      record.isTransfer === true ||
+      String(record.type || '').toLowerCase() === 'transfer' ||
+      (record.fromId && record.toId && !record.type)
+    );
+    if (isTransferRow) {
+      const wScope = String(record.walletScope || '').trim().toLowerCase();
+      if (window.VALID_INCOMING_SCOPES.includes(wScope)) return wScope;
+      return 'same_workspace';
+    }
+    const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(record.category) : String(record.category || '').trim();
+    if (record.isCrossWorkspaceTransferIn === true || /^internal\s*\/\s*workspace\s*transfer$/i.test(cleanCat)) {
+      return 'another_workspace';
+    }
+    return 'external';
+  };
+
+  window.isCrossWorkspaceTransferInTransaction = function(t) {
+    if (!t || typeof t !== 'object') return false;
+    if (t.isCrossWorkspaceTransferIn === true) return true;
+    const rawScope = String(t.incomingScope || '').trim().toLowerCase();
+    if (rawScope === 'another_workspace' && String(t.type || '').toLowerCase() === 'income') return true;
+    const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(t.category) : String(t.category || '').trim();
+    return /^internal\s*\/\s*workspace\s*transfer$/i.test(cleanCat);
+  };
+
+  window.isExternalEarnedIncomeTransaction = function(t) {
+    if (!t || typeof t !== 'object') return false;
+    if (String(t.type || '').toLowerCase() !== 'income') return false;
+    if (window.isCrossWorkspaceTransferInTransaction(t)) return false;
+    if (String(t.incomingScope || '').trim().toLowerCase() === 'same_workspace') return false;
+    return true;
   };
 
   window.isCreditCardAccount = function(accOrId) {
@@ -1982,6 +2024,9 @@ function fpLocalDateKey(date) {
     "Freelance": "💻",
     "Investments": "📈",
     "Gifts": "🎁",
+    "Reimbursement / Refund": "↩️",
+    "Loan / Gift": "🤝",
+    "Internal / Workspace Transfer": "🔁",
     "Spare Parts": "🧰",
     "Hardware": "🛠️",
     "General": "🏷️"
@@ -2035,6 +2080,9 @@ function fpLocalDateKey(date) {
     "Freelance": ["Client Projects", "Consulting", "Retainer Work"],
     "Investments": ["Stock Dividends", "Interest", "Rental Yield", "Capital Gain"],
     "Gifts": ["Family Support", "Holiday Gifts", "Prizes & Grants"],
+    "Reimbursement / Refund": ["Expense Reimbursement", "Store Refund", "Insurance Claim", "Shared Bill Split"],
+    "Loan / Gift": ["Personal Loan Received", "Family Gift", "Occasion Gift", "Cash Advance"],
+    "Internal / Workspace Transfer": ["Cross-Workspace Transfer In", "Workspace Settlement"],
     "General": ["General"]
   };
 
@@ -2175,6 +2223,9 @@ function fpLocalDateKey(date) {
         'Freelance': 'عمل حر',
         'Investments': 'استثمارات',
         'Gifts': 'هدايا',
+        'Reimbursement / Refund': 'استرداد / تعويض',
+        'Loan / Gift': 'سلفة / هدية',
+        'Internal / Workspace Transfer': 'تحويل داخلي / بين مساحات العمل',
         'Spare Parts': 'قطع غيار',
         'Hardware': 'أدوات ومعدات',
         'General': 'عام',
@@ -2387,6 +2438,16 @@ function fpLocalDateKey(date) {
         'Family Support': 'دعم عائلي',
         'Holiday Gifts': 'هدايا أعياد',
         'Prizes & Grants': 'جوائز ومنح',
+        'Expense Reimbursement': 'استرداد مصروفات',
+        'Store Refund': 'استرجاع مشتريات',
+        'Insurance Claim': 'مطالبة تأمين',
+        'Shared Bill Split': 'تسوية فاتورة مشتركة',
+        'Personal Loan Received': 'سلفة شخصية مستلمة',
+        'Family Gift': 'هدية عائلية',
+        'Occasion Gift': 'هدية مناسبة',
+        'Cash Advance': 'دفعة مقدمة',
+        'Cross-Workspace Transfer In': 'تحويل وارد من مساحة عمل أخرى',
+        'Workspace Settlement': 'تسوية مساحة عمل',
         'General': 'عام'
       };
       if (arSubMap[cleanSub]) return arSubMap[cleanSub];
@@ -2757,7 +2818,7 @@ function fpLocalDateKey(date) {
   };
 
   window.incomeCategoriesForPropertyRole = function() {
-    const base = ["Salary", "Freelance", "Investments", "Gifts", "Others"];
+    const base = ["Salary", "Freelance", "Investments", "Gifts", "Reimbursement / Refund", "Loan / Gift", "Others"];
     const role = window.getPropertyRole();
     if (role === 'landlord' || role === 'both') return ["Rental Income", ...base];
     return base;
@@ -2921,6 +2982,22 @@ function fpLocalDateKey(date) {
       window.syncUnifiedPurchaseAccountState();
     }
 
+    if (type !== 'income') {
+      const incEditTrId = document.getElementById('form-income-editing-transfer-id');
+      if (incEditTrId) incEditTrId.value = '';
+      const incEditBanner = document.getElementById('form-income-edit-banner');
+      if (incEditBanner) incEditBanner.classList.add('hidden');
+    }
+    const lblFormAcc = document.getElementById('lbl-form-txn-account');
+    if (lblFormAcc) {
+      const isArLbl = (window.getAppLanguageSafe ? window.getAppLanguageSafe() : 'en') === 'ar';
+      lblFormAcc.textContent = type === 'income'
+        ? (isArLbl ? 'الحساب المستلم' : 'Receiving Account')
+        : (isArLbl ? 'حساب الدفع' : 'Payment Account');
+    }
+    if (typeof window.syncIncomingScopeConditionalUI === 'function') {
+      window.syncIncomingScopeConditionalUI('form', { forceHideAll: type !== 'income' });
+    }
     if (typeof window.toggleExpenseInstaPayFeeVisibility === 'function') {
       window.toggleExpenseInstaPayFeeVisibility();
     }
@@ -4749,6 +4826,699 @@ function fpLocalDateKey(date) {
         sel.options[1].textContent = isAr ? 'تسجيل كصرف / تدفق خارجي' : 'Record as Outflow / Expense';
       }
     });
+    if (typeof window.applyIncomingScopeI18n === 'function') {
+      window.applyIncomingScopeI18n();
+    }
+  };
+
+  /* =========================================================================
+   * INCOMING TRANSFER SCOPE HELPERS (Same Workspace / Another Workspace / External)
+   * Mirrors outgoing transfer scope UX, accounting, fee linking, and dedupe rules.
+   * ========================================================================= */
+  window.getIncomingScopeIds = function(scope) {
+    if (scope === 'modal') {
+      return {
+        wrap: 'modal-income-scope-wrap',
+        scopeEl: 'modal-income-scope',
+        hintEl: 'modal-income-scope-hint',
+        fromWrap: 'modal-income-from-wrap',
+        fromEl: 'modal-income-from-account',
+        toEl: 'input-account',
+        wsWrap: 'modal-income-ws-wrap',
+        wsSelEl: 'modal-income-ws-select',
+        wsInputEl: 'modal-income-source-ws',
+        handoffWrap: 'modal-income-handoff-wrap',
+        handoffSelEl: 'modal-income-handoff-select',
+        feeWrap: 'modal-income-fee-wrap',
+        feeEl: 'modal-income-fee',
+        catWrap: 'wrapper-category',
+        subcatWrap: null,
+        descEl: 'input-desc',
+        dateEl: 'input-date',
+        amountEl: 'input-amount',
+        accountLblEl: 'lbl-modal-txn-account'
+      };
+    }
+    if (scope === 'edit') {
+      return {
+        wrap: 'edit-income-scope-wrap',
+        scopeEl: 'edit-income-scope',
+        hintEl: 'edit-income-scope-hint',
+        fromWrap: 'edit-income-from-wrap',
+        fromEl: 'edit-income-from-account',
+        toEl: 'edit-income-account',
+        wsWrap: 'edit-income-ws-wrap',
+        wsSelEl: 'edit-income-ws-select',
+        wsInputEl: 'edit-income-source-ws',
+        handoffWrap: 'edit-income-handoff-wrap',
+        handoffSelEl: 'edit-income-handoff-select',
+        feeWrap: 'edit-income-fee-wrap',
+        feeEl: 'edit-income-fee',
+        catWrap: 'edit-income-category-wrap',
+        subcatWrap: 'edit-income-subcategory-wrap',
+        descEl: 'edit-income-desc',
+        dateEl: 'edit-income-date',
+        amountEl: 'edit-income-amount',
+        accountLblEl: 'lbl-edit-income-account'
+      };
+    }
+    return {
+      wrap: 'form-income-scope-wrap',
+      scopeEl: 'form-income-scope',
+      hintEl: 'form-income-scope-hint',
+      fromWrap: 'form-income-from-wrap',
+      fromEl: 'form-income-from-account',
+      toEl: 'form-txn-account',
+      wsWrap: 'form-income-ws-wrap',
+      wsSelEl: 'form-income-ws-select',
+      wsInputEl: 'form-income-source-ws',
+      handoffWrap: 'form-income-handoff-wrap',
+      handoffSelEl: 'form-income-handoff-select',
+      feeWrap: 'form-income-fee-wrap',
+      feeEl: 'form-income-fee',
+      catWrap: 'form-txn-category-wrap',
+      subcatWrap: 'form-txn-subcategory-wrap',
+      descEl: 'form-txn-desc',
+      dateEl: 'form-txn-date',
+      amountEl: 'form-txn-amount',
+      accountLblEl: 'lbl-form-txn-account'
+    };
+  };
+
+  window.getIncomingScopeHintText = function(incomingScope, isAr) {
+    if (incomingScope === 'same_workspace') {
+      return isAr
+        ? 'ينقل الأموال داخل نفس مساحة العمل — لا يؤثر على إجمالي الدخل.'
+        : 'Moves funds inside this workspace — does not affect total income.';
+    }
+    if (incomingScope === 'another_workspace') {
+      return isAr
+        ? 'يُضاف رصيد للحساب المستلم كتحويل وارد من مساحة عمل أخرى — لا يُحتسب ضمن الدخل الخارجي.'
+        : 'Credits the receiving account as Cross-Workspace Transfer In — excluded from external earned income.';
+    }
+    return isAr
+      ? 'يزيد من إجمالي دخل مساحة العمل ورصيد الحساب المستلم.'
+      : 'Increases both workspace income and receiving account balance.';
+  };
+
+  window.populateIncomingWorkspaceOptions = function(scope) {
+    const ids = window.getIncomingScopeIds(scope);
+    const selEl = document.getElementById(ids.wsSelEl);
+    const inputEl = document.getElementById(ids.wsInputEl);
+    if (!selEl || !inputEl) return;
+
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const user = (window.ForecasterAuth && typeof window.ForecasterAuth.getUser === 'function')
+      ? window.ForecasterAuth.getUser()
+      : null;
+    const currentOrgId = String(user?.organizationId || user?.vaultId || '').trim();
+    const memberships = Array.isArray(user?.memberships) ? user.memberships : [];
+    const otherWorkspaces = memberships.filter(m => m && m.organizationId && String(m.organizationId).trim() !== currentOrgId);
+
+    if (otherWorkspaces.length === 0) {
+      selEl.classList.add('hidden');
+      inputEl.classList.remove('hidden');
+      return;
+    }
+
+    const prevSel = selEl.value;
+    const prevInput = (inputEl.value || '').trim();
+    const chooseLbl = isAr ? 'اختر مساحة العمل المرسِلة...' : 'Select source workspace...';
+    const manualLbl = isAr ? 'إدخال معرّف / اسم مساحة عمل يدوياً...' : 'Other / Enter Workspace ID manually...';
+    let html = `<option value="">${chooseLbl}</option>`;
+    otherWorkspaces.forEach((m) => {
+      const oid = String(m.organizationId).trim();
+      const oname = m.organizationName ? `${m.organizationName} (${oid.slice(0, 8)})` : oid;
+      const escId = window.escapeHtml ? window.escapeHtml(oid) : oid;
+      const escName = window.escapeHtml ? window.escapeHtml(oname) : oname;
+      html += `<option value="${escId}">${escName}</option>`;
+    });
+    html += `<option value="__manual__">${manualLbl}</option>`;
+    if (selEl.innerHTML !== html) selEl.innerHTML = html;
+    selEl.classList.remove('hidden');
+
+    if (prevInput && otherWorkspaces.some(m => String(m.organizationId).trim() === prevInput)) {
+      selEl.value = prevInput;
+      inputEl.classList.add('hidden');
+    } else if (prevInput) {
+      selEl.value = '__manual__';
+      inputEl.classList.remove('hidden');
+    } else if (prevSel && Array.from(selEl.options).some(o => o.value === prevSel)) {
+      selEl.value = prevSel;
+      inputEl.classList.toggle('hidden', prevSel !== '__manual__');
+    } else {
+      selEl.value = '';
+      inputEl.classList.add('hidden');
+    }
+  };
+
+  window.onIncomingWorkspaceSelectChange = function(scope) {
+    const ids = window.getIncomingScopeIds(scope);
+    const selEl = document.getElementById(ids.wsSelEl);
+    const inputEl = document.getElementById(ids.wsInputEl);
+    if (!selEl || !inputEl) return;
+    if (selEl.value === '__manual__') {
+      inputEl.classList.remove('hidden');
+      if (Array.from(selEl.options).some(o => o.value === inputEl.value)) {
+        inputEl.value = '';
+      }
+      inputEl.focus();
+    } else {
+      inputEl.classList.add('hidden');
+      inputEl.value = selEl.value || '';
+    }
+  };
+
+  window.populateIncomingPendingHandoffOptions = function(scope, currentLinkedId) {
+    const ids = window.getIncomingScopeIds(scope);
+    const wrapEl = document.getElementById(ids.handoffWrap);
+    const selEl = document.getElementById(ids.handoffSelEl);
+    if (!selEl) return;
+
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const pendingList = (window.transactions || []).filter(t =>
+      t &&
+      t.handoff &&
+      typeof t.handoff === 'object' &&
+      (
+        String(t.handoff.status || '').toLowerCase() === 'pending_confirmation' ||
+        (currentLinkedId && t.id === currentLinkedId)
+      )
+    );
+
+    if (pendingList.length === 0) {
+      selEl.innerHTML = `<option value="">${isAr ? 'لا توجد تسليمات معلقة' : 'No pending handoffs'}</option>`;
+      if (wrapEl) wrapEl.classList.add('hidden');
+      return;
+    }
+
+    const prevVal = currentLinkedId || selEl.value || '';
+    const noneLbl = isAr ? 'بدون ربط (اختياري)' : 'None (Optional — do not link)';
+    let html = `<option value="">${noneLbl}</option>`;
+    pendingList.forEach(t => {
+      const amt = (parseFloat(t.amount) || 0).toFixed(2);
+      const who = t.handoff?.recipientName || t.description || t.id;
+      const dt = t.date || '';
+      const statusTxt = String(t.handoff?.status || '').toLowerCase() === 'pending_confirmation'
+        ? (isAr ? 'معلق' : 'Pending')
+        : (isAr ? 'مرتبط' : 'Linked');
+      const label = `${who} — EGP ${amt}${dt ? ` (${dt})` : ''} [${statusTxt}]`;
+      const escId = window.escapeHtml ? window.escapeHtml(t.id) : t.id;
+      const escLbl = window.escapeHtml ? window.escapeHtml(label) : label;
+      html += `<option value="${escId}">${escLbl}</option>`;
+    });
+    if (selEl.innerHTML !== html) selEl.innerHTML = html;
+    if (prevVal && Array.from(selEl.options).some(o => o.value === prevVal)) {
+      selEl.value = prevVal;
+    }
+    if (wrapEl) wrapEl.classList.remove('hidden');
+  };
+
+  window.onIncomingScopeChange = function(scope) {
+    const ids = window.getIncomingScopeIds(scope);
+    const scopeEl = document.getElementById(ids.scopeEl);
+    if (scopeEl) scopeEl.dataset.userSelected = '1';
+    window.syncIncomingScopeConditionalUI(scope);
+  };
+
+  window.setIncomingFeePreset = function(scope, val) {
+    const ids = window.getIncomingScopeIds(scope);
+    const feeEl = document.getElementById(ids.feeEl);
+    if (!feeEl) return;
+    const num = Math.max(0, Number(val) || 0);
+    feeEl.value = num === 0 ? '0' : num.toFixed(2);
+    feeEl.dataset.userEdited = '1';
+  };
+
+  window.syncIncomingScopeConditionalUI = function(scope, opts = {}) {
+    const ids = window.getIncomingScopeIds(scope);
+    const wrap = document.getElementById(ids.wrap);
+    if (!wrap) return;
+
+    if (opts.forceHideAll) {
+      wrap.classList.add('hidden');
+      return;
+    }
+
+    wrap.classList.remove('hidden');
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const scopeEl = document.getElementById(ids.scopeEl);
+    const rawVal = scopeEl?.value || 'external';
+    const incomingScope = window.VALID_INCOMING_SCOPES.includes(rawVal) ? rawVal : 'external';
+    if (scopeEl && scopeEl.value !== incomingScope) scopeEl.value = incomingScope;
+
+    const hintEl = document.getElementById(ids.hintEl);
+    if (hintEl) {
+      hintEl.textContent = window.getIncomingScopeHintText(incomingScope, isAr);
+      if (incomingScope === 'same_workspace') {
+        hintEl.className = 'text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300';
+      } else if (incomingScope === 'another_workspace') {
+        hintEl.className = 'text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300';
+      } else {
+        hintEl.className = 'text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300';
+      }
+    }
+
+    const fromWrap = document.getElementById(ids.fromWrap);
+    const wsWrap = document.getElementById(ids.wsWrap);
+    const handoffWrap = document.getElementById(ids.handoffWrap);
+    const catWrap = ids.catWrap ? document.getElementById(ids.catWrap) : null;
+    const subcatWrap = ids.subcatWrap ? document.getElementById(ids.subcatWrap) : null;
+
+    const isSame = incomingScope === 'same_workspace';
+    const isAnother = incomingScope === 'another_workspace';
+    const isExternal = incomingScope === 'external';
+
+    if (fromWrap) fromWrap.classList.toggle('hidden', !isSame);
+    if (wsWrap) wsWrap.classList.toggle('hidden', !isAnother);
+
+    if (isSame) {
+      if (typeof window.populateAccountSelects === 'function') {
+        const fromSel = document.getElementById(ids.fromEl);
+        const prevFrom = fromSel?.value || '';
+        const toId = document.getElementById(ids.toEl)?.value || '';
+        window.populateAccountSelects();
+        if (fromSel) {
+          if (prevFrom && Array.from(fromSel.options).some(o => o.value === prevFrom)) {
+            fromSel.value = prevFrom;
+          } else if (toId && fromSel.value === toId) {
+            const alt = Array.from(fromSel.options).find(o => o.value && o.value !== toId && o.value !== 'external_handoff');
+            if (alt) fromSel.value = alt.value;
+          }
+        }
+      }
+    }
+
+    if (isAnother) {
+      window.populateIncomingWorkspaceOptions(scope);
+      window.populateIncomingPendingHandoffOptions(scope, opts.linkedPendingHandoffTxnId || '');
+    } else if (handoffWrap) {
+      handoffWrap.classList.add('hidden');
+    }
+
+    if (catWrap) catWrap.classList.toggle('hidden', !isExternal);
+    if (subcatWrap) subcatWrap.classList.toggle('hidden', !isExternal);
+    const catSel = catWrap ? catWrap.querySelector('select') : null;
+    if (catSel) catSel.required = isExternal;
+
+    const descEl = document.getElementById(ids.descEl);
+    if (descEl && scope === 'modal') {
+      descEl.required = isExternal;
+    }
+
+    const feeEl = document.getElementById(ids.feeEl);
+    if (feeEl && feeEl.dataset.userEdited !== '1' && feeEl.value === '') {
+      feeEl.value = '0';
+    }
+  };
+
+  window.resetIncomingScopeFields = function(scope) {
+    const ids = window.getIncomingScopeIds(scope);
+    const scopeEl = document.getElementById(ids.scopeEl);
+    if (scopeEl) {
+      scopeEl.value = 'external';
+      delete scopeEl.dataset.userSelected;
+    }
+    const wsSel = document.getElementById(ids.wsSelEl);
+    if (wsSel) wsSel.value = '';
+    const wsInp = document.getElementById(ids.wsInputEl);
+    if (wsInp) wsInp.value = '';
+    const hoSel = document.getElementById(ids.handoffSelEl);
+    if (hoSel) hoSel.value = '';
+    const feeEl = document.getElementById(ids.feeEl);
+    if (feeEl) {
+      feeEl.value = '';
+      delete feeEl.dataset.userEdited;
+    }
+    if (scope === 'form') {
+      const editTrId = document.getElementById('form-income-editing-transfer-id');
+      if (editTrId) editTrId.value = '';
+      const editBanner = document.getElementById('form-income-edit-banner');
+      if (editBanner) editBanner.classList.add('hidden');
+    }
+  };
+
+  window.extractIncomingScopePayload = function(scope) {
+    const ids = window.getIncomingScopeIds(scope);
+    const rawScope = document.getElementById(ids.scopeEl)?.value || 'external';
+    const incomingScope = window.VALID_INCOMING_SCOPES.includes(rawScope) ? rawScope : 'external';
+    const fromAccountId = incomingScope === 'same_workspace'
+      ? (document.getElementById(ids.fromEl)?.value || '')
+      : '';
+    const wsSelVal = document.getElementById(ids.wsSelEl)?.value || '';
+    const wsInputVal = (document.getElementById(ids.wsInputEl)?.value || '').trim();
+    const sourceWorkspaceId = incomingScope === 'another_workspace'
+      ? ((wsSelVal && wsSelVal !== '__manual__') ? wsSelVal : wsInputVal)
+      : '';
+    const linkedPendingHandoffTxnId = incomingScope === 'another_workspace'
+      ? (document.getElementById(ids.handoffSelEl)?.value || '')
+      : '';
+    const feeEl = document.getElementById(ids.feeEl);
+    const rawFee = (feeEl && feeEl.value !== '') ? parseFloat(feeEl.value) : 0;
+    const fee = (Number.isFinite(rawFee) && rawFee > 0) ? Number(rawFee.toFixed(2)) : 0;
+
+    let sourceWorkspaceName = '';
+    if (sourceWorkspaceId && window.ForecasterAuth && typeof window.ForecasterAuth.getUser === 'function') {
+      const user = window.ForecasterAuth.getUser();
+      const match = (user?.memberships || []).find(m => m && String(m.organizationId || '').trim() === sourceWorkspaceId);
+      if (match && match.organizationName) sourceWorkspaceName = String(match.organizationName).trim();
+    }
+
+    return {
+      incomingScope,
+      fromAccountId,
+      sourceWorkspaceId,
+      sourceWorkspaceName,
+      linkedPendingHandoffTxnId,
+      fee
+    };
+  };
+
+  window.applyIncomingScopeI18n = function() {
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const setT = (id, ar, en) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = isAr ? ar : en;
+    };
+
+    const formTypeVal = document.getElementById('form-txn-type')?.value || 'expense';
+    setT('lbl-form-txn-account', formTypeVal === 'income' ? 'الحساب المستلم' : 'حساب الدفع', formTypeVal === 'income' ? 'Receiving Account' : 'Payment Account');
+    const modalTypeVal = document.querySelector('input[name="entry-type"]:checked')?.value || 'expense';
+    setT('lbl-modal-txn-account', modalTypeVal === 'income' ? 'الحساب المستلم' : 'حساب الدفع', modalTypeVal === 'income' ? 'Receiving Account' : 'Payment Account');
+    setT('lbl-edit-income-account', 'الحساب المستلم', 'Receiving Account');
+    setT('lbl-form-income-edit-banner', 'تعديل تحويل وارد', 'Editing Incoming Transfer');
+    setT('btn-form-income-cancel-edit', 'إلغاء', 'Cancel');
+
+    ['form', 'modal', 'edit'].forEach((sc) => {
+      const ids = window.getIncomingScopeIds(sc);
+      setT(`lbl-${sc}-income-scope`, 'نطاق التحويل الوارد', 'Incoming Transfer Scope');
+      setT(`lbl-${sc}-income-from`, 'من حساب (المرسِل في نفس مساحة العمل)', 'From Account (Sender in Workspace)');
+      setT(`btn-${sc}-income-fee-zero`, 'إلغاء الرسوم (0)', 'Cancel fee (0)');
+
+      const wsLbl = document.getElementById(`lbl-${sc}-income-source-ws`);
+      if (wsLbl) {
+        wsLbl.innerHTML = isAr
+          ? 'مساحة العمل المرسِلة <span class="font-normal text-[10px] text-slate-400">(اختياري)</span>'
+          : 'Source Workspace <span class="font-normal text-[10px] text-slate-400">(Optional)</span>';
+      }
+      const hoLbl = document.getElementById(`lbl-${sc}-income-handoff`);
+      if (hoLbl) {
+        hoLbl.innerHTML = isAr
+          ? 'ربط بتسليم معلق من مساحة عمل أخرى <span class="font-normal text-[10px] text-slate-400">(اختياري)</span>'
+          : 'Link Pending Cross-Workspace Handoff <span class="font-normal text-[10px] text-slate-400">(Optional)</span>';
+      }
+      const feeLbl = document.getElementById(`lbl-${sc}-income-fee`);
+      if (feeLbl) {
+        feeLbl.innerHTML = isAr
+          ? 'رسوم الاستلام (ج.م) <span class="font-normal text-[10px] text-slate-400">(اختياري • 0 = بدون رسوم)</span>'
+          : 'Receiving Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(Optional • 0 = no fee)</span>';
+      }
+
+      const wsInp = document.getElementById(ids.wsInputEl);
+      if (wsInp) wsInp.placeholder = isAr ? 'معرّف أو اسم مساحة العمل المرسِلة...' : 'Source workspace ID or name...';
+
+      const scopeSel = document.getElementById(ids.scopeEl);
+      if (scopeSel && scopeSel.options.length >= 3) {
+        Array.from(scopeSel.options).forEach((opt) => {
+          if (opt.value === 'same_workspace') {
+            opt.textContent = isAr ? 'نفس مساحة العمل (تحويل داخلي)' : 'Same Workspace (Internal Transfer)';
+          } else if (opt.value === 'another_workspace') {
+            opt.textContent = isAr ? 'مساحة عمل أخرى (تحويل وارد)' : 'Another Workspace (Transfer In)';
+          } else if (opt.value === 'external') {
+            opt.textContent = isAr ? 'خارجي (دخل)' : 'External (Income)';
+          }
+        });
+      }
+
+      const wrap = document.getElementById(ids.wrap);
+      if (wrap && !wrap.classList.contains('hidden')) {
+        window.syncIncomingScopeConditionalUI(sc);
+      }
+    });
+  };
+
+  window.upsertLinkedFeeForIncomingTxn = function(mainTxn, feeAmount, opts = {}) {
+    if (!mainTxn || !mainTxn.id) return null;
+    if (!Array.isArray(window.transactions)) window.transactions = [];
+    const fee = (Number.isFinite(Number(feeAmount)) && Number(feeAmount) > 0)
+      ? Number(Number(feeAmount).toFixed(2))
+      : 0;
+    const isDemoSession = Boolean(typeof window.isDemoUser === 'function' && window.isDemoUser());
+    const matchingFeeTxns = window.transactions.filter(t =>
+      t && t.id !== mainTxn.id && t.isInstaPayFee && (
+        t.linkedMainTxnId === mainTxn.id ||
+        (mainTxn.transferGroupId && t.transferGroupId === mainTxn.transferGroupId)
+      )
+    );
+
+    if (fee <= 0) {
+      if (matchingFeeTxns.length > 0) {
+        const feeIdSet = new Set(matchingFeeTxns.map(t => t.id));
+        if (window.ForecasterStorageLifecycle) {
+          if (typeof window.ForecasterStorageLifecycle.markPendingReversal === 'function') {
+            feeIdSet.forEach(fid => window.ForecasterStorageLifecycle.markPendingReversal('txn', fid));
+          }
+          if (typeof window.ForecasterStorageLifecycle.recordDeletedIds === 'function') {
+            window.ForecasterStorageLifecycle.recordDeletedIds('txn', Array.from(feeIdSet));
+          }
+        }
+        window.transactions = window.transactions.filter(t => !t || !feeIdSet.has(t.id));
+        if (!isDemoSession && window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+          feeIdSet.forEach(fid => window.ForecasterSupabase.deleteTransaction(fid));
+        }
+      }
+      mainTxn.instaPayFeeAmount = 0;
+      delete mainTxn.transferGroupId;
+      return null;
+    }
+
+    const groupId = mainTxn.transferGroupId || ('ipg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+    const accId = mainTxn.paymentMethodId || mainTxn.accountId || '';
+    const subcat = opts.subcategory || 'Receiving Transfer Fee';
+    const desc = window.sanitizeSensitiveMetadataText(
+      opts.description || `Transfer fee for incoming deposit: ${mainTxn.description || mainTxn.id}`,
+      260
+    );
+    let feeTxn = null;
+    if (matchingFeeTxns.length > 0) {
+      feeTxn = matchingFeeTxns[0];
+      feeTxn.date = mainTxn.date;
+      feeTxn.category = 'Bank & Transfer Fees';
+      feeTxn.subcategory = subcat;
+      feeTxn.icon = window.getCategoryIcon ? window.getCategoryIcon('Bank & Transfer Fees') : '💸';
+      feeTxn.amount = fee;
+      feeTxn.description = desc;
+      feeTxn.type = 'expense';
+      feeTxn.status = 'confirmed';
+      feeTxn.accountId = accId;
+      feeTxn.paymentMethodId = accId;
+      feeTxn.transferGroupId = groupId;
+      feeTxn.linkedMainTxnId = mainTxn.id;
+      feeTxn.isInstaPayFee = true;
+      feeTxn.feeSourceMethod = 'Incoming Transfer';
+      if (matchingFeeTxns.length > 1) {
+        const extraIds = new Set(matchingFeeTxns.slice(1).map(t => t.id));
+        window.transactions = window.transactions.filter(t => !t || !extraIds.has(t.id));
+        if (!isDemoSession && window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+          extraIds.forEach(fid => window.ForecasterSupabase.deleteTransaction(fid));
+        }
+      }
+    } else {
+      feeTxn = window.normalizeTransactionPaymentAccount({
+        id: 'tx_fee_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        date: mainTxn.date,
+        category: 'Bank & Transfer Fees',
+        subcategory: subcat,
+        icon: window.getCategoryIcon ? window.getCategoryIcon('Bank & Transfer Fees') : '💸',
+        amount: fee,
+        description: desc,
+        type: 'expense',
+        status: 'confirmed',
+        purchaseMode: 'direct',
+        accountId: accId,
+        paymentMethodId: accId,
+        transferGroupId: groupId,
+        linkedMainTxnId: mainTxn.id,
+        isInstaPayFee: true,
+        feeSourceMethod: 'Incoming Transfer'
+      });
+      window.transactions.push(feeTxn);
+    }
+    mainTxn.transferGroupId = groupId;
+    mainTxn.instaPayFeeAmount = fee;
+    if (!isDemoSession && window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+      window.ForecasterSupabase.upsertTransaction(feeTxn);
+    }
+    return feeTxn;
+  };
+
+  window.recordIncomingTransfer = function(incomingData) {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast('Read-only access: Viewer role cannot modify workspace records.', 'error');
+      }
+      return null;
+    }
+
+    const data = incomingData || {};
+    const rawScope = String(data.incomingScope || 'external').trim().toLowerCase();
+    const incomingScope = window.VALID_INCOMING_SCOPES.includes(rawScope) ? rawScope : 'external';
+    const date = data.date || window.toLocalIsoDate(new Date());
+    const amount = parseFloat(data.amount) || 0;
+    const rawFee = parseFloat(data.fee);
+    const fee = (Number.isFinite(rawFee) && rawFee > 0) ? Number(rawFee.toFixed(2)) : 0;
+    const toId = String(data.toAccountId || data.accountId || '').trim();
+    const fromId = String(data.fromAccountId || data.fromId || '').trim();
+    const desc = String(data.description || data.notes || '').trim();
+    const isAr = window.getAppLanguageSafe() === 'ar';
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(isAr ? 'يرجى إدخال مبلغ صحيح أكبر من صفر.' : 'Please enter a valid amount greater than zero.', 'error');
+      }
+      return null;
+    }
+    if (!toId) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(isAr ? 'يرجى اختيار الحساب المستلم.' : 'Please select a receiving account.', 'error');
+      }
+      return null;
+    }
+
+    // 1. Same Workspace: Internal Account Transfer (does NOT count as Income)
+    if (incomingScope === 'same_workspace') {
+      if (!fromId) {
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast(isAr ? 'يرجى اختيار حساب المرسِل داخل نفس مساحة العمل.' : 'Please select a sender account in this workspace.', 'error');
+        }
+        return null;
+      }
+      if (fromId === toId) {
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast(isAr ? 'لا يمكن أن يكون حساب المرسِل هو نفسه الحساب المستلم.' : 'Sender and receiving accounts cannot be the same.', 'error');
+        }
+        return null;
+      }
+      const trRes = window.recordTransferWithOptionalInstaPayFee({
+        date,
+        fromId,
+        toId,
+        amount,
+        fee,
+        feeAccountId: toId,
+        method: data.method || 'Internal Account Transfer',
+        direction: 'incoming',
+        incomingScope: 'same_workspace',
+        notes: desc
+      });
+      if (!trRes) return null;
+      return { scope: 'same_workspace', transferEntry: trRes.transferEntry, feeTxn: trRes.feeTxn || null, mainTxn: null };
+    }
+
+    // 2. Another Workspace: Cross-Workspace Transfer In (credits balance, NOT external earned income)
+    if (incomingScope === 'another_workspace') {
+      const sourceWorkspaceId = window.sanitizeSensitiveMetadataText(String(data.sourceWorkspaceId || '').trim(), 100);
+      const sourceWorkspaceName = window.sanitizeSensitiveMetadataText(String(data.sourceWorkspaceName || '').trim(), 120);
+      const wsDisplay = sourceWorkspaceName || sourceWorkspaceId;
+      const linkedPendingHandoffTxnId = String(data.linkedPendingHandoffTxnId || '').trim();
+      let handoffMatch = null;
+      if (linkedPendingHandoffTxnId && Array.isArray(window.transactions)) {
+        const candidate = window.transactions.find(t =>
+          t && t.id === linkedPendingHandoffTxnId &&
+          t.handoff && typeof t.handoff === 'object' &&
+          String(t.handoff.status || '').toLowerCase() === 'pending_confirmation'
+        );
+        if (candidate) {
+          handoffMatch = {
+            linkedPendingHandoffTxnId: candidate.id,
+            recipientName: candidate.handoff.recipientName || '',
+            recipientRef: candidate.handoff.recipientRef || ''
+          };
+        }
+      }
+
+      const defaultDesc = wsDisplay
+        ? (isAr ? `تحويل وارد من مساحة عمل: ${wsDisplay}` : `Transfer In from workspace: ${wsDisplay}`)
+        : (isAr ? 'تحويل وارد من مساحة عمل أخرى' : 'Cross-Workspace Transfer In');
+
+      const entry = window.normalizeTransactionPaymentAccount({
+        id: 'tx_in_ws_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        date,
+        category: 'Internal / Workspace Transfer',
+        subcategory: 'Cross-Workspace Transfer In',
+        icon: window.getCategoryIcon ? window.getCategoryIcon('Internal / Workspace Transfer') : '🔁',
+        amount: Number(amount.toFixed(2)),
+        description: window.sanitizeSensitiveMetadataText(desc || defaultDesc, 260),
+        type: 'income',
+        status: 'confirmed',
+        confirmed: true,
+        purchaseMode: 'direct',
+        accountId: toId,
+        paymentMethodId: toId,
+        incomingScope: 'another_workspace',
+        transferDirection: 'incoming',
+        isCrossWorkspaceTransferIn: true,
+        ...(sourceWorkspaceId ? { sourceWorkspaceId } : {}),
+        ...(sourceWorkspaceName ? { sourceWorkspaceName } : {}),
+        ...(handoffMatch ? { linkedPendingHandoffTxnId: handoffMatch.linkedPendingHandoffTxnId, linkedHandoffRef: handoffMatch } : {}),
+        ...(data.notes && data.notes !== desc ? { notes: window.sanitizeSensitiveMetadataText(data.notes, 420) } : {}),
+        ...(Array.isArray(data.tags) && data.tags.length > 0 ? { tags: data.tags } : {})
+      });
+
+      if (!Array.isArray(window.transactions)) window.transactions = [];
+      window._lastAddedTxnId = entry.id;
+      window.transactions.push(entry);
+      const feeTxn = fee > 0
+        ? window.upsertLinkedFeeForIncomingTxn(entry, fee, {
+            subcategory: 'Cross-Workspace Transfer Fee',
+            description: `Transfer fee for cross-workspace deposit: ${entry.description}`
+          })
+        : null;
+
+      window.saveTransactionsDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+        window.ForecasterSupabase.upsertTransaction(entry);
+      }
+      return { scope: 'another_workspace', mainTxn: entry, feeTxn, transferEntry: null };
+    }
+
+    // 3. External: Standard Income (increases both workspace income and balance)
+    const rawCat = data.category || 'Others';
+    const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(rawCat) : rawCat;
+    const entry = window.normalizeTransactionPaymentAccount({
+      id: 'tx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      date,
+      category: cleanCat,
+      ...(data.subcategory ? { subcategory: data.subcategory } : {}),
+      icon: data.icon || (window.getCategoryIcon ? window.getCategoryIcon(cleanCat) : '🏷️'),
+      amount: Number(amount.toFixed(2)),
+      description: window.sanitizeSensitiveMetadataText(desc || `${cleanCat} Income`, 260),
+      type: 'income',
+      status: 'confirmed',
+      purchaseMode: 'direct',
+      accountId: toId,
+      paymentMethodId: toId,
+      incomingScope: 'external',
+      transferDirection: 'incoming',
+      ...(data.notes && data.notes !== desc ? { notes: window.sanitizeSensitiveMetadataText(data.notes, 420) } : {}),
+      ...(Array.isArray(data.tags) && data.tags.length > 0 ? { tags: data.tags } : {})
+    });
+
+    if (!Array.isArray(window.transactions)) window.transactions = [];
+    window._lastAddedTxnId = entry.id;
+    window.transactions.push(entry);
+    const feeTxn = fee > 0
+      ? window.upsertLinkedFeeForIncomingTxn(entry, fee, {
+          subcategory: 'Receiving Transfer Fee',
+          description: `Receiving fee for income: ${entry.description}`
+        })
+      : null;
+
+    window.saveTransactionsDatabase();
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+      window.ForecasterSupabase.upsertTransaction(entry);
+    }
+    return { scope: 'external', mainTxn: entry, feeTxn, transferEntry: null };
   };
 
   window.recordTransferWithOptionalInstaPayFee = function(transferData) {
@@ -4794,6 +5564,7 @@ function fpLocalDateKey(date) {
       atmBank: condMeta.atmBank
     });
 
+    const feeAccountId = transferData.feeAccountId || fromId;
     let feeTxn = null;
     if (fee > 0) {
       if (!Array.isArray(window.transactions)) window.transactions = [];
@@ -4806,8 +5577,8 @@ function fpLocalDateKey(date) {
         amount: Number(fee.toFixed(2)),
         description: window.sanitizeSensitiveMetadataText(feeMeta.description, 260),
         type: 'expense',
-        accountId: fromId,
-        paymentMethodId: fromId,
+        accountId: feeAccountId,
+        paymentMethodId: feeAccountId,
         transferGroupId: groupId,
         linkedTransferId: transferId,
         isInstaPayFee: true,
@@ -4822,6 +5593,11 @@ function fpLocalDateKey(date) {
       }
     }
 
+    const direction = transferData.direction === 'incoming' ? 'incoming' : undefined;
+    const incomingScope = (transferData.incomingScope && window.VALID_INCOMING_SCOPES.includes(transferData.incomingScope))
+      ? transferData.incomingScope
+      : undefined;
+
     const transferEntry = {
       id: transferId,
       date: date,
@@ -4834,6 +5610,9 @@ function fpLocalDateKey(date) {
       amount: Number(amount.toFixed(2)),
       fee: Number(fee.toFixed(2)),
       method: method,
+      ...(direction ? { direction } : {}),
+      ...(incomingScope ? { incomingScope } : {}),
+      ...(transferData.feeAccountId ? { feeAccountId: transferData.feeAccountId } : {}),
       ...condMeta,
       notes: (transferData.notes || '').trim() || `Transfer from ${fromLabel} to ${toLabel}`,
       transferGroupId: groupId,
@@ -4974,6 +5753,7 @@ function fpLocalDateKey(date) {
       )
     );
 
+    const feeAccountId = transferData.feeAccountId || oldTr.feeAccountId || (oldTr.direction === 'incoming' ? toId : fromId);
     let feeTxn = null;
     let groupId = oldTr.transferGroupId;
     if (fee > 0) {
@@ -4987,8 +5767,8 @@ function fpLocalDateKey(date) {
         feeTxn.amount = Number(fee.toFixed(2));
         feeTxn.description = window.sanitizeSensitiveMetadataText(feeMeta.description, 260);
         feeTxn.type = 'expense';
-        feeTxn.accountId = fromId;
-        feeTxn.paymentMethodId = fromId;
+        feeTxn.accountId = feeAccountId;
+        feeTxn.paymentMethodId = feeAccountId;
         feeTxn.transferGroupId = groupId;
         feeTxn.linkedTransferId = oldTr.id;
         feeTxn.isInstaPayFee = true;
@@ -5013,8 +5793,8 @@ function fpLocalDateKey(date) {
           amount: Number(fee.toFixed(2)),
           description: window.sanitizeSensitiveMetadataText(feeMeta.description, 260),
           type: 'expense',
-          accountId: fromId,
-          paymentMethodId: fromId,
+          accountId: feeAccountId,
+          paymentMethodId: feeAccountId,
           transferGroupId: groupId,
           linkedTransferId: oldTr.id,
           isInstaPayFee: true,
@@ -5049,6 +5829,11 @@ function fpLocalDateKey(date) {
     oldTr.amount = Number(amount.toFixed(2));
     oldTr.fee = Number(fee.toFixed(2));
     oldTr.method = method;
+    if (transferData.direction === 'incoming') {
+      oldTr.direction = 'incoming';
+      oldTr.incomingScope = transferData.incomingScope || 'same_workspace';
+      oldTr.feeAccountId = feeAccountId;
+    }
     oldTr.notes = (transferData.notes || '').trim() || `Transfer from ${fromLabel} to ${toLabel}`;
     oldTr.updatedAt = new Date().toISOString();
     Object.assign(oldTr, condMeta);
@@ -6765,19 +7550,106 @@ function fpLocalDateKey(date) {
           window.triggerToast('Expense captured successfully!', 'success');
         }
       } else {
-        const incEntry = window.normalizeTransactionPaymentAccount({
-          id: 'tx_' + Date.now(),
-          ...entryData,
-          status: 'confirmed',
-          description: window.sanitizeSensitiveMetadataText(entryData.description, 260)
-        });
-        window._lastAddedTxnId = incEntry.id;
-        window.transactions.push(incEntry);
-        window.saveTransactionsDatabase();
-        if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
-          window.ForecasterSupabase.upsertTransaction(incEntry);
+        const incPayload = window.extractIncomingScopePayload('form');
+        const editingIncomingTrId = (document.getElementById('form-income-editing-transfer-id')?.value || '').trim();
+        const isArToast = window.getAppLanguageSafe() === 'ar';
+
+        if (editingIncomingTrId) {
+          if (incPayload.incomingScope === 'same_workspace') {
+            const trRes = window.updateAccountTransferInPlace(editingIncomingTrId, {
+              date,
+              fromId: incPayload.fromAccountId,
+              toId: accountId,
+              feeAccountId: accountId,
+              amount,
+              fee: incPayload.fee,
+              method: 'Internal Account Transfer',
+              direction: 'incoming',
+              incomingScope: 'same_workspace',
+              notes: desc
+            });
+            if (!trRes) return;
+            window.triggerToast(
+              isArToast ? 'تم تحديث التحويل الوارد الداخلي بنجاح!' : 'Incoming internal transfer updated!',
+              'success'
+            );
+          } else {
+            const newRes = window.recordIncomingTransfer({
+              date,
+              amount,
+              toAccountId: accountId,
+              category,
+              subcategory,
+              icon,
+              description: desc,
+              notes: cleanNotes,
+              tags: normalizeChannelLabel(channelVal) ? window.upsertOrderingChannelInTags(undefined, channelVal) : undefined,
+              ...incPayload
+            });
+            if (!newRes) return;
+            if (Array.isArray(window.accountTransfers)) {
+              const trIdx = window.accountTransfers.findIndex(t => t && t.id === editingIncomingTrId);
+              if (trIdx !== -1) {
+                const oldTr = window.accountTransfers[trIdx];
+                const feeTxns = (window.transactions || []).filter(t =>
+                  t && t.isInstaPayFee && (t.linkedTransferId === oldTr.id || (oldTr.linkedFeeTxnId && t.id === oldTr.linkedFeeTxnId))
+                );
+                if (feeTxns.length > 0 && typeof window.deleteLinkedFeeTransactionsForTransfer === 'function') {
+                  window.deleteLinkedFeeTransactionsForTransfer(oldTr, feeTxns);
+                }
+                if (window.ForecasterStorageLifecycle?.recordDeletedIds) {
+                  window.ForecasterStorageLifecycle.recordDeletedIds('transfer', [oldTr.id]);
+                }
+                window.accountTransfers.splice(trIdx, 1);
+                window.saveAccountsDatabase();
+                if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransfer === 'function') {
+                  window.ForecasterSupabase.deleteTransfer(oldTr.id);
+                }
+              }
+            }
+            window.triggerToast(
+              isArToast ? 'تم تحويل السجل وحفظه بنجاح!' : 'Incoming transfer scope updated and saved!',
+              'success'
+            );
+          }
+        } else {
+          const incRes = window.recordIncomingTransfer({
+            date,
+            amount,
+            toAccountId: accountId,
+            category,
+            subcategory,
+            icon,
+            description: desc,
+            notes: cleanNotes,
+            tags: normalizeChannelLabel(channelVal) ? window.upsertOrderingChannelInTags(undefined, channelVal) : undefined,
+            ...incPayload
+          });
+          if (!incRes) return;
+          const feeSuffix = incRes.feeTxn ? (isArToast ? ` + رسوم ${incRes.feeTxn.amount.toFixed(2)} ج.م` : ` + EGP ${incRes.feeTxn.amount.toFixed(2)} fee`) : '';
+          if (incRes.scope === 'same_workspace') {
+            window.triggerToast(
+              isArToast
+                ? `تم تسجيل تحويل داخلي وارد بقيمة ${amount.toFixed(2)} ج.م${feeSuffix}`
+                : `Internal transfer of EGP ${amount.toFixed(2)}${feeSuffix} recorded (income unchanged)!`,
+              'success'
+            );
+          } else if (incRes.scope === 'another_workspace') {
+            window.triggerToast(
+              isArToast
+                ? `تم تسجيل تحويل وارد من مساحة عمل أخرى بقيمة ${amount.toFixed(2)} ج.م${feeSuffix}`
+                : `Cross-workspace transfer in of EGP ${amount.toFixed(2)}${feeSuffix} recorded!`,
+              'success'
+            );
+          } else {
+            window.triggerToast(
+              isArToast
+                ? `تم تسجيل الدخل بقيمة ${amount.toFixed(2)} ج.م${feeSuffix}`
+                : `Income of EGP ${amount.toFixed(2)}${feeSuffix} captured successfully!`,
+              'success'
+            );
+          }
         }
-        window.triggerToast(`${type.charAt(0).toUpperCase() + type.slice(1)} captured successfully!`, "success");
       }
     }
 
@@ -6794,6 +7666,7 @@ function fpLocalDateKey(date) {
     if (expFeeEl) delete expFeeEl.dataset.userEdited;
     const trFeeEl = document.getElementById('form-transfer-instapay-fee');
     if (trFeeEl) delete trFeeEl.dataset.userEdited;
+    if (typeof window.resetIncomingScopeFields === 'function') window.resetIncomingScopeFields('form');
     window.toggleCustomCategoryCreator(false);
     window.setFormType('expense');
     window.setUnifiedPurchaseMode('direct', { silent: true });
@@ -9737,19 +10610,50 @@ function fpLocalDateKey(date) {
       document.getElementById('edit-income-modal').classList.remove('hidden');
       document.getElementById('edit-expense-modal').classList.add('hidden');
 
+      const resolvedIncScope = window.resolveIncomingTransferScope(txn);
       const incCategorySelect = document.getElementById('edit-income-category');
-      const safeIncCat = txn.category || 'Others';
+      const isCrossWsLegacy = resolvedIncScope === 'another_workspace';
+      const safeIncCat = isCrossWsLegacy ? 'Others' : (txn.category || 'Others');
       window.populateEditCategorySelect(incCategorySelect, 'income', safeIncCat);
       window.syncRentOptionForEdit(incCategorySelect, role === 'landlord' || role === 'both' || safeIncCat === 'Rental Income', 'Rental Income');
       document.getElementById('edit-income-id').value = txn.id;
       document.getElementById('edit-income-date').value = calDate;
       document.getElementById('edit-income-category').value = safeIncCat;
-      window.updateSubcategoryOptions(safeIncCat, txn.subcategory || '', 'edit-income-subcategory');
+      window.updateSubcategoryOptions(safeIncCat, isCrossWsLegacy ? '' : (txn.subcategory || ''), 'edit-income-subcategory');
       document.getElementById('edit-income-amount').value = txn.amount;
       document.getElementById('edit-income-desc').value = txn.description || '';
       if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
       const incAccSel = document.getElementById('edit-income-account');
       if (incAccSel && txnAccId) incAccSel.value = txnAccId;
+
+      if (typeof window.resetIncomingScopeFields === 'function') {
+        window.resetIncomingScopeFields('edit');
+      }
+      const incScopeSel = document.getElementById('edit-income-scope');
+      if (incScopeSel) {
+        incScopeSel.value = resolvedIncScope;
+        incScopeSel.dataset.userSelected = '1';
+      }
+      const incWsInput = document.getElementById('edit-income-source-ws');
+      if (incWsInput) incWsInput.value = txn.sourceWorkspaceId || txn.sourceWorkspaceName || '';
+
+      const pairedIncFee = (txn.transferGroupId && !txn.isInstaPayFee)
+        ? (window.transactions || []).find(t => t && t.id !== txn.id && (t.transferGroupId === txn.transferGroupId || t.linkedMainTxnId === txn.id) && t.isInstaPayFee)
+        : null;
+      const existingIncFee = pairedIncFee ? (parseFloat(pairedIncFee.amount) || 0) : (parseFloat(txn.instaPayFeeAmount) || 0);
+      const incFeeEl = document.getElementById('edit-income-fee');
+      if (incFeeEl) {
+        incFeeEl.value = existingIncFee > 0 ? existingIncFee.toFixed(2) : '0';
+        incFeeEl.dataset.userEdited = '1';
+      }
+      if (typeof window.syncIncomingScopeConditionalUI === 'function') {
+        window.syncIncomingScopeConditionalUI('edit', {
+          linkedPendingHandoffTxnId: txn.linkedPendingHandoffTxnId || ''
+        });
+      }
+      if (typeof window.applyIncomingScopeI18n === 'function') {
+        window.applyIncomingScopeI18n();
+      }
     }
   };
 
@@ -10277,12 +11181,15 @@ function fpLocalDateKey(date) {
       return;
     }
     const id = document.getElementById('edit-income-id').value;
-    const date = document.getElementById('edit-income-date').value;
+    const rawDate = document.getElementById('edit-income-date').value;
+    const date = window.normalizeCalendarDateKey ? window.normalizeCalendarDateKey(rawDate) : rawDate;
     const category = document.getElementById('edit-income-category').value;
     const subcategory = document.getElementById('edit-income-subcategory')?.value || '';
     const amount = parseFloat(document.getElementById('edit-income-amount').value);
     const desc = document.getElementById('edit-income-desc').value.trim();
     const accountId = document.getElementById('edit-income-account')?.value || '';
+    const incPayload = window.extractIncomingScopePayload('edit');
+    const isAr = window.getAppLanguageSafe() === 'ar';
 
     const index = window.transactions.findIndex(t => t.id === id);
     if (index !== -1) {
@@ -10291,15 +11198,118 @@ function fpLocalDateKey(date) {
         return;
       }
       const txn = window.transactions[index];
-      const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(category) : category;
+
+      // Switching an existing Income row to Same Workspace converts it to an internal Account Transfer
+      if (incPayload.incomingScope === 'same_workspace') {
+        if (!incPayload.fromAccountId) {
+          if (typeof window.triggerToast === 'function') {
+            window.triggerToast(isAr ? 'يرجى اختيار حساب المرسِل داخل نفس مساحة العمل.' : 'Please select a sender account in this workspace.', 'error');
+          }
+          return;
+        }
+        if (incPayload.fromAccountId === accountId) {
+          if (typeof window.triggerToast === 'function') {
+            window.triggerToast(isAr ? 'لا يمكن أن يكون حساب المرسِل هو نفسه الحساب المستلم.' : 'Sender and receiving accounts cannot be the same.', 'error');
+          }
+          return;
+        }
+        const trRes = window.recordTransferWithOptionalInstaPayFee({
+          date,
+          fromId: incPayload.fromAccountId,
+          toId: accountId,
+          feeAccountId: accountId,
+          amount: Math.round(amount * 100) / 100,
+          fee: incPayload.fee,
+          method: 'Internal Account Transfer',
+          direction: 'incoming',
+          incomingScope: 'same_workspace',
+          notes: desc
+        });
+        if (!trRes) return;
+        // Remove old income row and any previously linked fee txn
+        window.upsertLinkedFeeForIncomingTxn(txn, 0);
+        const delIdx = window.transactions.findIndex(t => t && t.id === id);
+        if (delIdx !== -1) window.transactions.splice(delIdx, 1);
+        if (window.ForecasterStorageLifecycle?.recordDeletedIds) {
+          window.ForecasterStorageLifecycle.recordDeletedIds('txn', [id]);
+        }
+        window.saveTransactionsDatabase();
+        if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+          window.ForecasterSupabase.deleteTransaction(id);
+        }
+        window.triggerToast(
+          isAr ? 'تم تحويل السجل إلى تحويل داخلي (دون التأثير على إجمالي الدخل)!' : 'Converted to internal transfer (total income unchanged)!',
+          'success'
+        );
+        window.closeModal();
+        if (typeof window.renderAllViews === 'function') window.renderAllViews();
+        return;
+      }
+
       txn.date = date;
-      txn.category = cleanCat;
-      txn.subcategory = subcategory;
-      txn.icon = window.getCategoryIcon ? window.getCategoryIcon(cleanCat, txn.icon) : '🏷️';
       txn.amount = Math.round(amount * 100) / 100;
-      txn.description = window.sanitizeSensitiveMetadataText(desc, 260);
       txn.accountId = accountId;
       txn.paymentMethodId = accountId;
+      txn.transferDirection = 'incoming';
+
+      if (incPayload.incomingScope === 'another_workspace') {
+        const wsDisplay = incPayload.sourceWorkspaceName || incPayload.sourceWorkspaceId;
+        const defaultDesc = wsDisplay
+          ? (isAr ? `تحويل وارد من مساحة عمل: ${wsDisplay}` : `Transfer In from workspace: ${wsDisplay}`)
+          : (isAr ? 'تحويل وارد من مساحة عمل أخرى' : 'Cross-Workspace Transfer In');
+        txn.category = 'Internal / Workspace Transfer';
+        txn.subcategory = 'Cross-Workspace Transfer In';
+        txn.icon = window.getCategoryIcon ? window.getCategoryIcon('Internal / Workspace Transfer') : '🔁';
+        txn.description = window.sanitizeSensitiveMetadataText(desc || defaultDesc, 260);
+        txn.incomingScope = 'another_workspace';
+        txn.isCrossWorkspaceTransferIn = true;
+        if (incPayload.sourceWorkspaceId) txn.sourceWorkspaceId = incPayload.sourceWorkspaceId;
+        else delete txn.sourceWorkspaceId;
+        if (incPayload.sourceWorkspaceName) txn.sourceWorkspaceName = incPayload.sourceWorkspaceName;
+        else delete txn.sourceWorkspaceName;
+        if (incPayload.linkedPendingHandoffTxnId) {
+          const candidate = (window.transactions || []).find(t =>
+            t && t.id === incPayload.linkedPendingHandoffTxnId &&
+            t.handoff && typeof t.handoff === 'object' &&
+            String(t.handoff.status || '').toLowerCase() === 'pending_confirmation'
+          );
+          if (candidate) {
+            txn.linkedPendingHandoffTxnId = candidate.id;
+            txn.linkedHandoffRef = {
+              linkedPendingHandoffTxnId: candidate.id,
+              recipientName: candidate.handoff.recipientName || '',
+              recipientRef: candidate.handoff.recipientRef || ''
+            };
+          } else {
+            delete txn.linkedPendingHandoffTxnId;
+            delete txn.linkedHandoffRef;
+          }
+        } else {
+          delete txn.linkedPendingHandoffTxnId;
+          delete txn.linkedHandoffRef;
+        }
+        window.upsertLinkedFeeForIncomingTxn(txn, incPayload.fee, {
+          subcategory: 'Cross-Workspace Transfer Fee',
+          description: `Transfer fee for cross-workspace deposit: ${txn.description}`
+        });
+      } else {
+        const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(category) : category;
+        txn.category = cleanCat;
+        txn.subcategory = subcategory;
+        txn.icon = window.getCategoryIcon ? window.getCategoryIcon(cleanCat, txn.icon) : '🏷️';
+        txn.description = window.sanitizeSensitiveMetadataText(desc, 260);
+        txn.incomingScope = 'external';
+        delete txn.isCrossWorkspaceTransferIn;
+        delete txn.sourceWorkspaceId;
+        delete txn.sourceWorkspaceName;
+        delete txn.linkedPendingHandoffTxnId;
+        delete txn.linkedHandoffRef;
+        window.upsertLinkedFeeForIncomingTxn(txn, incPayload.fee, {
+          subcategory: 'Receiving Transfer Fee',
+          description: `Receiving fee for income: ${txn.description}`
+        });
+      }
+
       if (typeof window.syncRentalPaymentOnTransactionEdit === 'function' && (txn.contractId || txn.rentalGroupId)) {
         window.syncRentalPaymentOnTransactionEdit(txn);
       }
@@ -10307,7 +11317,7 @@ function fpLocalDateKey(date) {
       if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
         window.ForecasterSupabase.upsertTransaction(txn);
       }
-      window.triggerToast("Income modified successfully!", "success");
+      window.triggerToast(isAr ? 'تم تعديل السجل بنجاح!' : 'Income modified successfully!', 'success');
     }
     window.closeModal();
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
@@ -11059,7 +12069,7 @@ function fpLocalDateKey(date) {
         expMonthsSet.add(m);
         if (!expMonthlyTotals[cat]) expMonthlyTotals[cat] = {};
         expMonthlyTotals[cat][m] = (expMonthlyTotals[cat][m] || 0) + amt;
-      } else if (t.type === 'income') {
+      } else if (window.isExternalEarnedIncomeTransaction(t)) {
         incMonthsSet.add(m);
         if (!incMonthlyTotals[cat]) incMonthlyTotals[cat] = {};
         incMonthlyTotals[cat][m] = (incMonthlyTotals[cat][m] || 0) + amt;
@@ -11385,7 +12395,7 @@ function fpLocalDateKey(date) {
 
       scopedTxns.forEach(t => {
         const amt = parseFloat(t.amount) || 0;
-        if (t.type === 'income') registeredIncome += amt;
+        if (window.isExternalEarnedIncomeTransaction(t)) registeredIncome += amt;
         if (t.type === 'expense') registeredExpenses += amt;
       });
 
@@ -11509,7 +12519,7 @@ function fpLocalDateKey(date) {
 
     (window.transactions || []).forEach(t => {
       if (!t || !window.isLedgerAccountedTransaction(t)) return;
-      if (t.type === 'income') totalIncome += parseFloat(t.amount);
+      if (window.isExternalEarnedIncomeTransaction(t)) totalIncome += parseFloat(t.amount);
       if (t.type === 'expense') totalExpenses += parseFloat(t.amount);
     });
 
@@ -11735,7 +12745,7 @@ function fpLocalDateKey(date) {
           const cat = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (t.category || 'Others');
           const amt = parseFloat(t.amount) || 0;
           if (t.type === 'expense') prevMonthExpenses[cat] = (prevMonthExpenses[cat] || 0) + amt;
-          if (t.type === 'income') prevMonthIncome[cat] = (prevMonthIncome[cat] || 0) + amt;
+          if (window.isExternalEarnedIncomeTransaction(t)) prevMonthIncome[cat] = (prevMonthIncome[cat] || 0) + amt;
         }
       });
     }
@@ -11747,7 +12757,7 @@ function fpLocalDateKey(date) {
 
     scopedTxns.forEach(t => {
       const amt = parseFloat(t.amount) || 0;
-      if (t.type === 'income') {
+      if (window.isExternalEarnedIncomeTransaction(t)) {
         const cat = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (t.category || 'Others');
         incomeByCategory[cat] = (incomeByCategory[cat] || 0) + amt;
         totalRegisteredIncome += amt;
@@ -11868,7 +12878,7 @@ function fpLocalDateKey(date) {
     const hasHistoricalExpenses = histFinForecast && histFinForecast.expNumMonths > 0 && histFinForecast.totalExpenseForecast > 0;
 
     const totalAllRegisteredIncome = (window.transactions || [])
-      .filter(t => t && window.isLedgerAccountedTransaction(t) && t.type === 'income')
+      .filter(t => t && window.isLedgerAccountedTransaction(t) && window.isExternalEarnedIncomeTransaction(t))
       .reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0);
     const incomeBaseForExpenseForecast = totalRegisteredIncome > 0 
       ? totalRegisteredIncome 
@@ -12144,7 +13154,7 @@ function fpLocalDateKey(date) {
       if (t.type === 'expense') {
         totalExpenses += amt;
         expensesByCategory[cat] = (expensesByCategory[cat] || 0) + amt;
-      } else if (t.type === 'income') {
+      } else if (window.isExternalEarnedIncomeTransaction(t)) {
         totalIncome += amt;
         incomeByCategory[cat] = (incomeByCategory[cat] || 0) + amt;
       }
@@ -12290,6 +13300,8 @@ function fpLocalDateKey(date) {
       atmBank: tr.atmBank || '',
       atmBankOwner: tr.atmBankOwner || '',
       walletScope: tr.walletScope || '',
+      incomingScope: tr.incomingScope || (tr.direction === 'incoming' ? 'same_workspace' : ''),
+      direction: tr.direction || '',
       targetWorkspaceId: tr.targetWorkspaceId || '',
       externalWalletRef: tr.externalWalletRef || '',
       accountId: tr.fromId,
@@ -12342,6 +13354,9 @@ function fpLocalDateKey(date) {
           provMeta.includes(searchVal) ||
           handoffRecip.includes(searchVal) ||
           (r.walletScope || '').toLowerCase().includes(searchVal) ||
+          (r.incomingScope || '').toLowerCase().includes(searchVal) ||
+          (r.sourceWorkspaceId || '').toLowerCase().includes(searchVal) ||
+          (r.sourceWorkspaceName || '').toLowerCase().includes(searchVal) ||
           (r.targetWorkspaceId || '').toLowerCase().includes(searchVal) ||
           (r.externalWalletRef || '').toLowerCase().includes(searchVal) ||
           (r.atmBank || '').toLowerCase().includes(searchVal) ||
@@ -12367,19 +13382,22 @@ function fpLocalDateKey(date) {
       if (r.isTransfer) {
         const safeTrId = window.escapeHtml(r.id);
         let scopeChipHtml = '';
-        if (r.walletScope === 'same_workspace') {
-          scopeChipHtml = `<span class="ml-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 px-1.5 py-0.5 rounded border border-indigo-200 dark:border-indigo-800">${isAr ? 'نفس مساحة العمل' : 'Same Workspace'}</span>`;
+        if (r.direction === 'incoming') {
+          scopeChipHtml += `<span class="ml-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">${isAr ? '↓ وارد' : '↓ Incoming'}</span>`;
+        }
+        if (r.walletScope === 'same_workspace' || r.incomingScope === 'same_workspace') {
+          scopeChipHtml += `<span class="ml-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 px-1.5 py-0.5 rounded border border-indigo-200 dark:border-indigo-800">${isAr ? 'نفس مساحة العمل' : 'Same Workspace'}</span>`;
         } else if (r.walletScope === 'another_workspace') {
           const wsSuffix = r.targetWorkspaceId ? `: ${window.escapeHtml(r.targetWorkspaceId)}` : '';
-          scopeChipHtml = `<span class="ml-1 text-[10px] font-bold text-purple-600 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/40 px-1.5 py-0.5 rounded border border-purple-200 dark:border-purple-800">${isAr ? 'مساحة عمل أخرى' : 'Another Workspace'}${wsSuffix}</span>`;
+          scopeChipHtml += `<span class="ml-1 text-[10px] font-bold text-purple-600 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/40 px-1.5 py-0.5 rounded border border-purple-200 dark:border-purple-800">${isAr ? 'مساحة عمل أخرى' : 'Another Workspace'}${wsSuffix}</span>`;
         } else if (r.walletScope === 'external') {
           const refSuffix = r.externalWalletRef ? `: ${window.escapeHtml(r.externalWalletRef)}` : '';
-          scopeChipHtml = `<span class="ml-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">${isAr ? 'خارجي' : 'External'}${refSuffix}</span>`;
+          scopeChipHtml += `<span class="ml-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">${isAr ? 'خارجي' : 'External'}${refSuffix}</span>`;
         } else if (r.atmBankOwner === 'same') {
-          scopeChipHtml = `<span class="ml-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">${isAr ? 'نفس البنك' : 'Same Bank ATM'}</span>`;
+          scopeChipHtml += `<span class="ml-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">${isAr ? 'نفس البنك' : 'Same Bank ATM'}</span>`;
         } else if (r.atmBankOwner === 'different') {
           const atmLbl = (r.atmBank && !/^__(same|different)_bank__$/i.test(r.atmBank)) ? `: ${window.escapeHtml(r.atmBank)}` : '';
-          scopeChipHtml = `<span class="ml-1 text-[10px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800">${isAr ? 'بنك مختلف' : 'Different Bank ATM'}${atmLbl}</span>`;
+          scopeChipHtml += `<span class="ml-1 text-[10px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800">${isAr ? 'بنك مختلف' : 'Different Bank ATM'}${atmLbl}</span>`;
         }
         tbody.innerHTML += `
           <tr class="hover:bg-slate-50 dark:hover:bg-slate-800 transition border-b border-slate-100 dark:border-slate-800 font-medium">
@@ -12398,7 +13416,7 @@ function fpLocalDateKey(date) {
             </td>
             <td class="py-3 px-2 text-slate-900 dark:text-slate-100">
               ${window.escapeHtml(r.description)}${scopeChipHtml}
-              ${r.fee > 0 ? `<span class="ml-1.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-900">(Fee: EGP ${r.fee.toFixed(2)})</span>` : ''}
+              ${r.fee > 0 ? `<span data-privacy-field="money" dir="ltr" class="ml-1.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-900">(Fee: EGP ${r.fee.toFixed(2)})</span>` : ''}
             </td>
             <td class="py-3 px-2 whitespace-nowrap text-xs font-semibold text-slate-700 dark:text-slate-300">
               <span class="inline-flex items-center gap-1 font-bold text-slate-800 dark:text-slate-200">
@@ -12407,7 +13425,7 @@ function fpLocalDateKey(date) {
                 <span class="text-indigo-600 dark:text-indigo-400 font-extrabold">${window.escapeHtml(r.toLabel)}</span>
               </span>
             </td>
-            <td data-privacy-field="money" class="py-3 px-2 text-right font-black text-indigo-600 dark:text-indigo-400">
+            <td data-privacy-field="money" dir="ltr" class="py-3 px-2 text-right font-black text-indigo-600 dark:text-indigo-400">
               EGP ${r.amount.toFixed(2)}
             </td>
             <td class="py-3 px-2 text-center whitespace-nowrap space-x-1.5">
@@ -12465,6 +13483,10 @@ function fpLocalDateKey(date) {
         const instProviderTag = (r.installmentMeta && r.installmentMeta.provider)
           ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-semibold bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 border border-blue-200/60 dark:border-blue-800 ml-1">${window.escapeHtml(r.installmentMeta.provider)}</span>`
           : '';
+        const isCrossWsIn = window.isCrossWorkspaceTransferInTransaction(r);
+        const crossWsTag = isCrossWsIn
+          ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200/80 dark:border-purple-800 ml-1">${isAr ? 'مساحة عمل أخرى' : 'Another Workspace'}${(r.sourceWorkspaceName || r.sourceWorkspaceId) ? `: ${window.escapeHtml(r.sourceWorkspaceName || r.sourceWorkspaceId)}` : ''}</span>${r.linkedPendingHandoffTxnId ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 ml-1">${isAr ? 'تسليم مرتبط' : 'Linked Handoff'}</span>` : ''}`
+          : '';
         const pendingActionsHtml = (handoff && isPending && canEdit)
           ? `<button type="button" onclick="window.openAcceptHandoffModal('${safeRowId}')" class="px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold border border-indigo-200 dark:border-indigo-800 transition" title="${isAr ? 'قبول وتعيين حساب' : 'Accept & Assign Account'}">${isAr ? 'قبول وتعيين حساب' : 'Accept & Assign Account'}</button>`
           : ((isPending && canEdit)
@@ -12486,11 +13508,11 @@ function fpLocalDateKey(date) {
                 ${displaySub ? `<span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-200/60 dark:bg-slate-700/60 px-1.5 py-0.5 rounded-md">• ${window.escapeHtml(displaySub)}</span>` : ''}
               </span>
             </td>
-            <td class="py-3 px-2 text-slate-900 dark:text-slate-100">${window.escapeHtml(r.description)}${statusBadgeHtml}${instProviderTag}</td>
+            <td class="py-3 px-2 text-slate-900 dark:text-slate-100">${window.escapeHtml(r.description)}${statusBadgeHtml}${crossWsTag}${instProviderTag}</td>
             <td class="py-3 px-2 whitespace-nowrap text-xs font-semibold text-slate-700 dark:text-slate-300">
               ${accLabel}
             </td>
-            <td data-privacy-field="money" class="py-3 px-2 text-right font-black ${isPending ? 'text-amber-600 dark:text-amber-400' : (r.type === 'income' ? 'text-emerald-600' : 'text-rose-600')}">
+            <td data-privacy-field="money" dir="ltr" class="py-3 px-2 text-right font-black ${isPending ? 'text-amber-600 dark:text-amber-400' : (r.type === 'income' ? 'text-emerald-600' : 'text-rose-600')}">
               EGP ${r.amount.toFixed(2)}
             </td>
             <td class="py-3 px-2 text-center whitespace-nowrap space-x-1">
@@ -12532,10 +13554,11 @@ function fpLocalDateKey(date) {
         const isNew = td.id === window._lastAddedTxnId;
         const animClass = isNew ? 'animate-subtle-fade-in ring-1 ring-blue-500/40 bg-blue-50/50 dark:bg-blue-950/40' : '';
         const cleanCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(td.category) : td.category;
+        const isCrossWsTd = window.isCrossWorkspaceTransferInTransaction(td);
         const icon = isTransfer ? '🔁' : (window.getCategoryIcon ? window.getCategoryIcon(td.category, td.icon) : '🏷️');
         const blueprint = isInc ? window.incomeAllocationBlueprint[cleanCat] : window.expenseAllocationBlueprint[cleanCat];
-        const catColor = isTransfer ? '#6366f1' : (blueprint ? blueprint.color : (isInc ? '#10b981' : '#f43f5e'));
-        const amountColor = isTdPending ? 'text-amber-600 dark:text-amber-400' : (isTransfer ? 'text-indigo-600 dark:text-indigo-400' : (isInc ? 'text-emerald-600' : 'text-rose-600'));
+        const catColor = (isTransfer || isCrossWsTd) ? (isCrossWsTd ? '#9333ea' : '#6366f1') : (blueprint ? blueprint.color : (isInc ? '#10b981' : '#f43f5e'));
+        const amountColor = isTdPending ? 'text-amber-600 dark:text-amber-400' : (isTransfer ? 'text-indigo-600 dark:text-indigo-400' : (isCrossWsTd ? 'text-purple-600 dark:text-purple-400' : (isInc ? 'text-emerald-600' : 'text-rose-600')));
         const prefix = isTransfer ? '⇄ ' : (isInc ? '+' : '-');
 
         recentDashboardList.innerHTML += `
@@ -12556,7 +13579,7 @@ function fpLocalDateKey(date) {
               </div>
             </div>
             <div class="text-right">
-              <p data-privacy-field="money" class="text-xs font-black ${amountColor}">
+              <p data-privacy-field="money" dir="ltr" class="text-xs font-black ${amountColor}">
                 ${prefix}EGP ${(parseFloat(td.amount) || 0).toFixed(2)}
               </p>
               <span class="text-[9px] text-slate-400 font-semibold">${window.escapeHtml(td.date)}</span>
@@ -19224,7 +20247,7 @@ function fpLocalDateKey(date) {
       if (!t || !window.isLedgerAccountedTransaction(t)) return;
       const cat = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (t.category || 'Others');
       const amt = parseFloat(t.amount || 0);
-      if (t.type === 'income') incActualsMap[cat] = (incActualsMap[cat] || 0) + amt;
+      if (window.isExternalEarnedIncomeTransaction(t)) incActualsMap[cat] = (incActualsMap[cat] || 0) + amt;
       else if (t.type === 'expense') expActualsMap[cat] = (expActualsMap[cat] || 0) + amt;
     });
 
@@ -19481,7 +20504,7 @@ function fpLocalDateKey(date) {
       const clean = window.getAllocationCategoryForTxn ? window.getAllocationCategoryForTxn(t) : (window.cleanCategoryLabel ? window.cleanCategoryLabel(t.category) : t.category);
       if (t.type === 'expense') {
         expenseCategoriesMap[clean] = (expenseCategoriesMap[clean] || 0) + parseFloat(t.amount || 0);
-      } else if (t.type === 'income') {
+      } else if (window.isExternalEarnedIncomeTransaction(t)) {
         incomeSourcesMap[clean] = (incomeSourcesMap[clean] || 0) + parseFloat(t.amount || 0);
       }
     });
@@ -19492,7 +20515,7 @@ function fpLocalDateKey(date) {
     ])];
     const actualSpentData = labels.map(lbl => expenseCategoriesMap[lbl] || 0);
     const totalAllIncome = (window.transactions || [])
-      .filter(t => t && window.isLedgerAccountedTransaction(t) && t.type === 'income')
+      .filter(t => t && window.isLedgerAccountedTransaction(t) && window.isExternalEarnedIncomeTransaction(t))
       .reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0);
     const incomeBaseForLimits = totalAllIncome > 0 ? totalAllIncome : (window.budgetLimits.income || window.budgetLimits.expense || 3500);
     const limitsData = labels.map(lbl => incomeBaseForLimits * ((window.expenseAllocationBlueprint[lbl]?.pct || 0) / 100));
@@ -19716,7 +20739,7 @@ function fpLocalDateKey(date) {
       ? window.getReportsScopedTransactions()
       : (Array.isArray(window.transactions) ? window.transactions : []);
     const expenseTxns = txns.filter(t => t.type === 'expense');
-    const incomeTxns = txns.filter(t => t.type === 'income');
+    const incomeTxns = txns.filter(t => window.isExternalEarnedIncomeTransaction(t));
     const totalSpent = expenseTxns.reduce((sum, t) => sum + parseFloat(t.amount || 0), 0);
     const totalIncome = incomeTxns.reduce((sum, t) => sum + parseFloat(t.amount || 0), 0);
 
@@ -21178,6 +22201,7 @@ function fpLocalDateKey(date) {
     const feeEl = document.getElementById('input-instapay-fee');
     if (feeEl) delete feeEl.dataset.userEdited;
     window.resetTransferConditionalFields('modal');
+    if (typeof window.resetIncomingScopeFields === 'function') window.resetIncomingScopeFields('modal');
     const extModeEl = document.getElementById('modal-transfer-ext-mode');
     if (extModeEl) delete extModeEl.dataset.userSelected;
     const modalExtWrap = document.getElementById('modal-transfer-external-fields');
@@ -21261,6 +22285,16 @@ function fpLocalDateKey(date) {
       if (amtInput) amtInput.required = true;
     } else if (typeof window.setQuickAddPurchaseMode === 'function') {
       window.setQuickAddPurchaseMode(document.getElementById('input-purchase-mode')?.value || 'direct', { silent: true });
+    }
+    const lblModalAcc = document.getElementById('lbl-modal-txn-account');
+    if (lblModalAcc) {
+      const isArLbl = (window.getAppLanguageSafe ? window.getAppLanguageSafe() : 'en') === 'ar';
+      lblModalAcc.textContent = type === 'income'
+        ? (isArLbl ? 'الحساب المستلم' : 'Receiving Account')
+        : (isArLbl ? 'حساب الدفع' : 'Payment Account');
+    }
+    if (typeof window.syncIncomingScopeConditionalUI === 'function') {
+      window.syncIncomingScopeConditionalUI('modal', { forceHideAll: type !== 'income' });
     }
     if (typeof window.syncQuickAddPurchaseAccountState === 'function') {
       window.syncQuickAddPurchaseAccountState();
@@ -21446,28 +22480,44 @@ function fpLocalDateKey(date) {
         window.triggerToast(res && res.feeTxn ? `Expense + InstaPay fee (EGP ${res.feeTxn.amount.toFixed(2)}) posted to ledger!` : "Transaction entry posted to audit ledger!", "success");
       }
     } else {
-      const entry = window.normalizeTransactionPaymentAccount({
-        id: 'tx_' + Date.now(),
+      const incPayload = window.extractIncomingScopePayload('modal');
+      const isArToast = window.getAppLanguageSafe() === 'ar';
+      const incRes = window.recordIncomingTransfer({
         date,
-        description: window.sanitizeSensitiveMetadataText(description, 260),
+        amount,
+        toAccountId: accountId,
         category,
         icon,
-        type,
-        status: 'confirmed',
-        amount: Math.round(amount * 100) / 100,
-        accountId,
-        paymentMethodId: accountId,
-        ...(cleanNotes ? { notes: cleanNotes } : {}),
-        ...(channelTags ? { tags: channelTags } : {})
+        description,
+        notes: cleanNotes,
+        tags: channelTags,
+        ...incPayload
       });
-      window._lastAddedTxnId = entry.id;
-      window.transactions.push(entry);
-      window.saveTransactionsDatabase();
-      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
-        window.ForecasterSupabase.upsertTransaction(entry);
-      }
+      if (!incRes) return;
       window.closeAddTransactionModal();
-      window.triggerToast("Transaction entry posted to audit ledger!", "success");
+      const feeSuffix = incRes.feeTxn ? (isArToast ? ` + رسوم ${incRes.feeTxn.amount.toFixed(2)} ج.م` : ` + EGP ${incRes.feeTxn.amount.toFixed(2)} fee`) : '';
+      if (incRes.scope === 'same_workspace') {
+        window.triggerToast(
+          isArToast
+            ? `تم تسجيل تحويل داخلي وارد بقيمة ${amount.toFixed(2)} ج.م${feeSuffix}`
+            : `Internal transfer of EGP ${amount.toFixed(2)}${feeSuffix} posted (income unchanged)!`,
+          'success'
+        );
+      } else if (incRes.scope === 'another_workspace') {
+        window.triggerToast(
+          isArToast
+            ? `تم تسجيل تحويل وارد من مساحة عمل أخرى بقيمة ${amount.toFixed(2)} ج.م${feeSuffix}`
+            : `Cross-workspace transfer in of EGP ${amount.toFixed(2)}${feeSuffix} posted to ledger!`,
+          'success'
+        );
+      } else {
+        window.triggerToast(
+          isArToast
+            ? `تم تسجيل الدخل بقيمة ${amount.toFixed(2)} ج.م${feeSuffix}`
+            : `Income entry of EGP ${amount.toFixed(2)}${feeSuffix} posted to audit ledger!`,
+          'success'
+        );
+      }
     }
     window.renderAllViews();
   };
@@ -22593,7 +23643,7 @@ function fpLocalDateKey(date) {
         if (!spend[c]) spend[c] = {};
         spend[c][m] = (spend[c][m] || 0) + amt;
         catSet[c] = 1;
-      } else if (t.type === 'income') {
+      } else if (window.isExternalEarnedIncomeTransaction(t)) {
         incomeBy[m] = (incomeBy[m] || 0) + amt;
       }
     });

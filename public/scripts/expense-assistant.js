@@ -612,11 +612,21 @@
     return c === 'bank & transfer fees';
   }
 
+  function isCrossWorkspaceTransferInTxn(t) {
+    if (!t || typeof t !== 'object') return false;
+    if (t.isCrossWorkspaceTransferIn === true) return true;
+    var rawScope = String(t.incomingScope || '').trim().toLowerCase();
+    if (rawScope === 'another_workspace' && String(t.type || '').toLowerCase() === 'income') return true;
+    var cat = String(t.category || '').trim();
+    return /^internal\s*\/\s*workspace\s*transfer$/i.test(cat);
+  }
+
   function isInternalTransferTxn(t) {
     if (!t || typeof t !== 'object') return false;
     if (t.isTransfer === true) return true;
     if (t.type === 'transfer') return true;
     if (t.isHandoffClearing) return true;
+    if (String(t.incomingScope || '').trim().toLowerCase() === 'same_workspace') return true;
     if (t.transferGroupId && !t.isInstaPayFee && !t.isOrderFee && !t.isExternalHandoff && String(t.type || '').toLowerCase() !== 'income') {
       return true;
     }
@@ -660,6 +670,7 @@
     var internalTransfersTotal = 0;
     var savingsTotal = 0;
     var confirmedIncome = 0;
+    var crossWorkspaceTransfersInTotal = 0;
     var paidInstallmentsTotal = 0;
     var pendingEntries = [];
     var pendingTotal = 0;
@@ -692,7 +703,12 @@
       txCount++;
       var type = String(t.type || 'expense').toLowerCase();
       if (type === 'income') {
-        confirmedIncome += Math.max(0, parseFloat(t.amount) || 0);
+        var incAmt = Math.max(0, parseFloat(t.amount) || 0);
+        if (isCrossWorkspaceTransferInTxn(t)) {
+          crossWorkspaceTransfersInTotal += incAmt;
+        } else {
+          confirmedIncome += incAmt;
+        }
         continue;
       }
 
@@ -743,6 +759,7 @@
       internalTransfersTotal: round2(internalTransfersTotal),
       savingsTotal: round2(savingsTotal),
       confirmedIncome: round2(confirmedIncome),
+      crossWorkspaceTransfersInTotal: round2(crossWorkspaceTransfersInTotal),
       paidInstallmentsTotal: round2(paidInstallmentsTotal),
       pendingTotal: round2(pendingTotal),
       pendingEntries: pendingEntries
@@ -1165,6 +1182,7 @@
       totalDeltaPct: totalDeltaPct,
       runRateEstimate: runRateEstimate,
       confirmedIncome: current.confirmedIncome,
+      crossWorkspaceTransfersInTotal: current.crossWorkspaceTransfersInTotal,
       netSurplus: netSurplus,
       savingsTotal: current.savingsTotal,
       transferFeesTotal: current.transferFeesTotal,
