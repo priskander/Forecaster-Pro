@@ -1292,6 +1292,10 @@ function fpLocalDateKey(date) {
       console.error('[Forecaster] renderAllViews error during switchView:', err?.name || 'RENDER_ERROR');
     }
 
+    if ((cleanId === 'dashboard' || !activeView) && typeof window.syncBlueprintClampHints === 'function') {
+      try { window.syncBlueprintClampHints(); } catch (_) {}
+    }
+
     if (cleanId === 'vehicles' && typeof window.renderVehicleManagement === 'function') {
       try { window.renderVehicleManagement(); } catch(err) {}
     }
@@ -11572,6 +11576,131 @@ function fpLocalDateKey(date) {
     window.renderAllViews();
   };
 
+  const blueprintClampState = {
+    observer: null,
+    observed: typeof WeakSet === 'function' ? new WeakSet() : null,
+    containers: new Set(),
+    fontsBound: false,
+    resizeBound: false,
+    rafId: 0
+  };
+
+  function isBlueprintContainerVisible(container) {
+    if (!container || !container.isConnected) return false;
+    return container.offsetParent !== null || container.getClientRects().length > 0;
+  }
+
+  function measureBlueprintClampContainer(container) {
+    if (!isBlueprintContainerVisible(container)) return;
+    container.querySelectorAll('.blueprint-clamp-text').forEach((el) => {
+      if (el.classList.contains('is-expanded')) {
+        el.setAttribute('data-clamped', 'true');
+        return;
+      }
+      if (el.offsetParent === null && el.getClientRects().length === 0) return;
+      const isOverflowing = el.scrollHeight > el.clientHeight + 1;
+      if (isOverflowing) el.setAttribute('data-clamped', 'true');
+      else el.removeAttribute('data-clamped');
+    });
+  }
+
+  function scheduleBlueprintClampSync(targetContainer) {
+    if (targetContainer) blueprintClampState.containers.add(targetContainer);
+    if (blueprintClampState.rafId) return;
+    const run = () => {
+      blueprintClampState.rafId = 0;
+      blueprintClampState.containers.forEach((c) => {
+        if (!c || !c.isConnected) {
+          blueprintClampState.containers.delete(c);
+          return;
+        }
+        measureBlueprintClampContainer(c);
+      });
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      blueprintClampState.rafId = requestAnimationFrame(run);
+    } else {
+      run();
+    }
+  }
+
+  window.syncBlueprintClampHints = function() {
+    const expEl = document.getElementById('blueprint-expense-items');
+    const trEl = document.getElementById('blueprint-transfers-items');
+    if (expEl) blueprintClampState.containers.add(expEl);
+    if (trEl) blueprintClampState.containers.add(trEl);
+    scheduleBlueprintClampSync();
+  };
+
+  function ensureBlueprintClampGlobalObservers() {
+    if (!blueprintClampState.observer && typeof ResizeObserver === 'function') {
+      blueprintClampState.observer = new ResizeObserver((entries) => {
+        for (let i = 0; i < entries.length; i++) {
+          const target = entries[i] && entries[i].target;
+          if (!isBlueprintContainerVisible(target)) continue;
+          scheduleBlueprintClampSync(target);
+        }
+      });
+    } else if (!blueprintClampState.observer && !blueprintClampState.resizeBound) {
+      window.addEventListener('resize', () => scheduleBlueprintClampSync(), { passive: true });
+      blueprintClampState.resizeBound = true;
+    }
+    if (!blueprintClampState.fontsBound && document.fonts && typeof document.fonts.ready?.then === 'function') {
+      blueprintClampState.fontsBound = true;
+      document.fonts.ready.then(() => {
+        scheduleBlueprintClampSync();
+      }).catch(() => {});
+    }
+  }
+
+  function bindBlueprintClampContainer(container) {
+    if (!container) return;
+    blueprintClampState.containers.add(container);
+    ensureBlueprintClampGlobalObservers();
+    if (container.dataset.blueprintClampBound !== '1') {
+      const toggleEl = (clampEl, ev) => {
+        if (!clampEl || !container.contains(clampEl)) return;
+        if (ev) ev.stopPropagation();
+        const expanded = clampEl.classList.toggle('is-expanded');
+        clampEl.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        if (!expanded) scheduleBlueprintClampSync(container);
+      };
+      container.addEventListener('click', (ev) => {
+        const clampEl = ev.target && ev.target.closest ? ev.target.closest('.blueprint-clamp-text') : null;
+        if (!clampEl || !container.contains(clampEl)) return;
+        toggleEl(clampEl, ev);
+      });
+      container.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'Spacebar') {
+          const clampEl = ev.target && ev.target.closest ? ev.target.closest('.blueprint-clamp-text') : null;
+          if (!clampEl || !container.contains(clampEl)) return;
+          ev.preventDefault();
+          toggleEl(clampEl, ev);
+        }
+      });
+      if (blueprintClampState.observer) {
+        const alreadyObserved = blueprintClampState.observed ? blueprintClampState.observed.has(container) : false;
+        if (!alreadyObserved) {
+          blueprintClampState.observer.observe(container);
+          if (blueprintClampState.observed) blueprintClampState.observed.add(container);
+        }
+      }
+      container.dataset.blueprintClampBound = '1';
+    }
+    scheduleBlueprintClampSync(container);
+  }
+
+  function splitBlueprintRouteParts(route) {
+    const str = String(route || '');
+    const sep = ' ➜ ';
+    const idx = str.indexOf(sep);
+    if (idx === -1) return null;
+    return {
+      from: str.slice(0, idx),
+      to: str.slice(idx + sep.length)
+    };
+  }
+
   window.renderDashboardBlueprintItems = function() {
     try {
       const incContainer = document.getElementById('blueprint-income-items');
@@ -11849,8 +11978,8 @@ function fpLocalDateKey(date) {
             ${expTrend}
           </div>
           <div class="blueprint-amounts-row text-[11px] font-mono text-slate-500 dark:text-slate-400">
-            <span class="whitespace-nowrap">Reg: <strong dir="ltr" data-privacy-field="money" class="font-bold whitespace-nowrap ${isOver ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}">EGP ${registered.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
-            <span class="whitespace-nowrap">Forecast: <strong dir="ltr" data-privacy-field="money" class="font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">EGP ${forecasted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+            <span dir="ltr" class="whitespace-nowrap">Reg: <strong dir="ltr" data-privacy-field="money" class="font-bold whitespace-nowrap ${isOver ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}">EGP ${registered.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+            <span dir="ltr" class="whitespace-nowrap">Forecast: <strong dir="ltr" data-privacy-field="money" class="font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">EGP ${forecasted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
           </div>
         </div>
       `;
@@ -11924,7 +12053,13 @@ function fpLocalDateKey(date) {
           totalForecastedTransfers += forecasted;
 
           const pct = forecasted > 0 ? ((act.amount / forecasted) * 100) : (act.amount > 0 ? 100 : 0);
-          const escRoute = window.escapeHtml(route);
+          const routeParts = splitBlueprintRouteParts(route);
+          const escRouteTitle = routeParts
+            ? window.escapeHtml(`\u200E\u2068${routeParts.from}\u2069 ➜ \u2068${routeParts.to}\u2069\u200E`)
+            : window.escapeHtml(route);
+          const routeHtml = routeParts
+            ? `<span class="blueprint-route-ltr" dir="ltr"><bdi dir="auto">${window.escapeHtml(routeParts.from)}</bdi> <span aria-hidden="true">➜</span> <bdi dir="auto">${window.escapeHtml(routeParts.to)}</bdi></span>`
+            : window.escapeHtml(route);
           const methodText = act.method || 'Transfer';
           const escMethod = window.escapeHtml(methodText);
           const escMethodWrapped = window.escapeHtml(`(${methodText})`);
@@ -11935,7 +12070,7 @@ function fpLocalDateKey(date) {
                 <div class="flex items-start gap-1.5 min-w-0 flex-1">
                   <span class="w-2.5 h-2.5 rounded-full shrink-0 bg-indigo-500 mt-1"></span>
                   <div class="flex-1 min-w-0 space-y-0.5">
-                    <span class="blueprint-clamp-text font-bold text-slate-800 dark:text-slate-200" dir="auto" role="button" tabindex="0" aria-expanded="false" title="${escRoute}">${escRoute}</span>
+                    <span class="blueprint-clamp-text font-bold text-slate-800 dark:text-slate-200" dir="auto" role="button" tabindex="0" aria-expanded="false" title="${escRouteTitle}">${routeHtml}</span>
                     <div class="blueprint-meta-row">
                       <span class="blueprint-clamp-text text-[10px] text-slate-400 font-medium" dir="auto" role="button" tabindex="0" aria-expanded="false" title="${escMethod}">${escMethodWrapped}</span>
                     </div>
@@ -11951,8 +12086,8 @@ function fpLocalDateKey(date) {
                 </div>
               </div>
               <div class="blueprint-amounts-row text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                <span class="whitespace-nowrap">Reg: <strong dir="ltr" data-privacy-field="money" class="font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">EGP ${act.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>${act.fee > 0 ? ` <span dir="ltr" class="text-[9px] text-amber-600 font-semibold whitespace-nowrap">(Fee: ${act.fee.toFixed(2)})</span>` : ''}</span>
-                <span class="whitespace-nowrap">Forecast: <strong dir="ltr" data-privacy-field="money" class="font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">EGP ${forecasted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+                <span class="inline-flex flex-wrap items-baseline gap-x-1 min-w-0"><span dir="ltr" class="whitespace-nowrap">Reg: <strong dir="ltr" data-privacy-field="money" class="font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">EGP ${act.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>${act.fee > 0 ? `<span dir="ltr" class="text-[9px] text-amber-600 font-semibold whitespace-nowrap">(Fee: ${act.fee.toFixed(2)})</span>` : ''}</span>
+                <span dir="ltr" class="whitespace-nowrap">Forecast: <strong dir="ltr" data-privacy-field="money" class="font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">EGP ${forecasted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
               </div>
             </div>
           `;
@@ -11966,46 +12101,9 @@ function fpLocalDateKey(date) {
       }
     }
 
-    // Bind accessible tap-to-expand fallback once per blueprint container & sync overflow hints
-    const bindBlueprintExpand = (container) => {
-      if (!container) return;
-      if (container.dataset.blueprintExpandBound !== '1') {
-        const toggleEl = (target, ev) => {
-          const clampEl = target && target.closest ? target.closest('.blueprint-clamp-text') : null;
-          if (!clampEl || !container.contains(clampEl)) return;
-          if (ev) ev.stopPropagation();
-          const expanded = clampEl.classList.toggle('is-expanded');
-          clampEl.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-        };
-        container.addEventListener('click', (ev) => {
-          toggleEl(ev.target, ev);
-        });
-        container.addEventListener('keydown', (ev) => {
-          if (ev.key === 'Enter' || ev.key === ' ') {
-            const clampEl = ev.target && ev.target.closest ? ev.target.closest('.blueprint-clamp-text') : null;
-            if (!clampEl || !container.contains(clampEl)) return;
-            ev.preventDefault();
-            toggleEl(clampEl, ev);
-          }
-        });
-        container.dataset.blueprintExpandBound = '1';
-      }
-      const syncOverflowHints = () => {
-        container.querySelectorAll('.blueprint-clamp-text').forEach((el) => {
-          if (el.classList.contains('is-expanded')) {
-            el.setAttribute('data-clamped', 'true');
-            return;
-          }
-          const isOverflowing = el.scrollHeight > el.clientHeight + 1;
-          if (isOverflowing) el.setAttribute('data-clamped', 'true');
-          else el.removeAttribute('data-clamped');
-        });
-      };
-      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncOverflowHints);
-      else syncOverflowHints();
-    };
-    bindBlueprintExpand(expContainer);
-    bindBlueprintExpand(trContainer);
+    // Bind accessible tap-to-expand fallback & ResizeObserver once per blueprint container
+    bindBlueprintClampContainer(expContainer);
+    bindBlueprintClampContainer(trContainer);
 
     if (typeof lucide !== 'undefined' && lucide.createIcons) {
       lucide.createIcons();

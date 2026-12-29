@@ -864,8 +864,11 @@ html[dir="rtl"] #rental-subtab-mobile-menu button {
   overflow-wrap: anywhere;
   word-break: break-word;
   line-height: 1.35;
+  height: auto;
+  min-height: 0;
   min-width: 0;
   max-width: 100%;
+  touch-action: manipulation;
 }
 
 #blueprint-expense-items .blueprint-clamp-text.is-expanded,
@@ -874,7 +877,13 @@ html[dir="rtl"] #rental-subtab-mobile-menu button {
   -webkit-line-clamp: unset;
   line-clamp: unset;
   overflow: visible;
+  height: auto;
+  min-height: 0;
   cursor: pointer;
+}
+
+#blueprint-transfers-items .blueprint-route-ltr {
+  unicode-bidi: isolate;
 }
 
 #blueprint-expense-items .blueprint-clamp-text[data-clamped="true"]:not(.is-expanded),

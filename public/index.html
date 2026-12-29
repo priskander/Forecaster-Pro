@@ -887,7 +887,7 @@
           </div>
         </div>
 
-        <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm lg:col-span-2 space-y-6">
+        <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm lg:col-span-2 space-y-6 min-w-0">
           <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 dark:border-slate-700/80 pb-3">
             <div>
               <h4 class="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
@@ -910,29 +910,29 @@
               </div>
               <div class="space-y-2 max-h-64 overflow-y-auto custom-scrollbar" id="blueprint-income-items"></div>
             </div>
-            <div class="space-y-4">
-              <div class="p-3 bg-rose-50 dark:bg-rose-950/40 rounded-xl border border-rose-100 dark:border-rose-800 flex items-start sm:items-center justify-between gap-2">
-                <h5 class="text-xs font-bold text-rose-800 dark:text-rose-300 flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
+            <div class="space-y-4 min-w-0">
+              <div class="p-3 bg-rose-50 dark:bg-rose-950/40 rounded-xl border border-rose-100 dark:border-rose-800 flex flex-wrap items-start sm:items-center justify-between gap-x-2 gap-y-1.5">
+                <h5 class="text-xs font-bold text-rose-800 dark:text-rose-300 flex flex-wrap items-center gap-1.5 min-w-[145px] flex-1">
                   <i class="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" data-lucide="trending-down"></i>
                   <span class="min-w-0 break-words">Expense Quotas Blueprint</span>
-                  <span class="text-[9px] font-semibold text-rose-600 dark:text-rose-400 bg-rose-100 dark:bg-rose-900/60 px-1.5 py-0.5 rounded shrink-0" id="blueprint-expense-badge">Historical Forecast</span>
+                  <span class="text-[9px] font-semibold text-rose-600 dark:text-rose-400 bg-rose-100 dark:bg-rose-900/60 px-1.5 py-0.5 rounded shrink-0 max-w-full whitespace-nowrap" id="blueprint-expense-badge">Historical Forecast</span>
                 </h5>
-                <span dir="ltr" class="text-[11px] font-bold text-rose-700 dark:text-rose-300 font-mono shrink-0 whitespace-nowrap" id="blueprint-expense-totals">EGP 0 / EGP 0</span>
+                <span dir="ltr" data-privacy-field="money" class="text-[11px] font-bold text-rose-700 dark:text-rose-300 font-mono shrink-0 whitespace-nowrap" id="blueprint-expense-totals">EGP 0 / EGP 0</span>
               </div>
-              <div class="space-y-2 max-h-64 overflow-y-auto custom-scrollbar" id="blueprint-expense-items"></div>
+              <div class="space-y-2 max-h-64 overflow-y-auto custom-scrollbar min-w-0" id="blueprint-expense-items"></div>
             </div>
           </div>
           <!-- Account Transfers Forecast -->
-          <div class="pt-4 border-t border-slate-100 dark:border-slate-700/80 space-y-3">
-            <div class="p-3 bg-indigo-50 dark:bg-indigo-950/40 rounded-xl border border-indigo-100 dark:border-indigo-800 flex items-start sm:items-center justify-between gap-2">
-              <h5 class="text-xs font-bold text-indigo-800 dark:text-indigo-300 flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
+          <div class="pt-4 border-t border-slate-100 dark:border-slate-700/80 space-y-3 min-w-0">
+            <div class="p-3 bg-indigo-50 dark:bg-indigo-950/40 rounded-xl border border-indigo-100 dark:border-indigo-800 flex flex-wrap items-start sm:items-center justify-between gap-x-2 gap-y-1.5">
+              <h5 class="text-xs font-bold text-indigo-800 dark:text-indigo-300 flex flex-wrap items-center gap-1.5 min-w-[145px] flex-1">
                 <i class="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" data-lucide="arrow-left-right"></i>
                 <span class="min-w-0 break-words">Account Transfers Forecast</span>
-                <span class="text-[9px] font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-100 dark:bg-indigo-900/60 px-1.5 py-0.5 rounded shrink-0" id="blueprint-transfers-badge">Historical Forecast</span>
+                <span class="text-[9px] font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-100 dark:bg-indigo-900/60 px-1.5 py-0.5 rounded shrink-0 max-w-full whitespace-nowrap" id="blueprint-transfers-badge">Historical Forecast</span>
               </h5>
-              <span dir="ltr" class="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 font-mono shrink-0 whitespace-nowrap" id="blueprint-transfers-totals">EGP 0 / EGP 0</span>
+              <span dir="ltr" data-privacy-field="money" class="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 font-mono shrink-0 whitespace-nowrap" id="blueprint-transfers-totals">EGP 0 / EGP 0</span>
             </div>
-            <div class="space-y-2 max-h-48 overflow-y-auto custom-scrollbar" id="blueprint-transfers-items"></div>
+            <div class="space-y-2 max-h-48 overflow-y-auto custom-scrollbar min-w-0" id="blueprint-transfers-items"></div>
           </div>
         </div>
       </div>
