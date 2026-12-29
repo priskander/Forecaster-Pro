@@ -843,3 +843,69 @@ html[dir="rtl"] #rental-subtab-mobile-menu button {
   }
 }
 
+/* ==========================================================================
+   DASHBOARD BLUEPRINT LABELS — 2-LINE CLAMP & TAP-TO-EXPAND FALLBACK
+   Scoped strictly to Expense Quotas Blueprint & Account Transfers Forecast
+   ========================================================================== */
+#blueprint-expense-items .blueprint-row-card,
+#blueprint-transfers-items .blueprint-row-card {
+  min-height: 0;
+  height: auto;
+}
+
+#blueprint-expense-items .blueprint-clamp-text,
+#blueprint-transfers-items .blueprint-clamp-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.35;
+  min-width: 0;
+  max-width: 100%;
+}
+
+#blueprint-expense-items .blueprint-clamp-text.is-expanded,
+#blueprint-transfers-items .blueprint-clamp-text.is-expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
+  cursor: pointer;
+}
+
+#blueprint-expense-items .blueprint-clamp-text[data-clamped="true"]:not(.is-expanded),
+#blueprint-transfers-items .blueprint-clamp-text[data-clamped="true"]:not(.is-expanded) {
+  cursor: pointer;
+  text-decoration: underline dotted rgba(100, 116, 139, 0.45);
+  text-underline-offset: 2px;
+}
+
+#blueprint-expense-items .blueprint-clamp-text:focus-visible,
+#blueprint-transfers-items .blueprint-clamp-text:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+#blueprint-expense-items .blueprint-meta-row,
+#blueprint-transfers-items .blueprint-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.375rem;
+  min-width: 0;
+}
+
+#blueprint-expense-items .blueprint-amounts-row,
+#blueprint-transfers-items .blueprint-amounts-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.125rem 0.5rem;
+  min-width: 0;
+}

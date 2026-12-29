@@ -11821,17 +11821,24 @@ function fpLocalDateKey(date) {
       }
 
       const displayExpName = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(name) : name;
+      const escExpName = window.escapeHtml(displayExpName);
+      const escExpSource = window.escapeHtml(forecastSource);
+      const escExpSourceWrapped = window.escapeHtml(`(${forecastSource})`);
       expContainer.innerHTML += `
-        <div class="p-2.5 bg-slate-50 dark:bg-slate-800 rounded-xl border ${isOver ? 'border-rose-300 dark:border-rose-800/80 bg-rose-50/20' : 'border-slate-100 dark:border-slate-700'} space-y-2 transition">
-          <div class="flex items-center justify-between text-xs">
-            <div class="flex items-center gap-1.5 min-w-0">
-              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${data.color}"></span>
-              <span class="text-xs leading-none select-none shrink-0">${window.getCategoryIcon ? window.getCategoryIcon(name) : '🏷️'}</span>
-              <span class="font-bold text-slate-800 dark:text-slate-200 truncate">${window.escapeHtml(displayExpName)}</span>
-              ${window.ForecasterAllocation ? window.ForecasterAllocation.tagHtml(name) : ''}
-              <span class="text-[10px] text-slate-400 shrink-0 font-medium" title="${forecastSource}">(${forecastSource})</span>
+        <div class="blueprint-row-card p-2.5 bg-slate-50 dark:bg-slate-800 rounded-xl border ${isOver ? 'border-rose-300 dark:border-rose-800/80 bg-rose-50/20' : 'border-slate-100 dark:border-slate-700'} space-y-2 transition">
+          <div class="flex items-start justify-between gap-2 text-xs">
+            <div class="flex items-start gap-1.5 min-w-0 flex-1">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0 mt-1" style="background-color: ${data.color}"></span>
+              <span class="text-xs leading-none select-none shrink-0 mt-0.5">${window.getCategoryIcon ? window.getCategoryIcon(name) : '🏷️'}</span>
+              <div class="flex-1 min-w-0 space-y-0.5">
+                <span class="blueprint-clamp-text font-bold text-slate-800 dark:text-slate-200" dir="auto" role="button" tabindex="0" aria-expanded="false" title="${escExpName}">${escExpName}</span>
+                <div class="blueprint-meta-row">
+                  ${window.ForecasterAllocation ? window.ForecasterAllocation.tagHtml(name) : ''}
+                  <span class="blueprint-clamp-text text-[10px] text-slate-400 font-medium" dir="auto" role="button" tabindex="0" aria-expanded="false" title="${escExpSource}">${escExpSourceWrapped}</span>
+                </div>
+              </div>
             </div>
-            <span class="text-[11px] font-bold ${isOver ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'} font-mono shrink-0">
+            <span dir="ltr" class="text-[11px] font-bold ${isOver ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'} font-mono shrink-0 whitespace-nowrap mt-0.5">
               ${pctLabel}
             </span>
           </div>
@@ -11841,9 +11848,9 @@ function fpLocalDateKey(date) {
             </div>
             ${expTrend}
           </div>
-          <div class="flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
-            <span>Reg: <strong data-privacy-field="money" class="font-bold ${isOver ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}">EGP ${registered.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
-            <span>Forecast: <strong data-privacy-field="money" class="font-semibold text-slate-700 dark:text-slate-300">EGP ${forecasted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+          <div class="blueprint-amounts-row text-[11px] font-mono text-slate-500 dark:text-slate-400">
+            <span class="whitespace-nowrap">Reg: <strong dir="ltr" data-privacy-field="money" class="font-bold whitespace-nowrap ${isOver ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}">EGP ${registered.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+            <span class="whitespace-nowrap">Forecast: <strong dir="ltr" data-privacy-field="money" class="font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">EGP ${forecasted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
           </div>
         </div>
       `;
@@ -11917,16 +11924,24 @@ function fpLocalDateKey(date) {
           totalForecastedTransfers += forecasted;
 
           const pct = forecasted > 0 ? ((act.amount / forecasted) * 100) : (act.amount > 0 ? 100 : 0);
+          const escRoute = window.escapeHtml(route);
+          const methodText = act.method || 'Transfer';
+          const escMethod = window.escapeHtml(methodText);
+          const escMethodWrapped = window.escapeHtml(`(${methodText})`);
 
           trContainer.innerHTML += `
-            <div class="p-2.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-700 space-y-2 transition">
-              <div class="flex items-center justify-between text-xs">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <span class="w-2.5 h-2.5 rounded-full shrink-0 bg-indigo-500"></span>
-                  <span class="font-bold text-slate-800 dark:text-slate-200 truncate">${route}</span>
-                  <span class="text-[10px] text-slate-400 shrink-0 font-medium">(${act.method || 'Transfer'})</span>
+            <div class="blueprint-row-card p-2.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-700 space-y-2 transition">
+              <div class="flex items-start justify-between gap-2 text-xs">
+                <div class="flex items-start gap-1.5 min-w-0 flex-1">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0 bg-indigo-500 mt-1"></span>
+                  <div class="flex-1 min-w-0 space-y-0.5">
+                    <span class="blueprint-clamp-text font-bold text-slate-800 dark:text-slate-200" dir="auto" role="button" tabindex="0" aria-expanded="false" title="${escRoute}">${escRoute}</span>
+                    <div class="blueprint-meta-row">
+                      <span class="blueprint-clamp-text text-[10px] text-slate-400 font-medium" dir="auto" role="button" tabindex="0" aria-expanded="false" title="${escMethod}">${escMethodWrapped}</span>
+                    </div>
+                  </div>
                 </div>
-                <span class="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 font-mono shrink-0">
+                <span dir="ltr" class="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 font-mono shrink-0 whitespace-nowrap mt-0.5">
                   ${pct.toFixed(0)}%
                 </span>
               </div>
@@ -11935,9 +11950,9 @@ function fpLocalDateKey(date) {
                   <div class="h-full rounded-full budget-progress-bar" style="width: ${Math.min(pct, 100).toFixed(0)}%; background-color: #6366f1"></div>
                 </div>
               </div>
-              <div class="flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                <span>Reg: <strong data-privacy-field="money" class="font-bold text-indigo-600 dark:text-indigo-400">EGP ${act.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>${act.fee > 0 ? ` <span class="text-[9px] text-amber-600 font-semibold">(Fee: ${act.fee.toFixed(2)})</span>` : ''}</span>
-                <span>Forecast: <strong data-privacy-field="money" class="font-semibold text-slate-700 dark:text-slate-300">EGP ${forecasted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+              <div class="blueprint-amounts-row text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                <span class="whitespace-nowrap">Reg: <strong dir="ltr" data-privacy-field="money" class="font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">EGP ${act.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>${act.fee > 0 ? ` <span dir="ltr" class="text-[9px] text-amber-600 font-semibold whitespace-nowrap">(Fee: ${act.fee.toFixed(2)})</span>` : ''}</span>
+                <span class="whitespace-nowrap">Forecast: <strong dir="ltr" data-privacy-field="money" class="font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">EGP ${forecasted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
               </div>
             </div>
           `;
@@ -11950,6 +11965,47 @@ function fpLocalDateKey(date) {
         else trTotalsEl.innerText = txt;
       }
     }
+
+    // Bind accessible tap-to-expand fallback once per blueprint container & sync overflow hints
+    const bindBlueprintExpand = (container) => {
+      if (!container) return;
+      if (container.dataset.blueprintExpandBound !== '1') {
+        const toggleEl = (target, ev) => {
+          const clampEl = target && target.closest ? target.closest('.blueprint-clamp-text') : null;
+          if (!clampEl || !container.contains(clampEl)) return;
+          if (ev) ev.stopPropagation();
+          const expanded = clampEl.classList.toggle('is-expanded');
+          clampEl.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        };
+        container.addEventListener('click', (ev) => {
+          toggleEl(ev.target, ev);
+        });
+        container.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            const clampEl = ev.target && ev.target.closest ? ev.target.closest('.blueprint-clamp-text') : null;
+            if (!clampEl || !container.contains(clampEl)) return;
+            ev.preventDefault();
+            toggleEl(clampEl, ev);
+          }
+        });
+        container.dataset.blueprintExpandBound = '1';
+      }
+      const syncOverflowHints = () => {
+        container.querySelectorAll('.blueprint-clamp-text').forEach((el) => {
+          if (el.classList.contains('is-expanded')) {
+            el.setAttribute('data-clamped', 'true');
+            return;
+          }
+          const isOverflowing = el.scrollHeight > el.clientHeight + 1;
+          if (isOverflowing) el.setAttribute('data-clamped', 'true');
+          else el.removeAttribute('data-clamped');
+        });
+      };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncOverflowHints);
+      else syncOverflowHints();
+    };
+    bindBlueprintExpand(expContainer);
+    bindBlueprintExpand(trContainer);
 
     if (typeof lucide !== 'undefined' && lucide.createIcons) {
       lucide.createIcons();
