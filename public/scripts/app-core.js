@@ -6066,11 +6066,11 @@ function fpLocalDateKey(date) {
 
     if (directBtn) {
       directBtn.className = (targetMode === 'direct') ? cfg.activeClass : cfg.inactiveClass;
-      directBtn.setAttribute('aria-pressed', targetMode === 'direct' ? 'true' : 'false');
+      if (typeof directBtn.setAttribute === 'function') directBtn.setAttribute('aria-pressed', targetMode === 'direct' ? 'true' : 'false');
     }
     if (instBtn) {
       instBtn.className = (targetMode === 'installment') ? cfg.activeClass : cfg.inactiveClass;
-      instBtn.setAttribute('aria-pressed', targetMode === 'installment' ? 'true' : 'false');
+      if (typeof instBtn.setAttribute === 'function') instBtn.setAttribute('aria-pressed', targetMode === 'installment' ? 'true' : 'false');
     }
     return targetMode;
   };
@@ -10335,10 +10335,20 @@ function fpLocalDateKey(date) {
       modal.classList.add('hidden');
       if (modal.style) modal.style.display = 'none';
     }
+    const addTxnEl = document.getElementById('add-txn-modal');
+    const addTxnWasOpen = Boolean(
+      addTxnEl &&
+      addTxnEl.classList &&
+      typeof addTxnEl.classList.contains === 'function' &&
+      !addTxnEl.classList.contains('hidden')
+    );
     ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'pay-installment-modal', 'accept-handoff-modal', 'medical-dispense-modal', 'medical-reconcile-modal', 'medical-family-modal', 'medical-documents-modal'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('hidden');
     });
+    if (addTxnWasOpen && typeof window.resetAddTransactionModalState === 'function') {
+      window.resetAddTransactionModalState();
+    }
     if (typeof window.resetEditExpenseModalState === 'function') {
       window.resetEditExpenseModalState();
     }
@@ -12379,6 +12389,9 @@ function fpLocalDateKey(date) {
     try { window.renderChartsPerformanceTrend(); } catch(e) { console.warn('renderChartsPerformanceTrend error:', e?.name || 'WARN'); }
     try { window.renderInsightsTab(); } catch(e) { console.warn('renderInsightsTab error:', e?.name || 'WARN'); }
     try { window.renderInteractiveReportsDashboard(); } catch(e) { console.warn('renderInteractiveReportsDashboard error:', e?.name || 'WARN'); }
+    if (typeof window.syncQuickLauncherRoleState === 'function') {
+      try { window.syncQuickLauncherRoleState(); } catch(e) {}
+    }
   };
 
   window.autoCalculateAllocations = function(forceSync = false) {
@@ -22146,29 +22159,55 @@ function fpLocalDateKey(date) {
   };
 
   /* QUICK ADD TRANSACTION MODAL */
-  window.openAddTransactionModal = function() {
-    const customModalEl = document.getElementById('custom-modal');
-    if (customModalEl) {
-      customModalEl.classList.remove('hidden');
-      if (customModalEl.style) customModalEl.style.display = 'flex';
-    }
-    const addTxnModalEl = document.getElementById('add-txn-modal');
-    if (addTxnModalEl) addTxnModalEl.classList.remove('hidden');
-    if (typeof window.populateAccountBankAndProviderOptions === 'function') window.populateAccountBankAndProviderOptions();
-    if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
-    const today = window.toLocalIsoDate(new Date());
-    const dateInput = document.getElementById('input-date');
-    if (dateInput) dateInput.value = today;
+  window.resetAddTransactionModalState = function(opts = {}) {
+    const shouldResetForm = opts.resetForm !== false;
+    const form = document.getElementById('modal-form');
+    if (shouldResetForm && form && typeof form.reset === 'function') form.reset();
+
     const feeEl = document.getElementById('input-instapay-fee');
     if (feeEl) { feeEl.value = ''; delete feeEl.dataset.userEdited; }
+    const cb = document.getElementById('input-use-instapay');
+    if (cb) { cb.checked = false; delete cb.dataset.userToggled; }
+
     if (typeof window.resetTransferConditionalFields === 'function') {
       window.resetTransferConditionalFields('modal');
     } else {
       const trFeeEl = document.getElementById('input-transfer-instapay-fee');
       if (trFeeEl) { trFeeEl.value = ''; delete trFeeEl.dataset.userEdited; }
     }
-    const cb = document.getElementById('input-use-instapay');
-    if (cb) delete cb.dataset.userToggled;
+    if (typeof window.syncTransferMethodConditionalUI === 'function') {
+      window.syncTransferMethodConditionalUI('modal', { forceHideAll: true });
+    }
+    if (typeof window.resetIncomingScopeFields === 'function') {
+      window.resetIncomingScopeFields('modal');
+    }
+    if (typeof window.syncIncomingScopeConditionalUI === 'function') {
+      window.syncIncomingScopeConditionalUI('modal', { forceHideAll: true });
+    }
+
+    const extTypeEl = document.getElementById('modal-transfer-ext-type');
+    if (extTypeEl) extTypeEl.value = 'member';
+    const extNameEl = document.getElementById('modal-transfer-ext-name');
+    if (extNameEl) { extNameEl.value = ''; extNameEl.required = false; }
+    const extRefEl = document.getElementById('modal-transfer-ext-ref');
+    if (extRefEl) extRefEl.value = '';
+    const extModeEl = document.getElementById('modal-transfer-ext-mode');
+    if (extModeEl) { extModeEl.value = 'clearing'; delete extModeEl.dataset.userSelected; }
+    const modalExtWrap = document.getElementById('modal-transfer-external-fields');
+    if (modalExtWrap) modalExtWrap.classList.add('hidden');
+
+    const descEl = document.getElementById('input-desc');
+    if (descEl) {
+      descEl.value = '';
+      descEl.placeholder = (window.getAppLanguageSafe && window.getAppLanguageSafe() === 'ar') ? 'التفاصيل...' : 'Details...';
+    }
+    const amtEl = document.getElementById('input-amount');
+    if (amtEl) amtEl.value = '';
+    const channelEl = document.getElementById('input-channel');
+    if (channelEl) channelEl.value = '';
+    const orderFeeEl = document.getElementById('input-order-fee');
+    if (orderFeeEl) orderFeeEl.value = '';
+
     ['input-inst-remaining', 'input-inst-monthly'].forEach(id => {
       const el = document.getElementById(id);
       if (el) { el.value = ''; delete el.dataset.userEdited; }
@@ -22181,9 +22220,30 @@ function fpLocalDateKey(date) {
     if (instCountEl) instCountEl.value = '6';
     const instFeeEl = document.getElementById('input-inst-fee');
     if (instFeeEl) instFeeEl.value = '';
+    const instProvEl = document.getElementById('input-inst-provider');
+    if (instProvEl) delete instProvEl.dataset.userSelected;
+    const instProvCustom = document.getElementById('input-inst-provider-custom');
+    if (instProvCustom) { instProvCustom.value = ''; instProvCustom.classList.add('hidden'); }
+
+    window.setQuickAddPurchaseMode?.('direct', { silent: true });
+  };
+
+  window.openAddTransactionModal = function() {
+    const customModalEl = document.getElementById('custom-modal');
+    if (customModalEl) {
+      customModalEl.classList.remove('hidden');
+      if (customModalEl.style) customModalEl.style.display = 'flex';
+    }
+    const addTxnModalEl = document.getElementById('add-txn-modal');
+    if (addTxnModalEl) addTxnModalEl.classList.remove('hidden');
+    if (typeof window.populateAccountBankAndProviderOptions === 'function') window.populateAccountBankAndProviderOptions();
+    if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+    window.resetAddTransactionModalState({ resetForm: true });
+    const today = window.toLocalIsoDate(new Date());
+    const dateInput = document.getElementById('input-date');
+    if (dateInput) dateInput.value = today;
     const expRadio = document.querySelector('input[name="entry-type"][value="expense"]');
     if (expRadio) expRadio.checked = true;
-    window.setQuickAddPurchaseMode?.('direct', { silent: true });
     window.toggleFormType('expense');
     if (typeof window.applyHandoffI18n === 'function') window.applyHandoffI18n();
   };
@@ -22196,23 +22256,7 @@ function fpLocalDateKey(date) {
       customModal.classList.add('hidden');
       if (customModal.style) customModal.style.display = 'none';
     }
-    const form = document.getElementById('modal-form');
-    if (form) form.reset();
-    const feeEl = document.getElementById('input-instapay-fee');
-    if (feeEl) delete feeEl.dataset.userEdited;
-    window.resetTransferConditionalFields('modal');
-    if (typeof window.resetIncomingScopeFields === 'function') window.resetIncomingScopeFields('modal');
-    const extModeEl = document.getElementById('modal-transfer-ext-mode');
-    if (extModeEl) delete extModeEl.dataset.userSelected;
-    const modalExtWrap = document.getElementById('modal-transfer-external-fields');
-    if (modalExtWrap) modalExtWrap.classList.add('hidden');
-    const cb = document.getElementById('input-use-instapay');
-    if (cb) delete cb.dataset.userToggled;
-    ['input-inst-remaining', 'input-inst-monthly'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) delete el.dataset.userEdited;
-    });
-    window.setQuickAddPurchaseMode?.('direct', { silent: true });
+    window.resetAddTransactionModalState({ resetForm: true });
   };
 
   window.toggleFormType = function(type) {
@@ -22231,6 +22275,28 @@ function fpLocalDateKey(date) {
     if (expenseLabel) expenseLabel.className = (type === 'expense') ? activeClass : inactiveClass;
     if (incomeLabel) incomeLabel.className = (type === 'income') ? activeClass : inactiveClass;
     if (transferLabel) transferLabel.className = (type === 'transfer') ? activeClass : inactiveClass;
+
+    // Clear cross-mode conditional/handoff/fee state when switching away so presets never leak
+    if (type !== 'transfer') {
+      if (typeof window.resetTransferConditionalFields === 'function') window.resetTransferConditionalFields('modal');
+      const extModeEl = document.getElementById('modal-transfer-ext-mode');
+      if (extModeEl) { extModeEl.value = 'clearing'; delete extModeEl.dataset.userSelected; }
+      const extNameEl = document.getElementById('modal-transfer-ext-name');
+      if (extNameEl) { extNameEl.value = ''; extNameEl.required = false; }
+      const extRefEl = document.getElementById('modal-transfer-ext-ref');
+      if (extRefEl) extRefEl.value = '';
+      const modalExtWrap = document.getElementById('modal-transfer-external-fields');
+      if (modalExtWrap) modalExtWrap.classList.add('hidden');
+    }
+    if (type !== 'income') {
+      if (typeof window.resetIncomingScopeFields === 'function') window.resetIncomingScopeFields('modal');
+    }
+    if (type !== 'expense') {
+      const ipCb = document.getElementById('input-use-instapay');
+      if (ipCb) { ipCb.checked = false; delete ipCb.dataset.userToggled; }
+      const ipFee = document.getElementById('input-instapay-fee');
+      if (ipFee) { ipFee.value = ''; delete ipFee.dataset.userEdited; }
+    }
 
     if (type === 'transfer') {
       if (catWrap) catWrap.classList.add('hidden');
@@ -22544,6 +22610,7 @@ function fpLocalDateKey(date) {
     window.switchView('dashboard');
     window.renderAllViews();
     if (typeof window.renderPendingDueBanner === 'function') window.renderPendingDueBanner();
+    if (typeof window.bindQuickTransactionLauncher === 'function') window.bindQuickTransactionLauncher();
 
     if (!window.__forecasterRoleLangListenersBound) {
       window.__forecasterRoleLangListenersBound = true;
@@ -22554,6 +22621,7 @@ function fpLocalDateKey(date) {
         window.refreshRentCategoryForPropertyRole();
         if (typeof window.applyPurchaseFlowI18n === 'function') window.applyPurchaseFlowI18n();
         if (typeof window.applyHandoffI18n === 'function') window.applyHandoffI18n();
+        if (typeof window.applyQuickLauncherI18n === 'function') window.applyQuickLauncherI18n();
         if (typeof window.renderPendingDueBanner === 'function') window.renderPendingDueBanner();
         if (typeof window.renderConsolidatedTableRegistry === 'function') window.renderConsolidatedTableRegistry();
         if (typeof window.renderInstallmentPlansLedger === 'function') window.renderInstallmentPlansLedger();
@@ -22564,6 +22632,321 @@ function fpLocalDateKey(date) {
       lucide.createIcons();
     }
   });
+
+  /* =========================================================================
+   * QUICK TRANSACTION LAUNCHER (ICON-ONLY, SINGLE-SOURCE-OF-TRUTH PRESETS)
+   * Strictly delegates to existing open/reset/hydration helpers without
+   * duplicating fee math, tax splits, installment schedules, or dedupe logic.
+   * ========================================================================= */
+  const QUICK_LAUNCHER_STORAGE_KEY = 'forecaster_quick_launcher_collapsed';
+  const _quickLauncherBoundRoots = (typeof WeakSet !== 'undefined') ? new WeakSet() : null;
+  const QUICK_LAUNCHER_LABELS = {
+    title: { en: 'Quick Actions', ar: 'إجراءات سريعة' },
+    toggle: { en: 'Toggle Quick Actions', ar: 'إظهار / إخفاء الإجراءات السريعة' },
+    actions: {
+      expense: { en: 'Normal Expense', ar: 'مصروف عادي' },
+      income: { en: 'External Income', ar: 'دخل خارجي' },
+      'transfer-same': { en: 'Same-Workspace Transfer', ar: 'تحويل داخل مساحة العمل' },
+      'transfer-cross': { en: 'Cross-Workspace Transfer', ar: 'تحويل من مساحة عمل أخرى' },
+      'transfer-rail': { en: 'InstaPay / ATM / Wallet Transfer', ar: 'تحويل إنستاباي / صراف / محفظة' },
+      'rental-in': { en: 'Property Rental Income / Receipt', ar: 'تحصيل إيجار / إيصال' },
+      'rental-out': { en: 'Property / Rental Expense', ar: 'مصروف عقار / صيانة إيجار' },
+      vehicle: { en: 'Vehicle Payment / Maintenance', ar: 'مصروف / صيانة مركبة' },
+      installment: { en: 'Installment / Card Purchase', ar: 'تقسيط / شراء ببطاقة' }
+    }
+  };
+
+  function _focusQuickActionEl(id) {
+    const attempt = () => {
+      const el = document.getElementById(id);
+      if (el && typeof el.focus === 'function' && !el.disabled && el.offsetParent !== null) {
+        try { el.focus({ preventScroll: false }); } catch (_) { el.focus(); }
+        return true;
+      }
+      return false;
+    };
+    if (!attempt()) {
+      setTimeout(attempt, 40);
+    }
+  }
+
+  function _selectCategoryByValue(selectEl, preferredValues) {
+    if (!selectEl || !Array.isArray(preferredValues)) return '';
+    const opts = Array.from(selectEl.options || []);
+    for (const candidate of preferredValues) {
+      const match = opts.find(o => String(o.value || '').toLowerCase() === String(candidate).toLowerCase());
+      if (match) {
+        selectEl.value = match.value;
+        return match.value;
+      }
+    }
+    return selectEl.value || '';
+  }
+
+  function _pickInternalTransferTarget() {
+    const fromSel = document.getElementById('modal-transfer-from');
+    const toSel = document.getElementById('modal-transfer-to');
+    if (!toSel) return;
+    const fromVal = fromSel?.value || '';
+    const internalOpts = Array.from(toSel.options || []).filter(o => o.value && o.value !== 'external_handoff');
+    if (internalOpts.length === 0) return;
+    if (!toSel.value || toSel.value === 'external_handoff' || (fromVal && toSel.value === fromVal)) {
+      const alt = internalOpts.find(o => o.value !== fromVal) || internalOpts[0];
+      if (alt) toSel.value = alt.value;
+    }
+  }
+
+  function _findPreferredRentalTarget() {
+    const contracts = (typeof window.getRentalContracts === 'function') ? window.getRentalContracts() : [];
+    const active = Array.isArray(contracts)
+      ? contracts.filter(c => c && String(c.status || '').toLowerCase() !== 'terminated')
+      : [];
+    if (active.length > 0) return { contract: active[0], unit: null };
+    if (Array.isArray(contracts) && contracts.length > 0) return { contract: contracts[0], unit: null };
+    const props = (typeof window.rpmGetProperties === 'function') ? window.rpmGetProperties() : [];
+    if (Array.isArray(props) && props.length > 0) return { contract: null, unit: props[0] };
+    return null;
+  }
+
+  window.applyQuickLauncherI18n = function() {
+    const root = document.getElementById('quick-action-launcher');
+    if (!root) return;
+    const isAr = (window.getAppLanguageSafe ? window.getAppLanguageSafe() : 'en') === 'ar';
+    const titleEl = document.getElementById('quick-launcher-title');
+    if (titleEl) titleEl.textContent = isAr ? QUICK_LAUNCHER_LABELS.title.ar : QUICK_LAUNCHER_LABELS.title.en;
+    const toggleBtn = document.getElementById('quick-launcher-toggle');
+    if (toggleBtn) {
+      const tLbl = isAr ? QUICK_LAUNCHER_LABELS.toggle.ar : QUICK_LAUNCHER_LABELS.toggle.en;
+      toggleBtn.setAttribute('aria-label', tLbl);
+      toggleBtn.title = tLbl;
+    }
+    root.querySelectorAll('[data-quick-action]').forEach(btn => {
+      const act = btn.getAttribute('data-quick-action');
+      const spec = act ? QUICK_LAUNCHER_LABELS.actions[act] : null;
+      if (!spec) return;
+      const lbl = isAr ? spec.ar : spec.en;
+      btn.setAttribute('aria-label', lbl);
+      btn.title = lbl;
+    });
+  };
+
+  window.syncQuickLauncherRoleState = function() {
+    const root = document.getElementById('quick-action-launcher');
+    if (!root) return;
+    const readOnly = Boolean(window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit());
+    root.querySelectorAll('[data-quick-action]').forEach(btn => {
+      if (readOnly) {
+        btn.setAttribute('aria-disabled', 'true');
+      } else {
+        btn.removeAttribute('aria-disabled');
+      }
+    });
+  };
+
+  window.openQuickAction = function(action) {
+    const key = String(action || '').trim();
+    if (!QUICK_LAUNCHER_LABELS.actions[key]) return false;
+    const isAr = (window.getAppLanguageSafe ? window.getAppLanguageSafe() : 'en') === 'ar';
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(
+          isAr ? 'وصول للقراءة فقط: لا يمكن لدور المشاهد إضافة قيود.' : 'Read-only access: Viewer role cannot create ledger entries.',
+          'error'
+        );
+      }
+      return false;
+    }
+
+    const setEntryRadio = (val) => {
+      const r = document.querySelector(`input[name="entry-type"][value="${val}"]`);
+      if (r) r.checked = true;
+    };
+
+    if (key === 'expense') {
+      window.openAddTransactionModal();
+      setEntryRadio('expense');
+      window.toggleFormType('expense');
+      window.setQuickAddPurchaseMode?.('direct', { silent: true });
+      _focusQuickActionEl('input-amount');
+      return true;
+    }
+
+    if (key === 'income') {
+      window.openAddTransactionModal();
+      setEntryRadio('income');
+      window.toggleFormType('income');
+      const scopeEl = document.getElementById('modal-income-scope');
+      if (scopeEl) { scopeEl.value = 'external'; delete scopeEl.dataset.userSelected; }
+      window.syncIncomingScopeConditionalUI?.('modal');
+      _focusQuickActionEl('input-amount');
+      return true;
+    }
+
+    if (key === 'transfer-same') {
+      window.openAddTransactionModal();
+      setEntryRadio('transfer');
+      window.toggleFormType('transfer');
+      _pickInternalTransferTarget();
+      window.onTransferToChange?.('modal');
+      window.toggleQuickAddTransferInstaPayFeeVisibility?.();
+      _focusQuickActionEl('input-amount');
+      return true;
+    }
+
+    if (key === 'transfer-cross') {
+      window.openAddTransactionModal();
+      setEntryRadio('income');
+      window.toggleFormType('income');
+      const scopeEl = document.getElementById('modal-income-scope');
+      if (scopeEl) { scopeEl.value = 'another_workspace'; scopeEl.dataset.userSelected = '1'; }
+      window.syncIncomingScopeConditionalUI?.('modal');
+      _focusQuickActionEl('input-amount');
+      return true;
+    }
+
+    if (key === 'transfer-rail') {
+      window.openAddTransactionModal();
+      setEntryRadio('transfer');
+      window.toggleFormType('transfer');
+      _pickInternalTransferTarget();
+      const methodSel = document.getElementById('modal-transfer-method');
+      if (methodSel && methodSel.options && methodSel.options.length > 0) {
+        const ipOpt = Array.from(methodSel.options).find(o => /instapay/i.test(o.value));
+        if (ipOpt) methodSel.value = ipOpt.value;
+      }
+      window.onTransferToChange?.('modal');
+      window.toggleQuickAddTransferInstaPayFeeVisibility?.();
+      _focusQuickActionEl('input-amount');
+      return true;
+    }
+
+    if (key === 'rental-in' || key === 'rental-out') {
+      const desiredType = key === 'rental-in' ? 'income' : 'expense';
+      const role = (typeof window.getPropertyRole === 'function') ? window.getPropertyRole() : 'landlord';
+      const target = _findPreferredRentalTarget();
+      const canUseRentalModal = Boolean(
+        target &&
+        typeof window.openRentalPaymentModal === 'function' &&
+        document.getElementById('rental-payment-modal') &&
+        !(desiredType === 'income' && role === 'tenant')
+      );
+      if (canUseRentalModal) {
+        window.openRentalPaymentModal(target.contract ? target.contract.id : '', target.contract ? null : target.unit);
+        const payModal = document.getElementById('rental-payment-modal');
+        if (payModal && !payModal.classList.contains('hidden')) {
+          const targetLbl = document.getElementById(desiredType === 'income' ? 'rental-pay-type-income-lbl' : 'rental-pay-type-expense-lbl');
+          const targetRadio = document.querySelector(`input[name="rental-pay-type"][value="${desiredType}"]`);
+          if (targetRadio && (!targetLbl || !targetLbl.classList.contains('hidden'))) {
+            targetRadio.checked = true;
+            window.toggleRentalPayType?.(desiredType);
+          }
+          _focusQuickActionEl('rental-pay-amount');
+          return true;
+        }
+      }
+      // Clean fallback to standard Add Transaction modal with matched category/placeholder
+      window.openAddTransactionModal();
+      setEntryRadio(desiredType);
+      window.toggleFormType(desiredType);
+      if (desiredType === 'income') {
+        const scopeEl = document.getElementById('modal-income-scope');
+        if (scopeEl) { scopeEl.value = 'external'; delete scopeEl.dataset.userSelected; }
+        window.syncIncomingScopeConditionalUI?.('modal');
+        _selectCategoryByValue(document.getElementById('input-category'), ['Rental Income', 'Others']);
+        const descEl = document.getElementById('input-desc');
+        if (descEl) descEl.placeholder = isAr ? 'تحصيل إيجار / إيصال...' : 'Rental income / receipt...';
+      } else {
+        _selectCategoryByValue(document.getElementById('input-category'), ['Rent', 'Household Supplies', 'Utilities', 'Others']);
+        const descEl = document.getElementById('input-desc');
+        if (descEl) descEl.placeholder = isAr ? 'مصروف عقار / صيانة...' : 'Property / rental expense...';
+      }
+      _focusQuickActionEl('input-amount');
+      return true;
+    }
+
+    if (key === 'vehicle') {
+      const vehicles = Array.isArray(window.vehicles) ? window.vehicles : [];
+      const maintForm = document.getElementById('vehicle-maintenance-form');
+      if (vehicles.length > 0 && maintForm && typeof window.switchView === 'function') {
+        window.switchView('vehicles');
+        if (typeof window.renderVehicleManagement === 'function') {
+          try { window.renderVehicleManagement(); } catch (_) {}
+        }
+        const vehSel = document.getElementById('vehicle-maint-vehicle');
+        if (vehSel && !vehSel.value && vehSel.options && vehSel.options.length > 0) {
+          const firstOpt = Array.from(vehSel.options).find(o => o.value);
+          if (firstOpt) vehSel.value = firstOpt.value;
+        }
+        const vehDate = document.getElementById('vehicle-maint-date');
+        if (vehDate && !vehDate.value) vehDate.value = window.toLocalIsoDate(new Date());
+        try { maintForm.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+        _focusQuickActionEl(vehSel && !vehSel.value ? 'vehicle-maint-vehicle' : 'vehicle-maint-odometer');
+        return true;
+      }
+      // Clean fallback to standard Add Transaction modal when no vehicle exists
+      window.openAddTransactionModal();
+      setEntryRadio('expense');
+      window.toggleFormType('expense');
+      _selectCategoryByValue(document.getElementById('input-category'), ['Transportation', 'Others']);
+      const descEl = document.getElementById('input-desc');
+      if (descEl) descEl.placeholder = isAr ? 'مصروف أو صيانة مركبة...' : 'Vehicle payment / maintenance...';
+      _focusQuickActionEl('input-amount');
+      return true;
+    }
+
+    if (key === 'installment') {
+      window.openAddTransactionModal();
+      setEntryRadio('expense');
+      window.toggleFormType('expense');
+      const accSel = document.getElementById('input-account');
+      if (accSel && accSel.options && typeof window.isCreditCardAccount === 'function') {
+        const ccOpt = Array.from(accSel.options).find(o => o.value && window.isCreditCardAccount(o.value));
+        if (ccOpt) accSel.value = ccOpt.value;
+      }
+      window.setQuickAddPurchaseMode?.('installment');
+      _focusQuickActionEl('input-inst-total');
+      return true;
+    }
+
+    return false;
+  };
+
+  window.bindQuickTransactionLauncher = function() {
+    const root = document.getElementById('quick-action-launcher');
+    if (!root) return;
+
+    const applyCollapsed = (collapsed) => {
+      root.classList.toggle('is-collapsed', collapsed);
+      const toggleBtn = document.getElementById('quick-launcher-toggle');
+      if (toggleBtn) toggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    };
+
+    try {
+      applyCollapsed(localStorage.getItem(QUICK_LAUNCHER_STORAGE_KEY) === '1');
+    } catch (_) {}
+
+    window.applyQuickLauncherI18n();
+    window.syncQuickLauncherRoleState();
+
+    if (root.dataset.quickLauncherBound === '1' || (_quickLauncherBoundRoots && _quickLauncherBoundRoots.has(root))) {
+      return;
+    }
+    root.dataset.quickLauncherBound = '1';
+    if (_quickLauncherBoundRoots) _quickLauncherBoundRoots.add(root);
+
+    root.addEventListener('click', (e) => {
+      const target = e.target && e.target.closest ? e.target.closest('[data-quick-action], #quick-launcher-toggle') : null;
+      if (!target || !root.contains(target)) return;
+      if (target.id === 'quick-launcher-toggle') {
+        const nextCollapsed = !root.classList.contains('is-collapsed');
+        applyCollapsed(nextCollapsed);
+        try { localStorage.setItem(QUICK_LAUNCHER_STORAGE_KEY, nextCollapsed ? '1' : '0'); } catch (_) {}
+        return;
+      }
+      const action = target.getAttribute('data-quick-action');
+      if (action) window.openQuickAction(action);
+    });
+  };
 })();
 
 /**

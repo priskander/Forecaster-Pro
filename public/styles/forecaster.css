@@ -918,3 +918,282 @@ html[dir="rtl"] #rental-subtab-mobile-menu button {
   gap: 0.125rem 0.5rem;
   min-width: 0;
 }
+
+/* ==========================================================================
+   QUICK TRANSACTION LAUNCHER (ICON-ONLY, MOBILE-FIRST, LTR/RTL SAFE)
+   ========================================================================== */
+.qa-launcher {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.625rem 0.75rem;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.qa-launcher-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.qa-launcher-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.qa-launcher-heading-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background-color: var(--color-brand-600);
+  flex-shrink: 0;
+}
+
+.qa-launcher-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0.25rem;
+  border: 1px solid var(--color-border-default);
+  border-radius: 0.625rem;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+
+.qa-launcher-toggle:focus-visible {
+  outline: 2px solid var(--color-brand-600);
+  outline-offset: 2px;
+}
+
+.qa-launcher-toggle:active {
+  transform: scale(0.95);
+}
+
+.qa-chevron {
+  width: 1rem;
+  height: 1rem;
+  transition: transform 0.18s ease;
+}
+
+.qa-launcher.is-collapsed .qa-chevron {
+  transform: rotate(-90deg);
+}
+
+html[dir="rtl"] .qa-launcher.is-collapsed .qa-chevron {
+  transform: rotate(90deg);
+}
+
+.qa-launcher.is-collapsed .qa-grid {
+  display: none;
+}
+
+.qa-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.625rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media screen and (max-width: 340px) {
+  .qa-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media screen and (min-width: 640px) {
+  .qa-launcher {
+    padding: 0.75rem 1rem;
+  }
+
+  .qa-grid {
+    grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
+    gap: 0.625rem;
+  }
+}
+
+.qa-tile {
+  --qa-accent: var(--color-brand-600);
+  --qa-soft-bg: rgba(37, 99, 235, 0.08);
+  --qa-border: rgba(37, 99, 235, 0.2);
+
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 48px;
+  min-height: 48px;
+  height: 52px;
+  padding: 0.5rem;
+  border-radius: 0.875rem;
+  border: 1px solid var(--qa-border);
+  background-color: var(--qa-soft-bg);
+  color: var(--qa-accent);
+  cursor: pointer;
+  box-sizing: border-box;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.qa-tile:hover {
+  border-color: var(--qa-accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.qa-tile:active {
+  transform: scale(0.93);
+}
+
+.qa-tile:focus-visible {
+  outline: 2px solid var(--qa-accent);
+  outline-offset: 2px;
+}
+
+.qa-tile[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.qa-tile[aria-disabled="true"]:active {
+  transform: none;
+}
+
+.qa-icon {
+  width: 1.375rem;
+  height: 1.375rem;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+html[dir="rtl"] .qa-icon--bidi {
+  transform: scaleX(-1);
+}
+
+.qa-indicator {
+  position: absolute;
+  bottom: 0.3125rem;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  width: 0.75rem;
+  height: 0.1875rem;
+  border-radius: 9999px;
+  background-color: var(--qa-accent);
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+html[dir="rtl"] .qa-indicator {
+  transform: translateX(50%);
+}
+
+/* Semantic category tints (light mode) */
+.qa-tile--expense {
+  --qa-accent: #e11d48;
+  --qa-soft-bg: rgba(225, 29, 72, 0.08);
+  --qa-border: rgba(225, 29, 72, 0.22);
+}
+.qa-tile--income {
+  --qa-accent: #059669;
+  --qa-soft-bg: rgba(5, 150, 105, 0.08);
+  --qa-border: rgba(5, 150, 105, 0.22);
+}
+.qa-tile--transfer-same {
+  --qa-accent: #4f46e5;
+  --qa-soft-bg: rgba(79, 70, 229, 0.08);
+  --qa-border: rgba(79, 70, 229, 0.22);
+}
+.qa-tile--transfer-cross {
+  --qa-accent: #7c3aed;
+  --qa-soft-bg: rgba(124, 58, 237, 0.08);
+  --qa-border: rgba(124, 58, 237, 0.22);
+}
+.qa-tile--transfer-rail {
+  --qa-accent: #0284c7;
+  --qa-soft-bg: rgba(2, 132, 199, 0.08);
+  --qa-border: rgba(2, 132, 199, 0.22);
+}
+.qa-tile--rental-in {
+  --qa-accent: #0d9488;
+  --qa-soft-bg: rgba(13, 148, 136, 0.08);
+  --qa-border: rgba(13, 148, 136, 0.22);
+}
+.qa-tile--rental-out {
+  --qa-accent: #ea580c;
+  --qa-soft-bg: rgba(234, 88, 12, 0.08);
+  --qa-border: rgba(234, 88, 12, 0.22);
+}
+.qa-tile--vehicle {
+  --qa-accent: #d97706;
+  --qa-soft-bg: rgba(217, 119, 6, 0.09);
+  --qa-border: rgba(217, 119, 6, 0.24);
+}
+.qa-tile--installment {
+  --qa-accent: #2563eb;
+  --qa-soft-bg: rgba(37, 99, 235, 0.08);
+  --qa-border: rgba(37, 99, 235, 0.22);
+}
+
+/* Dark mode tuning for readable contrast */
+html.dark .qa-tile--expense {
+  --qa-accent: #fb7185;
+  --qa-soft-bg: rgba(244, 63, 94, 0.14);
+  --qa-border: rgba(251, 113, 133, 0.3);
+}
+html.dark .qa-tile--income {
+  --qa-accent: #34d399;
+  --qa-soft-bg: rgba(16, 185, 129, 0.14);
+  --qa-border: rgba(52, 211, 153, 0.3);
+}
+html.dark .qa-tile--transfer-same {
+  --qa-accent: #818cf8;
+  --qa-soft-bg: rgba(99, 102, 241, 0.16);
+  --qa-border: rgba(129, 140, 248, 0.32);
+}
+html.dark .qa-tile--transfer-cross {
+  --qa-accent: #c084fc;
+  --qa-soft-bg: rgba(168, 85, 247, 0.16);
+  --qa-border: rgba(192, 132, 252, 0.32);
+}
+html.dark .qa-tile--transfer-rail {
+  --qa-accent: #38bdf8;
+  --qa-soft-bg: rgba(14, 165, 233, 0.15);
+  --qa-border: rgba(56, 189, 248, 0.3);
+}
+html.dark .qa-tile--rental-in {
+  --qa-accent: #2dd4bf;
+  --qa-soft-bg: rgba(20, 184, 166, 0.14);
+  --qa-border: rgba(45, 212, 191, 0.3);
+}
+html.dark .qa-tile--rental-out {
+  --qa-accent: #fb923c;
+  --qa-soft-bg: rgba(249, 115, 22, 0.14);
+  --qa-border: rgba(251, 146, 60, 0.3);
+}
+html.dark .qa-tile--vehicle {
+  --qa-accent: #fbbf24;
+  --qa-soft-bg: rgba(245, 158, 11, 0.14);
+  --qa-border: rgba(251, 191, 36, 0.3);
+}
+html.dark .qa-tile--installment {
+  --qa-accent: #60a5fa;
+  --qa-soft-bg: rgba(59, 130, 246, 0.16);
+  --qa-border: rgba(96, 165, 250, 0.32);
+}
+
+html[dir="rtl"] .qa-launcher {
+  direction: rtl;
+  text-align: start;
+}
+
