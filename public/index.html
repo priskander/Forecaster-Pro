@@ -2453,9 +2453,51 @@
     <div class="view-section hidden space-y-6" id="view-vehicles" style="display: none;">
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <div class="vehicle-kpi bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm"><p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Registered Vehicles</p><p class="text-2xl font-black text-slate-900 dark:text-white mt-1" id="vehicle-kpi-count">0</p></div>
-        <div class="vehicle-kpi bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm"><p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Fuel Spend</p><p class="text-2xl font-black text-slate-900 dark:text-white mt-1" id="vehicle-kpi-fuel">EGP 0.00</p></div>
+        <div class="vehicle-kpi bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm"><p class="text-[10px] font-bold uppercase tracking-wider text-slate-400" id="lbl-vehicle-kpi-fuel">Fuel Spend (Principal)</p><p class="text-2xl font-black text-slate-900 dark:text-white mt-1" id="vehicle-kpi-fuel">EGP 0.00</p></div>
         <div class="vehicle-kpi bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm"><p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Labor Cost</p><p class="text-2xl font-black text-slate-900 dark:text-white mt-1" id="vehicle-kpi-maint-labor">EGP 0.00</p></div>
         <div class="vehicle-kpi bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm"><p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Parts Used</p><p class="text-2xl font-black text-slate-900 dark:text-white mt-1" id="vehicle-kpi-maint-parts">EGP 0.00</p></div>
+        <div class="vehicle-kpi bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm"><p class="text-[10px] font-bold uppercase tracking-wider text-slate-400" id="lbl-vehicle-kpi-fuel-fees">Financing / Admin Fees</p><p class="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1" id="vehicle-kpi-fuel-fees">EGP 0.00</p></div>
+      </div>
+
+      <!-- Fuel Cost Separation & Efficiency Summary -->
+      <div class="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-3 min-w-0 max-w-full" id="vehicle-fuel-analytics-card">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-700">
+          <div class="min-w-0">
+            <h2 class="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <span>⛽</span> <span id="lbl-vehicle-fuel-analytics-title">Fuel Cost Breakdown &amp; Efficiency</span>
+            </h2>
+            <p class="text-[11px] text-slate-400" id="lbl-vehicle-fuel-analytics-sub">Direct pump spend and installment principal are separated from financing fees. Efficiency uses primary fill-ups only.</p>
+          </div>
+          <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400 shrink-0" id="vehicle-fuel-analytics-pending-badge">0 pending</span>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/70 min-w-0">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate" id="lbl-vfs-direct">Direct Fuel Spend</p>
+            <p data-privacy-field="money" class="text-sm font-black text-emerald-600 dark:text-emerald-400 mt-0.5 truncate" id="vehicle-fuel-sum-direct">EGP 0.00</p>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/70 min-w-0">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate" id="lbl-vfs-inst-principal">Installment Principal</p>
+            <p data-privacy-field="money" class="text-sm font-black text-blue-600 dark:text-blue-400 mt-0.5 truncate" id="vehicle-fuel-sum-inst-principal">EGP 0.00</p>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/70 min-w-0">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate" id="lbl-vfs-inst-fees">Financing / Admin Fees</p>
+            <p data-privacy-field="money" class="text-sm font-black text-amber-600 dark:text-amber-400 mt-0.5 truncate" id="vehicle-fuel-sum-inst-fees">EGP 0.00</p>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/70 min-w-0">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate" id="lbl-vfs-outflow">Total Fuel Outflow</p>
+            <p data-privacy-field="money" class="text-sm font-black text-slate-900 dark:text-white mt-0.5 truncate" id="vehicle-fuel-sum-outflow">EGP 0.00</p>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/70 min-w-0">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate" id="lbl-vfs-efficiency">Fuel Efficiency</p>
+            <p class="text-sm font-black text-indigo-600 dark:text-indigo-400 mt-0.5 truncate" id="vehicle-fuel-sum-efficiency">—</p>
+            <p class="text-[10px] font-semibold text-slate-400 truncate" id="vehicle-fuel-sum-l100">—</p>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/70 min-w-0">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate" id="lbl-vfs-cost-km">Base Fuel Cost/km</p>
+            <p data-privacy-field="money" class="text-sm font-black text-rose-600 dark:text-rose-400 mt-0.5 truncate" id="vehicle-fuel-sum-cost-km">—</p>
+            <p data-privacy-field="money" class="text-[10px] font-semibold text-slate-400 truncate" id="vehicle-fuel-sum-allin-km">All-in: —</p>
+          </div>
+        </div>
       </div>
 
       <!-- Vehicle Maintenance Health Widget -->
@@ -2547,22 +2589,120 @@
           </div>
 
           <!-- Log Fuel -->
-          <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
-            <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2"><span>⛽</span> Log Fueling Transaction</h2>
-            <form class="space-y-4" id="vehicle-fuel-form" onsubmit="handleVehicleFuel(event)">
-              <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Vehicle</label><select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-fuel-vehicle" required=""></select></div>
-              <div class="grid grid-cols-2 gap-3">
-                <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Date</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-xs font-semibold" id="vehicle-fuel-datetime" required="" type="datetime-local"/></div>
-                <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Odometer</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-fuel-odometer" min="0" required="" step="0.1" type="number"/></div>
+          <div class="bg-white dark:bg-slate-800 p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4 min-w-0">
+            <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2"><span>⛽</span> <span id="lbl-vehicle-fuel-form-title">Log Fueling Transaction</span></h2>
+            <form class="space-y-3.5 min-w-0" id="vehicle-fuel-form" onsubmit="handleVehicleFuel(event)">
+              <div class="min-w-0"><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-vehicle-fuel-vehicle">Vehicle</label><select class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-fuel-vehicle" required=""></select></div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="min-w-0"><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-vehicle-fuel-date">Date</label><input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-xs font-semibold" id="vehicle-fuel-datetime" onchange="window.syncVehicleFuelInstallmentDueDateDefault?.(false)" required="" type="datetime-local"/></div>
+                <div class="min-w-0"><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-vehicle-fuel-odometer">Odometer</label><input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-fuel-odometer" inputmode="decimal" min="0" required="" step="0.1" type="number"/></div>
               </div>
-              <div class="grid grid-cols-2 gap-3">
-                <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Liters</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-fuel-liters" min="0.01" required="" step="0.01" type="number"/></div>
-                <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Cost (EGP)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-fuel-cost" min="0" required="" step="0.01" type="number"/></div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="min-w-0"><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-vehicle-fuel-liters">Liters</label><input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-fuel-liters" inputmode="decimal" min="0.01" oninput="window.updateVehicleFuelUnitPriceHint?.()" required="" step="0.01" type="number"/></div>
+                <div class="min-w-0">
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-vehicle-fuel-cost">Cost (EGP)</label>
+                  <input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-fuel-cost" inputmode="decimal" min="0" oninput="window.handleVehicleFuelCostChange?.()" required="" step="0.01" type="number"/>
+                  <span class="block text-[10px] font-semibold text-slate-400 mt-1" id="vehicle-fuel-ppl-hint"></span>
+                </div>
               </div>
-              <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Payment Account</label><select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-fuel-account"></select></div>
-              <div><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Notes (Optional)</label><input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-medium" id="vehicle-fuel-notes" placeholder="Station, octane, trip notes..." type="text"/></div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="min-w-0">
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-vehicle-fuel-account" for="vehicle-fuel-account">Payment Account</label>
+                  <select class="payment-account-select w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-fuel-account" onchange="window.syncVehicleFuelPurchaseAccountState?.(true)"></select>
+                </div>
+                <div class="min-w-0">
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-vehicle-fuel-payment-method" for="vehicle-fuel-payment-method">Payment Method</label>
+                  <select class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="vehicle-fuel-payment-method" onchange="this.dataset.userSelected='1'; window.syncVehicleFuelPurchaseAccountState?.(false)">
+                    <option value="cash">Cash (نقدي)</option>
+                    <option value="debit_card">Debit Card (بطاقة خصم)</option>
+                    <option value="credit_card">Credit Card (بطاقة ائتمان)</option>
+                    <option value="bank_transfer">Bank Transfer (تحويل بنكي)</option>
+                    <option value="wallet">Digital Wallet (محفظة إلكترونية)</option>
+                    <option value="bnpl">Installment Provider (مزود تقسيط)</option>
+                  </select>
+                </div>
+              </div>
+              <!-- PURCHASE MODE (Parity with Regular Expense form) -->
+              <div id="vehicle-fuel-purchase-mode-wrap" class="space-y-1.5 min-w-0">
+                <label id="lbl-vehicle-fuel-purchase-mode" class="block text-xs font-bold text-slate-500 dark:text-slate-400">Purchase Mode</label>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button type="button" id="vehicle-fuel-mode-direct" onclick="window.setVehicleFuelPurchaseMode?.('direct')" aria-pressed="true" class="w-full min-h-[44px] py-2.5 px-3 border-2 border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer">
+                    <span>💳</span> <span id="lbl-vehicle-fuel-mode-direct">Direct Purchase</span>
+                  </button>
+                  <button type="button" id="vehicle-fuel-mode-installment" onclick="window.setVehicleFuelPurchaseMode?.('installment')" aria-pressed="false" class="w-full min-h-[44px] py-2.5 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer">
+                    <span>📆</span> <span id="lbl-vehicle-fuel-mode-installment">Installment Plan</span>
+                  </button>
+                </div>
+                <input type="hidden" id="vehicle-fuel-purchase-mode" value="direct"/>
+                <p id="vehicle-fuel-cc-pending-hint" class="hidden text-[11px] font-semibold px-2.5 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 flex items-start gap-1.5">
+                  <span>⏳</span> <span id="vehicle-fuel-cc-pending-hint-text">Direct credit card purchases default to Pending with a 55-day confirmation cycle.</span>
+                </p>
+              </div>
+              <!-- EXPANDABLE INSTALLMENT PLAN FIELDS (Parity with Regular Expense form) -->
+              <div id="vehicle-fuel-installment-wrap" class="hidden p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-2.5 min-w-0">
+                <div class="min-w-0">
+                  <label id="lbl-vehicle-fuel-inst-provider" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-provider">Installment Provider</label>
+                  <select id="vehicle-fuel-inst-provider" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100" onchange="this.dataset.userSelected='1'; window.handleVehicleFuelInstallmentProviderChange?.()">
+                    <option value="Halan / MNT-Halan">💳 Halan / MNT-Halan</option>
+                    <option value="Fawry">🧾 Fawry</option>
+                    <option value="ValU">💠 ValU</option>
+                    <option value="Card Installment">🏦 Card Installment</option>
+                    <option value="Custom">✨ Custom Provider</option>
+                  </select>
+                </div>
+                <div id="vehicle-fuel-inst-provider-custom-wrap" class="hidden min-w-0">
+                  <input id="vehicle-fuel-inst-provider-custom" type="text" maxlength="60" placeholder="Enter custom provider name..." class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div class="min-w-0">
+                    <label id="lbl-vehicle-fuel-inst-total" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-total">Total Price / Principal</label>
+                    <input id="vehicle-fuel-inst-total" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcVehicleFuelInstallmentPreview?.('principal')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                  </div>
+                  <div class="min-w-0">
+                    <label id="lbl-vehicle-fuel-inst-downpayment" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-downpayment">Down Payment Paid (EGP)</label>
+                    <input id="vehicle-fuel-inst-downpayment" type="number" inputmode="decimal" min="0" step="0.01" value="0" oninput="window.recalcVehicleFuelInstallmentPreview?.('downpayment')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div class="min-w-0">
+                    <label id="lbl-vehicle-fuel-inst-tenure" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-count">Tenure (Months)</label>
+                    <input id="vehicle-fuel-inst-count" type="number" inputmode="numeric" min="1" max="120" step="1" value="6" oninput="window.recalcVehicleFuelInstallmentPreview?.('tenure')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                  </div>
+                  <div class="min-w-0">
+                    <label id="lbl-vehicle-fuel-inst-fee" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-fee">Admin Fee / APR (Opt.)</label>
+                    <div class="flex gap-1.5">
+                      <input id="vehicle-fuel-inst-fee" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0" oninput="window.recalcVehicleFuelInstallmentPreview?.('fee')" class="w-full min-w-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                      <select id="vehicle-fuel-inst-fee-mode" onchange="window.recalcVehicleFuelInstallmentPreview?.('fee')" class="shrink-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2 text-[11px] font-bold">
+                        <option value="flat">EGP</option>
+                        <option value="apr">% APR</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div class="min-w-0">
+                    <label id="lbl-vehicle-fuel-inst-remaining" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-remaining">Remaining Balance (EGP)</label>
+                    <input id="vehicle-fuel-inst-remaining" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcVehicleFuelInstallmentPreview?.('remaining')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                  </div>
+                  <div class="min-w-0">
+                    <label id="lbl-vehicle-fuel-inst-monthly" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-monthly">Monthly Installment</label>
+                    <input id="vehicle-fuel-inst-monthly" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                  </div>
+                </div>
+                <div class="min-w-0">
+                  <label id="lbl-vehicle-fuel-inst-due-date" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-due-date">First Billing Date</label>
+                  <input id="vehicle-fuel-inst-due-date" type="date" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                </div>
+                <p id="lbl-vehicle-fuel-inst-sep-note" class="text-[10px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/70 dark:border-blue-800/70 rounded-lg px-2.5 py-1.5">
+                  Admin/interest fees are tracked separately and excluded from base Fuel Cost/km. Monthly reminders trigger days 1–5.
+                </p>
+              </div>
+              <div class="min-w-0"><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-vehicle-fuel-notes">Notes (Optional)</label><input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-medium" id="vehicle-fuel-notes" placeholder="Station, octane, trip notes..." type="text"/></div>
               <input id="vehicle-fuel-edit-id" type="hidden"/>
-              <button class="w-full bg-emerald-600 text-white font-bold p-3 rounded-xl hover:bg-emerald-700 transition" id="vehicle-fuel-save-btn" type="submit">Save Fuel Transaction</button>
+              <div class="flex gap-2">
+                <button class="flex-1 min-h-[44px] bg-emerald-600 text-white font-bold p-3 rounded-xl hover:bg-emerald-700 transition cursor-pointer" id="vehicle-fuel-save-btn" type="submit">Save Fuel Transaction</button>
+                <button class="hidden min-h-[44px] px-4 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-xl cursor-pointer" id="vehicle-fuel-cancel-btn" onclick="window.resetVehicleFuelForm?.()" type="button">Cancel</button>
+              </div>
             </form>
           </div>
 
@@ -2595,8 +2735,8 @@
           </div>
         </div>
 
-        <div class="md:col-span-2 space-y-6 min-w-0">
-          <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
+        <div class="md:col-span-2 space-y-6 min-w-0 max-w-full">
+          <div class="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4 min-w-0 max-w-full">
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700 pb-3">
               <h2 class="text-base font-bold text-slate-900 dark:text-white">Vehicle Register</h2>
               <input class="w-full md:w-64 pl-3 pr-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none font-medium bg-transparent" id="vehicle-search" oninput="renderVehicleManagement()" placeholder="Search vehicle..."/>
@@ -2617,40 +2757,40 @@
               </table>
             </div>
           </div>
-          <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
+          <div class="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4 min-w-0 max-w-full">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700 pb-3">
-              <div>
+              <div class="min-w-0">
                 <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <span>📜</span> Vehicles History
                 </h2>
                 <p class="text-xs text-slate-400">Maintenance services, repairs, and fueling activity</p>
               </div>
-              <div class="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900/60 p-1 rounded-xl">
-                <button type="button" id="btn-vh-maintenance" onclick="window.setVehicleHistoryTab('maintenance')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white shadow-xs">
+              <div class="flex flex-wrap items-center gap-1.5 bg-slate-100 dark:bg-slate-900/60 p-1 rounded-xl max-w-full">
+                <button type="button" id="btn-vh-maintenance" onclick="window.setVehicleHistoryTab('maintenance')" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold bg-blue-600 text-white shadow-xs whitespace-nowrap">
                   🔧 Maintenance (<span id="vh-count-maint">0</span>)
                 </button>
-                <button type="button" id="btn-vh-fuel" onclick="window.setVehicleHistoryTab('fuel')" class="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900">
+                <button type="button" id="btn-vh-fuel" onclick="window.setVehicleHistoryTab('fuel')" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 whitespace-nowrap">
                   ⛽ Fueling (<span id="vh-count-fuel">0</span>)
                 </button>
-                <button type="button" id="btn-vh-all" onclick="window.setVehicleHistoryTab('all')" class="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900">
+                <button type="button" id="btn-vh-all" onclick="window.setVehicleHistoryTab('all')" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 whitespace-nowrap">
                   📋 All Logs (<span id="vh-count-all">0</span>)
                 </button>
               </div>
             </div>
 
             <!-- Pane 1: Maintenance History -->
-            <div id="vh-pane-maintenance" class="overflow-x-auto custom-scrollbar">
-              <table class="w-full text-left text-xs">
+            <div id="vh-pane-maintenance" class="w-full max-w-full min-w-0 overflow-x-auto overscroll-x-contain custom-scrollbar">
+              <table class="w-full min-w-[680px] text-start text-xs">
                 <thead>
                   <tr class="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
-                    <th class="py-2.5 px-2">Date</th>
-                    <th class="py-2.5 px-2">Vehicle</th>
+                    <th class="py-2.5 px-2 whitespace-nowrap">Date</th>
+                    <th class="py-2.5 px-2 whitespace-nowrap">Vehicle</th>
                     <th class="py-2.5 px-2">Service Details &amp; Parts</th>
-                    <th class="py-2.5 px-2">Odometer</th>
-                    <th class="py-2.5 px-2 text-right">Labor</th>
-                    <th class="py-2.5 px-2 text-right">Parts Cost</th>
-                    <th class="py-2.5 px-2 text-right">Total (Ledger)</th>
-                    <th class="py-2.5 px-2 text-center">Actions</th>
+                    <th class="py-2.5 px-2 whitespace-nowrap">Odometer</th>
+                    <th class="py-2.5 px-2 text-end whitespace-nowrap">Labor</th>
+                    <th class="py-2.5 px-2 text-end whitespace-nowrap">Parts Cost</th>
+                    <th class="py-2.5 px-2 text-end whitespace-nowrap">Total (Ledger)</th>
+                    <th class="py-2.5 px-2 text-center whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100 dark:divide-slate-700" id="vehicle-maint-body"></tbody>
@@ -2658,18 +2798,19 @@
             </div>
 
             <!-- Pane 2: Fueling History -->
-            <div id="vh-pane-fuel" class="hidden overflow-x-auto custom-scrollbar">
-              <table class="w-full text-left text-xs">
+            <div id="vh-pane-fuel" class="hidden w-full max-w-full min-w-0 overflow-x-auto overscroll-x-contain custom-scrollbar">
+              <table class="w-full min-w-[780px] text-start text-xs">
                 <thead>
                   <tr class="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
-                    <th class="py-2.5 px-2">Date &amp; Time</th>
-                    <th class="py-2.5 px-2">Vehicle</th>
-                    <th class="py-2.5 px-2">Odometer</th>
-                    <th class="py-2.5 px-2 text-right">Liters</th>
-                    <th class="py-2.5 px-2 text-right">Cost</th>
-                    <th class="py-2.5 px-2">Account</th>
+                    <th class="py-2.5 px-2 whitespace-nowrap">Date &amp; Time</th>
+                    <th class="py-2.5 px-2 whitespace-nowrap">Vehicle</th>
+                    <th class="py-2.5 px-2 whitespace-nowrap">Mode</th>
+                    <th class="py-2.5 px-2 whitespace-nowrap">Odometer</th>
+                    <th class="py-2.5 px-2 text-end whitespace-nowrap">Liters</th>
+                    <th class="py-2.5 px-2 text-end whitespace-nowrap">Principal / Fees</th>
+                    <th class="py-2.5 px-2 whitespace-nowrap">Account</th>
                     <th class="py-2.5 px-2">Notes</th>
-                    <th class="py-2.5 px-2 text-center">Actions</th>
+                    <th class="py-2.5 px-2 text-center whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100 dark:divide-slate-700" id="vehicle-fuel-body"></tbody>
@@ -2677,8 +2818,8 @@
             </div>
 
             <!-- Pane 3: All Activity Timeline -->
-            <div id="vh-pane-all" class="hidden overflow-x-auto custom-scrollbar">
-              <table class="w-full text-left text-xs">
+            <div id="vh-pane-all" class="hidden w-full max-w-full min-w-0 overflow-x-auto overscroll-x-contain custom-scrollbar">
+              <table class="w-full min-w-[680px] text-start text-xs">
                 <thead>
                   <tr class="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
                     <th class="py-2.5 px-2">Date</th>

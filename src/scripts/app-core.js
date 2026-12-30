@@ -6374,6 +6374,171 @@ function fpLocalDateKey(date) {
     window.setEditExpensePurchaseMode('direct', { silent: true, preserveValues: true, allowIneligible: true });
   };
 
+  // Vehicle Fuel Purchase Mode parity (reuses shared controls above)
+  window.VEHICLE_FUEL_INST_FIELD_CONFIG = {
+    providerId: 'vehicle-fuel-inst-provider',
+    customProviderId: 'vehicle-fuel-inst-provider-custom',
+    principalId: 'vehicle-fuel-inst-total',
+    downPaymentId: 'vehicle-fuel-inst-downpayment',
+    tenureId: 'vehicle-fuel-inst-count',
+    feeId: 'vehicle-fuel-inst-fee',
+    feeModeId: 'vehicle-fuel-inst-fee-mode',
+    remainingId: 'vehicle-fuel-inst-remaining',
+    monthlyId: 'vehicle-fuel-inst-monthly',
+    firstDueDateId: 'vehicle-fuel-inst-due-date'
+  };
+
+  window.inferPaymentMethodFromAccount = function(accOrId) {
+    if (!accOrId) return 'cash';
+    let acc = null;
+    if (typeof accOrId === 'string') {
+      acc = (window.accounts || []).find(a => a && a.id === accOrId) || null;
+    } else if (typeof accOrId === 'object') {
+      acc = accOrId;
+    }
+    if (!acc) return 'cash';
+    if (window.isCreditCardAccount && window.isCreditCardAccount(acc)) return 'credit_card';
+    const typeLower = String(acc.type || '').toLowerCase();
+    if (typeLower === 'card') return 'debit_card';
+    if (typeLower === 'wallet') return 'wallet';
+    if (typeLower === 'bank') return 'bank_transfer';
+    if (typeLower === 'cash') return 'cash';
+    return 'cash';
+  };
+
+  window.syncVehicleFuelInstallmentDueDateDefault = function(force = false) {
+    const dueEl = document.getElementById('vehicle-fuel-inst-due-date');
+    if (!dueEl) return;
+    if (force || !dueEl.value) {
+      const baseDate = window.normalizeCalendarDateKey(document.getElementById('vehicle-fuel-datetime')?.value) || window.toLocalIsoDate(new Date());
+      dueEl.value = window.addLocalMonths(baseDate, 1);
+    }
+  };
+
+  window.handleVehicleFuelInstallmentProviderChange = function() {
+    const sel = document.getElementById('vehicle-fuel-inst-provider');
+    const customWrap = document.getElementById('vehicle-fuel-inst-provider-custom-wrap');
+    const customIn = document.getElementById('vehicle-fuel-inst-provider-custom');
+    const isInst = document.getElementById('vehicle-fuel-purchase-mode')?.value === 'installment';
+    const isCustom = sel?.value === 'Custom';
+    if (customWrap) customWrap.classList.toggle('hidden', !isCustom);
+    if (customIn) customIn.required = Boolean(isInst && isCustom);
+  };
+
+  window.recalcVehicleFuelInstallmentPreview = function(sourceField) {
+    window.recalcInstallmentPreviewByIds({
+      principalId: 'vehicle-fuel-inst-total',
+      downPaymentId: 'vehicle-fuel-inst-downpayment',
+      tenureId: 'vehicle-fuel-inst-count',
+      feeId: 'vehicle-fuel-inst-fee',
+      feeModeId: 'vehicle-fuel-inst-fee-mode',
+      remainingId: 'vehicle-fuel-inst-remaining',
+      monthlyId: 'vehicle-fuel-inst-monthly'
+    }, sourceField);
+  };
+
+  window.syncVehicleFuelPurchaseAccountState = function(fromAccountChange = false) {
+    const accEl = document.getElementById('vehicle-fuel-account');
+    const pmEl = document.getElementById('vehicle-fuel-payment-method');
+    const accId = accEl?.value || '';
+    if (pmEl && (fromAccountChange || !pmEl.dataset.userSelected)) {
+      const inferred = window.inferPaymentMethodFromAccount(accId);
+      const modeVal = document.getElementById('vehicle-fuel-purchase-mode')?.value || 'direct';
+      pmEl.value = (modeVal === 'installment' && inferred === 'cash') ? 'bnpl' : inferred;
+      if (fromAccountChange) delete pmEl.dataset.userSelected;
+    }
+    const pmVal = pmEl?.value || '';
+    const modeInput = document.getElementById('vehicle-fuel-purchase-mode');
+    const instBtn = document.getElementById('vehicle-fuel-mode-installment');
+    const ccHint = document.getElementById('vehicle-fuel-cc-pending-hint');
+
+    window.syncPurchaseAccountStateControl({
+      getType: () => 'expense',
+      accountId: 'vehicle-fuel-account',
+      modeInputId: 'vehicle-fuel-purchase-mode',
+      instBtnId: 'vehicle-fuel-mode-installment',
+      ccHintId: 'vehicle-fuel-cc-pending-hint',
+      onForceDirect: () => window.setVehicleFuelPurchaseMode('direct', { silent: true })
+    });
+
+    // Smart-link Payment Method hints (credit card 55d cycle vs cash ineligibility)
+    const isDirect = !modeInput || modeInput.value !== 'installment';
+    const isCc = window.isCreditCardAccount(accId) || pmVal === 'credit_card';
+    if (ccHint) ccHint.classList.toggle('hidden', !(isDirect && isCc));
+    if (instBtn && !window.isInstallmentEligibleAccount(accId) && pmVal === 'bnpl') {
+      instBtn.disabled = false;
+      instBtn.classList.remove('opacity-40', 'cursor-not-allowed');
+    }
+  };
+
+  window.setVehicleFuelPurchaseMode = function(mode, opts = {}) {
+    const pmEl = document.getElementById('vehicle-fuel-payment-method');
+    const allowViaBnpl = pmEl && pmEl.value === 'bnpl';
+    const targetMode = window.applyPurchaseModeSelectorControl({
+      accountId: 'vehicle-fuel-account',
+      modeInputId: 'vehicle-fuel-purchase-mode',
+      directBtnId: 'vehicle-fuel-mode-direct',
+      instBtnId: 'vehicle-fuel-mode-installment',
+      activeClass: "w-full min-h-[44px] py-2.5 px-3 border-2 border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer",
+      inactiveClass: "w-full min-h-[44px] py-2.5 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+    }, mode, { ...opts, allowIneligible: Boolean(opts.allowIneligible || allowViaBnpl) });
+
+    const isInst = targetMode === 'installment';
+    const instWrap = document.getElementById('vehicle-fuel-installment-wrap');
+    const totalEl = document.getElementById('vehicle-fuel-inst-total');
+    const countEl = document.getElementById('vehicle-fuel-inst-count');
+    const dueEl = document.getElementById('vehicle-fuel-inst-due-date');
+    const costEl = document.getElementById('vehicle-fuel-cost');
+
+    if (instWrap) instWrap.classList.toggle('hidden', !isInst);
+    if (totalEl) totalEl.required = isInst;
+    if (countEl) countEl.required = isInst;
+    if (dueEl) dueEl.required = isInst;
+
+    if (isInst && !opts.preserveValues) {
+      const curTotal = parseFloat(totalEl?.value || '0') || 0;
+      const baseCost = parseFloat(costEl?.value || '0') || 0;
+      if (totalEl && curTotal <= 0 && baseCost > 0) {
+        totalEl.value = baseCost.toFixed(2);
+        delete totalEl.dataset.userEdited;
+      }
+      if (countEl && !(parseInt(countEl.value || '0', 10) >= 1)) {
+        countEl.value = '6';
+      }
+      const dpEl = document.getElementById('vehicle-fuel-inst-downpayment');
+      if (dpEl && dpEl.value === '') dpEl.value = '0';
+      const provSel = document.getElementById('vehicle-fuel-inst-provider');
+      const accId = document.getElementById('vehicle-fuel-account')?.value || '';
+      if (provSel && !provSel.dataset.userSelected && (window.isCreditCardAccount(accId) || pmEl?.value === 'credit_card')) {
+        provSel.value = 'Card Installment';
+      }
+      window.syncVehicleFuelInstallmentDueDateDefault();
+      window.handleVehicleFuelInstallmentProviderChange();
+      window.recalcVehicleFuelInstallmentPreview();
+    } else {
+      window.handleVehicleFuelInstallmentProviderChange();
+    }
+
+    if (!opts.allowIneligible && !allowViaBnpl) {
+      window.syncVehicleFuelPurchaseAccountState(false);
+    } else {
+      const ccHint = document.getElementById('vehicle-fuel-cc-pending-hint');
+      const accId = document.getElementById('vehicle-fuel-account')?.value || '';
+      const isCc = window.isCreditCardAccount(accId) || pmEl?.value === 'credit_card';
+      if (ccHint) ccHint.classList.toggle('hidden', !(!isInst && isCc));
+    }
+  };
+
+  window.resetVehicleFuelPurchaseState = function() {
+    const provSel = document.getElementById('vehicle-fuel-inst-provider');
+    if (provSel) delete provSel.dataset.userSelected;
+    const pmEl = document.getElementById('vehicle-fuel-payment-method');
+    if (pmEl) delete pmEl.dataset.userSelected;
+    window.resetInstallmentFieldsControl(window.VEHICLE_FUEL_INST_FIELD_CONFIG);
+    window.setVehicleFuelPurchaseMode('direct', { silent: true, preserveValues: true, allowIneligible: true });
+    window.syncVehicleFuelPurchaseAccountState(true);
+  };
+
   window.toggleUnifiedInstallmentFields = function() {
     const wrap = document.getElementById('form-txn-installment-wrap');
     const modeInput = document.getElementById('form-txn-purchase-mode');
@@ -6498,6 +6663,52 @@ function fpLocalDateKey(date) {
     setT('btn-edit-expense-cancel', 'إلغاء', 'Cancel');
     setT('btn-edit-expense-save', 'حفظ التعديلات', 'Save Modifications');
     setT('edit-expense-cc-pending-hint-text', 'مشتريات البطاقة الائتمانية المباشرة تُسجل كمعلقة افتراضياً بدورة تأكيد ٥٥ يوماً.', 'Direct credit card purchases default to Pending with a 55-day confirmation cycle.');
+
+    // Vehicle Fuel Purchase Mode & Cost Separation parity i18n
+    setT('lbl-vehicle-kpi-fuel', 'إنفاق الوقود (الأصل)', 'Fuel Spend (Principal)');
+    setT('lbl-vehicle-kpi-fuel-fees', 'رسوم وفوائد التقسيط', 'Financing / Admin Fees');
+    setT('lbl-vehicle-fuel-analytics-title', 'تفصيل تكلفة الوقود وكفاءة الاستهلاك', 'Fuel Cost Breakdown & Efficiency');
+    setT('lbl-vehicle-fuel-analytics-sub', 'يتم فصل تكلفة الوقود المباشر وأصل التقسيط عن رسوم التمويل. تُحسب الكفاءة من عمليات التعبئة الأساسية فقط.', 'Direct pump spend and installment principal are separated from financing fees. Efficiency uses primary fill-ups only.');
+    setT('lbl-vfs-direct', 'وقود مباشر', 'Direct Fuel Spend');
+    setT('lbl-vfs-inst-principal', 'أصل أقساط الوقود', 'Installment Principal');
+    setT('lbl-vfs-inst-fees', 'رسوم وفوائد التقسيط', 'Financing / Admin Fees');
+    setT('lbl-vfs-outflow', 'إجمالي إنفاق الوقود', 'Total Fuel Outflow');
+    setT('lbl-vfs-efficiency', 'كفاءة الاستهلاك', 'Fuel Efficiency');
+    setT('lbl-vfs-cost-km', 'تكلفة الوقود/كم (أساسي)', 'Base Fuel Cost/km');
+    setT('lbl-vehicle-fuel-form-title', 'تسجيل عملية تعبئة وقود', 'Log Fueling Transaction');
+    setT('lbl-vehicle-fuel-vehicle', 'المركبة', 'Vehicle');
+    setT('lbl-vehicle-fuel-date', 'التاريخ والوقت', 'Date');
+    setT('lbl-vehicle-fuel-odometer', 'قراءة العداد (كم)', 'Odometer');
+    setT('lbl-vehicle-fuel-liters', 'اللترات', 'Liters');
+    setT('lbl-vehicle-fuel-cost', 'التكلفة (ج.م)', 'Cost (EGP)');
+    setT('lbl-vehicle-fuel-account', 'حساب الدفع', 'Payment Account');
+    setT('lbl-vehicle-fuel-payment-method', 'طريقة الدفع', 'Payment Method');
+    setT('lbl-vehicle-fuel-purchase-mode', 'نمط الشراء', 'Purchase Mode');
+    setT('lbl-vehicle-fuel-mode-direct', 'شراء مباشر', 'Direct Purchase');
+    setT('lbl-vehicle-fuel-mode-installment', 'خطة تقسيط', 'Installment Plan');
+    setT('lbl-vehicle-fuel-inst-provider', 'مزود التقسيط', 'Installment Provider');
+    setT('lbl-vehicle-fuel-inst-total', 'إجمالي السعر / الأصل', 'Total Price / Principal');
+    setT('lbl-vehicle-fuel-inst-downpayment', 'المقدم المدفوع (ج.م)', 'Down Payment Paid (EGP)');
+    setT('lbl-vehicle-fuel-inst-tenure', 'عدد الأشهر', 'Tenure (Months)');
+    setT('lbl-vehicle-fuel-inst-fee', 'مصاريف إدارية / فائدة', 'Admin Fee / APR (Opt.)');
+    setT('lbl-vehicle-fuel-inst-remaining', 'الرصيد المتبقي (ج.م)', 'Remaining Balance (EGP)');
+    setT('lbl-vehicle-fuel-inst-monthly', 'القسط الشهري', 'Monthly Installment');
+    setT('lbl-vehicle-fuel-inst-due-date', 'تاريخ أول قسط', 'First Billing Date');
+    setT('lbl-vehicle-fuel-inst-sep-note', 'تُتتبع الرسوم والفوائد بشكل منفصل ولا تدخل في تكلفة الوقود/كم الأساسية. تظهر تنبيهات الأقساط في أيام ١–٥.', 'Admin/interest fees are tracked separately and excluded from base Fuel Cost/km. Monthly reminders trigger days 1–5.');
+    setT('lbl-vehicle-fuel-notes', 'ملاحظات / المحطة (اختياري)', 'Notes (Optional)');
+    setT('vehicle-fuel-cc-pending-hint-text', 'مشتريات البطاقة الائتمانية المباشرة تُسجل كمعلقة افتراضياً بدورة تأكيد ٥٥ يوماً.', 'Direct credit card purchases default to Pending with a 55-day confirmation cycle.');
+    setT('vehicle-fuel-cancel-btn', 'إلغاء', 'Cancel');
+    const fuelEditIdVal = document.getElementById('vehicle-fuel-edit-id')?.value || '';
+    const fuelSaveBtn = document.getElementById('vehicle-fuel-save-btn');
+    if (fuelSaveBtn) {
+      fuelSaveBtn.textContent = fuelEditIdVal
+        ? (isAr ? 'تحديث عملية الوقود' : 'Update Fuel Transaction')
+        : (isAr ? 'حفظ عملية الوقود' : 'Save Fuel Transaction');
+    }
+    const fuelCustomProv = document.getElementById('vehicle-fuel-inst-provider-custom');
+    if (fuelCustomProv) fuelCustomProv.placeholder = isAr ? 'أدخل اسم مزود التقسيط...' : 'Enter custom provider name...';
+    const fuelNotesIn = document.getElementById('vehicle-fuel-notes');
+    if (fuelNotesIn) fuelNotesIn.placeholder = isAr ? 'المحطة، نوع البنزين، ملاحظات...' : 'Station, octane, trip notes...';
 
     const editCustomProv = document.getElementById('edit-expense-inst-provider-custom');
     if (editCustomProv) editCustomProv.placeholder = isAr ? 'أدخل اسم مزود التقسيط...' : 'Enter custom provider name...';
@@ -7155,10 +7366,25 @@ function fpLocalDateKey(date) {
       monthlyOverride,
       firstDueDate,
       accountId,
+      paymentMethodId,
       instaPayFee,
       notes,
-      tags
+      tags,
+      refType,
+      refId,
+      isFuelInstallment,
+      fuelId,
+      vehicleId
     } = params;
+
+    const resolvedPmId = paymentMethodId || accountId;
+    const refExtras = {
+      ...(refType ? { refType } : {}),
+      ...(refId ? { refId } : {}),
+      ...(isFuelInstallment ? { isFuelInstallment: true } : {}),
+      ...(fuelId ? { fuelId } : {}),
+      ...(vehicleId ? { vehicleId } : {})
+    };
 
     const math = window.computeInstallmentMath(principal, downPayment, tenure, feeVal, feeMode, remainingOverride);
     const hasMonthlyOverride = monthlyOverride !== undefined && monthlyOverride !== null && monthlyOverride !== '' && Number.isFinite(parseFloat(monthlyOverride));
@@ -7187,7 +7413,8 @@ function fpLocalDateKey(date) {
       status: 'active',
       linkedTransactionIds: [],
       accountId,
-      paymentMethodId: accountId,
+      paymentMethodId: resolvedPmId,
+      ...refExtras,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -7207,14 +7434,22 @@ function fpLocalDateKey(date) {
         status: 'confirmed',
         purchaseMode: 'installment',
         accountId,
-        paymentMethodId: accountId,
+        paymentMethodId: resolvedPmId,
         installmentPlanId: plan.id,
+        ...refExtras,
         installmentMeta: {
           provider: plan.provider,
           planId: plan.id,
           planTitle: plan.title,
           isDownPayment: true,
-          installmentCount: math.tenure
+          installmentCount: math.tenure,
+          principal: math.principal,
+          adminFee: math.adminFee,
+          feeMode: math.feeMode,
+          feeInputVal: plan.feeInputVal,
+          downPayment: math.downPayment,
+          monthlyAmount: monthlyAmt,
+          firstDueDate: startDue
         },
         ...(notes ? { notes } : {}),
         ...(tags ? { tags } : {})
@@ -7241,10 +7476,11 @@ function fpLocalDateKey(date) {
           status: 'pending',
           purchaseMode: 'installment',
           accountId,
-          paymentMethodId: accountId,
+          paymentMethodId: resolvedPmId,
           installmentPlanId: plan.id,
           installmentNumber: i + 1,
           installmentCount: math.tenure,
+          ...refExtras,
           installmentMeta: {
             provider: plan.provider,
             planId: plan.id,

@@ -6868,7 +6868,11 @@ function fpLocalDateKey(date) {
       odometer: 27400,
       liters: 42.5,
       cost: 595,
+      principalAmount: 595,
+      adminFee: 0,
+      purchaseMode: 'direct',
       accountId: 'acc_general',
+      paymentMethodId: 'acc_general',
       notes: 'Full tank - Octane 95',
       transportationType: 'Fuel'
     },
@@ -6879,7 +6883,11 @@ function fpLocalDateKey(date) {
       odometer: 28000,
       liters: 38.0,
       cost: 532,
+      principalAmount: 532,
+      adminFee: 0,
+      purchaseMode: 'direct',
       accountId: 'acc_general',
+      paymentMethodId: 'acc_general',
       notes: 'Highway & City refill',
       transportationType: 'Fuel'
     }
@@ -7074,21 +7082,27 @@ function fpLocalDateKey(date) {
       }
     });
 
-    // Sync fuel expenses
-    fuels.forEach(f => {
+    // Sync direct fuel expenses (installment fuel entries are linked to installmentPlans and never get a duplicate full-principal txn)
+    fuels.forEach(rawFuel => {
+      const f = normalizeFuelRecord(rawFuel);
+      if (f.purchaseMode === 'installment' || f.installmentPlanId) return;
       const fuelTxnId = 'exp_fuel_' + f.id;
       if (!window.transactions.some(t => t.id === fuelTxnId || t.refId === f.id)) {
         const v = vget(f.vehicleId);
+        const dtKey = (typeof window.normalizeCalendarDateKey === 'function' && window.normalizeCalendarDateKey(f.dateTime)) || fpLocalDateKey();
         window.transactions.unshift({
           id: fuelTxnId,
-          date: f.dateTime ? f.dateTime.slice(0, 10) : fpLocalDateKey(),
+          date: dtKey,
           category: 'Transportation',
           subcategory: 'Fuel & Petrol',
           icon: '🚗',
           amount: parseFloat(Number(f.cost || 0).toFixed(2)),
           description: `Vehicle Fuel: ${v ? `${v.make} ${v.model} (${v.plate})` : 'Vehicle'} — ${f.liters}L (${f.notes || 'Refuel'})`,
           type: 'expense',
+          status: f.status || 'confirmed',
+          purchaseMode: 'direct',
           accountId: f.accountId || 'acc_general',
+          paymentMethodId: f.paymentMethodId || f.accountId || 'acc_general',
           refType: 'fuel',
           refId: f.id
         });
@@ -7243,9 +7257,14 @@ function fpLocalDateKey(date) {
     }
     const rawFuel = localStorage.getItem(VFU);
     if (rawFuel !== null) {
-      try { fuels = JSON.parse(rawFuel || '[]'); } catch (e) { fuels = []; }
+      try {
+        const parsedFuel = JSON.parse(rawFuel || '[]');
+        fuels = Array.isArray(parsedFuel) ? parsedFuel.filter(Boolean).map(normalizeFuelRecord) : [];
+      } catch (e) { fuels = []; }
     } else if (!window._forecasterHydratedFromCloud || !Array.isArray(fuels)) {
       fuels = [];
+    } else {
+      fuels = fuels.filter(Boolean).map(normalizeFuelRecord);
     }
     const rawMaint = localStorage.getItem(VMN);
     if (rawMaint !== null) {
@@ -7504,10 +7523,375 @@ function fpLocalDateKey(date) {
     if (typeof window.triggerToast === 'function') window.triggerToast('Vehicle removed.','success');
   };
 
+  function isArLang() {
+    if (typeof window.getAppLanguageSafe === 'function') return window.getAppLanguageSafe() === 'ar';
+    return (window.ForecasterI18n && typeof window.ForecasterI18n.getLang === 'function' && window.ForecasterI18n.getLang() === 'ar');
+  }
+
+  function fuelLocalDateKey(dtStr) {
+    if (typeof window.normalizeCalendarDateKey === 'function') {
+      const k = window.normalizeCalendarDateKey(dtStr);
+      if (k) return k;
+    }
+    const m = String(dtStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+    return fpLocalDateKey();
+  }
+
+  function normalizeFuelRecord(raw) {
+    if (!raw || typeof raw !== 'object') return raw;
+    const isInst = raw.purchaseMode === 'installment' || Boolean(raw.installmentPlanId);
+    const mode = isInst ? 'installment' : 'direct';
+    const baseCost = Math.max(0, Number(raw.principalAmount ?? raw.cost ?? 0) || 0);
+    const feeVal = isInst ? Math.max(0, Number(raw.adminFee ?? raw.installmentMeta?.adminFee ?? 0) || 0) : 0;
+    const liters = Math.max(0, Number(raw.liters ?? 0) || 0);
+    const ppl = liters > 0 ? Number((baseCost / liters).toFixed(2)) : 0;
+    const accId = raw.accountId || raw.paymentMethodId || 'acc_general';
+    const pmId = raw.paymentMethodId || accId;
+    return {
+      ...raw,
+      purchaseMode: mode,
+      cost: Number((raw.cost !== undefined && raw.cost !== null ? Number(raw.cost) : baseCost).toFixed(2)),
+      principalAmount: Number(baseCost.toFixed(2)),
+      adminFee: Number(feeVal.toFixed(2)),
+      pricePerLiter: raw.pricePerLiter !== undefined && Number.isFinite(Number(raw.pricePerLiter)) ? Number(raw.pricePerLiter) : ppl,
+      accountId: accId,
+      paymentMethodId: pmId
+    };
+  }
+  window.normalizeFuelRecord = normalizeFuelRecord;
+
+  function formatPaymentMethodLabel(pmKey, ar) {
+    const map = {
+      cash: ar ? 'نقدي' : 'Cash',
+      debit_card: ar ? 'بطاقة خصم' : 'Debit Card',
+      credit_card: ar ? 'بطاقة ائتمان' : 'Credit Card',
+      bank_transfer: ar ? 'تحويل بنكي' : 'Bank Transfer',
+      wallet: ar ? 'محفظة' : 'Wallet',
+      bnpl: ar ? 'مزود تقسيط' : 'Installment Provider'
+    };
+    return map[String(pmKey || '').toLowerCase()] || '';
+  }
+
+  window.updateVehicleFuelUnitPriceHint = function() {
+    const hintEl = document.getElementById('vehicle-fuel-ppl-hint');
+    if (!hintEl) return;
+    const lit = Number(document.getElementById('vehicle-fuel-liters')?.value || 0);
+    const cost = Number(document.getElementById('vehicle-fuel-cost')?.value || 0);
+    if (lit > 0 && cost >= 0) {
+      hintEl.textContent = `${(cost / lit).toFixed(2)} EGP/L`;
+    } else {
+      hintEl.textContent = '';
+    }
+  };
+
+  window.handleVehicleFuelCostChange = function() {
+    window.updateVehicleFuelUnitPriceHint();
+    const modeInput = document.getElementById('vehicle-fuel-purchase-mode');
+    if (modeInput && modeInput.value === 'installment') {
+      const totalEl = document.getElementById('vehicle-fuel-inst-total');
+      const costVal = parseFloat(document.getElementById('vehicle-fuel-cost')?.value || '0');
+      if (totalEl && totalEl.dataset.userEdited !== '1' && Number.isFinite(costVal) && costVal >= 0) {
+        totalEl.value = costVal > 0 ? costVal.toFixed(2) : '';
+        if (typeof window.recalcVehicleFuelInstallmentPreview === 'function') {
+          window.recalcVehicleFuelInstallmentPreview('principal');
+        }
+      }
+    }
+  };
+
+  window.resetVehicleFuelForm = function() {
+    const formEl = document.getElementById('vehicle-fuel-form');
+    if (formEl) formEl.reset();
+    const editEl = document.getElementById('vehicle-fuel-edit-id');
+    if (editEl) editEl.value = '';
+    const dtEl = document.getElementById('vehicle-fuel-datetime');
+    if (dtEl) dtEl.value = nowInput();
+    const pplEl = document.getElementById('vehicle-fuel-ppl-hint');
+    if (pplEl) pplEl.textContent = '';
+    const saveBtn = document.getElementById('vehicle-fuel-save-btn');
+    if (saveBtn) saveBtn.textContent = isArLang() ? 'حفظ عملية الوقود' : 'Save Fuel Transaction';
+    const cancelBtn = document.getElementById('vehicle-fuel-cancel-btn');
+    if (cancelBtn) cancelBtn.classList.add('hidden');
+    if (typeof window.resetVehicleFuelPurchaseState === 'function') {
+      window.resetVehicleFuelPurchaseState();
+    }
+  };
+
+  function isFuelTxnPending(t) {
+    if (!t) return false;
+    if (typeof window.isPendingTransaction === 'function') return window.isPendingTransaction(t);
+    const st = String(t.status || '').toLowerCase();
+    return st === 'pending' || st === 'pending_confirmation';
+  }
+
+  function partitionFuelPlanRows(planId) {
+    if (!planId || !Array.isArray(window.transactions)) {
+      return { allRows: [], pendingRows: [], paidRows: [], paidMonthlyRows: [], paidDownPayments: [] };
+    }
+    const allRows = window.transactions.filter(t => t && t.installmentPlanId === planId);
+    const pendingRows = [];
+    const paidRows = [];
+    const paidMonthlyRows = [];
+    const paidDownPayments = [];
+    allRows.forEach(t => {
+      if (isFuelTxnPending(t)) {
+        pendingRows.push(t);
+      } else {
+        paidRows.push(t);
+        if (t.installmentMeta && t.installmentMeta.isDownPayment) {
+          paidDownPayments.push(t);
+        } else if (!t.isInstaPayFee && !t.isOrderFee && !(t.installmentMeta && t.installmentMeta.isPlanAnchor)) {
+          paidMonthlyRows.push(t);
+        }
+      }
+    });
+    return { allRows, pendingRows, paidRows, paidMonthlyRows, paidDownPayments };
+  }
+
+  function cleanupFuelLinkedRowsAndPlan(fuelId, oldPlanId, opts = true) {
+    const options = (typeof opts === 'object' && opts !== null)
+      ? { preserveConfirmed: opts.preserveConfirmed !== false, removeDirectTxn: opts.removeDirectTxn !== false, removePlan: opts.removePlan !== false }
+      : { preserveConfirmed: !opts ? true : true, removeDirectTxn: true, removePlan: true };
+
+    if (!Array.isArray(window.transactions)) {
+      return { removedTxns: [], preservedPaidTxns: [], pendingRemovedCount: 0, paidPreservedCount: 0 };
+    }
+
+    const removedTxns = [];
+    const preservedPaidTxns = [];
+    let pendingRemovedCount = 0;
+
+    window.transactions.forEach(t => {
+      if (!t) return;
+      const matchesFuelDirect = options.removeDirectTxn && (
+        (t.id === ('exp_fuel_' + fuelId)) ||
+        (t.refType === 'fuel' && t.refId === fuelId && !t.installmentPlanId)
+      );
+      const matchesPlan = Boolean(oldPlanId && t.installmentPlanId === oldPlanId);
+
+      if (matchesFuelDirect) {
+        removedTxns.push(t);
+      } else if (matchesPlan) {
+        if (options.preserveConfirmed && !isFuelTxnPending(t)) {
+          preservedPaidTxns.push(t);
+        } else {
+          removedTxns.push(t);
+          if (isFuelTxnPending(t)) pendingRemovedCount += 1;
+        }
+      }
+    });
+
+    if (removedTxns.length > 0) {
+      const removeIds = new Set(removedTxns.map(t => t.id));
+      window.transactions = window.transactions.filter(t => !(t && removeIds.has(t.id)));
+      if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+        removedTxns.forEach(t => { if (t?.id) window.ForecasterSupabase.deleteTransaction(t.id); });
+      }
+    }
+
+    if (options.removePlan && oldPlanId && Array.isArray(window.installmentPlans)) {
+      const idx = window.installmentPlans.findIndex(p => p && p.id === oldPlanId);
+      if (idx !== -1) {
+        const plan = window.installmentPlans[idx];
+        const stillLinkedPending = (window.transactions || []).some(t => t && t.installmentPlanId === oldPlanId && isFuelTxnPending(t));
+        if (!stillLinkedPending && (plan.refId === fuelId || plan.fuelId === fuelId || preservedPaidTxns.length === 0)) {
+          window.installmentPlans.splice(idx, 1);
+          if (typeof window.saveInstallmentPlansDatabase === 'function') window.saveInstallmentPlansDatabase();
+        }
+      }
+    }
+
+    return {
+      removedTxns,
+      preservedPaidTxns,
+      pendingRemovedCount,
+      paidPreservedCount: preservedPaidTxns.length
+    };
+  }
+
+  function clearFuelInstallmentProps(fuel) {
+    delete fuel.installmentPlanId;
+    delete fuel.installmentMeta;
+    delete fuel.installmentCount;
+    delete fuel.provider;
+    delete fuel.downPayment;
+    delete fuel.feeMode;
+    delete fuel.feeInputVal;
+    delete fuel.monthlyAmount;
+    delete fuel.firstDueDate;
+    delete fuel.totalFinancedCost;
+    fuel.adminFee = 0;
+  }
+
+  window.computeVehicleFuelMetrics = function(fuelList, plansList, txnsList, vehicleIdFilter) {
+    const srcFuels = (Array.isArray(fuelList) ? fuelList : fuels).filter(Boolean).map(normalizeFuelRecord);
+    const filteredFuels = vehicleIdFilter ? srcFuels.filter(f => f.vehicleId === vehicleIdFilter) : srcFuels;
+    const plans = Array.isArray(plansList) ? plansList : (Array.isArray(window.installmentPlans) ? window.installmentPlans : []);
+    const txns = Array.isArray(txnsList) ? txnsList : (Array.isArray(window.transactions) ? window.transactions : []);
+    const planById = {};
+    plans.forEach(p => { if (p && p.id) planById[p.id] = p; });
+
+    let directFuelSpend = 0;
+    let installmentPrincipal = 0;
+    let installmentFees = 0;
+    let pendingInstallmentCount = 0;
+    let pendingInstallmentAmount = 0;
+    let paidInstallmentCount = 0;
+    let paidInstallmentAmount = 0;
+    const seenPlanIds = new Set();
+    const byVehicle = {};
+    const enrichedById = {};
+
+    filteredFuels.forEach(f => {
+      const isInst = f.purchaseMode === 'installment' || Boolean(f.installmentPlanId);
+      const plan = f.installmentPlanId ? (planById[f.installmentPlanId] || null) : null;
+      const meta = (f.installmentMeta && typeof f.installmentMeta === 'object') ? f.installmentMeta : {};
+      // Base fuel principal strictly excludes installment financing/admin fees
+      const basePrincipal = Math.max(0, Number(
+        isInst
+          ? (f.principalAmount ?? meta.principal ?? plan?.principalAmount ?? f.cost ?? 0)
+          : (f.cost ?? f.principalAmount ?? 0)
+      ) || 0);
+      const adminFee = isInst
+        ? Math.max(0, Number(f.adminFee ?? meta.adminFee ?? plan?.adminFee ?? 0) || 0)
+        : 0;
+      const totalFinancedCost = Number((basePrincipal + adminFee).toFixed(2));
+
+      let rowPendingCount = 0;
+      let rowPendingAmt = 0;
+      let rowPaidCount = 0;
+      let rowPaidAmt = 0;
+      let rowDownPayment = isInst ? Math.max(0, Number(f.downPayment ?? meta.downPayment ?? plan?.downPayment ?? 0) || 0) : 0;
+      let tenure = isInst ? Math.max(0, parseInt(f.installmentCount ?? meta.installmentCount ?? plan?.installmentCount ?? 0, 10) || 0) : 0;
+      let monthlyAmt = isInst ? Math.max(0, Number(f.monthlyAmount ?? meta.monthlyAmount ?? plan?.monthlyAmount ?? 0) || 0) : 0;
+
+      if (isInst && f.installmentPlanId) {
+        const planTxns = txns.filter(t => t && t.installmentPlanId === f.installmentPlanId && !t.isInstaPayFee && !t.isOrderFee && !(t.installmentMeta && (t.installmentMeta.isDownPayment || t.installmentMeta.isPlanAnchor)));
+        planTxns.forEach(t => {
+          const amt = Math.max(0, Number(t.amount || 0) || 0);
+          const isPend = (typeof window.isPendingTransaction === 'function')
+            ? window.isPendingTransaction(t)
+            : (String(t.status || '').toLowerCase() === 'pending' || String(t.status || '').toLowerCase() === 'pending_confirmation');
+          if (isPend) {
+            rowPendingCount += 1;
+            rowPendingAmt += amt;
+          } else {
+            rowPaidCount += 1;
+            rowPaidAmt += amt;
+          }
+        });
+        if (!seenPlanIds.has(f.installmentPlanId)) {
+          seenPlanIds.add(f.installmentPlanId);
+          pendingInstallmentCount += rowPendingCount;
+          pendingInstallmentAmount += rowPendingAmt;
+          paidInstallmentCount += rowPaidCount;
+          paidInstallmentAmount += rowPaidAmt;
+        }
+      }
+
+      if (isInst) {
+        installmentPrincipal += basePrincipal;
+        installmentFees += adminFee;
+      } else {
+        directFuelSpend += basePrincipal;
+      }
+
+      enrichedById[f.id] = {
+        mode: isInst ? 'installment' : 'direct',
+        provider: isInst ? (f.provider || meta.provider || plan?.provider || 'Installment Plan') : '',
+        basePrincipal: Number(basePrincipal.toFixed(2)),
+        adminFee: Number(adminFee.toFixed(2)),
+        totalFinancedCost,
+        downPayment: Number(rowDownPayment.toFixed(2)),
+        tenure,
+        monthlyAmount: Number(monthlyAmt.toFixed(2)),
+        pendingCount: rowPendingCount,
+        pendingAmount: Number(rowPendingAmt.toFixed(2)),
+        paidCount: rowPaidCount,
+        paidAmount: Number(rowPaidAmt.toFixed(2)),
+        firstDueDate: f.firstDueDate || meta.firstDueDate || plan?.firstDueDate || '',
+        nextDueDate: plan?.nextDueDate || ''
+      };
+
+      const vid = f.vehicleId || '__unassigned';
+      if (!byVehicle[vid]) byVehicle[vid] = [];
+      byVehicle[vid].push({ fuel: f, basePrincipal, adminFee });
+    });
+
+    // Efficiency & Cost/km strictly from primary fill-up events grouped per vehicle
+    let totalDistanceKm = 0;
+    let totalIntervalLiters = 0;
+    let totalIntervalBaseCost = 0;
+    let totalIntervalAllInCost = 0;
+    const perVehicle = {};
+
+    Object.keys(byVehicle).forEach(vid => {
+      const sorted = byVehicle[vid].slice().sort((a, b) => {
+        const dtCmp = String(a.fuel.dateTime || '').localeCompare(String(b.fuel.dateTime || ''));
+        if (dtCmp !== 0) return dtCmp;
+        return Number(a.fuel.odometer || 0) - Number(b.fuel.odometer || 0);
+      });
+      let vDist = 0, vLit = 0, vBase = 0, vAllIn = 0;
+      for (let i = 1; i < sorted.length; i++) {
+        const prev = sorted[i - 1];
+        const curr = sorted[i];
+        const deltaKm = Number(curr.fuel.odometer || 0) - Number(prev.fuel.odometer || 0);
+        const lit = Number(curr.fuel.liters || 0);
+        if (deltaKm > 0 && lit > 0) {
+          vDist += deltaKm;
+          vLit += lit;
+          vBase += curr.basePrincipal;
+          vAllIn += curr.basePrincipal + curr.adminFee;
+        }
+      }
+      totalDistanceKm += vDist;
+      totalIntervalLiters += vLit;
+      totalIntervalBaseCost += vBase;
+      totalIntervalAllInCost += vAllIn;
+      perVehicle[vid] = {
+        fillUps: sorted.length,
+        distanceKm: Number(vDist.toFixed(1)),
+        intervalLiters: Number(vLit.toFixed(2)),
+        kmPerLiter: vLit > 0 ? Number((vDist / vLit).toFixed(2)) : 0,
+        litersPer100km: vDist > 0 ? Number(((vLit / vDist) * 100).toFixed(2)) : 0,
+        baseFuelCostPerKm: vDist > 0 ? Number((vBase / vDist).toFixed(2)) : 0,
+        allInFuelCostPerKm: vDist > 0 ? Number((vAllIn / vDist).toFixed(2)) : 0
+      };
+    });
+
+    const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+    const totalFuelPrincipal = round2(directFuelSpend + installmentPrincipal);
+    const totalFuelOutflow = round2(totalFuelPrincipal + installmentFees);
+
+    return {
+      fillUpCount: filteredFuels.length,
+      directFuelSpend: round2(directFuelSpend),
+      installmentPrincipal: round2(installmentPrincipal),
+      installmentFees: round2(installmentFees),
+      totalFuelPrincipal,
+      totalFuelOutflow,
+      pendingInstallmentCount,
+      pendingInstallmentAmount: round2(pendingInstallmentAmount),
+      paidInstallmentCount,
+      paidInstallmentAmount: round2(paidInstallmentAmount),
+      distanceKm: Number(totalDistanceKm.toFixed(1)),
+      intervalLiters: Number(totalIntervalLiters.toFixed(2)),
+      kmPerLiter: totalIntervalLiters > 0 ? round2(totalDistanceKm / totalIntervalLiters) : 0,
+      litersPer100km: totalDistanceKm > 0 ? round2((totalIntervalLiters / totalDistanceKm) * 100) : 0,
+      baseFuelCostPerKm: totalDistanceKm > 0 ? round2(totalIntervalBaseCost / totalDistanceKm) : 0,
+      allInFuelCostPerKm: totalDistanceKm > 0 ? round2(totalIntervalAllInCost / totalDistanceKm) : 0,
+      perVehicle,
+      enrichedById
+    };
+  };
+
   window.handleVehicleFuel=function(e){
     e.preventDefault();
+    const isAr = isArLang();
     if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
-      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot record fuel logs.', 'error');
+      if (typeof window.triggerToast === 'function') window.triggerToast(isAr ? 'وصول للقراءة فقط: لا يمكن تسجيل الوقود.' : 'Read-only access: Viewer role cannot record fuel logs.', 'error');
       return;
     }
     const editId = document.getElementById('vehicle-fuel-edit-id')?.value || '';
@@ -7515,135 +7899,614 @@ function fpLocalDateKey(date) {
     const v = vget(vehicleId);
     const od = Number(document.getElementById('vehicle-fuel-odometer').value);
     const lit = Number(document.getElementById('vehicle-fuel-liters').value);
-    const cost = Number(document.getElementById('vehicle-fuel-cost').value);
+    const rawCost = Number(document.getElementById('vehicle-fuel-cost').value);
     const dt = document.getElementById('vehicle-fuel-datetime').value;
-    const accountId = document.getElementById('vehicle-fuel-account')?.value || 'acc_general';
+    let accountId = document.getElementById('vehicle-fuel-account')?.value || 'acc_general';
+    if ((!accountId || accountId === 'acc_general') && Array.isArray(window.accounts) && window.accounts.length > 0) {
+      accountId = window.accounts[0].id;
+    }
+    const pmSelVal = document.getElementById('vehicle-fuel-payment-method')?.value || '';
+    const paymentMethod = pmSelVal || (typeof window.inferPaymentMethodFromAccount === 'function' ? window.inferPaymentMethodFromAccount(accountId) : 'cash');
+    const purchaseMode = (document.getElementById('vehicle-fuel-purchase-mode')?.value === 'installment') ? 'installment' : 'direct';
     const notes = (document.getElementById('vehicle-fuel-notes')?.value || '').trim();
+    const localDate = fuelLocalDateKey(dt);
 
-    if(!v||!dt||!Number.isFinite(od)||od<0||lit<=0||cost<0){if (typeof window.triggerToast === 'function') window.triggerToast('Enter valid fueling details.','error');return;}
+    if(!v||!dt||!Number.isFinite(od)||od<0||!Number.isFinite(lit)||lit<=0||!Number.isFinite(rawCost)||rawCost<0){
+      if (typeof window.triggerToast === 'function') window.triggerToast(isAr ? 'يرجى إدخال بيانات تعبئة وقود صحيحة.' : 'Enter valid fueling details.','error');
+      return;
+    }
 
-    if(editId){
-      const fuel = fuels.find(x=>x.id===editId);
-      if(fuel){
-        fuel.vehicleId=vehicleId; fuel.dateTime=dt; fuel.odometer=od; fuel.liters=lit; fuel.cost=cost; fuel.accountId=accountId; fuel.notes=notes;
-        v.odometer=Math.max(Number(v.odometer||0),od);
-        if (Array.isArray(window.transactions)) {
-          const linkedTxn = window.transactions.find(t => t.refId === editId || t.id === ('exp_fuel_' + editId));
-          if (linkedTxn) {
-            linkedTxn.date = dt.slice(0, 10);
-            linkedTxn.amount = parseFloat(Number(cost || 0).toFixed(2));
-            linkedTxn.accountId = accountId;
-            linkedTxn.description = `Vehicle Fuel: ${v.make} ${v.model} (${v.plate}) — ${lit}L${notes ? ' (' + notes + ')' : ''}`;
-            if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
-            if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
-              window.ForecasterSupabase.upsertTransaction(linkedTxn);
+    // Dynamic validation for Installment mode only (never blocks Direct Purchase)
+    let instPayload = null;
+    if (purchaseMode === 'installment') {
+      const allowViaBnpl = paymentMethod === 'bnpl';
+      if (!allowViaBnpl && typeof window.isInstallmentEligibleAccount === 'function' && !window.isInstallmentEligibleAccount(accountId)) {
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast(isAr ? 'خطط التقسيط متاحة للحسابات البنكية والمحافظ والبطاقات فقط.' : 'Installment plans require a bank, wallet, or card account.', 'warning');
+        }
+        return;
+      }
+      const provSel = document.getElementById('vehicle-fuel-inst-provider')?.value || 'Card Installment';
+      const customProv = (document.getElementById('vehicle-fuel-inst-provider-custom')?.value || '').trim();
+      if (provSel === 'Custom' && !customProv) {
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast(isAr ? 'يرجى إدخال اسم مزود التقسيط المخصص.' : 'Please enter a custom installment provider name.', 'error');
+        }
+        return;
+      }
+      const provider = (provSel === 'Custom') ? customProv : provSel;
+      const principalInput = parseFloat(document.getElementById('vehicle-fuel-inst-total')?.value || '0');
+      const principal = principalInput > 0 ? principalInput : rawCost;
+      const dpRaw = document.getElementById('vehicle-fuel-inst-downpayment')?.value ?? '0';
+      const downPayment = dpRaw === '' ? 0 : parseFloat(dpRaw);
+      const tenure = parseInt(document.getElementById('vehicle-fuel-inst-count')?.value || '0', 10);
+      const feeRaw = document.getElementById('vehicle-fuel-inst-fee')?.value ?? '0';
+      const feeVal = feeRaw === '' ? 0 : parseFloat(feeRaw);
+      const feeMode = document.getElementById('vehicle-fuel-inst-fee-mode')?.value === 'apr' ? 'apr' : 'flat';
+      const remEl = document.getElementById('vehicle-fuel-inst-remaining');
+      const monEl = document.getElementById('vehicle-fuel-inst-monthly');
+      const remainingOverride = (remEl && remEl.dataset.userEdited === '1' && remEl.value !== '') ? remEl.value : undefined;
+      const monthlyOverride = (monEl && monEl.dataset.userEdited === '1' && monEl.value !== '') ? monEl.value : undefined;
+      const rawFirstDue = document.getElementById('vehicle-fuel-inst-due-date')?.value;
+      const firstDueDate = (typeof window.normalizeCalendarDateKey === 'function' ? window.normalizeCalendarDateKey(rawFirstDue) : '') ||
+        (typeof window.addLocalMonths === 'function' ? window.addLocalMonths(localDate, 1) : localDate);
+
+      const isFiniteM = (typeof window.isFiniteMoney === 'function')
+        ? window.isFiniteMoney
+        : (val, allowZero) => { const n = Number(val); return Number.isFinite(n) && (allowZero ? n >= 0 : n > 0); };
+
+      if (!isFiniteM(principal, false)) {
+        if (typeof window.triggerToast === 'function') window.triggerToast(isAr ? 'يرجى إدخال إجمالي سعر/أصل أكبر من صفر.' : 'Please enter a Total Price / Principal greater than zero.', 'error');
+        return;
+      }
+      if (!isFiniteM(downPayment, true) || !isFiniteM(feeVal, true)) {
+        if (typeof window.triggerToast === 'function') window.triggerToast(isAr ? 'يرجى إدخال قيم صحيحة للمقدم والرسوم.' : 'Please enter valid non-negative down payment and fee amounts.', 'error');
+        return;
+      }
+      if (!Number.isInteger(tenure) || tenure < 1 || tenure > 120) {
+        if (typeof window.triggerToast === 'function') window.triggerToast(isAr ? 'يرجى إدخال عدد أشهر صحيح (١–١٢٠).' : 'Please enter a valid number of months (1–120).', 'error');
+        return;
+      }
+      if (remainingOverride !== undefined && !isFiniteM(remainingOverride, true)) {
+        if (typeof window.triggerToast === 'function') window.triggerToast(isAr ? 'يرجى إدخال رصيد متبقي صحيح.' : 'Please enter a valid remaining balance.', 'error');
+        return;
+      }
+      if (monthlyOverride !== undefined && !isFiniteM(monthlyOverride, true)) {
+        if (typeof window.triggerToast === 'function') window.triggerToast(isAr ? 'يرجى إدخال قيمة قسط شهري صحيحة.' : 'Please enter a valid monthly payment amount.', 'error');
+        return;
+      }
+
+      const math = window.computeInstallmentMath(principal, downPayment, tenure, feeVal, feeMode, remainingOverride);
+      const monthlyAmt = (monthlyOverride !== undefined)
+        ? Math.max(0, Math.round(parseFloat(monthlyOverride) * 100) / 100)
+        : math.monthly;
+
+      instPayload = {
+        provider: typeof window.sanitizeSensitiveMetadataText === 'function' ? window.sanitizeSensitiveMetadataText(provider, 60) : provider,
+        feeVal: Math.max(0, feeVal),
+        math,
+        monthlyAmt,
+        firstDueDate,
+        remainingOverride,
+        monthlyOverride
+      };
+    }
+
+    const baseFuelPrincipal = instPayload ? instPayload.math.principal : Number(rawCost.toFixed(2));
+    const pricePerLiter = lit > 0 ? Number((baseFuelPrincipal / lit).toFixed(2)) : 0;
+    const isCcDirect = purchaseMode === 'direct' && (paymentMethod === 'credit_card' || (typeof window.isCreditCardAccount === 'function' && window.isCreditCardAccount(accountId)));
+    const fuelDesc = `Vehicle Fuel: ${v.make} ${v.model} (${v.plate}) — ${lit}L${notes ? ' (' + notes + ')' : ''}`;
+    const paymentMethodField = accountId;
+
+    const createDirectFuelTxn = (fuelRec) => {
+      if (fuelRec.cost <= 0) return null;
+      if (typeof window.recordExpenseWithOptionalInstaPayFee === 'function') {
+        const res = window.recordExpenseWithOptionalInstaPayFee({
+          id: 'exp_fuel_' + fuelRec.id,
+          date: localDate,
+          category: 'Transportation',
+          subcategory: 'Fuel & Petrol',
+          icon: '🚗',
+          amount: parseFloat(Number(fuelRec.cost || 0).toFixed(2)),
+          description: fuelDesc,
+          type: 'expense',
+          purchaseMode: 'direct',
+          ...(isCcDirect ? {
+            status: 'pending',
+            thresholdDays: Number(window.CC_THRESHOLD_DAYS) || 55,
+            dueDate: typeof window.addLocalDays === 'function' ? window.addLocalDays(localDate, Number(window.CC_THRESHOLD_DAYS) || 55) : undefined
+          } : {
+            status: 'confirmed'
+          }),
+          accountId,
+          paymentMethodId: paymentMethodField,
+          paymentMethod,
+          refType: 'fuel',
+          refId: fuelRec.id,
+          vehicleId: v.id
+        }, 0);
+        return res ? res.mainTxn : null;
+      }
+      if (!Array.isArray(window.transactions)) window.transactions = [];
+      const fallbackTxn = {
+        id: 'exp_fuel_' + fuelRec.id,
+        date: localDate,
+        category: 'Transportation',
+        subcategory: 'Fuel & Petrol',
+        icon: '🚗',
+        amount: parseFloat(Number(fuelRec.cost || 0).toFixed(2)),
+        description: fuelDesc,
+        type: 'expense',
+        status: isCcDirect ? 'pending' : 'confirmed',
+        purchaseMode: 'direct',
+        ...(isCcDirect ? {
+          thresholdDays: Number(window.CC_THRESHOLD_DAYS) || 55,
+          dueDate: typeof window.addLocalDays === 'function' ? window.addLocalDays(localDate, Number(window.CC_THRESHOLD_DAYS) || 55) : undefined
+        } : {}),
+        accountId,
+        paymentMethodId: paymentMethodField,
+        paymentMethod,
+        refType: 'fuel',
+        refId: fuelRec.id,
+        vehicleId: v.id
+      };
+      window.transactions.unshift(fallbackTxn);
+      if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+        window.ForecasterSupabase.upsertTransaction(fallbackTxn);
+      }
+      return fallbackTxn;
+    };
+
+    const createFuelInstallmentSchedule = (fuelRec) => {
+      if (!instPayload || typeof window.createInstallmentPlanAndSchedule !== 'function') return null;
+      return window.createInstallmentPlanAndSchedule({
+        date: localDate,
+        category: 'Transportation',
+        subcategory: 'Fuel & Petrol',
+        icon: '⛽',
+        title: fuelDesc,
+        provider: instPayload.provider,
+        principal: instPayload.math.principal,
+        downPayment: instPayload.math.downPayment,
+        tenure: instPayload.math.tenure,
+        feeVal: instPayload.feeVal,
+        feeMode: instPayload.math.feeMode,
+        remainingOverride: instPayload.remainingOverride,
+        monthlyOverride: instPayload.monthlyOverride,
+        firstDueDate: instPayload.firstDueDate,
+        accountId,
+        paymentMethodId: paymentMethodField,
+        instaPayFee: 0,
+        notes,
+        refType: 'fuel',
+        refId: fuelRec.id,
+        isFuelInstallment: true,
+        fuelId: fuelRec.id,
+        vehicleId: v.id
+      });
+    };
+
+    if (editId) {
+      const fuel = fuels.find(x => x && x.id === editId);
+      if (fuel) {
+        const oldMode = (fuel.purchaseMode === 'installment' || fuel.installmentPlanId) ? 'installment' : 'direct';
+        const oldPlanId = fuel.installmentPlanId || '';
+
+        fuel.vehicleId = vehicleId;
+        fuel.dateTime = dt;
+        fuel.odometer = od;
+        fuel.liters = lit;
+        fuel.cost = baseFuelPrincipal;
+        fuel.principalAmount = baseFuelPrincipal;
+        fuel.pricePerLiter = pricePerLiter;
+        fuel.accountId = accountId;
+        fuel.paymentMethodId = paymentMethodField;
+        fuel.paymentMethod = paymentMethod;
+        fuel.notes = notes;
+        fuel.transportationType = 'Fuel';
+        v.odometer = Math.max(Number(v.odometer || 0), od);
+
+        let editNoticeMsg = isAr ? 'تم تحديث عملية الوقود بنجاح.' : 'Fuel transaction updated.';
+        if (purchaseMode === 'direct') {
+          if (oldMode === 'installment' || oldPlanId) {
+            // Installment -> Direct: remove pending rows & plan; preserve already confirmed/paid repayment history
+            const cleanRes = cleanupFuelLinkedRowsAndPlan(fuel.id, oldPlanId, { preserveConfirmed: true, removeDirectTxn: true, removePlan: true });
+            clearFuelInstallmentProps(fuel);
+            fuel.purchaseMode = 'direct';
+            const newTxn = createDirectFuelTxn(fuel);
+            fuel.status = newTxn ? newTxn.status : (isCcDirect ? 'pending' : 'confirmed');
+            if (newTxn && newTxn.dueDate) fuel.dueDate = newTxn.dueDate; else delete fuel.dueDate;
+            if (newTxn && newTxn.thresholdDays) fuel.thresholdDays = newTxn.thresholdDays; else delete fuel.thresholdDays;
+            if (cleanRes.paidPreservedCount > 0) {
+              editNoticeMsg = isAr
+                ? `تم التحويل لمباشر. أُزيلت ${cleanRes.pendingRemovedCount} أقساط معلقة واحتُفظ بـ ${cleanRes.paidPreservedCount} مدفوعات مؤكدة.`
+                : `Switched to Direct. Removed ${cleanRes.pendingRemovedCount} pending row(s) and preserved ${cleanRes.paidPreservedCount} paid repayment(s).`;
+            }
+          } else {
+            // Direct -> Direct: update linked transaction in place (or create if missing)
+            fuel.purchaseMode = 'direct';
+            clearFuelInstallmentProps(fuel);
+            if (Array.isArray(window.transactions)) {
+              const linkedTxn = window.transactions.find(t => t && (t.id === ('exp_fuel_' + editId) || (t.refType === 'fuel' && t.refId === editId && !t.installmentPlanId)));
+              if (linkedTxn) {
+                linkedTxn.date = localDate;
+                linkedTxn.amount = parseFloat(Number(baseFuelPrincipal || 0).toFixed(2));
+                linkedTxn.accountId = accountId;
+                linkedTxn.paymentMethodId = paymentMethodField;
+                linkedTxn.paymentMethod = paymentMethod;
+                linkedTxn.description = fuelDesc;
+                linkedTxn.purchaseMode = 'direct';
+                delete linkedTxn.installmentPlanId;
+                delete linkedTxn.installmentMeta;
+                delete linkedTxn.installmentNumber;
+                delete linkedTxn.installmentCount;
+                if (isCcDirect && (typeof window.isPendingTransaction === 'function' ? window.isPendingTransaction(linkedTxn) : linkedTxn.status === 'pending')) {
+                  linkedTxn.thresholdDays = Number(linkedTxn.thresholdDays) || Number(window.CC_THRESHOLD_DAYS) || 55;
+                  linkedTxn.dueDate = typeof window.addLocalDays === 'function' ? window.addLocalDays(localDate, linkedTxn.thresholdDays) : linkedTxn.dueDate;
+                } else if (!isCcDirect) {
+                  delete linkedTxn.thresholdDays;
+                  delete linkedTxn.dueDate;
+                  if (linkedTxn.status === 'pending') linkedTxn.status = 'confirmed';
+                }
+                fuel.status = linkedTxn.status || 'confirmed';
+                if (linkedTxn.dueDate) fuel.dueDate = linkedTxn.dueDate; else delete fuel.dueDate;
+                if (linkedTxn.thresholdDays) fuel.thresholdDays = linkedTxn.thresholdDays; else delete fuel.thresholdDays;
+                if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+                if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+                  window.ForecasterSupabase.upsertTransaction(linkedTxn);
+                }
+              } else if (baseFuelPrincipal > 0) {
+                const created = createDirectFuelTxn(fuel);
+                fuel.status = created ? created.status : 'confirmed';
+                if (created && created.dueDate) fuel.dueDate = created.dueDate; else delete fuel.dueDate;
+                if (created && created.thresholdDays) fuel.thresholdDays = created.thresholdDays; else delete fuel.thresholdDays;
+              }
             }
           }
+        } else {
+          // Installment mode (Direct -> Installment OR Installment -> Installment)
+          delete fuel.dueDate;
+          delete fuel.thresholdDays;
+          const existingPlan = (oldPlanId && Array.isArray(window.installmentPlans))
+            ? window.installmentPlans.find(p => p && p.id === oldPlanId)
+            : null;
+          const existingParts = existingPlan ? partitionFuelPlanRows(oldPlanId) : { paidRows: [], paidMonthlyRows: [], paidDownPayments: [] };
+          let plan = null;
+
+          if (existingPlan && existingParts.paidRows.length > 0) {
+            // Preserve paid/confirmed repayment rows and regenerate only remaining pending rows in place
+            cleanupFuelLinkedRowsAndPlan(fuel.id, oldPlanId, { preserveConfirmed: true, removeDirectTxn: true, removePlan: false });
+            const paidTotal = existingParts.paidRows.reduce((s, t) => s + Math.max(0, Number(t.amount || 0)), 0);
+            const remainingTotal = Math.max(0, Math.round((instPayload.math.totalAmount - paidTotal) * 100) / 100);
+            const paidMonthlyCount = existingParts.paidMonthlyRows.length;
+            const remainingCount = Math.max(0, instPayload.math.tenure - paidMonthlyCount);
+
+            existingPlan.title = typeof window.sanitizeSensitiveMetadataText === 'function' ? window.sanitizeSensitiveMetadataText(fuelDesc, 140) : fuelDesc;
+            existingPlan.provider = instPayload.provider;
+            existingPlan.principalAmount = instPayload.math.principal;
+            existingPlan.adminFee = instPayload.math.adminFee;
+            existingPlan.feeMode = instPayload.math.feeMode;
+            existingPlan.feeInputVal = instPayload.feeVal;
+            existingPlan.totalAmount = instPayload.math.totalAmount;
+            existingPlan.downPayment = instPayload.math.downPayment;
+            existingPlan.installmentCount = instPayload.math.tenure;
+            existingPlan.monthlyAmount = instPayload.monthlyAmt;
+            existingPlan.firstDueDate = instPayload.firstDueDate;
+            existingPlan.accountId = accountId;
+            existingPlan.paymentMethodId = paymentMethodField;
+            existingPlan.refType = 'fuel';
+            existingPlan.refId = fuel.id;
+            existingPlan.isFuelInstallment = true;
+            existingPlan.fuelId = fuel.id;
+            existingPlan.vehicleId = v.id;
+            existingPlan.updatedAt = new Date().toISOString();
+
+            if (remainingTotal > 0 && remainingCount > 0) {
+              const latestPaidDate = existingParts.paidMonthlyRows
+                .map(t => fuelLocalDateKey(t.dueDate || t.date))
+                .filter(Boolean)
+                .sort()
+                .pop();
+              const nextStartDue = latestPaidDate && typeof window.addLocalMonths === 'function'
+                ? window.addLocalMonths(latestPaidDate, 1)
+                : instPayload.firstDueDate;
+              const perMonth = Math.round((remainingTotal / remainingCount) * 100) / 100;
+              for (let i = 0; i < remainingCount; i++) {
+                const dueDt = typeof window.addLocalMonths === 'function' ? window.addLocalMonths(nextStartDue, i) : nextStartDue;
+                const isLast = (i === remainingCount - 1);
+                const itemAmt = isLast
+                  ? Math.max(0, Math.round((remainingTotal - perMonth * (remainingCount - 1)) * 100) / 100)
+                  : perMonth;
+                if (itemAmt <= 0) continue;
+                const seqNum = paidMonthlyCount + i + 1;
+                const newPending = {
+                  date: dueDt,
+                  dueDate: dueDt,
+                  category: 'Transportation',
+                  subcategory: 'Fuel & Petrol',
+                  icon: '⛽',
+                  amount: itemAmt,
+                  description: `${existingPlan.title} — Installment ${seqNum}/${instPayload.math.tenure} (${existingPlan.provider})`,
+                  type: 'expense',
+                  status: 'pending',
+                  purchaseMode: 'installment',
+                  accountId,
+                  paymentMethodId: paymentMethodField,
+                  installmentPlanId: existingPlan.id,
+                  installmentNumber: seqNum,
+                  installmentCount: instPayload.math.tenure,
+                  refType: 'fuel',
+                  refId: fuel.id,
+                  isFuelInstallment: true,
+                  fuelId: fuel.id,
+                  vehicleId: v.id,
+                  installmentMeta: {
+                    provider: existingPlan.provider,
+                    planId: existingPlan.id,
+                    planTitle: existingPlan.title,
+                    installmentNumber: seqNum,
+                    installmentCount: instPayload.math.tenure,
+                    principal: instPayload.math.principal,
+                    adminFee: instPayload.math.adminFee,
+                    feeMode: instPayload.math.feeMode,
+                    feeInputVal: instPayload.feeVal,
+                    downPayment: instPayload.math.downPayment,
+                    monthlyAmount: perMonth,
+                    firstDueDate: instPayload.firstDueDate
+                  }
+                };
+                if (typeof window.recordExpenseWithOptionalInstaPayFee === 'function') {
+                  window.recordExpenseWithOptionalInstaPayFee(newPending, 0);
+                } else if (Array.isArray(window.transactions)) {
+                  window.transactions.unshift({ id: 'tx_fi_' + Date.now() + '_' + i, ...newPending });
+                }
+              }
+            }
+            if (typeof window.recalculateInstallmentPlan === 'function') window.recalculateInstallmentPlan(existingPlan);
+            if (typeof window.saveInstallmentPlansDatabase === 'function') window.saveInstallmentPlansDatabase();
+            if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+            plan = existingPlan;
+            editNoticeMsg = isAr
+              ? `تم تحديث خطة القسط مع الاحتفاظ بـ ${existingParts.paidRows.length} مدفوعات مؤكدة.`
+              : `Installment fuel updated; preserved ${existingParts.paidRows.length} paid repayment(s).`;
+          } else {
+            cleanupFuelLinkedRowsAndPlan(fuel.id, oldPlanId, { preserveConfirmed: true, removeDirectTxn: true, removePlan: true });
+            plan = createFuelInstallmentSchedule(fuel);
+          }
+
+          fuel.purchaseMode = 'installment';
+          fuel.provider = instPayload.provider;
+          fuel.adminFee = instPayload.math.adminFee;
+          fuel.feeMode = instPayload.math.feeMode;
+          fuel.feeInputVal = instPayload.feeVal;
+          fuel.downPayment = instPayload.math.downPayment;
+          fuel.installmentCount = instPayload.math.tenure;
+          fuel.monthlyAmount = instPayload.monthlyAmt;
+          fuel.firstDueDate = instPayload.firstDueDate;
+          fuel.totalFinancedCost = instPayload.math.totalAmount;
+          fuel.status = (plan && plan.status === 'completed') ? 'confirmed' : 'pending';
+          if (plan) {
+            fuel.installmentPlanId = plan.id;
+            fuel.installmentMeta = {
+              provider: plan.provider,
+              planId: plan.id,
+              planTitle: plan.title,
+              installmentCount: instPayload.math.tenure,
+              principal: instPayload.math.principal,
+              downPayment: instPayload.math.downPayment,
+              adminFee: instPayload.math.adminFee,
+              feeMode: instPayload.math.feeMode,
+              feeInputVal: instPayload.feeVal,
+              monthlyAmount: instPayload.monthlyAmt,
+              firstDueDate: instPayload.firstDueDate
+            };
+          }
         }
+
         save();
         if (window.ForecasterSupabase) {
           if (typeof window.ForecasterSupabase.upsertVehicleFuel === 'function') window.ForecasterSupabase.upsertVehicleFuel(fuel);
           if (typeof window.ForecasterSupabase.upsertVehicle === 'function') window.ForecasterSupabase.upsertVehicle(v);
         }
-        e.target.reset();
-        document.getElementById('vehicle-fuel-edit-id').value='';
-        document.getElementById('vehicle-fuel-datetime').value=nowInput();
-        document.getElementById('vehicle-fuel-save-btn').textContent='Save Fuel Transaction';
+        window.resetVehicleFuelForm();
         window.renderVehicleManagement();
         if (typeof window.renderAllViews === 'function') window.renderAllViews();
-        if (typeof window.triggerToast === 'function') window.triggerToast('Fuel transaction updated.','success');
+        if (typeof window.triggerToast === 'function') window.triggerToast(editNoticeMsg, 'success');
         return;
       }
     }
 
-    const fuel={id:'fuel_'+Date.now(),vehicleId,dateTime:dt,odometer:od,liters:lit,cost,accountId,notes,transportationType:'Fuel'};
+    // Create new fueling record
+    const fuel = {
+      id: 'fuel_' + Date.now(),
+      vehicleId,
+      dateTime: dt,
+      odometer: od,
+      liters: lit,
+      cost: baseFuelPrincipal,
+      principalAmount: baseFuelPrincipal,
+      adminFee: 0,
+      pricePerLiter,
+      accountId,
+      paymentMethodId: paymentMethodField,
+      paymentMethod,
+      purchaseMode,
+      notes,
+      transportationType: 'Fuel'
+    };
+
+    if (purchaseMode === 'installment' && instPayload) {
+      const plan = createFuelInstallmentSchedule(fuel);
+      fuel.provider = instPayload.provider;
+      fuel.adminFee = instPayload.math.adminFee;
+      fuel.feeMode = instPayload.math.feeMode;
+      fuel.feeInputVal = instPayload.feeVal;
+      fuel.downPayment = instPayload.math.downPayment;
+      fuel.installmentCount = instPayload.math.tenure;
+      fuel.monthlyAmount = instPayload.monthlyAmt;
+      fuel.firstDueDate = instPayload.firstDueDate;
+      fuel.totalFinancedCost = instPayload.math.totalAmount;
+      fuel.status = (plan && plan.status === 'completed') ? 'confirmed' : 'pending';
+      if (plan) {
+        fuel.installmentPlanId = plan.id;
+        fuel.installmentMeta = {
+          provider: plan.provider,
+          planId: plan.id,
+          planTitle: plan.title,
+          installmentCount: instPayload.math.tenure,
+          principal: instPayload.math.principal,
+          downPayment: instPayload.math.downPayment,
+          adminFee: instPayload.math.adminFee,
+          feeMode: instPayload.math.feeMode,
+          feeInputVal: instPayload.feeVal,
+          monthlyAmount: instPayload.monthlyAmt,
+          firstDueDate: instPayload.firstDueDate
+        };
+      }
+    } else {
+      const mainTxn = createDirectFuelTxn(fuel);
+      fuel.status = mainTxn ? mainTxn.status : (isCcDirect ? 'pending' : 'confirmed');
+      if (mainTxn && mainTxn.dueDate) fuel.dueDate = mainTxn.dueDate;
+      if (mainTxn && mainTxn.thresholdDays) fuel.thresholdDays = mainTxn.thresholdDays;
+    }
+
     fuels.unshift(fuel);
-    v.odometer=Math.max(Number(v.odometer||0),od);
+    v.odometer = Math.max(Number(v.odometer || 0), od);
     save();
     if (window.ForecasterSupabase) {
       if (typeof window.ForecasterSupabase.upsertVehicleFuel === 'function') window.ForecasterSupabase.upsertVehicleFuel(fuel);
       if (typeof window.ForecasterSupabase.upsertVehicle === 'function') window.ForecasterSupabase.upsertVehicle(v);
     }
-    if (cost > 0) {
-      if (!Array.isArray(window.transactions)) window.transactions = [];
-      let targetAcc = accountId;
-      if ((!targetAcc || targetAcc === 'acc_general') && Array.isArray(window.accounts) && window.accounts.length > 0) {
-        targetAcc = window.accounts[0].id;
-      }
-      const fuelTxn = {
-        id: 'exp_fuel_' + fuel.id,
-        date: dt.slice(0, 10),
-        category: 'Transportation',
-        subcategory: 'Fuel & Petrol',
-        icon: '🚗',
-        amount: parseFloat(Number(cost || 0).toFixed(2)),
-        description: `Vehicle Fuel: ${v.make} ${v.model} (${v.plate}) — ${lit}L${notes ? ' (' + notes + ')' : ''}`,
-        type: 'expense',
-        accountId: targetAcc || '',
-        refType: 'fuel',
-        refId: fuel.id
-      };
-      window.transactions.unshift(fuelTxn);
-      if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
-      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
-        window.ForecasterSupabase.upsertTransaction(fuelTxn);
-      }
-    }
-    e.target.reset();
-    document.getElementById('vehicle-fuel-datetime').value=nowInput();
+    window.resetVehicleFuelForm();
     window.renderVehicleManagement();
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
-    if (typeof window.triggerToast === 'function') window.triggerToast('Fuel transaction saved.','success');
+    if (typeof window.triggerToast === 'function') {
+      const msg = (purchaseMode === 'installment' && instPayload)
+        ? (isAr ? `تم حفظ قسط الوقود (${instPayload.math.tenure} أشهر) وفصل الرسوم عن تكلفة الوقود/كم.` : `Fuel installment plan saved (${instPayload.math.tenure} mos). Fees tracked separately from base cost/km.`)
+        : (isCcDirect
+          ? (isAr ? 'تم حفظ الوقود المباشر (معلق لدورة البطاقة الائتمانية ٥٥ يوماً).' : 'Direct credit card fuel saved (Pending, 55-day confirmation cycle).')
+          : (isAr ? 'تم حفظ عملية الوقود.' : 'Fuel transaction saved.'));
+      window.triggerToast(msg, 'success');
+    }
   };
 
   window.editVehicleFuel = function(id) {
-    const f = fuels.find(x => x.id === id);
-    if (!f) return;
+    const rawF = fuels.find(x => x && x.id === id);
+    if (!rawF) return;
+    const f = normalizeFuelRecord(rawF);
+    const isAr = isArLang();
     const vEl = document.getElementById('vehicle-fuel-vehicle');
     if (vEl) vEl.value = f.vehicleId;
     const dtEl = document.getElementById('vehicle-fuel-datetime');
     if (dtEl) dtEl.value = f.dateTime || '';
     const odEl = document.getElementById('vehicle-fuel-odometer');
-    if (odEl) odEl.value = f.odometer || '';
+    if (odEl) odEl.value = f.odometer ?? '';
     const litEl = document.getElementById('vehicle-fuel-liters');
-    if (litEl) litEl.value = f.liters || '';
+    if (litEl) litEl.value = f.liters ?? '';
     const costEl = document.getElementById('vehicle-fuel-cost');
-    if (costEl) costEl.value = f.cost || '';
+    if (costEl) costEl.value = f.principalAmount ?? f.cost ?? '';
     const accEl = document.getElementById('vehicle-fuel-account');
     if (accEl) accEl.value = f.accountId || 'acc_general';
+    const pmEl = document.getElementById('vehicle-fuel-payment-method');
+    if (pmEl) {
+      const pmVal = f.paymentMethod || (typeof window.inferPaymentMethodFromAccount === 'function' ? window.inferPaymentMethodFromAccount(f.accountId) : 'cash');
+      pmEl.value = pmVal;
+      pmEl.dataset.userSelected = '1';
+    }
     const notesEl = document.getElementById('vehicle-fuel-notes');
     if (notesEl) notesEl.value = f.notes || '';
     const editIdEl = document.getElementById('vehicle-fuel-edit-id');
     if (editIdEl) editIdEl.value = id;
+
+    const linkedPlan = f.installmentPlanId && Array.isArray(window.installmentPlans)
+      ? window.installmentPlans.find(p => p && p.id === f.installmentPlanId)
+      : null;
+    const meta = (f.installmentMeta && typeof f.installmentMeta === 'object') ? f.installmentMeta : {};
+    const isInst = f.purchaseMode === 'installment' || Boolean(f.installmentPlanId) || Boolean(linkedPlan);
+
+    if (isInst && typeof window.hydrateInstallmentFieldsControl === 'function' && window.VEHICLE_FUEL_INST_FIELD_CONFIG) {
+      const principalVal = f.principalAmount ?? meta.principal ?? linkedPlan?.principalAmount ?? f.cost;
+      const dpVal = f.downPayment ?? meta.downPayment ?? linkedPlan?.downPayment ?? 0;
+      const tenureVal = f.installmentCount ?? meta.installmentCount ?? linkedPlan?.installmentCount ?? 6;
+      const feeModeVal = f.feeMode || meta.feeMode || linkedPlan?.feeMode || 'flat';
+      const feeInputVal = f.feeInputVal ?? meta.feeInputVal ?? linkedPlan?.feeInputVal ?? f.adminFee ?? linkedPlan?.adminFee ?? 0;
+      const firstDueVal = fuelLocalDateKey(f.firstDueDate || meta.firstDueDate || linkedPlan?.firstDueDate || (typeof window.addLocalMonths === 'function' ? window.addLocalMonths(fuelLocalDateKey(f.dateTime), 1) : ''));
+
+      window.hydrateInstallmentFieldsControl(window.VEHICLE_FUEL_INST_FIELD_CONFIG, {
+        provider: f.provider || meta.provider || linkedPlan?.provider || '',
+        defaultProvider: (f.paymentMethod === 'credit_card' || (window.isCreditCardAccount && window.isCreditCardAccount(f.accountId))) ? 'Card Installment' : 'Halan / MNT-Halan',
+        principal: principalVal,
+        downPayment: dpVal,
+        tenure: tenureVal,
+        feeVal: feeInputVal,
+        feeMode: feeModeVal,
+        remaining: linkedPlan?.remainingAmount,
+        monthly: f.monthlyAmount ?? meta.monthlyAmount ?? linkedPlan?.monthlyAmount,
+        firstDueDate: firstDueVal
+      });
+    } else if (typeof window.resetInstallmentFieldsControl === 'function' && window.VEHICLE_FUEL_INST_FIELD_CONFIG) {
+      window.resetInstallmentFieldsControl(window.VEHICLE_FUEL_INST_FIELD_CONFIG);
+    }
+
+    if (typeof window.setVehicleFuelPurchaseMode === 'function') {
+      window.setVehicleFuelPurchaseMode(isInst ? 'installment' : 'direct', {
+        silent: true,
+        preserveValues: isInst,
+        allowIneligible: isInst
+      });
+    }
+
+    window.updateVehicleFuelUnitPriceHint();
     const btn = document.getElementById('vehicle-fuel-save-btn');
-    if (btn) btn.textContent = 'Update Fuel Transaction';
+    if (btn) btn.textContent = isAr ? 'تحديث عملية الوقود' : 'Update Fuel Transaction';
+    const cancelBtn = document.getElementById('vehicle-fuel-cancel-btn');
+    if (cancelBtn) cancelBtn.classList.remove('hidden');
     document.getElementById('vehicle-fuel-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
   window.deleteVehicleFuel = function(id) {
+    const isAr = isArLang();
     if (window.ForecasterAuth && typeof window.ForecasterAuth.canDeleteOrRestore === 'function' && !window.ForecasterAuth.canDeleteOrRestore()) {
-      if (typeof window.triggerToast === 'function') window.triggerToast('Restricted: only Owners, Managers, or Admins can delete fuel logs.', 'error');
+      if (typeof window.triggerToast === 'function') window.triggerToast(isAr ? 'مقيّد: فقط المالك أو المدير يمكنه حذف سجلات الوقود.' : 'Restricted: only Owners, Managers, or Admins can delete fuel logs.', 'error');
       return;
     }
-    const f = fuels.find(x => x.id === id);
+    const f = fuels.find(x => x && x.id === id);
     if (!f) return;
-    if (!confirm('Delete this fuel transaction?')) return;
-    fuels = fuels.filter(x => x.id !== id);
-    if (Array.isArray(window.transactions)) {
-      const removedTxns = window.transactions.filter(t => t.refId === id || t.id === ('exp_fuel_' + id));
-      window.transactions = window.transactions.filter(t => t.refId !== id && t.id !== ('exp_fuel_' + id));
-      if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
-      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
-        removedTxns.forEach(t => { if (t?.id) window.ForecasterSupabase.deleteTransaction(t.id); });
-      }
+    const oldPlanId = f.installmentPlanId || '';
+    const parts = oldPlanId ? partitionFuelPlanRows(oldPlanId) : { pendingRows: [], paidRows: [] };
+
+    let confirmMsg = isAr ? 'حذف عملية الوقود هذه؟' : 'Delete this fuel transaction?';
+    if (parts.paidRows.length > 0) {
+      confirmMsg = isAr
+        ? `تحتوي خطة القسط على ${parts.paidRows.length} دفعة مؤكدة و${parts.pendingRows.length} قسط معلق.\nسيتم حذف سجل الوقود والأقساط المعلقة والخطة فقط، مع الاحتفاظ بالدفعات المؤكدة في سجل التدفق النقدي. هل تريد المتابعة؟`
+        : `This fuel installment has ${parts.paidRows.length} paid/confirmed repayment(s) and ${parts.pendingRows.length} pending repayment(s).\nOnly this fuel log, the installment plan, and pending rows will be deleted; paid repayments will be preserved in cash-flow history. Continue?`;
+    } else if (parts.pendingRows.length > 0) {
+      confirmMsg = isAr
+        ? `حذف عملية الوقود وإزالة ${parts.pendingRows.length} قسط معلق مرتبط بها؟`
+        : `Delete this fuel transaction and its ${parts.pendingRows.length} linked pending installment row(s)?`;
     }
+
+    if (!confirm(confirmMsg)) return;
+    const cleanRes = cleanupFuelLinkedRowsAndPlan(id, oldPlanId, { preserveConfirmed: true, removeDirectTxn: true, removePlan: true });
+    fuels = fuels.filter(x => x && x.id !== id);
     save();
     if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteVehicleFuel === 'function') {
       window.ForecasterSupabase.deleteVehicleFuel(id);
     }
+    if (document.getElementById('vehicle-fuel-edit-id')?.value === id) {
+      window.resetVehicleFuelForm();
+    }
     window.renderVehicleManagement();
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
-    if (typeof window.triggerToast === 'function') window.triggerToast('Fuel transaction deleted.', 'success');
+    if (typeof window.triggerToast === 'function') {
+      const doneMsg = cleanRes.paidPreservedCount > 0
+        ? (isAr
+          ? `تم حذف السجل و${cleanRes.pendingRemovedCount} قسط معلق. تم الاحتفاظ بـ ${cleanRes.paidPreservedCount} دفعة مؤكدة.`
+          : `Fuel log & ${cleanRes.pendingRemovedCount} pending row(s) deleted; ${cleanRes.paidPreservedCount} paid repayment(s) preserved.`)
+        : (isAr ? 'تم حذف عملية الوقود.' : 'Fuel transaction deleted.');
+      window.triggerToast(doneMsg, 'success');
+    }
   };
 
   window.currentVehicleHistoryTab = 'maintenance';
@@ -7994,22 +8857,36 @@ function fpLocalDateKey(date) {
         }).join('')||'<tr><td colspan="8" class="py-8 text-center text-xs text-slate-400">No maintenance records found.</td></tr>';
       }
 
+      const isAr = isArLang();
+      const fuelMetrics = window.computeVehicleFuelMetrics(fuels, window.installmentPlans, window.transactions);
+      const enrichedMap = fuelMetrics.enrichedById || {};
+
       // 2. Fueling History Table
       const fb=document.getElementById('vehicle-fuel-body');
       const filteredFuels = search ? (fuels||[]).filter(x => {
         if (!x) return false;
         const v = vget(x.vehicleId);
-        return `${x.dateTime||''} ${x.notes||''} ${v ? `${v.make} ${v.model} ${v.plate}` : ''}`.toLowerCase().includes(search);
+        return `${x.dateTime||''} ${x.notes||''} ${x.provider||''} ${x.purchaseMode||''} ${v ? `${v.make} ${v.model} ${v.plate}` : ''}`.toLowerCase().includes(search);
       }) : (fuels||[]).filter(Boolean);
 
       if(fb){
-        fb.innerHTML=filteredFuels.slice(0,100).map(x=>{
+        fb.innerHTML=filteredFuels.slice(0,100).map(rawX=>{
+          const x = normalizeFuelRecord(rawX);
+          const em = enrichedMap[x.id] || { mode: x.purchaseMode, basePrincipal: x.principalAmount, adminFee: x.adminFee, provider: x.provider || '', tenure: x.installmentCount || 0, monthlyAmount: x.monthlyAmount || 0, pendingCount: 0, pendingAmount: 0, paidCount: 0 };
           const v=vget(x.vehicleId);
           const dtStr = x.dateTime ? String(x.dateTime).replace('T', ' ') : 'N/A';
           const acc = (window.accounts || []).find(a => a && a.id === x.accountId);
           const accLabel = acc ? acc.label : (x.accountId || 'General');
-          return `<tr><td class="py-3 px-2 font-semibold text-slate-600 dark:text-slate-300">${esc(dtStr)}</td><td class="py-3 px-2 font-bold">${v?esc(v.make+' '+v.model):'Unknown'}</td><td class="py-3 px-2 font-semibold">${Number(x.odometer||0).toFixed(1)} km</td><td class="py-3 px-2 text-right font-bold text-blue-600">${Number(x.liters||0).toFixed(2)} L</td><td data-privacy-field="money" class="py-3 px-2 text-right font-black text-rose-600">${money(x.cost)}</td><td class="py-3 px-2 text-slate-500">${esc(accLabel)}</td><td class="py-3 px-2 text-slate-500 italic">${esc(x.notes||'—')}</td><td class="py-3 px-2 text-center whitespace-nowrap"><button onclick="editVehicleFuel('${esc(x.id)}')" class="text-[10px] text-blue-600 font-bold hover:underline">Edit</button><span class="text-slate-300 mx-1">|</span><button onclick="deleteVehicleFuel('${esc(x.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button></td></tr>`;
-        }).join('')||'<tr><td colspan="8" class="py-8 text-center text-xs text-slate-400">No fueling records found.</td></tr>';
+          const pmLbl = formatPaymentMethodLabel(x.paymentMethod, isAr);
+          const isInst = em.mode === 'installment';
+          const modeBadge = isInst
+            ? `<div class="space-y-0.5"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">📆 ${isAr ? 'قسط وقود' : 'Fuel Installment'}</span>${em.provider ? `<div class="text-[9px] font-bold text-indigo-600 dark:text-indigo-400">${esc(em.provider)}</div>` : ''}${em.tenure > 0 ? `<div class="text-[9px] text-slate-400">${em.paidCount}/${em.tenure} ${isAr ? 'مدفوع' : 'paid'}${em.pendingCount > 0 ? ` • ${em.pendingCount} ${isAr ? 'معلق' : 'pending'}` : ''}</div>` : ''}</div>`
+            : `<div class="space-y-0.5"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">⛽ ${isAr ? 'وقود مباشر' : 'Direct Fuel'}</span>${x.status === 'pending' && x.thresholdDays ? `<div class="text-[9px] font-bold text-amber-600 dark:text-amber-400">⏳ ${isAr ? `دورة ${x.thresholdDays} يوم` : `${x.thresholdDays}d cycle`}</div>` : ''}</div>`;
+          const costCell = isInst
+            ? `<div class="font-black text-slate-900 dark:text-white">${money(em.basePrincipal)}</div><div class="text-[9px] font-semibold text-amber-600 dark:text-amber-400">+ ${isAr ? 'رسوم' : 'Fees'} ${money(em.adminFee)}</div>${em.monthlyAmount > 0 ? `<div class="text-[9px] text-slate-400">${money(em.monthlyAmount)}/${isAr ? 'شهر' : 'mo'}</div>` : ''}`
+            : `<div class="font-black text-rose-600">${money(em.basePrincipal)}</div>${x.pricePerLiter > 0 ? `<div class="text-[9px] text-slate-400">${Number(x.pricePerLiter).toFixed(2)}/L</div>` : ''}`;
+          return `<tr><td class="py-3 px-2 font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">${esc(dtStr)}</td><td class="py-3 px-2 font-bold whitespace-nowrap">${v?esc(v.make+' '+v.model):'Unknown'}</td><td class="py-3 px-2 align-top whitespace-nowrap">${modeBadge}</td><td class="py-3 px-2 font-semibold whitespace-nowrap">${Number(x.odometer||0).toFixed(1)} km</td><td class="py-3 px-2 text-end font-bold text-blue-600 whitespace-nowrap">${Number(x.liters||0).toFixed(2)} L</td><td data-privacy-field="money" class="py-3 px-2 text-end whitespace-nowrap">${costCell}</td><td class="py-3 px-2 text-slate-500 whitespace-nowrap"><div>${esc(accLabel)}</div>${pmLbl ? `<div class="text-[9px] text-slate-400">${esc(pmLbl)}</div>` : ''}</td><td class="py-3 px-2 text-slate-500 italic max-w-[180px] truncate" title="${esc(x.notes||'')}">${esc(x.notes||'—')}</td><td class="py-3 px-2 text-center whitespace-nowrap"><button onclick="editVehicleFuel('${esc(x.id)}')" class="text-[10px] text-blue-600 font-bold hover:underline cursor-pointer">${isAr ? 'تعديل' : 'Edit'}</button><span class="text-slate-300 mx-1">|</span><button onclick="deleteVehicleFuel('${esc(x.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline cursor-pointer">${isAr ? 'حذف' : 'Delete'}</button></td></tr>`;
+        }).join('')||`<tr><td colspan="9" class="py-8 text-center text-xs text-slate-400">${isAr ? 'لا توجد سجلات وقود.' : 'No fueling records found.'}</td></tr>`;
       }
 
       // 3. Combined Activity Timeline Table
@@ -8017,30 +8894,34 @@ function fpLocalDateKey(date) {
       if(ab){
         const combined = [
           ...(maint||[]).filter(Boolean).map(m => ({ ...m, _type: 'maintenance', _sortDate: m.date || '' })),
-          ...(fuels||[]).filter(Boolean).map(f => ({ ...f, _type: 'fuel', _sortDate: (f.dateTime ? String(f.dateTime).slice(0,10) : '') }))
+          ...(fuels||[]).filter(Boolean).map(f => ({ ...normalizeFuelRecord(f), _type: 'fuel', _sortDate: fuelLocalDateKey(f.dateTime) }))
         ].sort((a,b) => (b._sortDate || '').localeCompare(a._sortDate || '') || (Number(b.odometer||0) - Number(a.odometer||0)));
 
         const filteredCombined = search ? combined.filter(x => {
           const v = vget(x.vehicleId);
-          const txt = `${x._sortDate||''} ${x.description||''} ${x.notes||''} ${v ? `${v.make} ${v.model} ${v.plate}` : ''}`;
+          const txt = `${x._sortDate||''} ${x.description||''} ${x.notes||''} ${x.provider||''} ${v ? `${v.make} ${v.model} ${v.plate}` : ''}`;
           return txt.toLowerCase().includes(search);
         }) : combined;
 
         ab.innerHTML=filteredCombined.slice(0,100).map(x=>{
           const v=vget(x.vehicleId);
           const isMaint = x._type === 'maintenance';
+          const em = !isMaint ? (enrichedMap[x.id] || { mode: x.purchaseMode, basePrincipal: x.principalAmount, adminFee: x.adminFee, provider: x.provider || '', pendingCount: 0, tenure: 0 }) : null;
+          const isFuelInst = !isMaint && em.mode === 'installment';
           const typeBadge = isMaint
             ? '<span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">🔧 Maintenance</span>'
-            : '<span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300">⛽ Fueling</span>';
+            : (isFuelInst
+              ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">📆 ${isAr ? 'قسط وقود' : 'Fuel Installment'}</span>`
+              : `<span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">⛽ ${isAr ? 'وقود مباشر' : 'Direct Fuel'}</span>`);
           const details = isMaint
             ? esc(x.description || 'Service')
-            : `${Number(x.liters||0).toFixed(2)} Liters ${x.notes ? `• ${esc(x.notes)}` : ''}`;
-          const amt = isMaint ? Number(x.totalCost || 0) : Number(x.cost || 0);
+            : `${Number(x.liters||0).toFixed(2)} L${x.notes ? ` • ${esc(x.notes)}` : ''}${isFuelInst ? ` <span class="text-[9px] font-bold text-amber-600 dark:text-amber-400">(${isAr ? 'الأصل' : 'Principal'}: ${money(em.basePrincipal)} + ${isAr ? 'رسوم' : 'Fees'}: ${money(em.adminFee)}${em.provider ? ` • ${esc(em.provider)}` : ''})</span>` : ''}`;
+          const amt = isMaint ? Number(x.totalCost || 0) : Number(em.basePrincipal || x.cost || 0);
           const actionBtn = isMaint
             ? `<button onclick="deleteVehicleMaintenance('${esc(x.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button>`
             : `<button onclick="editVehicleFuel('${esc(x.id)}')" class="text-[10px] text-blue-600 font-bold hover:underline">Edit</button><span class="text-slate-300 mx-1">|</span><button onclick="deleteVehicleFuel('${esc(x.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline">Delete</button>`;
 
-          return `<tr><td class="py-3 px-2">${esc(x._sortDate)}</td><td class="py-3 px-2">${typeBadge}</td><td class="py-3 px-2 font-bold">${v?esc(v.make+' '+v.model):'Unknown'}</td><td class="py-3 px-2 font-semibold">${Number(x.odometer||0).toFixed(1)} km</td><td class="py-3 px-2">${details}</td><td data-privacy-field="money" class="py-3 px-2 text-right font-black text-rose-600">${money(amt)}</td><td class="py-3 px-2 text-center whitespace-nowrap">${actionBtn}</td></tr>`;
+          return `<tr><td class="py-3 px-2 whitespace-nowrap">${esc(x._sortDate)}</td><td class="py-3 px-2 whitespace-nowrap">${typeBadge}</td><td class="py-3 px-2 font-bold">${v?esc(v.make+' '+v.model):'Unknown'}</td><td class="py-3 px-2 font-semibold whitespace-nowrap">${Number(x.odometer||0).toFixed(1)} km</td><td class="py-3 px-2">${details}</td><td data-privacy-field="money" class="py-3 px-2 text-right font-black text-rose-600 whitespace-nowrap">${money(amt)}</td><td class="py-3 px-2 text-center whitespace-nowrap">${actionBtn}</td></tr>`;
         }).join('')||'<tr><td colspan="7" class="py-8 text-center text-xs text-slate-400">No vehicle activity records found.</td></tr>';
       }
 
@@ -8052,7 +8933,7 @@ function fpLocalDateKey(date) {
       if (cf) cf.textContent = (fuels||[]).length;
       if (ca) ca.textContent = (maint||[]).length + (fuels||[]).length;
 
-      const fc=document.getElementById('vehicle-kpi-count'),ff=document.getElementById('vehicle-kpi-fuel'),fml=document.getElementById('vehicle-kpi-maint-labor'),fmp=document.getElementById('vehicle-kpi-maint-parts'),fp=document.getElementById('vehicle-kpi-parts');
+      const fc=document.getElementById('vehicle-kpi-count'),ff=document.getElementById('vehicle-kpi-fuel'),fff=document.getElementById('vehicle-kpi-fuel-fees'),fml=document.getElementById('vehicle-kpi-maint-labor'),fmp=document.getElementById('vehicle-kpi-maint-parts'),fp=document.getElementById('vehicle-kpi-parts');
       if(fc)fc.textContent=(vehicles||[]).length;
       const setVStat = (el, val) => {
         if (!el) return;
@@ -8060,10 +8941,40 @@ function fpLocalDateKey(date) {
         if (window.ForecasterPrivacy?.setElementText) window.ForecasterPrivacy.setElementText(el, txt, '••••••');
         else el.textContent = txt;
       };
-      setVStat(ff, (fuels||[]).reduce((s,x)=>s+Number(x?.cost||0),0));
+      // KPI Fuel Spend reflects actual fuel principal (Direct + Installment Principal), excluding financing fees & repayment rows
+      setVStat(ff, fuelMetrics.totalFuelPrincipal);
+      setVStat(fff, fuelMetrics.installmentFees);
       setVStat(fml, (maint||[]).reduce((s,x)=>s+Number(x?.laborCost||0),0));
       setVStat(fmp, (maint||[]).reduce((s,x)=>s+Number(x?.partsCost||0),0));
       setVStat(fp, parts().reduce((s,p)=>s+Number(p?.quantity||0)*Number(p?.price||0),0));
+
+      // Fuel Cost Separation & Efficiency Summary Card
+      setVStat(document.getElementById('vehicle-fuel-sum-direct'), fuelMetrics.directFuelSpend);
+      setVStat(document.getElementById('vehicle-fuel-sum-inst-principal'), fuelMetrics.installmentPrincipal);
+      setVStat(document.getElementById('vehicle-fuel-sum-inst-fees'), fuelMetrics.installmentFees);
+      setVStat(document.getElementById('vehicle-fuel-sum-outflow'), fuelMetrics.totalFuelOutflow);
+      const effEl = document.getElementById('vehicle-fuel-sum-efficiency');
+      const l100El = document.getElementById('vehicle-fuel-sum-l100');
+      const costKmEl = document.getElementById('vehicle-fuel-sum-cost-km');
+      const allInKmEl = document.getElementById('vehicle-fuel-sum-allin-km');
+      const pendBadgeEl = document.getElementById('vehicle-fuel-analytics-pending-badge');
+      if (effEl) effEl.textContent = fuelMetrics.kmPerLiter > 0 ? `${fuelMetrics.kmPerLiter.toFixed(2)} km/L` : '—';
+      if (l100El) l100El.textContent = fuelMetrics.litersPer100km > 0 ? `${fuelMetrics.litersPer100km.toFixed(2)} L/100km` : (isAr ? 'يتطلب عمليتي تعبئة+' : 'Needs 2+ fill-ups');
+      if (costKmEl) {
+        const txt = fuelMetrics.baseFuelCostPerKm > 0 ? `EGP ${fuelMetrics.baseFuelCostPerKm.toFixed(2)}/km` : '—';
+        if (window.ForecasterPrivacy?.setElementText) window.ForecasterPrivacy.setElementText(costKmEl, txt, '••••');
+        else costKmEl.textContent = txt;
+      }
+      if (allInKmEl) {
+        const txt = fuelMetrics.allInFuelCostPerKm > 0 ? `${isAr ? 'الشامل' : 'All-in'}: EGP ${fuelMetrics.allInFuelCostPerKm.toFixed(2)}/km` : `${isAr ? 'الشامل' : 'All-in'}: —`;
+        if (window.ForecasterPrivacy?.setElementText) window.ForecasterPrivacy.setElementText(allInKmEl, txt, '••••');
+        else allInKmEl.textContent = txt;
+      }
+      if (pendBadgeEl) {
+        pendBadgeEl.textContent = fuelMetrics.pendingInstallmentCount > 0
+          ? (isAr ? `${fuelMetrics.pendingInstallmentCount} قسط معلق (${money(fuelMetrics.pendingInstallmentAmount)})` : `${fuelMetrics.pendingInstallmentCount} pending (${money(fuelMetrics.pendingInstallmentAmount)})`)
+          : (isAr ? '0 أقساط معلقة' : '0 pending');
+      }
 
       // Vehicle Maintenance Health Widget Rendering
       const healthContainer = document.getElementById('vehicle-health-cards-container');
@@ -8110,6 +9021,10 @@ function fpLocalDateKey(date) {
               statusBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300">Unscheduled</span>`;
               statusDesc = `<button type="button" onclick="editVehicle('${esc(v.id)}')" class="text-blue-600 hover:underline font-bold text-xs">Set next odometer</button>`;
             }
+            const vFuel = fuelMetrics.perVehicle[v.id];
+            const vFuelHtml = (vFuel && vFuel.kmPerLiter > 0)
+              ? `<div class="pt-2 border-t border-slate-200/70 dark:border-slate-700/70 flex items-center justify-between text-[10px] font-semibold text-slate-500 dark:text-slate-400"><span>⛽ ${vFuel.kmPerLiter.toFixed(2)} km/L (${vFuel.litersPer100km.toFixed(1)} L/100km)</span><span data-privacy-field="money">${isAr ? 'الأساسي' : 'Base'}: EGP ${vFuel.baseFuelCostPerKm.toFixed(2)}/km</span></div>`
+              : '';
 
             return `
               <div class="p-3.5 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-col justify-between gap-3">
@@ -8136,12 +9051,19 @@ function fpLocalDateKey(date) {
                     <div>${statusDesc}</div>
                   </div>
                 </div>
+                ${vFuelHtml}
               </div>
             `;
           }).join('');
         }
       }
 
+      if (typeof window.syncVehicleFuelPurchaseAccountState === 'function') {
+        window.syncVehicleFuelPurchaseAccountState(false);
+      }
+      if (typeof window.applyPurchaseFlowI18n === 'function') {
+        window.applyPurchaseFlowI18n();
+      }
       window.updateVehiclePartsTotal();
       window.ForecasterPrivacy?.applyMasking?.();
     } catch(err) {
@@ -8155,6 +9077,9 @@ function fpLocalDateKey(date) {
     if(f&&!f.value)f.value=nowInput();
     if(m&&!m.value)m.value=today();
     if(!document.querySelector('#vehicle-maint-parts .vehicle-part-row'))window.addVehiclePartRow();
+    if (typeof window.syncVehicleFuelPurchaseAccountState === 'function') {
+      window.syncVehicleFuelPurchaseAccountState(true);
+    }
     window.renderVehicleManagement();
   }
 
