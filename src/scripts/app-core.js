@@ -853,6 +853,9 @@ function fpLocalDateKey(date) {
 
     // Normalize paymentMethodId, accountId, status & migrate legacy installment categories
     window.transactions = (window.transactions || []).map(t => window.normalizeTransactionPaymentAccount ? window.normalizeTransactionPaymentAccount(t) : t);
+    if (Array.isArray(window.accounts) && typeof window.normalizeAccountCycleFields === 'function') {
+      window.accounts = window.accounts.map(a => window.normalizeAccountCycleFields(a));
+    }
     if (typeof window.migrateLegacyInstallmentAndPendingRecords === 'function') {
       window.migrateLegacyInstallmentAndPendingRecords({ inMemoryOnly: !hasActiveClientSession() });
     }
@@ -861,7 +864,7 @@ function fpLocalDateKey(date) {
     }
   };
 
-  window.CC_WARNING_DAYS = 5;
+  window.CC_WARNING_DAYS = 7;
   window.CC_THRESHOLD_DAYS = 55;
 
   window.toLocalIsoDate = function(dateInput) {
@@ -993,6 +996,522 @@ function fpLocalDateKey(date) {
     }
     if (!acc) return true;
     return String(acc.type || '').toLowerCase() !== 'cash';
+  };
+
+  /* -------------------------------------------------------------------------
+   * STATEMENT-CYCLE, 55-DAY GRACE PERIOD & REVOLVING LIMIT ENGINE
+   * Pure local-date arithmetic + deterministic derived usedLimit/availableLimit
+   * ------------------------------------------------------------------------- */
+  const _revRound2 = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+  };
+
+  const _resolveAccountObj = (accOrId) => {
+    if (!accOrId) return null;
+    if (typeof accOrId === 'object') return accOrId;
+    return (window.accounts || []).find(a => a && a.id === accOrId) || null;
+  };
+
+  const _clampStatementDayForMonth = (year, monthIndex, statementDay) => {
+    const maxDay = new Date(year, monthIndex + 1, 0).getDate();
+    return Math.min(Math.max(1, statementDay), maxDay);
+  };
+
+  window.normalizeAccountCycleFields = function(acc) {
+    if (!acc || typeof acc !== 'object') return acc;
+    const rawSupports = acc.supportsRevolvingLimit;
+    const supportsRevolvingLimit = Boolean(rawSupports === true);
+    const rawLimit = acc.creditLimit ?? acc.limit;
+    const parsedLimit = (rawLimit === null || rawLimit === undefined || rawLimit === '') ? 0 : Number(rawLimit);
+    const creditLimit = (Number.isFinite(parsedLimit) && parsedLimit >= 0) ? _revRound2(parsedLimit) : 0;
+
+    const rawStmtDay = acc.statementDay;
+    let statementDay = null;
+    if (rawStmtDay !== null && rawStmtDay !== undefined && rawStmtDay !== '') {
+      const n = parseInt(rawStmtDay, 10);
+      if (Number.isFinite(n) && n >= 1 && n <= 31) statementDay = n;
+    }
+
+    const rawDueDays = acc.paymentDueDaysAfterStatement;
+    let paymentDueDaysAfterStatement = null;
+    if (rawDueDays !== null && rawDueDays !== undefined && rawDueDays !== '') {
+      const n = parseInt(rawDueDays, 10);
+      if (Number.isFinite(n) && n >= 0 && n <= 120) paymentDueDaysAfterStatement = n;
+    } else if (statementDay !== null) {
+      paymentDueDaysAfterStatement = 25;
+    }
+
+    const rawGraceDays = acc.gracePeriodDays;
+    let gracePeriodDays = null;
+    if (rawGraceDays !== null && rawGraceDays !== undefined && rawGraceDays !== '') {
+      const n = parseInt(rawGraceDays, 10);
+      if (Number.isFinite(n) && n >= 1 && n <= 180) gracePeriodDays = n;
+    }
+
+    acc.supportsRevolvingLimit = supportsRevolvingLimit;
+    acc.creditLimit = supportsRevolvingLimit ? creditLimit : (rawLimit !== undefined && rawLimit !== null && rawLimit !== '' ? creditLimit : 0);
+    acc.statementDay = statementDay;
+    acc.paymentDueDaysAfterStatement = paymentDueDaysAfterStatement;
+    acc.gracePeriodDays = gracePeriodDays;
+    return acc;
+  };
+
+  window.computeCreditCardDueDate = function(txDateIso, accOrId) {
+    const acc = _resolveAccountObj(accOrId);
+    const cleanTxDate = (typeof window.normalizeCalendarDateKey === 'function' ? window.normalizeCalendarDateKey(txDateIso) : '')
+      || (txDateIso && /^\d{4}-\d{2}-\d{2}/.test(String(txDateIso)) ? String(txDateIso).slice(0, 10) : window.toLocalIsoDate(new Date()));
+    const txLocal = window.parseLocalIsoDate(cleanTxDate);
+
+    let statementDay = null;
+    if (acc && acc.statementDay !== null && acc.statementDay !== undefined && acc.statementDay !== '') {
+      const parsed = parseInt(acc.statementDay, 10);
+      if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 31) statementDay = parsed;
+    }
+
+    const configuredDueAfter = (acc && acc.paymentDueDaysAfterStatement !== null && acc.paymentDueDaysAfterStatement !== undefined && acc.paymentDueDaysAfterStatement !== '')
+      ? parseInt(acc.paymentDueDaysAfterStatement, 10)
+      : 25;
+    const dueDaysAfter = (Number.isFinite(configuredDueAfter) && configuredDueAfter >= 0) ? configuredDueAfter : 25;
+
+    const configuredGrace = (acc && acc.gracePeriodDays !== null && acc.gracePeriodDays !== undefined && acc.gracePeriodDays !== '')
+      ? parseInt(acc.gracePeriodDays, 10)
+      : (Number(window.CC_THRESHOLD_DAYS) || 55);
+    const fallbackGraceDays = (Number.isFinite(configuredGrace) && configuredGrace >= 1) ? configuredGrace : 55;
+
+    if (statementDay !== null) {
+      const y = txLocal.getFullYear();
+      const m = txLocal.getMonth();
+      const candidateDayThisMonth = _clampStatementDayForMonth(y, m, statementDay);
+      const closingThisMonth = new Date(y, m, candidateDayThisMonth);
+      let closingDateObj = closingThisMonth;
+      if (txLocal.getTime() > closingThisMonth.getTime()) {
+        const nextMonthDate = new Date(y, m + 1, 1);
+        const ny = nextMonthDate.getFullYear();
+        const nm = nextMonthDate.getMonth();
+        const candidateDayNextMonth = _clampStatementDayForMonth(ny, nm, statementDay);
+        closingDateObj = new Date(ny, nm, candidateDayNextMonth);
+      }
+      const closingIso = window.toLocalIsoDate(closingDateObj);
+      const dueDate = window.addLocalDays(closingIso, dueDaysAfter);
+      const graceDays = Math.max(0, window.diffLocalDays(cleanTxDate, dueDate));
+      return {
+        dueDate,
+        statementClosingDate: closingIso,
+        graceDays,
+        statementDay,
+        paymentDueDaysAfterStatement: dueDaysAfter,
+        source: 'statement_cycle'
+      };
+    }
+
+    const dueDate = window.addLocalDays(cleanTxDate, fallbackGraceDays);
+    return {
+      dueDate,
+      statementClosingDate: null,
+      graceDays: fallbackGraceDays,
+      statementDay: null,
+      paymentDueDaysAfterStatement: null,
+      source: 'grace_days'
+    };
+  };
+
+  window.isDirectCreditCharge = function(txn, accOrId) {
+    if (!txn || typeof txn !== 'object') return false;
+    if (String(txn.type || 'expense').toLowerCase() !== 'expense') return false;
+    if (txn.installmentPlanId || String(txn.purchaseMode || 'direct').toLowerCase() === 'installment') return false;
+    if (txn.isInstaPayFee || txn.isCollectionFee || txn.isAdminFeeSplit || txn.isOrderFee || txn.isRentalTax || txn.isHandoffClearing) return false;
+    if (txn.isCardBillSettlement || txn.isLumpSumInstallmentPayment) return false;
+
+    const explicitChargeMode = String(txn.chargeMode || txn.cardMode || '').trim().toLowerCase();
+    if (explicitChargeMode === 'debit' || explicitChargeMode === 'cash' || explicitChargeMode === 'direct_debit') {
+      return false;
+    }
+    if (explicitChargeMode === 'credit' || explicitChargeMode === 'revolving' || txn.isDirectCreditCharge === true) {
+      return true;
+    }
+
+    const acc = _resolveAccountObj(accOrId || txn.paymentMethodId || txn.accountId);
+    if (acc) {
+      const accModeLower = String(acc.mode || '').trim().toLowerCase();
+      if (accModeLower === 'debit' || accModeLower === 'prepaid') {
+        return false;
+      }
+      if (window.isCreditCardAccount && window.isCreditCardAccount(acc)) {
+        return true;
+      }
+      if (acc.supportsRevolvingLimit === true && (window.isPendingTransaction(txn) || txn.isStatementSettled === false || Boolean(txn.thresholdDays))) {
+        return true;
+      }
+    }
+    if (Boolean(txn.thresholdDays) && String(txn.purchaseMode || 'direct').toLowerCase() === 'direct') {
+      return true;
+    }
+    return false;
+  };
+
+  window.getDirectCreditChargeBalances = function(txn) {
+    if (!txn || typeof txn !== 'object') {
+      return { originalAmount: 0, settledAmount: 0, unpaidAmount: 0, isSettled: true };
+    }
+    const origAmt = Math.max(0, _revRound2(parseFloat(txn.originalAmount ?? txn.amount) || 0));
+    let settledAmt = 0;
+
+    if (Array.isArray(txn.billSettlements) && txn.billSettlements.length > 0) {
+      settledAmt = _revRound2(txn.billSettlements.reduce((s, x) => s + Math.max(0, parseFloat(x && x.amount) || 0), 0));
+    } else if (txn.settledAmount !== undefined && txn.settledAmount !== null && txn.settledAmount !== '') {
+      settledAmt = Math.max(0, _revRound2(parseFloat(txn.settledAmount) || 0));
+    } else if (txn.isStatementSettled === true) {
+      settledAmt = origAmt;
+    } else if (txn.isStatementSettled === false) {
+      settledAmt = Math.max(0, _revRound2(parseFloat(txn.amountPaid) || 0));
+    } else if (window.isSettledTransaction(txn)) {
+      settledAmt = origAmt;
+    }
+
+    settledAmt = Math.min(origAmt, Math.max(0, settledAmt));
+    const unpaidAmt = Math.max(0, _revRound2(origAmt - settledAmt));
+    const isSettled = (txn.isStatementSettled === true && unpaidAmt <= 0.005) || unpaidAmt <= 0.005;
+    return {
+      originalAmount: origAmt,
+      settledAmount: settledAmt,
+      unpaidAmount: unpaidAmt,
+      isSettled
+    };
+  };
+
+  window.evaluateCreditChargeGraceStatus = function(txn, accOrId, refDateOverride) {
+    const refDate = (refDateOverride && /^\d{4}-\d{2}-\d{2}$/.test(String(refDateOverride)))
+      ? String(refDateOverride)
+      : window.toLocalIsoDate(new Date());
+    const acc = _resolveAccountObj(accOrId || (txn && (txn.paymentMethodId || txn.accountId)));
+    const bal = window.getDirectCreditChargeBalances(txn);
+    const txDate = (txn && txn.date ? String(txn.date).slice(0, 10) : refDate);
+    const computed = window.computeCreditCardDueDate(txDate, acc);
+    const storedDue = (txn && txn.dueDate && /^\d{4}-\d{2}-\d{2}/.test(String(txn.dueDate)))
+      ? String(txn.dueDate).slice(0, 10)
+      : '';
+    const dueDate = storedDue || computed.dueDate;
+    const daysElapsed = window.diffLocalDays(txDate, refDate);
+    const daysRemaining = window.diffLocalDays(refDate, dueDate);
+    const warnDays = Math.max(7, Number(window.CC_WARNING_DAYS) || 7);
+
+    if (bal.isSettled || bal.unpaidAmount <= 0.005) {
+      return {
+        status: 'settled',
+        dueDate,
+        statementClosingDate: (txn && txn.statementClosingDate) || computed.statementClosingDate,
+        graceDays: computed.graceDays,
+        daysElapsed,
+        daysRemaining: 0,
+        overdueBy: 0,
+        interestWarning: false,
+        labelEn: 'Settled',
+        labelAr: 'مسدد',
+        shortEn: 'Settled',
+        shortAr: 'مسدد',
+        ...bal
+      };
+    }
+
+    if (daysRemaining < 0) {
+      const ov = Math.abs(daysRemaining);
+      return {
+        status: 'overdue',
+        dueDate,
+        statementClosingDate: (txn && txn.statementClosingDate) || computed.statementClosingDate,
+        graceDays: computed.graceDays,
+        daysElapsed,
+        daysRemaining,
+        overdueBy: ov,
+        interestWarning: true,
+        labelEn: `Overdue / Past Grace Period (${ov}d) — bank interest may apply`,
+        labelAr: `متأخر / بعد فترة السماح (${ov} يوم) — قد تُطبق فوائد بنكية`,
+        shortEn: `Overdue ${ov}d`,
+        shortAr: `متأخر ${ov}ي`,
+        ...bal
+      };
+    }
+    if (daysRemaining === 0) {
+      return {
+        status: 'due_today',
+        dueDate,
+        statementClosingDate: (txn && txn.statementClosingDate) || computed.statementClosingDate,
+        graceDays: computed.graceDays,
+        daysElapsed,
+        daysRemaining: 0,
+        overdueBy: 0,
+        interestWarning: false,
+        labelEn: 'Due Today',
+        labelAr: 'مستحق اليوم',
+        shortEn: 'Due today',
+        shortAr: 'مستحق اليوم',
+        ...bal
+      };
+    }
+    if (daysRemaining <= warnDays) {
+      return {
+        status: 'due_soon',
+        dueDate,
+        statementClosingDate: (txn && txn.statementClosingDate) || computed.statementClosingDate,
+        graceDays: computed.graceDays,
+        daysElapsed,
+        daysRemaining,
+        overdueBy: 0,
+        interestWarning: false,
+        labelEn: `Due in ${daysRemaining} day${daysRemaining === 1 ? '' : 's'}`,
+        labelAr: `مستحق خلال ${daysRemaining} ${daysRemaining === 1 ? 'يوم' : (daysRemaining === 2 ? 'يومين' : 'أيام')}`,
+        shortEn: `Due in ${daysRemaining}d`,
+        shortAr: `مستحق خلال ${daysRemaining} أيام`,
+        ...bal
+      };
+    }
+    return {
+      status: 'within_grace',
+      dueDate,
+      statementClosingDate: (txn && txn.statementClosingDate) || computed.statementClosingDate,
+      graceDays: computed.graceDays,
+      daysElapsed,
+      daysRemaining,
+      overdueBy: 0,
+      interestWarning: false,
+      labelEn: `Within Grace Period (${daysRemaining}d left)`,
+      labelAr: `خلال فترة السماح (متبقي ${daysRemaining} يوم)`,
+      shortEn: `${daysRemaining}d left`,
+      shortAr: `متبقي ${daysRemaining}ي`,
+      ...bal
+    };
+  };
+
+  window.computeAccountRevolvingLimit = function(accOrId, refDateOverride) {
+    const acc = _resolveAccountObj(accOrId);
+    if (!acc) {
+      return {
+        supportsRevolvingLimit: false,
+        creditLimit: 0,
+        usedLimit: 0,
+        availableLimit: 0,
+        installmentUsed: 0,
+        directCreditUsed: 0,
+        statementDay: null,
+        paymentDueDaysAfterStatement: null,
+        gracePeriodDays: null,
+        urgentCharge: null,
+        directCharges: []
+      };
+    }
+
+    const supports = Boolean(acc.supportsRevolvingLimit === true);
+    const rawLimit = Number(acc.creditLimit ?? acc.limit);
+    const creditLimit = (supports && Number.isFinite(rawLimit) && rawLimit > 0) ? _revRound2(rawLimit) : 0;
+    const statementDay = (acc.statementDay !== null && acc.statementDay !== undefined && acc.statementDay !== '')
+      ? (parseInt(acc.statementDay, 10) || null)
+      : null;
+    const paymentDueDaysAfterStatement = (acc.paymentDueDaysAfterStatement !== null && acc.paymentDueDaysAfterStatement !== undefined && acc.paymentDueDaysAfterStatement !== '')
+      ? parseInt(acc.paymentDueDaysAfterStatement, 10)
+      : (statementDay !== null ? 25 : null);
+    const gracePeriodDays = (acc.gracePeriodDays !== null && acc.gracePeriodDays !== undefined && acc.gracePeriodDays !== '')
+      ? (parseInt(acc.gracePeriodDays, 10) || null)
+      : null;
+
+    const allPlans = Array.isArray(window.installmentPlans) ? window.installmentPlans : [];
+    const allTxns = Array.isArray(window.transactions) ? window.transactions : [];
+    const accId = acc.id;
+    const matchAcc = (rec) => rec && String(rec.paymentMethodId || rec.accountId || '').trim() === accId;
+
+    // 1. Active installment plan financed principals (excluding separate financing/admin/collection fees)
+    let installmentUsed = 0;
+    const accountedPlanIds = new Set();
+    allPlans.forEach(p => {
+      if (!p || !p.id || !matchAcc(p)) return;
+      accountedPlanIds.add(p.id);
+      if (String(p.status || '').toLowerCase() === 'completed') return;
+      const dp = Math.max(0, _revRound2(parseFloat(p.downPayment) || 0));
+      const totalAmt = Math.max(0, _revRound2(parseFloat(p.totalAmount) || 0));
+      const paidAmt = Math.max(0, _revRound2(parseFloat(p.paidAmount) || 0));
+      const remAmt = (p.remainingAmount !== undefined && p.remainingAmount !== null)
+        ? Math.max(0, _revRound2(parseFloat(p.remainingAmount) || 0))
+        : Math.max(0, _revRound2(totalAmt - paidAmt));
+      if (remAmt <= 0.005) return;
+
+      const feeHandling = String(p.feeHandling || (p.feeMetadata && p.feeMetadata.feeHandling) || 'separate').toLowerCase();
+      const rawPrincipal = Math.max(0, _revRound2(parseFloat(p.principalAmount) || totalAmt));
+      const financedBase = (feeHandling === 'financed')
+        ? Math.max(0, _revRound2(totalAmt - dp))
+        : Math.max(0, _revRound2(rawPrincipal - dp));
+      const schedTotal = Math.max(0, _revRound2(totalAmt - dp));
+      const schedPaid = Math.max(0, _revRound2(paidAmt - dp));
+
+      let unpaidPrincipal = 0;
+      if (schedTotal > 0.005) {
+        const unpaidRatio = Math.max(0, Math.min(1, 1 - (schedPaid / schedTotal)));
+        unpaidPrincipal = _revRound2(financedBase * unpaidRatio);
+      } else {
+        unpaidPrincipal = Math.min(financedBase, remAmt);
+      }
+      installmentUsed = _revRound2(installmentUsed + unpaidPrincipal);
+    });
+
+    // Orphan unpaid installment rows without a matching plan record
+    allTxns.forEach(t => {
+      if (!matchAcc(t)) return;
+      if (t.isInstaPayFee || t.isCollectionFee || t.isAdminFeeSplit || t.isOrderFee || t.isRentalTax || t.isLumpSumInstallmentPayment) return;
+      if (t.installmentPlanId && accountedPlanIds.has(t.installmentPlanId)) return;
+      if (!t.installmentPlanId && String(t.purchaseMode || '').toLowerCase() !== 'installment') return;
+      if (t.installmentMeta && t.installmentMeta.isDownPayment) return;
+      const orig = Math.max(0, _revRound2(parseFloat(t.originalAmount ?? t.amount) || 0));
+      const paid = (t.amountPaid !== undefined && t.amountPaid !== null)
+        ? Math.max(0, _revRound2(parseFloat(t.amountPaid) || 0))
+        : (window.isSettledTransaction(t) ? orig : 0);
+      const rem = Math.max(0, _revRound2(orig - paid));
+      if (rem > 0.005) {
+        installmentUsed = _revRound2(installmentUsed + rem);
+      }
+    });
+
+    // 2. Unpaid direct credit card charge principals
+    let directCreditUsed = 0;
+    const directCharges = [];
+    let urgentCharge = null;
+    const urgencyRank = { overdue: 3, due_today: 2, due_soon: 1, within_grace: 0, settled: -1 };
+
+    allTxns.forEach(t => {
+      if (!matchAcc(t)) return;
+      if (!window.isDirectCreditCharge(t, acc)) return;
+      const grace = window.evaluateCreditChargeGraceStatus(t, acc, refDateOverride);
+      if (grace.status === 'settled' || grace.unpaidAmount <= 0.005) return;
+      directCreditUsed = _revRound2(directCreditUsed + grace.unpaidAmount);
+      const entry = { txn: t, ...grace };
+      directCharges.push(entry);
+
+      if (grace.status === 'overdue' || grace.status === 'due_today' || grace.status === 'due_soon') {
+        if (!urgentCharge) {
+          urgentCharge = entry;
+        } else {
+          const curR = urgencyRank[entry.status] ?? -1;
+          const bestR = urgencyRank[urgentCharge.status] ?? -1;
+          if (curR > bestR) {
+            urgentCharge = entry;
+          } else if (curR === bestR) {
+            if (entry.status === 'overdue' && entry.overdueBy > urgentCharge.overdueBy) {
+              urgentCharge = entry;
+            } else if (entry.status === 'due_soon' && entry.daysRemaining < urgentCharge.daysRemaining) {
+              urgentCharge = entry;
+            }
+          }
+        }
+      }
+    });
+
+    const usedLimit = _revRound2(installmentUsed + directCreditUsed);
+    const availableLimit = Math.max(0, _revRound2(creditLimit - usedLimit));
+
+    return {
+      supportsRevolvingLimit: supports,
+      creditLimit,
+      usedLimit,
+      availableLimit,
+      installmentUsed,
+      directCreditUsed,
+      statementDay,
+      paymentDueDaysAfterStatement,
+      gracePeriodDays,
+      urgentCharge,
+      directCharges
+    };
+  };
+
+  window.recordDirectCreditChargeSettlement = function(txnId, paymentAmount, opts = {}) {
+    const txn = (window.transactions || []).find(t => t && t.id === txnId);
+    if (!txn) return null;
+    const origAmt = Math.max(0, _revRound2(parseFloat(txn.originalAmount ?? txn.amount) || 0));
+    txn.originalAmount = origAmt;
+    const curBal = window.getDirectCreditChargeBalances(txn);
+    const payAmt = Math.max(0, _revRound2(parseFloat(paymentAmount) || 0));
+    if (payAmt <= 0) return null;
+
+    const appliedAmt = Math.min(curBal.unpaidAmount > 0 ? curBal.unpaidAmount : origAmt, payAmt);
+    const paidDate = opts.date || window.toLocalIsoDate(new Date());
+    const settlementId = opts.settlementId || ('ccset_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+
+    if (!Array.isArray(txn.billSettlements)) {
+      txn.billSettlements = [];
+      if (curBal.settledAmount > 0.005) {
+        txn.billSettlements.push({
+          id: 'ccset_prev_' + txn.id,
+          amount: curBal.settledAmount,
+          date: txn.date || paidDate,
+          appliedAt: new Date().toISOString()
+        });
+      }
+    }
+    txn.billSettlements.push({
+      id: settlementId,
+      ...(opts.paymentTxnId ? { paymentTxnId: opts.paymentTxnId } : {}),
+      amount: _revRound2(appliedAmt),
+      date: paidDate,
+      ...(opts.accountId ? { accountId: opts.accountId } : {}),
+      appliedAt: new Date().toISOString()
+    });
+
+    const totalSettled = Math.min(origAmt, _revRound2(txn.billSettlements.reduce((s, x) => s + (parseFloat(x && x.amount) || 0), 0)));
+    const remaining = Math.max(0, _revRound2(origAmt - totalSettled));
+    txn.settledAmount = totalSettled;
+    txn.amountPaid = totalSettled;
+    txn.remainingBalance = remaining;
+    if (remaining <= 0.005) {
+      txn.isStatementSettled = true;
+      txn.status = 'confirmed';
+      txn.confirmedAt = new Date().toISOString();
+      delete txn.snoozedUntil;
+    } else {
+      txn.isStatementSettled = false;
+      txn.status = 'pending';
+    }
+    txn.updatedAt = new Date().toISOString();
+    if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+      window.ForecasterSupabase.upsertTransaction(txn);
+    }
+    return { txn, settlementId, appliedAmount: appliedAmt, settledAmount: totalSettled, remainingBalance: remaining };
+  };
+
+  window.reverseDirectCreditChargeSettlement = function(txnId, settlementOrPaymentId) {
+    const txn = (window.transactions || []).find(t => t && t.id === txnId);
+    if (!txn) return null;
+    const origAmt = Math.max(0, _revRound2(parseFloat(txn.originalAmount ?? txn.amount) || 0));
+    if (Array.isArray(txn.billSettlements) && txn.billSettlements.length > 0) {
+      if (settlementOrPaymentId) {
+        txn.billSettlements = txn.billSettlements.filter(x => x && x.id !== settlementOrPaymentId && x.paymentTxnId !== settlementOrPaymentId);
+      } else {
+        txn.billSettlements = [];
+      }
+    }
+    const totalSettled = Array.isArray(txn.billSettlements)
+      ? Math.min(origAmt, _revRound2(txn.billSettlements.reduce((s, x) => s + (parseFloat(x && x.amount) || 0), 0)))
+      : 0;
+    const remaining = Math.max(0, _revRound2(origAmt - totalSettled));
+    txn.settledAmount = totalSettled;
+    txn.amountPaid = totalSettled;
+    txn.remainingBalance = remaining;
+    if (remaining > 0.005) {
+      txn.isStatementSettled = false;
+      txn.status = 'pending';
+      delete txn.confirmedAt;
+    } else {
+      txn.isStatementSettled = true;
+      txn.status = 'confirmed';
+    }
+    txn.updatedAt = new Date().toISOString();
+    if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+    if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+      window.ForecasterSupabase.upsertTransaction(txn);
+    }
+    return { txn, settledAmount: totalSettled, remainingBalance: remaining };
+  };
+
+  window.reopenCreditChargeAsUnpaid = function(txnId) {
+    return window.reverseDirectCreditChargeSettlement(txnId, null);
   };
 
   window.INSTALLMENT_PROVIDER_MIGRATION_MAP = {
@@ -4052,28 +4571,63 @@ function fpLocalDateKey(date) {
     const mainAccountId = safeInput.accountId || safeInput.paymentMethodId || '';
     const txDate = safeInput.date || window.toLocalIsoDate(new Date());
     const explicitStatus = (safeInput.status === 'pending' || safeInput.status === 'pending_confirmation' || safeInput.status === 'confirmed') ? safeInput.status : '';
-    const isDirectCcPurchase = !explicitStatus &&
-      (safeInput.type || 'expense') === 'expense' &&
-      safeInput.purchaseMode !== 'installment' &&
-      !safeInput.installmentPlanId &&
-      window.isCreditCardAccount &&
-      window.isCreditCardAccount(mainAccountId);
-    const resolvedStatus = explicitStatus || (isDirectCcPurchase ? 'pending' : 'confirmed');
     const resolvedPurchaseMode = safeInput.purchaseMode || (safeInput.installmentPlanId ? 'installment' : 'direct');
-    const ccThresholdDays = (resolvedStatus === 'pending' && resolvedPurchaseMode === 'direct' && window.isCreditCardAccount && window.isCreditCardAccount(mainAccountId))
-      ? (Number(safeInput.thresholdDays) || window.CC_THRESHOLD_DAYS || 55)
-      : (safeInput.thresholdDays ? Number(safeInput.thresholdDays) : undefined);
-    const resolvedDueDate = safeInput.dueDate || (ccThresholdDays ? window.addLocalDays(txDate, ccThresholdDays) : undefined);
+    const explicitChargeMode = String(safeInput.chargeMode || safeInput.cardMode || '').trim().toLowerCase();
+    const isDebitChargeMode = explicitChargeMode === 'debit' || explicitChargeMode === 'cash' || explicitChargeMode === 'direct_debit';
+    const isCcAccount = Boolean(
+      (safeInput.type || 'expense') === 'expense' &&
+      resolvedPurchaseMode === 'direct' &&
+      !safeInput.installmentPlanId &&
+      !isDebitChargeMode &&
+      (
+        explicitChargeMode === 'credit' ||
+        explicitChargeMode === 'revolving' ||
+        safeInput.isDirectCreditCharge === true ||
+        (window.isCreditCardAccount && window.isCreditCardAccount(mainAccountId))
+      )
+    );
+    const isDirectCcPurchase = !explicitStatus && isCcAccount;
+    const resolvedStatus = explicitStatus || (isDirectCcPurchase ? 'pending' : 'confirmed');
+    const ccCycleInfo = (resolvedStatus === 'pending' && isCcAccount && typeof window.computeCreditCardDueDate === 'function')
+      ? window.computeCreditCardDueDate(txDate, mainAccountId)
+      : null;
+    const ccThresholdDays = (resolvedStatus === 'pending' && isCcAccount)
+      ? (Number(safeInput.thresholdDays) || (ccCycleInfo ? ccCycleInfo.graceDays : (window.CC_THRESHOLD_DAYS || 55)))
+      : (safeInput.thresholdDays && !isDebitChargeMode ? Number(safeInput.thresholdDays) : undefined);
+    const resolvedDueDate = safeInput.dueDate || (ccCycleInfo ? ccCycleInfo.dueDate : (ccThresholdDays ? window.addLocalDays(txDate, ccThresholdDays) : undefined));
+    const roundedPrincipal = Math.round(rawItemAmt * 100) / 100;
+    const ccSettlementMeta = (isCcAccount && resolvedStatus === 'pending')
+      ? {
+          isDirectCreditCharge: true,
+          chargeMode: 'credit',
+          isStatementSettled: false,
+          settledAmount: 0,
+          originalAmount: roundedPrincipal,
+          remainingBalance: roundedPrincipal,
+          ...(ccCycleInfo && ccCycleInfo.statementClosingDate ? { statementClosingDate: ccCycleInfo.statementClosingDate } : {})
+        }
+      : (isCcAccount && resolvedStatus === 'confirmed'
+        ? {
+            isDirectCreditCharge: true,
+            chargeMode: 'credit',
+            isStatementSettled: safeInput.isStatementSettled !== false,
+            settledAmount: safeInput.isStatementSettled === false ? Math.max(0, Number(safeInput.settledAmount) || 0) : roundedPrincipal,
+            originalAmount: roundedPrincipal,
+            remainingBalance: safeInput.isStatementSettled === false ? Math.max(0, Math.round((roundedPrincipal - (Number(safeInput.settledAmount) || 0)) * 100) / 100) : 0,
+            ...(ccCycleInfo && ccCycleInfo.statementClosingDate ? { statementClosingDate: ccCycleInfo.statementClosingDate } : {})
+          }
+        : (isDebitChargeMode ? { chargeMode: 'debit' } : {}));
 
     const mainTxn = window.normalizeTransactionPaymentAccount({
       ...safeInput,
       id: safeInput.id || ('tx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
       date: txDate,
       type: safeInput.type || 'expense',
-      amount: Math.round(rawItemAmt * 100) / 100,
+      amount: roundedPrincipal,
       description: cleanDesc,
       status: resolvedStatus,
       purchaseMode: resolvedPurchaseMode,
+      ...ccSettlementMeta,
       ...(resolvedDueDate ? { dueDate: resolvedDueDate } : {}),
       ...(ccThresholdDays ? { thresholdDays: ccThresholdDays } : {}),
       ...(cleanNotes ? { notes: cleanNotes } : {}),
@@ -8223,18 +8777,34 @@ function fpLocalDateKey(date) {
     const accEl = document.getElementById('pay-inst-account');
     const feeEl = document.getElementById('pay-inst-instapay-fee');
 
+    const isDirectCc = !plan && typeof window.isDirectCreditCharge === 'function' && window.isDirectCreditCharge(txn);
+    const ccBal = isDirectCc && typeof window.getDirectCreditChargeBalances === 'function'
+      ? window.getDirectCreditChargeBalances(txn)
+      : null;
     const dueStr = txn.dueDate || txn.date || window.toLocalIsoDate(new Date());
-    if (badgeEl) badgeEl.textContent = isAr ? 'تأكيد عملية معلقة' : 'Confirm Pending Entry';
-    if (headEl) headEl.innerHTML = `<span>✅</span> ${isAr ? 'تأكيد السداد / القيد' : 'Confirm Pending Transaction'}`;
+    if (badgeEl) {
+      badgeEl.textContent = isDirectCc
+        ? (isAr ? 'سداد فاتورة بطاقة ائتمان' : 'Credit Card Charge Settlement')
+        : (isAr ? 'تأكيد عملية معلقة' : 'Confirm Pending Entry');
+    }
+    if (headEl) {
+      headEl.innerHTML = isDirectCc
+        ? `<span>💳</span> ${isAr ? 'سداد كلي أو جزئي للعملية' : 'Settle Credit Charge (Partial / Full)'}`
+        : `<span>✅</span> ${isAr ? 'تأكيد السداد / القيد' : 'Confirm Pending Transaction'}`;
+    }
     if (idEl) idEl.value = plan ? plan.id : '';
     if (txnIdEl) txnIdEl.value = txn.id;
     if (titleEl) titleEl.textContent = `${window.getCategoryIcon(txn.category, txn.icon)} ${txn.description || txn.category}`;
     if (remEl) {
-      remEl.textContent = plan
-        ? `${isAr ? 'تاريخ الاستحقاق' : 'Due'}: ${dueStr} • ${isAr ? 'متبقي بالخطة' : 'Plan Rem'}: EGP ${(parseFloat(plan.remainingAmount) || 0).toFixed(2)}`
-        : `${isAr ? 'تاريخ الاستحقاق' : 'Due Date'}: ${dueStr}`;
+      if (plan) {
+        remEl.textContent = `${isAr ? 'تاريخ الاستحقاق' : 'Due'}: ${dueStr} • ${isAr ? 'متبقي بالخطة' : 'Plan Rem'}: EGP ${(parseFloat(plan.remainingAmount) || 0).toFixed(2)}`;
+      } else if (ccBal) {
+        remEl.textContent = `${isAr ? 'تاريخ الاستحقاق' : 'Due Date'}: ${dueStr} • ${isAr ? 'المتبقي' : 'Unpaid'}: EGP ${ccBal.unpaidAmount.toFixed(2)}${ccBal.settledAmount > 0 ? ` (${isAr ? 'مسدد' : 'Settled'}: ${ccBal.settledAmount.toFixed(2)})` : ''}`;
+      } else {
+        remEl.textContent = `${isAr ? 'تاريخ الاستحقاق' : 'Due Date'}: ${dueStr}`;
+      }
     }
-    if (amtEl) amtEl.value = (parseFloat(txn.amount) || 0).toFixed(2);
+    if (amtEl) amtEl.value = (ccBal ? ccBal.unpaidAmount : (parseFloat(txn.amount) || 0)).toFixed(2);
     if (dateEl) dateEl.value = window.toLocalIsoDate(new Date());
     if (accEl && (txn.paymentMethodId || txn.accountId)) accEl.value = txn.paymentMethodId || txn.accountId;
     if (feeEl) {
@@ -8263,17 +8833,50 @@ function fpLocalDateKey(date) {
     if (!txn) return null;
 
     const paidDate = overrides.date || window.toLocalIsoDate(new Date());
+    const isDirectCc = typeof window.isDirectCreditCharge === 'function' && window.isDirectCreditCharge(txn);
+    const origCcAmt = Math.max(0, Math.round((parseFloat(txn.originalAmount ?? txn.amount) || 0) * 100) / 100);
+    const ccBalBefore = isDirectCc && typeof window.getDirectCreditChargeBalances === 'function'
+      ? window.getDirectCreditChargeBalances(txn)
+      : null;
+
+    if (isDirectCc && overrides.isPartialOrBillSettlement && ccBalBefore && overrides.amount !== undefined) {
+      const requestedPay = Math.round((parseFloat(overrides.amount) || 0) * 100) / 100;
+      if (requestedPay > 0 && requestedPay + 0.005 < ccBalBefore.unpaidAmount) {
+        window.recordDirectCreditChargeSettlement(txnId, requestedPay, {
+          date: paidDate,
+          accountId: overrides.accountId || txn.paymentMethodId || txn.accountId || ''
+        });
+        return txn;
+      }
+    }
+
     const nextAmt = (overrides.amount !== undefined && Number.isFinite(parseFloat(overrides.amount)) && parseFloat(overrides.amount) > 0)
       ? Math.round(parseFloat(overrides.amount) * 100) / 100
-      : Math.round((parseFloat(txn.amount) || 0) * 100) / 100;
+      : origCcAmt;
     const nextAcc = (overrides.accountId !== undefined && overrides.accountId !== '')
       ? overrides.accountId
       : (txn.paymentMethodId || txn.accountId || '');
 
     txn.status = 'confirmed';
     txn.confirmedAt = new Date().toISOString();
-    txn.amount = nextAmt;
-    txn.date = paidDate;
+    txn.amount = isDirectCc ? origCcAmt : nextAmt;
+    if (isDirectCc) {
+      if (Array.isArray(txn.billSettlements) && txn.billSettlements.length > 0 && ccBalBefore && ccBalBefore.unpaidAmount > 0.005) {
+        txn.billSettlements.push({
+          id: 'ccset_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          amount: ccBalBefore.unpaidAmount,
+          date: paidDate,
+          accountId: nextAcc,
+          appliedAt: new Date().toISOString()
+        });
+      }
+      txn.originalAmount = origCcAmt;
+      txn.settledAmount = origCcAmt;
+      txn.amountPaid = origCcAmt;
+      txn.remainingBalance = 0;
+      txn.isStatementSettled = true;
+    }
+    txn.date = isDirectCc ? (txn.date || paidDate) : paidDate;
     txn.accountId = nextAcc;
     txn.paymentMethodId = nextAcc;
     delete txn.snoozedUntil;
@@ -8374,18 +8977,21 @@ function fpLocalDateKey(date) {
     const dayOfMonth = refParsed.getDate();
     const currentYM = refDate.slice(0, 7);
     const isInstallmentWindow = (dayOfMonth >= 1 && dayOfMonth <= 5);
-    const ccWarnDays = Number(window.CC_WARNING_DAYS) || 5;
-    const ccThreshDefault = Number(window.CC_THRESHOLD_DAYS) || 55;
+    const ccWarnDays = Math.max(7, Number(window.CC_WARNING_DAYS) || 7);
 
     const allTxns = Array.isArray(window.transactions) ? window.transactions : [];
     const dueInstallments = [];
     const approachingCc = [];
     const overdueCc = [];
+    const withinGraceCc = [];
     const missedPending = [];
     const allPending = [];
 
     allTxns.forEach(t => {
-      if (!t || !window.isPendingTransaction(t)) return;
+      if (!t) return;
+      const isDirectCc = typeof window.isDirectCreditCharge === 'function' && window.isDirectCreditCharge(t);
+      const isUnsettledDirectCc = isDirectCc && t.isStatementSettled === false;
+      if (!window.isPendingTransaction(t) && !isUnsettledDirectCc) return;
       allPending.push(t);
       const isSnoozed = Boolean(t.snoozedUntil && String(t.snoozedUntil) > refDate);
 
@@ -8415,22 +9021,34 @@ function fpLocalDateKey(date) {
         };
         if (entry.overdue) missedPending.push(entry);
         if (isDueInWindow && !isSnoozed) dueInstallments.push(entry);
-      } else if (t.thresholdDays || window.isCreditCardAccount(t.paymentMethodId || t.accountId)) {
-        const thresh = Number(t.thresholdDays) || ccThreshDefault;
-        const txDate = t.date || refDate;
-        const dueDate = t.dueDate || window.addLocalDays(txDate, thresh);
-        const daysElapsed = window.diffLocalDays(txDate, refDate);
-        const daysRemaining = thresh - daysElapsed;
+      } else if (isDirectCc) {
+        const acc = (window.accounts || []).find(a => a && a.id === (t.paymentMethodId || t.accountId)) || null;
+        const grace = window.evaluateCreditChargeGraceStatus(t, acc, refDate);
+        if (grace.status === 'settled' || grace.unpaidAmount <= 0.005) return;
+
         const entry = {
           kind: 'credit_card',
           txn: t,
-          dueDate,
-          thresholdDays: thresh,
-          daysElapsed,
-          daysRemaining,
-          overdueBy: Math.max(0, daysElapsed - thresh),
-          overdue: daysElapsed >= thresh,
-          approaching: daysElapsed < thresh && daysRemaining <= ccWarnDays,
+          dueDate: grace.dueDate,
+          statementClosingDate: grace.statementClosingDate,
+          thresholdDays: Number(t.thresholdDays) || grace.graceDays || window.CC_THRESHOLD_DAYS || 55,
+          daysElapsed: grace.daysElapsed,
+          daysRemaining: grace.daysRemaining,
+          overdueBy: grace.overdueBy,
+          overdue: grace.status === 'overdue',
+          dueToday: grace.status === 'due_today',
+          approaching: grace.status === 'due_soon' || grace.status === 'due_today',
+          withinGrace: grace.status === 'within_grace',
+          graceStatus: grace.status,
+          interestWarning: grace.interestWarning,
+          unpaidAmount: grace.unpaidAmount,
+          settledAmount: grace.settledAmount,
+          originalAmount: grace.originalAmount,
+          labelEn: grace.labelEn,
+          labelAr: grace.labelAr,
+          shortEn: grace.shortEn,
+          shortAr: grace.shortAr,
+          warnDays: ccWarnDays,
           snoozed: isSnoozed
         };
         if (entry.overdue) {
@@ -8438,6 +9056,8 @@ function fpLocalDateKey(date) {
           if (!isSnoozed) overdueCc.push(entry);
         } else if (entry.approaching) {
           if (!isSnoozed) approachingCc.push(entry);
+        } else {
+          withinGraceCc.push(entry);
         }
       }
     });
@@ -8451,6 +9071,7 @@ function fpLocalDateKey(date) {
       dueInstallments,
       approachingCc,
       overdueCc,
+      withinGraceCc,
       missedPending,
       allPending,
       actionItems
@@ -8499,18 +9120,24 @@ function fpLocalDateKey(date) {
     const rowsHtml = res.actionItems.map(item => {
       const t = item.txn;
       const safeId = window.escapeHtml(t.id);
-      const amt = (parseFloat(t.amount) || 0).toFixed(2);
+      const dispAmt = (item.kind === 'credit_card' && item.unpaidAmount !== undefined ? item.unpaidAmount : (parseFloat(t.amount) || 0)).toFixed(2);
       const provBadge = (t.installmentMeta && t.installmentMeta.provider)
         ? `<span class="px-1.5 py-0.5 rounded bg-white/70 dark:bg-slate-800 text-[10px] font-bold">${window.escapeHtml(t.installmentMeta.provider)}</span>`
         : '';
       let badgeHtml = '';
+      let interestHintHtml = '';
       if (item.kind === 'credit_card') {
+        const dueTag = item.dueDate ? ` <span dir="ltr">(${window.escapeHtml(item.dueDate)})</span>` : '';
         if (item.overdue) {
-          const txt = isAr ? `متأخر بـ ${item.overdueBy} يوم` : `Overdue by ${item.overdueBy} day${item.overdueBy === 1 ? '' : 's'}`;
-          badgeHtml = `<span class="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 dark:bg-rose-900/70 dark:text-rose-200 text-[10px] font-black">${txt}</span>`;
+          const txt = isAr ? `متأخر بـ ${item.overdueBy} يوم` : `Overdue by ${item.overdueBy}d`;
+          badgeHtml = `<span class="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 dark:bg-rose-900/70 dark:text-rose-200 text-[10px] font-black">${txt}${dueTag}</span>`;
+          interestHintHtml = `<div class="w-full text-[10px] font-bold text-rose-700 dark:text-rose-300 mt-0.5">⚠️ ${isAr ? 'انتهت فترة السماح — قد تُطبق فوائد بنكية.' : 'Past grace period — bank interest may apply.'}</div>`;
+        } else if (item.dueToday) {
+          const txt = isAr ? 'مستحق اليوم' : 'Due Today';
+          badgeHtml = `<span class="px-2 py-0.5 rounded-md bg-orange-100 text-orange-800 dark:bg-orange-900/70 dark:text-orange-200 text-[10px] font-black">${txt}${dueTag}</span>`;
         } else {
-          const txt = isAr ? `متبقي ${item.daysRemaining} يوم` : `${item.daysRemaining} day${item.daysRemaining === 1 ? '' : 's'} remaining`;
-          badgeHtml = `<span class="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-900/70 dark:text-amber-200 text-[10px] font-black">${txt}</span>`;
+          const txt = isAr ? `مستحق خلال ${item.daysRemaining} يوم` : `Due in ${item.daysRemaining}d`;
+          badgeHtml = `<span class="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-900/70 dark:text-amber-200 text-[10px] font-black">${txt}${dueTag}</span>`;
         }
       } else {
         const winS = item.reminderStartDay || 1;
@@ -8518,8 +9145,11 @@ function fpLocalDateKey(date) {
         const instTag = item.overdue
           ? (isAr ? 'قسط مستحق متأخر' : 'Overdue Installment')
           : (isAr ? `نافذة ${winS}–${winE} الشهر` : `Due Days ${winS}–${winE}`);
-        badgeHtml = `<span class="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 dark:bg-blue-900/70 dark:text-blue-200 text-[10px] font-black">${instTag} (${window.escapeHtml(item.dueDate)})</span>`;
+        badgeHtml = `<span class="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 dark:bg-blue-900/70 dark:text-blue-200 text-[10px] font-black">${instTag} (<span dir="ltr">${window.escapeHtml(item.dueDate)}</span>)</span>`;
       }
+      const partialNote = (item.kind === 'credit_card' && item.settledAmount > 0.005)
+        ? `<span class="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">${isAr ? 'مسدد' : 'Paid'}: <span dir="ltr">${item.settledAmount.toFixed(2)}</span></span>`
+        : '';
 
       return `
         <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700/70">
@@ -8528,15 +9158,17 @@ function fpLocalDateKey(date) {
             <span class="text-xs font-bold text-slate-900 dark:text-white truncate">${window.escapeHtml(t.description || t.category)}</span>
             ${provBadge}
             ${badgeHtml}
+            ${partialNote}
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <span data-privacy-field="money" class="text-xs font-black text-slate-900 dark:text-white font-mono">EGP ${amt}</span>
+            <span data-privacy-field="money" dir="ltr" class="text-xs font-black text-slate-900 dark:text-white font-mono">EGP ${dispAmt}</span>
             ${canEdit ? `
-              <button type="button" onclick="window.confirmPendingTransaction('${safeId}') && window.renderAllViews()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer transition">${isAr ? 'تأكيد' : 'Confirm'}</button>
-              <button type="button" onclick="window.openConfirmPendingModal('${safeId}')" class="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[11px] font-bold cursor-pointer transition" title="${isAr ? 'تعديل وتأكيد' : 'Adjust & Confirm'}">✏️</button>
+              <button type="button" onclick="window.confirmPendingTransaction('${safeId}') && window.renderAllViews()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer transition">${isAr ? (item.kind === 'credit_card' ? 'تسوية' : 'تأكيد') : (item.kind === 'credit_card' ? 'Settle' : 'Confirm')}</button>
+              <button type="button" onclick="window.openConfirmPendingModal('${safeId}')" class="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[11px] font-bold cursor-pointer transition" title="${isAr ? 'سداد جزئي / تعديل' : 'Partial Pay / Adjust'}">✏️</button>
             ` : ''}
             <button type="button" onclick="window.snoozePendingTransaction('${safeId}', 1)" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold cursor-pointer transition">${isAr ? 'تأجيل' : 'Snooze'}</button>
           </div>
+          ${interestHintHtml}
         </div>
       `;
     }).join('');
@@ -8570,11 +9202,13 @@ function fpLocalDateKey(date) {
     return res.actionItems.map(item => {
       const t = item.txn;
       const isOverdue = Boolean(item.overdue);
-      const amt = (parseFloat(t.amount) || 0).toFixed(2);
+      const amt = (item.kind === 'credit_card' && item.unpaidAmount !== undefined ? item.unpaidAmount : (parseFloat(t.amount) || 0)).toFixed(2);
       const sub = item.kind === 'credit_card'
         ? (isOverdue
-            ? (isAr ? `متأخر بـ ${item.overdueBy} يوم • ${amt} ج.م` : `Overdue by ${item.overdueBy} days • EGP ${amt}`)
-            : (isAr ? `متبقي ${item.daysRemaining} يوم • ${amt} ج.م` : `${item.daysRemaining} days remaining • EGP ${amt}`))
+            ? (isAr ? `متأخر / بعد فترة السماح بـ ${item.overdueBy} يوم (${item.dueDate}) — قد تُطبق فوائد بنكية • ${amt} ج.م` : `Overdue / Past Grace Period by ${item.overdueBy}d (${item.dueDate}) — interest may apply • EGP ${amt}`)
+            : (item.dueToday
+                ? (isAr ? `مستحق اليوم (${item.dueDate}) • ${amt} ج.م` : `Due Today (${item.dueDate}) • EGP ${amt}`)
+                : (isAr ? `مستحق خلال ${item.daysRemaining} يوم (${item.dueDate}) • ${amt} ج.م` : `Due in ${item.daysRemaining} days (${item.dueDate}) • EGP ${amt}`)))
         : (isAr ? `قسط مستحق (${item.dueDate}) • ${amt} ج.م` : `Installment due (${item.dueDate}) • EGP ${amt}`);
       return `
         <div class="flex items-start gap-3 p-4 rounded-xl border font-medium ${isOverdue ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-100 dark:border-rose-900 text-rose-800 dark:text-rose-200' : 'bg-amber-50 dark:bg-amber-950/40 border-amber-100 dark:border-amber-900 text-amber-800 dark:text-amber-200'}">
@@ -8629,13 +9263,17 @@ function fpLocalDateKey(date) {
         accountId,
         ...(paymentMethod ? { paymentMethod } : {}),
         instaPayFee: fee,
-        isCollectionFee: isCollectionSplit
+        isCollectionFee: isCollectionSplit,
+        isPartialOrBillSettlement: true
       });
       window.closeModal();
       if (confirmed && typeof window.triggerToast === 'function') {
         const feeNote = fee > 0 ? (isAr ? ` + رسوم ${fee.toFixed(2)} ج.م` : ` + EGP ${fee.toFixed(2)} ${isCollectionSplit ? 'collection fee' : 'fee'}`) : '';
+        const isStillPending = window.isPendingTransaction(confirmed);
         window.triggerToast(
-          isAr ? `تم تأكيد العملية بمبلغ ${confirmed.amount.toFixed(2)} ج.م${feeNote}` : `Confirmed entry of EGP ${confirmed.amount.toFixed(2)}${feeNote}!`,
+          isStillPending
+            ? (isAr ? `تم تسجيل سداد جزئي بمبلغ ${amount.toFixed(2)} ج.م (المتبقي: ${(parseFloat(confirmed.remainingBalance) || 0).toFixed(2)} ج.م).` : `Recorded partial settlement of EGP ${amount.toFixed(2)} (remaining: EGP ${(parseFloat(confirmed.remainingBalance) || 0).toFixed(2)}).`)
+            : (isAr ? `تم تأكيد العملية بمبلغ ${confirmed.amount.toFixed(2)} ج.م${feeNote}` : `Confirmed entry of EGP ${confirmed.amount.toFixed(2)}${feeNote}!`),
           'success'
         );
       }
@@ -9722,7 +10360,8 @@ function fpLocalDateKey(date) {
           feeCategory: orderFeeCat
         });
         if (res && res.mainTxn && res.mainTxn.status === 'pending') {
-          window.triggerToast(`Credit card expense logged as Pending (55-day cycle due ${res.mainTxn.dueDate}).`, 'info');
+          const cycleLbl = res.mainTxn.thresholdDays ? `${res.mainTxn.thresholdDays}-day cycle` : 'credit cycle';
+          window.triggerToast(`Credit card expense logged as Pending (${cycleLbl}, due ${res.mainTxn.dueDate}).`, 'info');
         } else if (res && res.orderFeeTxn && res.feeTxn) {
           window.triggerToast(`Order + Fees (EGP ${res.orderFeeTxn.amount.toFixed(2)}) + InstaPay fee (EGP ${res.feeTxn.amount.toFixed(2)}) recorded as linked entries!`, 'success');
         } else if (res && res.orderFeeTxn) {
@@ -12963,29 +13602,55 @@ function fpLocalDateKey(date) {
       txn.paymentMethodId = accountId;
       const statusSel = document.getElementById('edit-expense-status');
       const dueDateIn = document.getElementById('edit-expense-due-date');
+      const wasDirectCc = typeof window.isDirectCreditCharge === 'function' && window.isDirectCreditCharge(txn);
       if (statusSel) {
         const nextStatus = (statusSel.value === 'pending') ? 'pending' : 'confirmed';
         txn.status = nextStatus;
         if (nextStatus === 'confirmed') {
           txn.confirmedAt = txn.confirmedAt || new Date().toISOString();
           delete txn.snoozedUntil;
+          if (wasDirectCc || (typeof window.isDirectCreditCharge === 'function' && window.isDirectCreditCharge(txn, accountId))) {
+            const fullAmt = Math.round((parseFloat(txn.amount) || 0) * 100) / 100;
+            txn.originalAmount = fullAmt;
+            txn.settledAmount = fullAmt;
+            txn.amountPaid = fullAmt;
+            txn.remainingBalance = 0;
+            txn.isStatementSettled = true;
+          }
+        } else {
+          delete txn.confirmedAt;
+          if (wasDirectCc || (typeof window.isDirectCreditCharge === 'function' && window.isDirectCreditCharge(txn, accountId))) {
+            const fullAmt = Math.round((parseFloat(txn.amount) || 0) * 100) / 100;
+            txn.originalAmount = fullAmt;
+            txn.billSettlements = [];
+            txn.settledAmount = 0;
+            txn.amountPaid = 0;
+            txn.remainingBalance = fullAmt;
+            txn.isStatementSettled = false;
+          }
         }
       }
 
       const rawDueVal = dueDateIn ? window.normalizeCalendarDateKey(dueDateIn.value) : window.normalizeCalendarDateKey(txn.dueDate);
       if (purchaseMode === 'direct') {
         txn.purchaseMode = 'direct';
+        const isNowDirectCc = typeof window.isDirectCreditCharge === 'function' && window.isDirectCreditCharge(txn, accountId);
         if (dueDateIn) {
           if (rawDueVal) {
             txn.dueDate = rawDueVal;
-            if (txn.status === 'pending' && window.isCreditCardAccount(accountId)) {
-              txn.thresholdDays = Number(txn.thresholdDays) || window.CC_THRESHOLD_DAYS || 55;
+            if (txn.status === 'pending' && isNowDirectCc) {
+              const ccInfo = typeof window.computeCreditCardDueDate === 'function' ? window.computeCreditCardDueDate(date, accountId) : null;
+              txn.thresholdDays = Number(txn.thresholdDays) || (ccInfo ? ccInfo.graceDays : (window.CC_THRESHOLD_DAYS || 55));
             }
-          } else if (txn.status === 'pending' && window.isCreditCardAccount(accountId)) {
-            txn.thresholdDays = Number(txn.thresholdDays) || window.CC_THRESHOLD_DAYS || 55;
-            txn.dueDate = window.addLocalDays(date, txn.thresholdDays);
+          } else if (txn.status === 'pending' && isNowDirectCc) {
+            const ccInfo = typeof window.computeCreditCardDueDate === 'function' ? window.computeCreditCardDueDate(date, accountId) : null;
+            txn.thresholdDays = ccInfo ? ccInfo.graceDays : (Number(txn.thresholdDays) || window.CC_THRESHOLD_DAYS || 55);
+            txn.dueDate = ccInfo ? ccInfo.dueDate : window.addLocalDays(date, txn.thresholdDays);
+            if (ccInfo && ccInfo.statementClosingDate) txn.statementClosingDate = ccInfo.statementClosingDate;
+            else delete txn.statementClosingDate;
           } else {
             delete txn.dueDate;
+            delete txn.statementClosingDate;
           }
         }
         // Installment -> Direct: clear stale installment schedule/plan metadata while preserving amount/account/category/reminder metadata
@@ -13686,6 +14351,10 @@ function fpLocalDateKey(date) {
 
     if (targetTxn && Array.isArray(targetTxn.allocations) && targetTxn.allocations.length > 0 && typeof window.reverseInstallmentPaymentAllocations === 'function') {
       window.reverseInstallmentPaymentAllocations(targetTxn);
+    }
+
+    if (targetTxn && targetTxn.settlesTxnId && typeof window.reverseDirectCreditChargeSettlement === 'function') {
+      window.reverseDirectCreditChargeSettlement(targetTxn.settlesTxnId, targetTxn.id);
     }
 
     window.transactions = (window.transactions || []).filter(t => t && !idsToDelete.has(t.id));
@@ -15536,6 +16205,8 @@ function fpLocalDateKey(date) {
     (pendingEval.approachingCc || []).forEach(x => { if (x?.txn?.id) approachingCcMap.set(x.txn.id, x); });
     const overdueCcMap = new Map();
     (pendingEval.missedPending || []).forEach(x => { if (x?.txn?.id && x.kind === 'credit_card') overdueCcMap.set(x.txn.id, x); });
+    const withinGraceCcMap = new Map();
+    (pendingEval.withinGraceCc || []).forEach(x => { if (x?.txn?.id) withinGraceCcMap.set(x.txn.id, x); });
     const isAr = (typeof window.getAppLanguageSafe === 'function' && window.getAppLanguageSafe() === 'ar');
     const canEdit = !(window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit());
 
@@ -15730,17 +16401,30 @@ function fpLocalDateKey(date) {
             statusBadgeHtml = `${hoTargetTag}<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800 ml-1">${isAr ? 'بانتظار التأكيد' : 'Pending Handoff'}</span>`;
           }
         } else if (isPending) {
+          const ccGraceEntry = ccOverEntry || ccWarnEntry || withinGraceCcMap.get(r.id);
+          const dueSuffix = (ccGraceEntry && ccGraceEntry.dueDate)
+            ? ` <span class="text-[9px] font-semibold text-slate-500 dark:text-slate-400 ms-1" dir="ltr">${isAr ? 'استحقاق' : 'Due'}: ${window.escapeHtml(ccGraceEntry.dueDate)}</span>`
+            : '';
           if (isOverdue) {
             const ovLbl = ccOverEntry
-              ? (isAr ? `متأخر ${ccOverEntry.overdueBy}ي` : `Overdue ${ccOverEntry.overdueBy}d`)
+              ? (isAr ? `متأخر / بعد السماح ${ccOverEntry.overdueBy}ي` : `Overdue ${ccOverEntry.overdueBy}d (Past Grace)`)
               : (isAr ? 'معلق متأخر' : 'Overdue Pending');
-            statusBadgeHtml = `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-black bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200 border border-rose-200 dark:border-rose-800 ml-1">${ovLbl}</span>`;
+            statusBadgeHtml = `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-black bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200 border border-rose-200 dark:border-rose-800 ms-1" title="${isAr ? 'قد تُطبق فوائد بنكية' : 'Bank interest may apply'}">${ovLbl}</span>${dueSuffix}`;
+          } else if (ccWarnEntry && ccWarnEntry.dueToday) {
+            const tdLbl = isAr ? 'مستحق اليوم' : 'Due Today';
+            statusBadgeHtml = `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-black bg-orange-100 text-orange-800 dark:bg-orange-900/60 dark:text-orange-200 border border-orange-200 dark:border-orange-800 ms-1">${tdLbl}</span>${dueSuffix}`;
           } else if (ccWarnEntry) {
-            const remLbl = isAr ? `متبقي ${ccWarnEntry.daysRemaining}ي` : `${ccWarnEntry.daysRemaining}d left`;
-            statusBadgeHtml = `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200 border border-amber-200 dark:border-amber-800 ml-1">${remLbl}</span>`;
+            const remLbl = isAr ? `مستحق خلال ${ccWarnEntry.daysRemaining} أيام` : `Due in ${ccWarnEntry.daysRemaining}d`;
+            statusBadgeHtml = `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200 border border-amber-200 dark:border-amber-800 ms-1">${remLbl}</span>${dueSuffix}`;
+          } else if (ccGraceEntry) {
+            const grLbl = isAr ? `فترة السماح (${ccGraceEntry.daysRemaining}ي)` : `Grace Period (${ccGraceEntry.daysRemaining}d)`;
+            statusBadgeHtml = `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800 ms-1">${grLbl}</span>${dueSuffix}`;
           } else {
             const pLbl = isAr ? 'معلق' : 'Pending';
-            statusBadgeHtml = `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800 ml-1">${pLbl}</span>`;
+            statusBadgeHtml = `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800 ms-1">${pLbl}</span>`;
+          }
+          if (ccGraceEntry && ccGraceEntry.settledAmount > 0.005) {
+            statusBadgeHtml += ` <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 ms-1" dir="ltr">${isAr ? 'مدفوع' : 'Paid'}: ${ccGraceEntry.settledAmount.toFixed(0)}</span>`;
           }
         }
         const instTagText = (r.installmentMeta && (r.installmentMeta.provider || r.installmentMeta.providerTag))
@@ -24777,7 +25461,8 @@ function fpLocalDateKey(date) {
       });
       window.closeAddTransactionModal();
       if (res && res.mainTxn && window.isPendingTransaction(res.mainTxn)) {
-        window.triggerToast(`Logged as Pending Credit Card entry (55-day due: ${res.mainTxn.dueDate}).`, "info");
+        const cycleLbl = res.mainTxn.thresholdDays ? `${res.mainTxn.thresholdDays}-day cycle` : 'credit cycle';
+        window.triggerToast(`Logged as Pending Credit Card entry (${cycleLbl}, due: ${res.mainTxn.dueDate}).`, "info");
       } else if (res && res.orderFeeTxn) {
         window.triggerToast(`Order + Delivery/Tax fee (EGP ${res.orderFeeTxn.amount.toFixed(2)}) posted to ledger!`, "success");
       } else {

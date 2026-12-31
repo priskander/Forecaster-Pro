@@ -1470,4 +1470,92 @@ html.dark .registered-account-row__action-btn--delete:hover {
   background-color: rgba(136, 19, 55, 0.4);
 }
 
+.registered-account-row__limit-total {
+  flex: 0 0 auto;
+  font-size: 0.75rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
+  text-align: end;
+  white-space: nowrap;
+}
 
+html.dark .registered-account-row__limit-total {
+  color: #f8fafc;
+}
+
+.registered-account-row__limit-summary {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.registered-account-row__limit-pair {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #475569;
+  min-width: 0;
+}
+
+html.dark .registered-account-row__limit-pair {
+  color: #cbd5e1;
+}
+
+.registered-account-row__avail {
+  color: #059669;
+  font-weight: 700;
+}
+
+html.dark .registered-account-row__avail {
+  color: #34d399;
+}
+
+.registered-account-row__used {
+  color: #334155;
+}
+
+html.dark .registered-account-row__used {
+  color: #cbd5e1;
+}
+
+.registered-account-row__urgency {
+  display: inline-flex;
+  align-items: center;
+  padding-block: 1px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  font-size: 0.625rem;
+  font-weight: 800;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+
+.registered-account-row__urgency.is-due-soon {
+  color: #92400e;
+  background-color: #fef3c7;
+  border: 1px solid #fcd34d;
+}
+
+html.dark .registered-account-row__urgency.is-due-soon {
+  color: #fde68a;
+  background-color: rgba(120, 53, 15, 0.5);
+  border-color: rgba(217, 119, 6, 0.6);
+}
+
+.registered-account-row__urgency.is-overdue {
+  color: #9f1239;
+  background-color: #ffe4e6;
+  border: 1px solid #fda4af;
+}
+
+html.dark .registered-account-row__urgency.is-overdue {
+  color: #fecdd3;
+  background-color: rgba(136, 19, 55, 0.55);
+  border-color: rgba(225, 29, 72, 0.6);
+}

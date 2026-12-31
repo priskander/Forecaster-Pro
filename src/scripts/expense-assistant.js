@@ -874,25 +874,32 @@
     var overdueCount = 0;
     var overdueTotal = 0;
     var ccThreshDefault = 55;
-    var ccWarnDays = 5;
+    var ccWarnDays = 7;
 
     for (var j = 0; j < txns.length; j++) {
       var t = txns[j];
-      if (!t || !isPendingTxn(t)) continue;
+      if (!t || (!isPendingTxn(t) && t.isStatementSettled !== false)) continue;
       if (t.installmentPlanId || t.purchaseMode === 'installment') continue;
+      var chargeModeLower = String(t.chargeMode || t.cardMode || '').toLowerCase();
+      if (chargeModeLower === 'debit' || chargeModeLower === 'cash' || chargeModeLower === 'direct_debit') continue;
       var acc = accMap[t.paymentMethodId || t.accountId];
-      var isCc = Boolean(t.thresholdDays) || Boolean(acc && (String(acc.type || '').toLowerCase() === 'credit' || /credit/i.test(String(acc.label || ''))));
+      var accModeLower = acc ? String(acc.mode || '').toLowerCase() : '';
+      var isCc = chargeModeLower === 'credit' || t.isDirectCreditCharge === true || Boolean(t.thresholdDays) || (acc && accModeLower !== 'debit' && accModeLower !== 'prepaid' && (String(acc.type || '').toLowerCase() === 'credit' || /credit/i.test(String(acc.label || ''))));
       if (!isCc) continue;
 
-      var thresh = Number(t.thresholdDays) || ccThreshDefault;
+      var thresh = Number(t.thresholdDays) || (acc && Number(acc.gracePeriodDays)) || ccThreshDefault;
       var txDate = normalizeDateKey(t.date) || todayKey;
-      var dueDate = normalizeDateKey(t.dueDate) || addLocalDays(txDate, thresh);
-      var utcToday = Date.UTC(parseLocalDateKey(todayKey).getFullYear(), parseLocalDateKey(todayKey).getMonth(), parseLocalDateKey(todayKey).getDate());
-      var utcTx = Date.UTC(parseLocalDateKey(txDate).getFullYear(), parseLocalDateKey(txDate).getMonth(), parseLocalDateKey(txDate).getDate());
-      var elapsed = Math.round((utcToday - utcTx) / 86400000);
-      var remainingDays = thresh - elapsed;
-      var amt = Math.max(0, parseFloat(t.amount) || 0);
-      if (elapsed >= thresh) {
+      var dueDate = normalizeDateKey(t.dueDate) || (typeof window !== 'undefined' && typeof window.computeCreditCardDueDate === 'function' ? window.computeCreditCardDueDate(txDate, acc).dueDate : addLocalDays(txDate, thresh));
+      var todayD = parseLocalDateKey(todayKey);
+      var dueD = parseLocalDateKey(dueDate);
+      var utcToday = Date.UTC(todayD.getFullYear(), todayD.getMonth(), todayD.getDate());
+      var utcDue = Date.UTC(dueD.getFullYear(), dueD.getMonth(), dueD.getDate());
+      var remainingDays = Math.round((utcDue - utcToday) / 86400000);
+      var origAmt = Math.max(0, parseFloat(t.originalAmount != null ? t.originalAmount : t.amount) || 0);
+      var settledAmt = Math.max(0, parseFloat(t.settledAmount != null ? t.settledAmount : t.amountPaid) || 0);
+      var amt = Math.max(0, round2(origAmt - settledAmt));
+      if (amt <= 0.005) continue;
+      if (remainingDays < 0) {
         overdueCount++;
         overdueTotal += amt;
       } else if (remainingDays <= ccWarnDays) {

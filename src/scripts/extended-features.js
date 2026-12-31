@@ -8389,6 +8389,12 @@ function fpLocalDateKey(date) {
 
     const createDirectFuelTxn = (fuelRec) => {
       if (fuelRec.cost <= 0) return null;
+      const fuelCcInfo = (isCcDirect && typeof window.computeCreditCardDueDate === 'function')
+        ? window.computeCreditCardDueDate(localDate, accountId)
+        : null;
+      const fuelThresh = fuelCcInfo ? fuelCcInfo.graceDays : (Number(window.CC_THRESHOLD_DAYS) || 55);
+      const fuelDueDate = fuelCcInfo ? fuelCcInfo.dueDate : (typeof window.addLocalDays === 'function' ? window.addLocalDays(localDate, fuelThresh) : undefined);
+      const fuelRoundedAmt = parseFloat(Number(fuelRec.cost || 0).toFixed(2));
       if (typeof window.recordExpenseWithOptionalInstaPayFee === 'function') {
         const res = window.recordExpenseWithOptionalInstaPayFee({
           id: 'exp_fuel_' + fuelRec.id,
@@ -8396,16 +8402,24 @@ function fpLocalDateKey(date) {
           category: 'Transportation',
           subcategory: 'Fuel & Petrol',
           icon: '🚗',
-          amount: parseFloat(Number(fuelRec.cost || 0).toFixed(2)),
+          amount: fuelRoundedAmt,
           description: fuelDesc,
           type: 'expense',
           purchaseMode: 'direct',
           ...(isCcDirect ? {
             status: 'pending',
-            thresholdDays: Number(window.CC_THRESHOLD_DAYS) || 55,
-            dueDate: typeof window.addLocalDays === 'function' ? window.addLocalDays(localDate, Number(window.CC_THRESHOLD_DAYS) || 55) : undefined
+            isDirectCreditCharge: true,
+            chargeMode: 'credit',
+            isStatementSettled: false,
+            settledAmount: 0,
+            originalAmount: fuelRoundedAmt,
+            remainingBalance: fuelRoundedAmt,
+            thresholdDays: fuelThresh,
+            dueDate: fuelDueDate,
+            ...(fuelCcInfo && fuelCcInfo.statementClosingDate ? { statementClosingDate: fuelCcInfo.statementClosingDate } : {})
           } : {
-            status: 'confirmed'
+            status: 'confirmed',
+            chargeMode: 'debit'
           }),
           accountId,
           paymentMethodId: paymentMethodField,
@@ -8423,15 +8437,24 @@ function fpLocalDateKey(date) {
         category: 'Transportation',
         subcategory: 'Fuel & Petrol',
         icon: '🚗',
-        amount: parseFloat(Number(fuelRec.cost || 0).toFixed(2)),
+        amount: fuelRoundedAmt,
         description: fuelDesc,
         type: 'expense',
         status: isCcDirect ? 'pending' : 'confirmed',
         purchaseMode: 'direct',
         ...(isCcDirect ? {
-          thresholdDays: Number(window.CC_THRESHOLD_DAYS) || 55,
-          dueDate: typeof window.addLocalDays === 'function' ? window.addLocalDays(localDate, Number(window.CC_THRESHOLD_DAYS) || 55) : undefined
-        } : {}),
+          isDirectCreditCharge: true,
+          chargeMode: 'credit',
+          isStatementSettled: false,
+          settledAmount: 0,
+          originalAmount: fuelRoundedAmt,
+          remainingBalance: fuelRoundedAmt,
+          thresholdDays: fuelThresh,
+          dueDate: fuelDueDate,
+          ...(fuelCcInfo && fuelCcInfo.statementClosingDate ? { statementClosingDate: fuelCcInfo.statementClosingDate } : {})
+        } : {
+          chargeMode: 'debit'
+        }),
         accountId,
         paymentMethodId: paymentMethodField,
         paymentMethod,
@@ -8538,11 +8561,24 @@ function fpLocalDateKey(date) {
                 delete linkedTxn.installmentNumber;
                 delete linkedTxn.installmentCount;
                 if (isCcDirect && (typeof window.isPendingTransaction === 'function' ? window.isPendingTransaction(linkedTxn) : linkedTxn.status === 'pending')) {
-                  linkedTxn.thresholdDays = Number(linkedTxn.thresholdDays) || Number(window.CC_THRESHOLD_DAYS) || 55;
-                  linkedTxn.dueDate = typeof window.addLocalDays === 'function' ? window.addLocalDays(localDate, linkedTxn.thresholdDays) : linkedTxn.dueDate;
+                  const fuelCcInfo = typeof window.computeCreditCardDueDate === 'function'
+                    ? window.computeCreditCardDueDate(localDate, accountId)
+                    : null;
+                  linkedTxn.thresholdDays = fuelCcInfo ? fuelCcInfo.graceDays : (Number(linkedTxn.thresholdDays) || Number(window.CC_THRESHOLD_DAYS) || 55);
+                  linkedTxn.dueDate = fuelCcInfo ? fuelCcInfo.dueDate : (typeof window.addLocalDays === 'function' ? window.addLocalDays(localDate, linkedTxn.thresholdDays) : linkedTxn.dueDate);
+                  if (fuelCcInfo && fuelCcInfo.statementClosingDate) linkedTxn.statementClosingDate = fuelCcInfo.statementClosingDate;
+                  else delete linkedTxn.statementClosingDate;
+                  linkedTxn.isDirectCreditCharge = true;
+                  linkedTxn.chargeMode = 'credit';
+                  if (linkedTxn.isStatementSettled === undefined) linkedTxn.isStatementSettled = false;
+                  linkedTxn.originalAmount = linkedTxn.amount;
+                  linkedTxn.remainingBalance = Math.max(0, Math.round((linkedTxn.amount - (Number(linkedTxn.settledAmount) || 0)) * 100) / 100);
                 } else if (!isCcDirect) {
                   delete linkedTxn.thresholdDays;
                   delete linkedTxn.dueDate;
+                  delete linkedTxn.statementClosingDate;
+                  delete linkedTxn.isDirectCreditCharge;
+                  linkedTxn.chargeMode = 'debit';
                   if (linkedTxn.status === 'pending') linkedTxn.status = 'confirmed';
                 }
                 fuel.status = linkedTxn.status || 'confirmed';

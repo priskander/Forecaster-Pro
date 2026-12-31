@@ -308,6 +308,12 @@
       setTxt('profile-menu-accounts-sub', 'وسائل الدفع والمدفوعات والبوابات', 'Billing methods, payouts & gateways');
       setTxt('registered-accounts-heading', 'حسابات الدفع المسجلة', 'Registered Payment Accounts');
       setTxt('registered-accounts-subtitle', 'إدارة الأرصدة العامة والمحافظ النقدية والحسابات البنكية والمؤسسات المالية', 'Manage general balances, cash wallets, and bank or financial institution accounts');
+      setTxt('lbl-account-supports-revolving-limit', 'يدعم حد ائتمان متجدد / تقسيط', 'Has Revolving / Installment Limit');
+      setTxt('lbl-account-credit-limit', 'الحد الائتماني المعتمد (ج.م)', 'Total Approved Limit (EGP)');
+      setTxt('lbl-account-statement-day', 'يوم إقفال كشف الحساب', 'Statement Closing Day');
+      setTxt('lbl-account-payment-due-days', 'أيام السداد بعد الكشف', 'Due Days After Statement');
+      setTxt('lbl-account-grace-period-days', 'أيام فترة السماح', 'Grace Period Days');
+      setTxt('account-cycle-hint', 'عند تحديد يوم إقفال الكشف يُحسب الاستحقاق من تاريخ الإقفال القادم + أيام السداد. بخلاف ذلك تُستخدم أيام فترة السماح (الافتراضي 55 يوماً).', 'If Statement Closing Day is set, due dates use next closing date + Due Days. Otherwise, Grace Period Days (default 55) is used.');
       setTxt('profile-menu-inventory-title', 'المخزون / الصيدلية', 'Inventory / Medicines');
       setTxt('profile-menu-inventory-sub', 'المخزون والصيدلية ومراقبة الصلاحية', 'Stock batches, pharmacy & expiry guard');
       setTxt('profile-menu-admin-title', 'لوحة الإدارة', 'Admin Panel');

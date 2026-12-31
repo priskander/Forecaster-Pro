@@ -2966,6 +2966,7 @@
                 <option value="cash">💵 Cash Wallet (Cash)</option>
                 <option value="bank_account">🏦 Bank Account / Financial Institution</option>
                 <option value="card">💳 Payment Card (Masked Last-4 Reference)</option>
+                <option value="nbfi">🛍️ BNPL / Installment Provider (ValU, Halan, etc.)</option>
                 <option value="wallet">📱 Digital / Mobile Wallet (InstaPay / Telecom)</option>
               </select>
               <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1" id="account-type-hint">Unassigned or general balance.</p>
@@ -2998,7 +2999,7 @@
                 </div>
                 <div>
                   <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Card Mode</label>
-                  <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-card-mode">
+                  <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-card-mode" onchange="window.toggleAccountRevolvingLimitFields?.()">
                     <option value="Debit">Debit</option>
                     <option value="Credit">Credit</option>
                     <option value="Prepaid">Prepaid</option>
@@ -3030,6 +3031,33 @@
               <input id="account-instapay-linked" type="checkbox" class="rounded border-slate-300 text-blue-600 focus:ring-blue-500"/>
               <span>⚡ Linked to InstaPay (prompt for transfer fee on expenses)</span>
             </label>
+            <div class="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-700/70" id="account-revolving-limit-section">
+              <label class="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                <input id="account-supports-revolving-limit" type="checkbox" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" onchange="window.toggleAccountRevolvingLimitFields?.()"/>
+                <span id="lbl-account-supports-revolving-limit">Has Revolving / Installment Limit</span>
+              </label>
+              <div class="hidden space-y-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700/70" id="account-revolving-limit-fields">
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="account-credit-limit" id="lbl-account-credit-limit">Total Approved Limit (EGP)</label>
+                  <input class="w-full min-h-[42px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold tabular-nums" id="account-credit-limit" type="number" min="0" step="0.01" inputmode="decimal" placeholder="e.g., 50000"/>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="account-statement-day" id="lbl-account-statement-day">Statement Closing Day</label>
+                    <input class="w-full min-h-[40px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-sm font-semibold tabular-nums" id="account-statement-day" type="number" min="1" max="31" inputmode="numeric" placeholder="1–31"/>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="account-payment-due-days" id="lbl-account-payment-due-days">Due Days After Statement</label>
+                    <input class="w-full min-h-[40px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-sm font-semibold tabular-nums" id="account-payment-due-days" type="number" min="0" max="120" inputmode="numeric" placeholder="25"/>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="account-grace-period-days" id="lbl-account-grace-period-days">Grace Period Days</label>
+                    <input class="w-full min-h-[40px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-sm font-semibold tabular-nums" id="account-grace-period-days" type="number" min="1" max="180" inputmode="numeric" placeholder="55"/>
+                  </div>
+                </div>
+                <p class="text-[10px] text-slate-500 dark:text-slate-400 leading-snug" id="account-cycle-hint">If Statement Closing Day is set, due dates use next closing date + Due Days. Otherwise, Grace Period Days (default 55) is used.</p>
+              </div>
+            </div>
             <button class="w-full bg-blue-600 text-white font-bold p-3 rounded-xl hover:bg-blue-700 transition cursor-pointer" type="submit">Add Account</button>
             <button class="hidden w-full bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold p-2.5 rounded-xl text-sm cursor-pointer" id="account-edit-cancel-btn" onclick="cancelAccountEdit()" type="button">Cancel Edit</button>
           </form>

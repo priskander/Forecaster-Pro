@@ -966,6 +966,21 @@
       delete out.expiry;
     }
 
+    if (typeof window.normalizeAccountCycleFields === 'function') {
+      window.normalizeAccountCycleFields(out);
+    } else {
+      out.supportsRevolvingLimit = Boolean(out.supportsRevolvingLimit === true);
+      const rawLim = out.creditLimit ?? out.limit;
+      const lim = (rawLim === null || rawLim === undefined || rawLim === '') ? 0 : Number(rawLim);
+      out.creditLimit = (Number.isFinite(lim) && lim >= 0) ? Math.round(lim * 100) / 100 : 0;
+      const sd = parseInt(out.statementDay, 10);
+      out.statementDay = (Number.isFinite(sd) && sd >= 1 && sd <= 31) ? sd : null;
+      const pdd = parseInt(out.paymentDueDaysAfterStatement, 10);
+      out.paymentDueDaysAfterStatement = (Number.isFinite(pdd) && pdd >= 0 && pdd <= 120) ? pdd : (out.statementDay !== null ? 25 : null);
+      const gd = parseInt(out.gracePeriodDays, 10);
+      out.gracePeriodDays = (Number.isFinite(gd) && gd >= 1 && gd <= 180) ? gd : null;
+    }
+
     out.pciCompliant = true;
     out.pciStandard = 'PCI-DSS-v4.0';
     return out;
@@ -1137,15 +1152,16 @@
     const val = typeSelect.value || 'general';
     const isBank = val === 'bank_account' || val === 'bank';
     const isCard = val === 'card';
+    const isNbfi = val === 'nbfi';
     const isWallet = val === 'wallet';
 
-    if (cardFields) cardFields.classList.toggle('hidden', !(isBank || isCard));
+    if (cardFields) cardFields.classList.toggle('hidden', !(isBank || isCard || isNbfi));
     if (subtypeWrap) subtypeWrap.classList.toggle('hidden', !isBank);
     if (cardNetworkWrap) cardNetworkWrap.classList.toggle('hidden', !isCard);
     if (walletFields) walletFields.classList.toggle('hidden', !isWallet);
-    if (last4Wrap) last4Wrap.classList.toggle('hidden', !(isBank || isCard || isWallet));
+    if (last4Wrap) last4Wrap.classList.toggle('hidden', !(isBank || isCard || isWallet || isNbfi));
 
-    if (!(isBank || isCard)) {
+    if (!(isBank || isCard || isNbfi)) {
       const otherInput = document.getElementById('account-card-bank-other');
       if (otherInput) otherInput.classList.add('hidden');
     } else {
@@ -1159,7 +1175,7 @@
     }
 
     if (bankLabel) {
-      bankLabel.textContent = isCard ? 'Issuing Bank / Institution' : 'Bank / Institution Name';
+      bankLabel.textContent = isCard ? 'Issuing Bank / Institution' : (isNbfi ? 'BNPL / Installment Provider' : 'Bank / Institution Name');
     }
     if (typeHint) {
       if (val === 'cash') {
@@ -1168,6 +1184,8 @@
         typeHint.textContent = 'Select a licensed bank or institution. Never store full IBAN/PAN secrets.';
       } else if (isCard) {
         typeHint.textContent = 'PCI-DSS Masked Reference: only network, mode, expiry, and optional last 4 digits are saved.';
+      } else if (isNbfi) {
+        typeHint.textContent = 'BNPL or revolving installment provider (e.g., ValU, Halan, Sympl).';
       } else if (isWallet) {
         typeHint.textContent = 'Mobile or InstaPay wallet reference (e.g., Vodafone Cash, InstaPay).';
       } else {
@@ -1179,6 +1197,8 @@
         nicknameInput.placeholder = 'e.g., Petty Cash Wallet';
       } else if (isCard) {
         nicknameInput.placeholder = 'e.g., CIB Travel Visa';
+      } else if (isNbfi) {
+        nicknameInput.placeholder = 'e.g., ValU Limit';
       } else if (isWallet) {
         nicknameInput.placeholder = 'e.g., Personal Vodafone Cash';
       } else if (val === 'general') {
@@ -1186,6 +1206,17 @@
       } else {
         nicknameInput.placeholder = 'e.g., Primary Checking';
       }
+    }
+    if (typeof window.toggleAccountRevolvingLimitFields === 'function') {
+      window.toggleAccountRevolvingLimitFields();
+    }
+  };
+
+  window.toggleAccountRevolvingLimitFields = function() {
+    const revCb = document.getElementById('account-supports-revolving-limit');
+    const revFields = document.getElementById('account-revolving-limit-fields');
+    if (revFields && revCb) {
+      revFields.classList.toggle('hidden', !revCb.checked);
     }
   };
 
@@ -1340,6 +1371,18 @@
       mode = (document.getElementById('account-card-mode')?.value || 'Debit').trim();
       expiry = (document.getElementById('account-card-expiry')?.value || '').trim();
       autoLabel = `${bank} ${network} ${mode}${/^\d{4}$/.test(rawLast4) ? ` •••• ${rawLast4}` : ''}`;
+    } else if (type === 'nbfi') {
+      bank = (document.getElementById('account-card-bank')?.value || '').trim();
+      if (bank === 'Other') {
+        bank = (document.getElementById('account-card-bank-other')?.value || '').trim();
+      }
+      if (!bank) {
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast('Please select a BNPL / Installment Provider.', 'error');
+        }
+        return;
+      }
+      autoLabel = bank;
     } else if (type === 'wallet') {
       provider = (document.getElementById('account-wallet-provider')?.value || '').trim();
       if (provider === 'Other') {
@@ -1363,6 +1406,53 @@
     const nowIso = new Date().toISOString();
     const instapayLinked = Boolean(document.getElementById('account-instapay-linked')?.checked) || /instapay|\bipn\b/i.test(`${provider} ${label}`);
 
+    const supportsRevolvingLimit = Boolean(document.getElementById('account-supports-revolving-limit')?.checked);
+    const rawCreditLimit = document.getElementById('account-credit-limit')?.value;
+    const parsedCreditLimit = (rawCreditLimit !== undefined && rawCreditLimit !== null && rawCreditLimit !== '') ? Number(rawCreditLimit) : 0;
+    const creditLimit = (supportsRevolvingLimit && Number.isFinite(parsedCreditLimit) && parsedCreditLimit >= 0)
+      ? Math.round(parsedCreditLimit * 100) / 100
+      : 0;
+    const rawStmtDay = document.getElementById('account-statement-day')?.value;
+    let statementDay = null;
+    if (supportsRevolvingLimit && rawStmtDay !== undefined && rawStmtDay !== null && rawStmtDay !== '') {
+      const sd = parseInt(rawStmtDay, 10);
+      if (!Number.isFinite(sd) || sd < 1 || sd > 31) {
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast('Statement Closing Day must be between 1 and 31.', 'error');
+        }
+        return;
+      }
+      statementDay = sd;
+    }
+    const rawDueAfter = document.getElementById('account-payment-due-days')?.value;
+    let paymentDueDaysAfterStatement = null;
+    if (supportsRevolvingLimit && rawDueAfter !== undefined && rawDueAfter !== null && rawDueAfter !== '') {
+      const pdd = parseInt(rawDueAfter, 10);
+      if (!Number.isFinite(pdd) || pdd < 0 || pdd > 120) {
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast('Payment Due Days After Statement must be between 0 and 120.', 'error');
+        }
+        return;
+      }
+      paymentDueDaysAfterStatement = pdd;
+    } else if (supportsRevolvingLimit && statementDay !== null) {
+      paymentDueDaysAfterStatement = 25;
+    }
+    const rawGraceDays = document.getElementById('account-grace-period-days')?.value;
+    let gracePeriodDays = null;
+    if (supportsRevolvingLimit && rawGraceDays !== undefined && rawGraceDays !== null && rawGraceDays !== '') {
+      const gd = parseInt(rawGraceDays, 10);
+      if (!Number.isFinite(gd) || gd < 1 || gd > 180) {
+        if (typeof window.triggerToast === 'function') {
+          window.triggerToast('Grace Period Days must be between 1 and 180.', 'error');
+        }
+        return;
+      }
+      gracePeriodDays = gd;
+    } else if (supportsRevolvingLimit && type === 'card' && String(mode).toLowerCase() === 'credit') {
+      gracePeriodDays = 55;
+    }
+
     let candidateRecord;
     const wasEditing = Boolean(editingAccountId);
     if (editingAccountId) {
@@ -1385,6 +1475,11 @@
         kind,
         last4: rawLast4,
         instapayLinked,
+        supportsRevolvingLimit,
+        creditLimit,
+        statementDay,
+        paymentDueDaysAfterStatement,
+        gracePeriodDays,
         updatedAt: nowIso
       };
     } else {
@@ -1402,6 +1497,11 @@
         kind,
         last4: rawLast4,
         instapayLinked,
+        supportsRevolvingLimit,
+        creditLimit,
+        statementDay,
+        paymentDueDaysAfterStatement,
+        gracePeriodDays,
         initialBalance: 0,
         createdAt: nowIso,
         updatedAt: nowIso
@@ -1488,13 +1588,15 @@
     const normalizedType =
       acc.type === 'cash'
         ? 'cash'
-        : acc.type === 'card'
+        : acc.type === 'card' || acc.type === 'credit'
           ? 'card'
-          : acc.type === 'wallet'
-            ? 'wallet'
-            : (acc.type === 'bank_account' || acc.type === 'bank' || acc.type === 'nbfi'
-              ? 'bank_account'
-              : 'general');
+          : acc.type === 'nbfi'
+            ? 'nbfi'
+            : acc.type === 'wallet'
+              ? 'wallet'
+              : (acc.type === 'bank_account' || acc.type === 'bank'
+                ? 'bank_account'
+                : 'general');
 
     const typeSelect = document.getElementById('account-type');
     if (typeSelect) {
@@ -1502,7 +1604,7 @@
       window.toggleAccountTypeFields();
     }
 
-    if (normalizedType === 'bank_account' || normalizedType === 'card') {
+    if (normalizedType === 'bank_account' || normalizedType === 'card' || normalizedType === 'nbfi') {
       const bank = document.getElementById('account-card-bank');
       const bankOther = document.getElementById('account-card-bank-other');
       const instName = acc.bank || acc.provider || '';
@@ -1525,12 +1627,12 @@
           const validSubtypes = ['Current', 'Savings', 'Joint', 'E-Saver'];
           subtypeSelect.value = validSubtypes.includes(acc.accountSubtype) ? acc.accountSubtype : 'Current';
         }
-      } else {
+      } else if (normalizedType === 'card') {
         const netEl = document.getElementById('account-card-network');
         const modeEl = document.getElementById('account-card-mode');
         const expEl = document.getElementById('account-card-expiry');
         if (netEl && acc.network) netEl.value = acc.network;
-        if (modeEl && acc.mode) modeEl.value = acc.mode;
+        if (modeEl) modeEl.value = acc.mode || (acc.type === 'credit' ? 'Credit' : 'Debit');
         if (expEl) expEl.value = acc.expiry || '';
       }
     } else if (normalizedType === 'wallet') {
@@ -1561,6 +1663,18 @@
     const ipCbEdit = document.getElementById('account-instapay-linked');
     if (ipCbEdit) ipCbEdit.checked = typeof window.isInstaPayLinkedAccount === 'function' ? window.isInstaPayLinkedAccount(acc) : Boolean(acc.instapayLinked);
 
+    const revCbEdit = document.getElementById('account-supports-revolving-limit');
+    if (revCbEdit) revCbEdit.checked = Boolean(acc.supportsRevolvingLimit === true);
+    const limElEdit = document.getElementById('account-credit-limit');
+    if (limElEdit) limElEdit.value = (Number(acc.creditLimit) > 0) ? String(acc.creditLimit) : '';
+    const sdElEdit = document.getElementById('account-statement-day');
+    if (sdElEdit) sdElEdit.value = (acc.statementDay !== null && acc.statementDay !== undefined && acc.statementDay !== '') ? String(acc.statementDay) : '';
+    const pddElEdit = document.getElementById('account-payment-due-days');
+    if (pddElEdit) pddElEdit.value = (acc.paymentDueDaysAfterStatement !== null && acc.paymentDueDaysAfterStatement !== undefined && acc.paymentDueDaysAfterStatement !== '') ? String(acc.paymentDueDaysAfterStatement) : '';
+    const gdElEdit = document.getElementById('account-grace-period-days');
+    if (gdElEdit) gdElEdit.value = (acc.gracePeriodDays !== null && acc.gracePeriodDays !== undefined && acc.gracePeriodDays !== '') ? String(acc.gracePeriodDays) : '';
+    if (typeof window.toggleAccountRevolvingLimitFields === 'function') window.toggleAccountRevolvingLimitFields();
+
     const submitBtn = document.querySelector('#account-form button[type="submit"]');
     if (submitBtn) submitBtn.textContent = 'Save Changes';
 
@@ -1578,6 +1692,9 @@
     document.getElementById('account-form')?.reset();
     const ipCbCancel = document.getElementById('account-instapay-linked');
     if (ipCbCancel) ipCbCancel.checked = false;
+    const revCbCancel = document.getElementById('account-supports-revolving-limit');
+    if (revCbCancel) revCbCancel.checked = false;
+    if (typeof window.toggleAccountRevolvingLimitFields === 'function') window.toggleAccountRevolvingLimitFields();
     const typeSelect = document.getElementById('account-type');
     if (typeSelect) typeSelect.value = 'general';
     const subtypeSelect = document.getElementById('account-bank-subtype');
@@ -2204,6 +2321,66 @@
         const iconHtml = (accIcon && !rawDisplayName.startsWith(accIcon))
           ? `<span class="registered-account-row__icon" aria-hidden="true">${accIcon}</span>`
           : '';
+
+        const revLimit = (typeof window.computeAccountRevolvingLimit === 'function')
+          ? window.computeAccountRevolvingLimit(acc)
+          : { supportsRevolvingLimit: false, creditLimit: 0, usedLimit: 0, availableLimit: 0, urgentCharge: null };
+
+        if (revLimit.supportsRevolvingLimit) {
+          const totalLimitStr = formatBalanceHtml(revLimit.creditLimit);
+          const availStr = formatBalanceHtml(revLimit.availableLimit);
+          const usedStr = formatBalanceHtml(revLimit.usedLimit);
+          let urgencyBadgeHtml = '';
+          if (revLimit.urgentCharge) {
+            const uc = revLimit.urgentCharge;
+            if (uc.status === 'overdue') {
+              urgencyBadgeHtml = `<span class="registered-account-row__urgency is-overdue" title="${escHtml(isAr ? uc.labelAr : uc.labelEn)}">${isAr ? 'متأخر' : 'Overdue'}</span>`;
+            } else if (uc.status === 'due_today') {
+              urgencyBadgeHtml = `<span class="registered-account-row__urgency is-due-soon" title="${escHtml(isAr ? uc.labelAr : uc.labelEn)}">${isAr ? 'مستحق اليوم' : 'Due today'}</span>`;
+            } else if (uc.status === 'due_soon') {
+              const txt = isAr
+                ? `مستحق خلال ${uc.daysRemaining} ${uc.daysRemaining === 1 ? 'يوم' : (uc.daysRemaining === 2 ? 'يومين' : 'أيام')}`
+                : `Due in ${uc.daysRemaining}d`;
+              urgencyBadgeHtml = `<span class="registered-account-row__urgency is-due-soon" title="${escHtml(isAr ? uc.labelAr : uc.labelEn)}">${txt}</span>`;
+            }
+          }
+          if (revLimit.statementDay) {
+            metaParts.push(`<span dir="ltr">${isAr ? `إقفال يوم ${revLimit.statementDay}` : `Closes ${revLimit.statementDay}`}</span>`);
+          }
+
+          return `
+            <div class="registered-account-row registered-account-row--revolving" data-account-id="${escHtml(acc.id)}">
+              <div class="registered-account-row__line">
+                <div class="registered-account-row__start">
+                  ${iconHtml}
+                  <span class="registered-account-row__name" title="${escHtml(rawDisplayName)}">${escHtml(displayName)}</span>
+                  ${last4Html}
+                  <span class="registered-account-row__badge">${escHtml(typeBadge)}</span>
+                </div>
+                <span data-privacy-field="money" class="registered-account-row__limit-total">${isAr ? 'الحد' : 'Limit'}: ${totalLimitStr}</span>
+              </div>
+              <div class="registered-account-row__line registered-account-row__limit-summary">
+                <span data-privacy-field="money" class="registered-account-row__limit-pair">
+                  <span class="registered-account-row__avail">${isAr ? 'المتاح' : 'Avail'}: ${availStr}</span>
+                  <span aria-hidden="true">•</span>
+                  <span class="registered-account-row__used">${isAr ? 'المستخدم' : 'Used'}: ${usedStr}</span>
+                </span>
+                ${urgencyBadgeHtml}
+              </div>
+              <div class="registered-account-row__meta-bar">
+                <div class="registered-account-row__meta">${metaParts.join('<span aria-hidden="true">•</span>')}</div>
+                <div class="registered-account-row__actions">
+                  <button type="button" onclick="window.editAccount('${escHtml(acc.id)}', event)" class="registered-account-row__action-btn registered-account-row__action-btn--edit" title="${isAr ? 'تعديل الحساب' : 'Edit Account'}">
+                    <span aria-hidden="true">✏️</span><span>${isAr ? 'تعديل' : 'Edit'}</span>
+                  </button>
+                  <button type="button" onclick="window.deleteAccount('${escHtml(acc.id)}', event)" class="registered-account-row__action-btn registered-account-row__action-btn--delete" title="${isAr ? 'حذف الحساب' : 'Delete Account'}">
+                    <span aria-hidden="true">🗑️</span><span>${isAr ? 'حذف' : 'Delete'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
 
         return `
           <div class="registered-account-row" data-account-id="${escHtml(acc.id)}">
