@@ -183,6 +183,9 @@
           if (typeof window.populateAccountSelects === 'function') {
             try { window.populateAccountSelects(); } catch (_) {}
           }
+          if (typeof window.renderAccountsView === 'function') {
+            try { window.renderAccountsView(); } catch (_) {}
+          }
           if (typeof window.renderPendingDueBanner === 'function') {
             try { window.renderPendingDueBanner(); } catch (_) {}
           }
@@ -303,6 +306,8 @@
       setTxt('profile-menu-settings-sub', 'التفضيلات وإعدادات الملف الشخصي', 'Preferences & profile configuration');
       setTxt('profile-menu-accounts-title', 'إدارة حسابات الدفع', 'Payment Accounts Manager');
       setTxt('profile-menu-accounts-sub', 'وسائل الدفع والمدفوعات والبوابات', 'Billing methods, payouts & gateways');
+      setTxt('registered-accounts-heading', 'حسابات الدفع المسجلة', 'Registered Payment Accounts');
+      setTxt('registered-accounts-subtitle', 'إدارة الأرصدة العامة والمحافظ النقدية والحسابات البنكية والمؤسسات المالية', 'Manage general balances, cash wallets, and bank or financial institution accounts');
       setTxt('profile-menu-inventory-title', 'المخزون / الصيدلية', 'Inventory / Medicines');
       setTxt('profile-menu-inventory-sub', 'المخزون والصيدلية ومراقبة الصلاحية', 'Stock batches, pharmacy & expiry guard');
       setTxt('profile-menu-admin-title', 'لوحة الإدارة', 'Admin Panel');

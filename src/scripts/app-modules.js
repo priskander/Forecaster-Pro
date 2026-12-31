@@ -2043,12 +2043,14 @@
 
     const accounts = Array.isArray(window.accounts) ? window.accounts : [];
 
+    const isAr = (typeof window.getAppLanguageSafe === 'function' && window.getAppLanguageSafe() === 'ar');
+
     if (accounts.length === 0) {
       cardsContainer.innerHTML = `
-        <div class="md:col-span-2 border-2 border-dashed border-slate-200 dark:border-slate-700 p-8 rounded-2xl text-center space-y-2">
+        <div class="border-2 border-dashed border-slate-200 dark:border-slate-700 p-8 rounded-2xl text-center space-y-2">
           <span class="text-3xl">💳</span>
-          <h4 class="text-sm font-bold text-slate-800 dark:text-slate-200">No Payment Accounts Registered Yet</h4>
-          <p class="text-xs text-slate-400 max-w-sm mx-auto">Register a general balance, cash wallet, card reference, mobile wallet, or bank account on the left to track multi-account balances.</p>
+          <h4 class="text-sm font-bold text-slate-800 dark:text-slate-200">${isAr ? 'لا توجد حسابات دفع مسجلة بعد' : 'No Payment Accounts Registered Yet'}</h4>
+          <p class="text-xs text-slate-400 max-w-sm mx-auto">${isAr ? 'أضف رصيداً عاماً أو محفظة نقدية أو بطاقة أو محفظة إلكترونية أو حساباً بنكياً لتتبع الأرصدة.' : 'Register a general balance, cash wallet, card reference, mobile wallet, or bank account on the left to track multi-account balances.'}</p>
         </div>
       `;
     } else {
@@ -2061,7 +2063,99 @@
       const isSettled = t => (typeof window.isSettledTransaction === 'function') ? window.isSettledTransaction(t) : (!t || (String(t.status || '').toLowerCase() !== 'pending' && String(t.status || '').toLowerCase() !== 'pending_confirmation'));
       const isAccounted = t => (typeof window.isLedgerAccountedTransaction === 'function') ? window.isLedgerAccountedTransaction(t) : (isSettled(t) && !t.isHandoffClearing);
       const isPending = t => (typeof window.isPendingTransaction === 'function') ? window.isPendingTransaction(t) : (t && (String(t.status || '').toLowerCase() === 'pending' || String(t.status || '').toLowerCase() === 'pending_confirmation'));
-      const isAr = (typeof window.getAppLanguageSafe === 'function' && window.getAppLanguageSafe() === 'ar');
+
+      const formatAmountNumber = (val) => {
+        const num = Math.abs(Number(val) || 0);
+        const hasDecimals = Math.abs(num - Math.round(num)) >= 0.005;
+        return num.toLocaleString('en-US', {
+          minimumFractionDigits: hasDecimals ? 2 : 0,
+          maximumFractionDigits: hasDecimals ? 2 : 0
+        });
+      };
+
+      const formatBalanceHtml = (val) => {
+        const num = Number(val) || 0;
+        const sign = num < -0.004 ? '-' : '';
+        const formatted = formatAmountNumber(num);
+        return isAr
+          ? `<span dir="ltr">${sign}${formatted}</span> ج.م`
+          : `${sign}EGP ${formatted}`;
+      };
+
+      const getTypeBadge = (acc) => {
+        switch (acc.type) {
+          case 'card':
+          case 'credit':
+            return isAr ? '[بطاقة]' : '[Card]';
+          case 'bank_account':
+          case 'bank':
+            return isAr ? '[بنك]' : '[Bank]';
+          case 'wallet':
+            return isAr ? '[محفظة]' : '[Wallet]';
+          case 'nbfi':
+            return isAr ? '[تقسيط]' : '[BNPL]';
+          case 'cash':
+            return isAr ? '[نقدي]' : '[Cash]';
+          case 'clearing':
+            return isAr ? '[تسوية]' : '[Clearing]';
+          default:
+            return isAr ? '[عام]' : '[General]';
+        }
+      };
+
+      const getMethodLabel = (acc, displayName) => {
+        const lowerName = String(displayName || '').toLowerCase();
+        if (acc.type === 'clearing') {
+          return isAr ? 'حساب تسوية معلق' : 'Pending Handoff Clearing';
+        }
+        if (acc.type === 'card' || acc.type === 'credit') {
+          const modeLower = String(acc.mode || '').toLowerCase();
+          const base = (acc.type === 'credit' || modeLower === 'credit')
+            ? (isAr ? 'بطاقة ائتمان' : 'Credit Card')
+            : (modeLower === 'prepaid'
+              ? (isAr ? 'بطاقة مسبقة الدفع' : 'Prepaid Card')
+              : (modeLower === 'debit'
+                ? (isAr ? 'بطاقة خصم' : 'Debit Card')
+                : (isAr ? 'بطاقة دفع' : 'Payment Card')));
+          const extras = [];
+          if (acc.network && !lowerName.includes(String(acc.network).toLowerCase())) extras.push(acc.network);
+          if (acc.expiry) extras.push(`${isAr ? 'ينتهي' : 'Exp'} ${acc.expiry}`);
+          return [base, ...extras].join(' • ');
+        }
+        if (acc.type === 'bank_account' || acc.type === 'bank') {
+          const sub = String(acc.accountSubtype || '').toLowerCase();
+          const base = sub === 'current'
+            ? (isAr ? 'حساب بنكي جاري' : 'Current Account')
+            : (sub === 'savings'
+              ? (isAr ? 'حساب توفير' : 'Savings Account')
+              : (sub === 'joint'
+                ? (isAr ? 'حساب مشترك' : 'Joint Account')
+                : (sub === 'e-saver'
+                  ? (isAr ? 'حساب توفير إلكتروني' : 'E-Saver Account')
+                  : (isAr ? 'حساب بنكي' : 'Bank Account'))));
+          return (acc.bank && !lowerName.includes(String(acc.bank).toLowerCase()))
+            ? `${base} • ${acc.bank}`
+            : base;
+        }
+        if (acc.type === 'nbfi') {
+          const base = isAr ? 'تقسيط / ائتمان' : 'BNPL / Credit';
+          return (acc.bank && !lowerName.includes(String(acc.bank).toLowerCase()))
+            ? `${base} • ${acc.bank}`
+            : base;
+        }
+        if (acc.type === 'wallet') {
+          const base = isAr ? 'محفظة إلكترونية' : 'Mobile Wallet';
+          const detail = acc.provider && !lowerName.includes(String(acc.provider).toLowerCase())
+            ? acc.provider
+            : (acc.kind || '');
+          return detail ? `${base} • ${detail}` : base;
+        }
+        if (acc.type === 'cash') {
+          return isAr ? 'محفظة نقدية' : 'Cash Wallet';
+        }
+        return isAr ? 'رصيد عام' : 'General Balance';
+      };
+
       cardsContainer.innerHTML = accounts.map(acc => {
         const matchAcc = (t) => (t.paymentMethodId || t.accountId || '') === acc.id;
         const income = (window.transactions || []).filter(t => t && isAccounted(t) && t.type === 'income' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
@@ -2073,71 +2167,69 @@
 
         const dirEntry = EGYPT_BANKING_DIRECTORY.find(b => b.name === acc.bank);
         const isCBE = dirEntry && dirEntry.regulator.includes('Central Bank');
-        const regulatorBadge = dirEntry ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-black shrink-0 ${isCBE ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 border border-blue-200 dark:border-blue-900' : 'bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300 border border-purple-200 dark:border-purple-900'}">${isCBE ? 'CBE' : 'FRA'}</span>` : '';
-
         const hasValidLast4 = acc.last4 && /^\d{4}$/.test(String(acc.last4));
-        const pciBadge = (acc.type === 'card' || hasValidLast4 || acc.pciCompliant)
-          ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-black shrink-0 bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900" title="PCI-DSS v4.0 Compliant Masked Metadata">🔒 PCI</span>`
+
+        const rawDisplayName = String(acc.label || acc.nickname || acc.bank || acc.provider || (isAr ? 'حساب دفع' : 'Payment Account')).trim();
+        const displayName = hasValidLast4
+          ? (rawDisplayName.replace(new RegExp(`\\s*\\(?[•*]{2,4}\\s*${acc.last4}\\)?\\s*$`), '').trim() || rawDisplayName)
+          : rawDisplayName;
+
+        const typeBadge = getTypeBadge(acc);
+        const methodLabel = getMethodLabel(acc, displayName);
+        const limitVal = Number(acc.creditLimit ?? acc.limit);
+        const limitHtml = (Number.isFinite(limitVal) && limitVal > 0)
+          ? `<span class="registered-account-row__limit" dir="ltr">/ ${formatAmountNumber(limitVal)}</span>`
           : '';
-        const clearingAccBadge = acc.type === 'clearing'
-          ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-black shrink-0 bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-900">${isAr ? '⏳ تسوية معلقة' : '⏳ Clearing'}</span>`
+
+        const last4Html = hasValidLast4
+          ? `<span data-privacy-field="pii" dir="ltr" class="registered-account-row__last4">•••• ${escHtml(acc.last4)}</span>`
           : '';
+
         const isInstaPayAcc = (typeof window.isInstaPayLinkedAccount === 'function')
           ? window.isInstaPayLinkedAccount(acc)
           : Boolean(acc.instapayLinked);
-        const instapayBadge = isInstaPayAcc
-          ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-black shrink-0 bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-200 dark:border-amber-900" title="InstaPay-Linked Account">⚡ InstaPay</span>`
-          : '';
-        const maskedLast4Chip = hasValidLast4
-          ? `<span data-privacy-field="pii" class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono text-[10px] font-bold tracking-wider">•••• ${escHtml(acc.last4)}</span>`
-          : '';
 
-        const subdetail = acc.type === 'clearing'
-          ? (isAr ? 'حساب تسوية افتراضي • تسليم معلق' : 'Virtual Clearing Account • Pending Handoff')
-          : (acc.type === 'card'
-            ? `${acc.bank || 'Bank'} • ${acc.network || 'Visa'} ${acc.mode || 'Card'}${acc.expiry ? ' • Exp ' + acc.expiry : ''}`
-            : ((acc.type === 'bank_account' || acc.type === 'bank')
-              ? `${acc.bank || 'Bank'}${acc.accountSubtype ? ' • ' + acc.accountSubtype : ''}${dirEntry ? ' • ' + dirEntry.category : ''}`
-              : (acc.type === 'nbfi'
-                ? `${acc.bank || 'Institution'} • NBFI / Financing`
-                : (acc.type === 'wallet' ? `${acc.provider || 'Wallet'} • ${acc.kind || 'Telecom'}` : (acc.type === 'cash' ? 'Physical Cash Reserve' : 'Unassigned or General Balance')))));
+        const metaParts = [];
+        if (dirEntry) metaParts.push(`<span>${isCBE ? 'CBE' : 'FRA'}</span>`);
+        if (acc.type === 'card' || hasValidLast4 || acc.pciCompliant) metaParts.push(`<span title="PCI-DSS v4.0 Compliant Masked Metadata">🔒 PCI</span>`);
+        if (isInstaPayAcc) metaParts.push(`<span title="InstaPay-Linked Account">⚡ InstaPay</span>`);
+        if (pendingCommitments > 0) {
+          const pendingText = isAr
+            ? `معلق: <span dir="ltr">${formatAmountNumber(pendingCommitments)}</span> ج.م`
+            : `Pending: EGP ${formatAmountNumber(pendingCommitments)}`;
+          metaParts.push(`<span data-privacy-field="money" class="registered-account-row__meta-pending">${pendingText}</span>`);
+        }
+
+        const accIcon = window.accountIcon(acc.type);
+        const iconHtml = (accIcon && !rawDisplayName.startsWith(accIcon))
+          ? `<span class="registered-account-row__icon" aria-hidden="true">${accIcon}</span>`
+          : '';
 
         return `
-          <div class="bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700/80 p-5 rounded-2xl shadow-sm hover:shadow transition space-y-3 relative overflow-hidden">
-            <div class="flex items-start justify-between gap-2">
-              <div class="flex items-center gap-2.5 min-w-0">
-                <span class="text-2xl shrink-0">${window.accountIcon(acc.type)}</span>
-                <div class="min-w-0">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    <h3 class="font-bold text-sm text-slate-900 dark:text-white leading-tight truncate">${escHtml(acc.label)}</h3>
-                    ${clearingAccBadge}
-                    ${maskedLast4Chip}
-                    ${regulatorBadge}
-                    ${pciBadge}
-                    ${instapayBadge}
-                  </div>
-                  <p class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider truncate">${escHtml(subdetail)}</p>
-                </div>
+          <div class="registered-account-row" data-account-id="${escHtml(acc.id)}">
+            <div class="registered-account-row__line">
+              <div class="registered-account-row__start">
+                ${iconHtml}
+                <span class="registered-account-row__name" title="${escHtml(rawDisplayName)}">${escHtml(displayName)}</span>
               </div>
-              <div class="flex items-center gap-1 shrink-0">
-                <button type="button" onclick="window.editAccount('${escHtml(acc.id)}', event)" class="px-2 py-1 text-xs font-bold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 rounded-lg transition flex items-center gap-1 cursor-pointer" title="Edit Account">
-                  <span>✏️</span> Edit
-                </button>
-                <button type="button" onclick="window.deleteAccount('${escHtml(acc.id)}', event)" class="px-2 py-1 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg transition flex items-center gap-1 cursor-pointer" title="Delete Account">
-                  <span>🗑️</span> Delete
-                </button>
+              <div class="registered-account-row__end">
+                ${last4Html}
+                <span class="registered-account-row__badge">${escHtml(typeBadge)}</span>
               </div>
             </div>
-
-            <div class="pt-2 border-t border-slate-200/70 dark:border-slate-700/60 flex items-end justify-between">
-              <div>
-                <span class="text-[10px] font-bold text-slate-400 uppercase">Current Balance</span>
-                <p data-privacy-field="money" class="text-lg font-black ${netBalance < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}">EGP ${netBalance.toFixed(2)}</p>
-              </div>
-              <div class="text-right text-[10px] space-y-0.5">
-                <p data-privacy-field="money" class="text-emerald-600 dark:text-emerald-400 font-bold">+EGP ${income.toFixed(0)} in</p>
-                <p data-privacy-field="money" class="text-rose-600 dark:text-rose-400 font-bold">-EGP ${expense.toFixed(0)} out</p>
-                ${pendingCommitments > 0 ? `<p data-privacy-field="money" class="text-amber-600 dark:text-amber-400 font-bold">${isAr ? 'معلق:' : 'Pending:'} EGP ${pendingCommitments.toFixed(0)}</p>` : ''}
+            <div class="registered-account-row__line">
+              <span class="registered-account-row__method" title="${escHtml(methodLabel)}">${escHtml(methodLabel)}</span>
+              <span data-privacy-field="money" class="registered-account-row__balance${netBalance < -0.004 ? ' is-negative' : ''}">${formatBalanceHtml(netBalance)}${limitHtml}</span>
+            </div>
+            <div class="registered-account-row__meta-bar">
+              <div class="registered-account-row__meta">${metaParts.join('<span aria-hidden="true">•</span>')}</div>
+              <div class="registered-account-row__actions">
+                <button type="button" onclick="window.editAccount('${escHtml(acc.id)}', event)" class="registered-account-row__action-btn registered-account-row__action-btn--edit" title="${isAr ? 'تعديل الحساب' : 'Edit Account'}">
+                  <span aria-hidden="true">✏️</span><span>${isAr ? 'تعديل' : 'Edit'}</span>
+                </button>
+                <button type="button" onclick="window.deleteAccount('${escHtml(acc.id)}', event)" class="registered-account-row__action-btn registered-account-row__action-btn--delete" title="${isAr ? 'حذف الحساب' : 'Delete Account'}">
+                  <span aria-hidden="true">🗑️</span><span>${isAr ? 'حذف' : 'Delete'}</span>
+                </button>
               </div>
             </div>
           </div>

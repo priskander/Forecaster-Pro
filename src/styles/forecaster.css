@@ -1197,3 +1197,277 @@ html[dir="rtl"] .qa-launcher {
   text-align: start;
 }
 
+/* =========================================================================
+ * REGISTERED PAYMENT ACCOUNTS — TWO-LINE ROW LIST (LTR & RTL SAFE)
+ * ========================================================================= */
+.registered-accounts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 100%;
+  min-width: 0;
+}
+
+.registered-account-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding-block: 12px;
+  padding-inline: 10px;
+  border-block-end: 1px solid rgba(226, 232, 240, 0.9);
+  border-radius: 10px;
+  background-color: transparent;
+  transition: background-color 150ms ease;
+  box-sizing: border-box;
+}
+
+.registered-account-row:last-child {
+  border-block-end: none;
+}
+
+.registered-account-row:hover {
+  background-color: rgba(248, 250, 252, 0.95);
+}
+
+html.dark .registered-account-row {
+  border-block-end-color: rgba(51, 65, 85, 0.75);
+}
+
+html.dark .registered-account-row:hover {
+  background-color: rgba(15, 23, 42, 0.45);
+}
+
+.registered-account-row__line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.registered-account-row__start {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  text-align: start;
+}
+
+.registered-account-row__icon {
+  flex: 0 0 auto;
+  font-size: 1rem;
+  line-height: 1.25;
+}
+
+.registered-account-row__name {
+  min-width: 0;
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #0f172a;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.dark .registered-account-row__name {
+  color: #f8fafc;
+}
+
+.registered-account-row__end {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 0 0 auto;
+  text-align: end;
+}
+
+.registered-account-row__last4 {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #475569;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+html.dark .registered-account-row__last4 {
+  color: #cbd5e1;
+}
+
+.registered-account-row__badge {
+  display: inline-block;
+  padding-block: 1px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #334155;
+  background-color: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+html.dark .registered-account-row__badge {
+  color: #cbd5e1;
+  background-color: rgba(30, 41, 59, 0.9);
+  border-color: rgba(71, 85, 105, 0.7);
+}
+
+.registered-account-row__method {
+  min-width: 0;
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.35;
+  color: #64748b;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.dark .registered-account-row__method {
+  color: #94a3b8;
+}
+
+.registered-account-row__balance {
+  flex: 0 0 auto;
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 800;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.registered-account-row__balance.is-negative {
+  color: #e11d48;
+}
+
+html.dark .registered-account-row__balance {
+  color: #f8fafc;
+}
+
+html.dark .registered-account-row__balance.is-negative {
+  color: #fb7185;
+}
+
+.registered-account-row__limit {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: #64748b;
+  margin-inline-start: 4px;
+}
+
+html.dark .registered-account-row__limit {
+  color: #94a3b8;
+}
+
+.registered-account-row__meta-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding-block-start: 2px;
+}
+
+.registered-account-row__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 0.625rem;
+  font-weight: 600;
+  color: #64748b;
+  text-align: start;
+}
+
+html.dark .registered-account-row__meta {
+  color: #94a3b8;
+}
+
+.registered-account-row__meta-pending {
+  color: #d97706;
+}
+
+html.dark .registered-account-row__meta-pending {
+  color: #fbbf24;
+}
+
+.registered-account-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+
+.registered-account-row__action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-block: 3px;
+  padding-inline: 7px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.25;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms ease;
+}
+
+.registered-account-row__action-btn--edit {
+  color: #2563eb;
+}
+
+.registered-account-row__action-btn--edit:hover {
+  background-color: #eff6ff;
+}
+
+html.dark .registered-account-row__action-btn--edit {
+  color: #60a5fa;
+}
+
+html.dark .registered-account-row__action-btn--edit:hover {
+  background-color: rgba(30, 58, 138, 0.45);
+}
+
+.registered-account-row__action-btn--delete {
+  color: #e11d48;
+}
+
+.registered-account-row__action-btn--delete:hover {
+  background-color: #fff1f2;
+}
+
+html.dark .registered-account-row__action-btn--delete {
+  color: #fb7185;
+}
+
+html.dark .registered-account-row__action-btn--delete:hover {
+  background-color: rgba(136, 19, 55, 0.4);
+}
+
+
