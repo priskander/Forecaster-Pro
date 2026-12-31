@@ -3010,6 +3010,13 @@
                   <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold tabular-nums" id="account-card-expiry" maxlength="5" placeholder="MM/YY" type="text" autocomplete="off"/>
                 </div>
               </div>
+              <div class="hidden space-y-1.5" id="account-parent-link-wrap">
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" for="account-parent-bank" id="lbl-account-parent-bank">Linked Bank Account</label>
+                <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="account-parent-bank" onchange="window.toggleAccountRevolvingLimitFields?.()">
+                  <option value="">None (Standalone)</option>
+                </select>
+                <p class="hidden text-[11px] font-medium text-blue-700 dark:text-blue-300 bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/70 dark:border-blue-800/60 rounded-lg px-2.5 py-1.5 leading-snug" id="account-linked-debit-helper">Uses the linked bank account balance directly.</p>
+              </div>
             </div>
             <div class="hidden space-y-4" id="account-wallet-fields">
               <div>

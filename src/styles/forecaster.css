@@ -1602,3 +1602,133 @@ html.dark .registered-account-row__urgency.is-overdue {
   background-color: rgba(136, 19, 55, 0.55);
   border-color: rgba(225, 29, 72, 0.6);
 }
+
+/* =========================================================================
+ * NESTED LINKED DEBIT & CREDIT CARDS (LTR & RTL SAFE, 360px+)
+ * ========================================================================= */
+.registered-account-group {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  border-block-end: 1px solid rgba(226, 232, 240, 0.9);
+}
+
+.registered-account-group:last-child {
+  border-block-end: none;
+}
+
+html.dark .registered-account-group {
+  border-block-end-color: rgba(51, 65, 85, 0.75);
+}
+
+.registered-account-group > .registered-account-row {
+  border-block-end: none;
+}
+
+.registered-account-children {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin-inline-start: 14px;
+  margin-block-end: 8px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid rgba(148, 163, 184, 0.45);
+  min-width: 0;
+  text-align: start;
+}
+
+html.dark .registered-account-children {
+  border-inline-start-color: rgba(100, 116, 139, 0.55);
+}
+
+.registered-account-row--linked-debit,
+.registered-account-row--linked-credit {
+  padding-block: 8px;
+  padding-inline: 8px;
+  border-radius: 8px;
+  background-color: rgba(248, 250, 252, 0.7);
+  border-block-end: 1px dashed rgba(203, 213, 225, 0.8);
+}
+
+.registered-account-row--linked-debit:last-child,
+.registered-account-row--linked-credit:last-child {
+  border-block-end: none;
+}
+
+html.dark .registered-account-row--linked-debit,
+html.dark .registered-account-row--linked-credit {
+  background-color: rgba(15, 23, 42, 0.4);
+  border-block-end-color: rgba(51, 65, 85, 0.75);
+}
+
+.registered-account-row__compact-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+}
+
+.registered-account-row__compact-text {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #334155;
+  text-align: start;
+  overflow: hidden;
+}
+
+html.dark .registered-account-row__compact-text {
+  color: #cbd5e1;
+}
+
+.registered-account-row__compact-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.registered-account-row__branch-glyph {
+  flex: 0 0 auto;
+  color: #64748b;
+  font-weight: 700;
+}
+
+html[dir="rtl"] .registered-account-row__branch-glyph {
+  display: inline-block;
+  transform: scaleX(-1);
+}
+
+.registered-account-row__compact-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.registered-account-row__compact-actions .registered-account-row__action-btn {
+  padding-block: 2px;
+  padding-inline: 5px;
+  font-size: 0.65rem;
+}
+
+@media (max-width: 400px) {
+  .registered-account-children {
+    margin-inline-start: 10px;
+    padding-inline-start: 8px;
+  }
+
+  .registered-account-row__compact-text {
+    font-size: 0.6875rem;
+  }
+}
+

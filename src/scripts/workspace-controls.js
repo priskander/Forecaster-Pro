@@ -314,6 +314,12 @@
       setTxt('lbl-account-payment-due-days', 'أيام السداد بعد الكشف', 'Due Days After Statement');
       setTxt('lbl-account-grace-period-days', 'أيام فترة السماح', 'Grace Period Days');
       setTxt('account-cycle-hint', 'عند تحديد يوم إقفال الكشف يُحسب الاستحقاق من تاريخ الإقفال القادم + أيام السداد. بخلاف ذلك تُستخدم أيام فترة السماح (الافتراضي 55 يوماً).', 'If Statement Closing Day is set, due dates use next closing date + Due Days. Otherwise, Grace Period Days (default 55) is used.');
+      setTxt('lbl-account-parent-bank', 'الحساب البنكي المرتبط', 'Linked Bank Account');
+      setTxt('account-linked-debit-helper', 'يستخدم رصيد الحساب البنكي المرتبط مباشرة.', 'Uses the linked bank account balance directly.');
+      const parentBankSel = document.getElementById('account-parent-bank');
+      if (parentBankSel && parentBankSel.options && parentBankSel.options.length > 0 && parentBankSel.options[0].value === '') {
+        parentBankSel.options[0].textContent = isAr ? 'بدون ربط (مستقل)' : 'None (Standalone)';
+      }
       setTxt('profile-menu-inventory-title', 'المخزون / الصيدلية', 'Inventory / Medicines');
       setTxt('profile-menu-inventory-sub', 'المخزون والصيدلية ومراقبة الصلاحية', 'Stock batches, pharmacy & expiry guard');
       setTxt('profile-menu-admin-title', 'لوحة الإدارة', 'Admin Panel');

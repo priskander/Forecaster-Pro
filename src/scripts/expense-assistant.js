@@ -884,6 +884,8 @@
       if (chargeModeLower === 'debit' || chargeModeLower === 'cash' || chargeModeLower === 'direct_debit') continue;
       var acc = accMap[t.paymentMethodId || t.accountId];
       var accModeLower = acc ? String(acc.mode || '').toLowerCase() : '';
+      var isLinkedDebit = acc && (String(acc.cardRole || acc.card_role || '').toLowerCase() === 'debit' || accModeLower === 'debit') && Boolean(acc.parentAccountId || acc.parent_account_id);
+      if (isLinkedDebit) continue;
       var isCc = chargeModeLower === 'credit' || t.isDirectCreditCharge === true || Boolean(t.thresholdDays) || (acc && accModeLower !== 'debit' && accModeLower !== 'prepaid' && (String(acc.type || '').toLowerCase() === 'credit' || /credit/i.test(String(acc.label || ''))));
       if (!isCc) continue;
 

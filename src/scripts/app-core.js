@@ -851,11 +851,11 @@ function fpLocalDateKey(date) {
       window.installmentPlans = [];
     }
 
-    // Normalize paymentMethodId, accountId, status & migrate legacy installment categories
-    window.transactions = (window.transactions || []).map(t => window.normalizeTransactionPaymentAccount ? window.normalizeTransactionPaymentAccount(t) : t);
+    // Normalize accounts first so linked card roles are ready, then normalize transactions & migrate legacy installments
     if (Array.isArray(window.accounts) && typeof window.normalizeAccountCycleFields === 'function') {
       window.accounts = window.accounts.map(a => window.normalizeAccountCycleFields(a));
     }
+    window.transactions = (window.transactions || []).map(t => window.normalizeTransactionPaymentAccount ? window.normalizeTransactionPaymentAccount(t) : t);
     if (typeof window.migrateLegacyInstallmentAndPendingRecords === 'function') {
       window.migrateLegacyInstallmentAndPendingRecords({ inMemoryOnly: !hasActiveClientSession() });
     }
@@ -970,6 +970,138 @@ function fpLocalDateKey(date) {
     return true;
   };
 
+  window.normalizeCardRoleValue = function(raw) {
+    const s = String(raw ?? '').trim().toLowerCase();
+    if (s === 'debit') return 'debit';
+    if (s === 'credit') return 'credit';
+    return null;
+  };
+
+  window.isBankAccount = function(accOrId) {
+    if (!accOrId) return false;
+    const acc = (typeof accOrId === 'string')
+      ? ((window.accounts || []).find(a => a && String(a.id) === String(accOrId)) || null)
+      : accOrId;
+    if (!acc) return false;
+    const t = String(acc.type || '').toLowerCase();
+    return t === 'bank_account' || t === 'bank';
+  };
+
+  window.getCardRole = function(accOrId) {
+    if (!accOrId) return null;
+    const acc = (typeof accOrId === 'string')
+      ? ((window.accounts || []).find(a => a && String(a.id) === String(accOrId)) || null)
+      : accOrId;
+    if (!acc) return null;
+    const explicit = window.normalizeCardRoleValue(acc.cardRole ?? acc.card_role);
+    if (explicit) return explicit;
+    const t = String(acc.type || '').toLowerCase();
+    if (t === 'credit') return 'credit';
+    if (t === 'card') {
+      const m = String(acc.mode || '').trim().toLowerCase();
+      if (m === 'debit') return 'debit';
+      if (m === 'credit') return 'credit';
+    }
+    return null;
+  };
+
+  window.getParentBankAccount = function(accOrId) {
+    if (!accOrId) return null;
+    const acc = (typeof accOrId === 'string')
+      ? ((window.accounts || []).find(a => a && String(a.id) === String(accOrId)) || null)
+      : accOrId;
+    if (!acc) return null;
+    const pid = String(acc.parentAccountId ?? acc.parent_account_id ?? '').trim();
+    if (!pid || pid === String(acc.id || '')) return null;
+    const parent = (window.accounts || []).find(a => a && String(a.id) === pid) || null;
+    if (!parent || !window.isBankAccount(parent)) return null;
+    return parent;
+  };
+
+  window.getChildLinkedCards = function(parentId) {
+    const pid = String(parentId || '').trim();
+    if (!pid) return [];
+    return (window.accounts || []).filter(a => {
+      if (!a || String(a.id) === pid) return false;
+      const apid = String(a.parentAccountId ?? a.parent_account_id ?? '').trim();
+      if (apid !== pid) return false;
+      const role = window.getCardRole(a);
+      return role === 'debit' || role === 'credit';
+    });
+  };
+
+  window.isLinkedDebitCardAccount = function(accOrId) {
+    if (!accOrId) return false;
+    const acc = (typeof accOrId === 'string')
+      ? ((window.accounts || []).find(a => a && String(a.id) === String(accOrId)) || null)
+      : accOrId;
+    if (!acc) return false;
+    if (window.getCardRole(acc) !== 'debit') return false;
+    return Boolean(window.getParentBankAccount(acc));
+  };
+
+  window.isLinkedCreditCardAccount = function(accOrId) {
+    if (!accOrId) return false;
+    const acc = (typeof accOrId === 'string')
+      ? ((window.accounts || []).find(a => a && String(a.id) === String(accOrId)) || null)
+      : accOrId;
+    if (!acc) return false;
+    if (window.getCardRole(acc) !== 'credit') return false;
+    return Boolean(window.getParentBankAccount(acc));
+  };
+
+  window.resolveCashImpactAccountId = function(accOrId) {
+    if (!accOrId) return '';
+    const acc = (typeof accOrId === 'string')
+      ? ((window.accounts || []).find(a => a && String(a.id) === String(accOrId)) || null)
+      : accOrId;
+    if (!acc) return typeof accOrId === 'string' ? accOrId : '';
+    if (window.isLinkedDebitCardAccount(acc)) {
+      const parent = window.getParentBankAccount(acc);
+      if (parent && parent.id) return String(parent.id);
+    }
+    return String(acc.id || '');
+  };
+
+  window.getDefaultSettlementAccountId = function(accOrId) {
+    if (!accOrId) return '';
+    const acc = (typeof accOrId === 'string')
+      ? ((window.accounts || []).find(a => a && String(a.id) === String(accOrId)) || null)
+      : accOrId;
+    if (!acc) return typeof accOrId === 'string' ? accOrId : '';
+    if (window.isLinkedCreditCardAccount(acc) || window.isLinkedDebitCardAccount(acc)) {
+      const parent = window.getParentBankAccount(acc);
+      if (parent && parent.id) return String(parent.id);
+    }
+    return String(acc.id || '');
+  };
+
+  window.formatLinkedParentShortName = function(parentAcc) {
+    if (!parentAcc) return '';
+    const nick = String(parentAcc.nickname || '').trim();
+    if (nick) return nick;
+    const bankStr = String(parentAcc.bank || '').trim();
+    if (bankStr) {
+      const parenMatch = bankStr.match(/\(([^)]{2,12})\)\s*$/);
+      if (parenMatch && parenMatch[1]) return parenMatch[1].trim();
+      return bankStr.length > 18 ? bankStr.slice(0, 18).trim() : bankStr;
+    }
+    return String(parentAcc.label || '').trim();
+  };
+
+  window.formatAccountOptionLabel = function(acc, isAr) {
+    if (!acc) return '';
+    const l4Digits = (acc.last4 && /^\d{4}$/.test(String(acc.last4))) ? String(acc.last4) : '';
+    const l4 = l4Digits ? ` (•••• ${l4Digits})` : '';
+    if (window.isLinkedDebitCardAccount(acc)) {
+      const parent = window.getParentBankAccount(acc);
+      const shortParent = window.formatLinkedParentShortName(parent) || (isAr ? 'البنك' : 'Bank');
+      const roleLbl = isAr ? 'خصم' : 'Debit';
+      return `${window.accountIcon ? window.accountIcon(acc.type) : '💳'} ${shortParent} · ${roleLbl}${l4}`;
+    }
+    return `${window.accountIcon ? window.accountIcon(acc.type) : '💳'} ${String(acc.label || '')}${l4}`;
+  };
+
   window.isCreditCardAccount = function(accOrId) {
     if (!accOrId) return false;
     let acc = null;
@@ -979,6 +1111,7 @@ function fpLocalDateKey(date) {
       acc = accOrId;
     }
     if (!acc) return false;
+    if (window.getCardRole(acc) === 'debit') return false;
     if (String(acc.type || '').toLowerCase() === 'credit') return true;
     const typeLower = String(acc.type || '').toLowerCase();
     const text = [acc.mode, acc.accountSubtype, acc.kind, acc.label].filter(Boolean).join(' ');
@@ -1070,11 +1203,38 @@ function fpLocalDateKey(date) {
       if (Number.isFinite(n) && n >= 1 && n <= 180) gracePeriodDays = n;
     }
 
-    acc.supportsRevolvingLimit = supportsRevolvingLimit;
-    acc.creditLimit = supportsRevolvingLimit ? creditLimit : (rawLimit !== undefined && rawLimit !== null && rawLimit !== '' ? creditLimit : 0);
-    acc.statementDay = statementDay;
-    acc.paymentDueDaysAfterStatement = paymentDueDaysAfterStatement;
-    acc.gracePeriodDays = gracePeriodDays;
+    const rawParentId = String(acc.parentAccountId ?? acc.parent_account_id ?? '').trim();
+    const parentAccountId = (rawParentId && rawParentId !== String(acc.id || '')) ? rawParentId : null;
+    const rawCardRole = acc.cardRole ?? acc.card_role;
+    let cardRole = window.normalizeCardRoleValue(rawCardRole);
+    if (!cardRole) {
+      const accTypeLower = String(acc.type || '').toLowerCase();
+      if (accTypeLower === 'credit') {
+        cardRole = 'credit';
+      } else if (accTypeLower === 'card') {
+        const modeLower = String(acc.mode || '').trim().toLowerCase();
+        if (modeLower === 'debit') cardRole = 'debit';
+        else if (modeLower === 'credit') cardRole = 'credit';
+      }
+    }
+    const isLinkedDebitMeta = Boolean(parentAccountId && cardRole === 'debit');
+
+    acc.parentAccountId = parentAccountId;
+    acc.cardRole = cardRole;
+    if (isLinkedDebitMeta) {
+      acc.supportsRevolvingLimit = false;
+      acc.creditLimit = 0;
+      acc.statementDay = null;
+      acc.paymentDueDaysAfterStatement = null;
+      acc.gracePeriodDays = null;
+      acc.initialBalance = 0;
+    } else {
+      acc.supportsRevolvingLimit = supportsRevolvingLimit;
+      acc.creditLimit = supportsRevolvingLimit ? creditLimit : (rawLimit !== undefined && rawLimit !== null && rawLimit !== '' ? creditLimit : 0);
+      acc.statementDay = statementDay;
+      acc.paymentDueDaysAfterStatement = paymentDueDaysAfterStatement;
+      acc.gracePeriodDays = gracePeriodDays;
+    }
     return acc;
   };
 
@@ -1154,6 +1314,9 @@ function fpLocalDateKey(date) {
 
     const acc = _resolveAccountObj(accOrId || txn.paymentMethodId || txn.accountId);
     if (acc) {
+      if (window.isLinkedDebitCardAccount && window.isLinkedDebitCardAccount(acc)) {
+        return false;
+      }
       const accModeLower = String(acc.mode || '').trim().toLowerCase();
       if (accModeLower === 'debit' || accModeLower === 'prepaid') {
         return false;
@@ -1307,6 +1470,22 @@ function fpLocalDateKey(date) {
   window.computeAccountRevolvingLimit = function(accOrId, refDateOverride) {
     const acc = _resolveAccountObj(accOrId);
     if (!acc) {
+      return {
+        supportsRevolvingLimit: false,
+        creditLimit: 0,
+        usedLimit: 0,
+        availableLimit: 0,
+        installmentUsed: 0,
+        directCreditUsed: 0,
+        statementDay: null,
+        paymentDueDaysAfterStatement: null,
+        gracePeriodDays: null,
+        urgentCharge: null,
+        directCharges: []
+      };
+    }
+
+    if (window.isLinkedDebitCardAccount && window.isLinkedDebitCardAccount(acc)) {
       return {
         supportsRevolvingLimit: false,
         creditLimit: 0,
@@ -1643,7 +1822,19 @@ function fpLocalDateKey(date) {
 
   window.normalizeTransactionPaymentAccount = function(t) {
     if (!t || typeof t !== 'object') return t;
-    const accId = String(t.paymentMethodId || t.accountId || '').trim();
+    let accId = String(t.paymentMethodId || t.accountId || '').trim();
+    const linkedDebitAcc = (accId && typeof window.isLinkedDebitCardAccount === 'function' && window.isLinkedDebitCardAccount(accId))
+      ? ((window.accounts || []).find(a => a && String(a.id) === accId) || null)
+      : null;
+    if (linkedDebitAcc && typeof window.getParentBankAccount === 'function') {
+      const parentBank = window.getParentBankAccount(linkedDebitAcc);
+      if (parentBank && parentBank.id) {
+        t.paymentCardId = linkedDebitAcc.id;
+        if (!t.paymentMethod) t.paymentMethod = 'debit_card';
+        if (!t.chargeMode) t.chargeMode = 'debit';
+        accId = String(parentBank.id);
+      }
+    }
     t.accountId = accId;
     t.paymentMethodId = accId;
     if (t.status !== 'pending' && t.status !== 'pending_confirmation' && t.status !== 'confirmed') {
@@ -4597,7 +4788,8 @@ function fpLocalDateKey(date) {
     const explicitStatus = (safeInput.status === 'pending' || safeInput.status === 'pending_confirmation' || safeInput.status === 'confirmed') ? safeInput.status : '';
     const resolvedPurchaseMode = safeInput.purchaseMode || (safeInput.installmentPlanId ? 'installment' : 'direct');
     const explicitChargeMode = String(safeInput.chargeMode || safeInput.cardMode || '').trim().toLowerCase();
-    const isDebitChargeMode = explicitChargeMode === 'debit' || explicitChargeMode === 'cash' || explicitChargeMode === 'direct_debit';
+    const isLinkedDebitCard = Boolean(typeof window.isLinkedDebitCardAccount === 'function' && window.isLinkedDebitCardAccount(mainAccountId));
+    const isDebitChargeMode = isLinkedDebitCard || explicitChargeMode === 'debit' || explicitChargeMode === 'cash' || explicitChargeMode === 'direct_debit';
     const isCcAccount = Boolean(
       (safeInput.type || 'expense') === 'expense' &&
       resolvedPurchaseMode === 'direct' &&
@@ -4696,6 +4888,8 @@ function fpLocalDateKey(date) {
         ...(mainTxn.thresholdDays ? { thresholdDays: mainTxn.thresholdDays } : {}),
         accountId: mainTxn.accountId || '',
         paymentMethodId: mainTxn.paymentMethodId || mainTxn.accountId || '',
+        ...(mainTxn.paymentCardId ? { paymentCardId: mainTxn.paymentCardId } : {}),
+        ...(mainTxn.paymentMethod ? { paymentMethod: mainTxn.paymentMethod } : {}),
         orderGroupId: orderGroupId,
         isOrderFee: true,
         linkedMainTxnId: mainTxn.id,
@@ -4730,6 +4924,8 @@ function fpLocalDateKey(date) {
         purchaseMode: 'direct',
         accountId: mainTxn.accountId || '',
         paymentMethodId: mainTxn.paymentMethodId || mainTxn.accountId || '',
+        ...(mainTxn.paymentCardId ? { paymentCardId: mainTxn.paymentCardId } : {}),
+        ...(mainTxn.paymentMethod ? { paymentMethod: mainTxn.paymentMethod } : {}),
         transferGroupId: groupId,
         isInstaPayFee: true,
         ...(extraOrderOpts && extraOrderOpts.isCollectionFee ? { isCollectionFee: true } : {}),
@@ -8749,7 +8945,11 @@ function fpLocalDateKey(date) {
     if (remEl) remEl.textContent = `${isAr ? 'المتبقي' : 'Remaining'}: EGP ${rem.toFixed(2)}`;
     if (amtEl) amtEl.value = suggested > 0 ? suggested.toFixed(2) : '';
     if (dateEl) dateEl.value = window.toLocalIsoDate(new Date());
-    if (accEl && (plan.paymentMethodId || plan.accountId)) accEl.value = plan.paymentMethodId || plan.accountId;
+    const planAccId = plan.paymentMethodId || plan.accountId || '';
+    const defaultPlanPayAcc = (typeof window.getDefaultSettlementAccountId === 'function')
+      ? window.getDefaultSettlementAccountId(planAccId)
+      : planAccId;
+    if (accEl && defaultPlanPayAcc) accEl.value = defaultPlanPayAcc;
     if (feeEl) {
       const prefCollFee = window.computeCollectionFeeAmount(suggested, plan.collectionFee, plan.collectionFeeMode);
       feeEl.value = prefCollFee > 0 ? prefCollFee.toFixed(2) : '';
@@ -8830,7 +9030,11 @@ function fpLocalDateKey(date) {
     }
     if (amtEl) amtEl.value = (ccBal ? ccBal.unpaidAmount : (parseFloat(txn.amount) || 0)).toFixed(2);
     if (dateEl) dateEl.value = window.toLocalIsoDate(new Date());
-    if (accEl && (txn.paymentMethodId || txn.accountId)) accEl.value = txn.paymentMethodId || txn.accountId;
+    const rawTxnAccId = txn.paymentMethodId || txn.accountId || '';
+    const defaultSettleAccId = (isDirectCc && typeof window.getDefaultSettlementAccountId === 'function')
+      ? window.getDefaultSettlementAccountId(rawTxnAccId)
+      : (txn.paymentCardId || rawTxnAccId);
+    if (accEl && defaultSettleAccId) accEl.value = defaultSettleAccId;
     if (feeEl) {
       const prefCollFee = plan ? window.computeCollectionFeeAmount(parseFloat(txn.amount) || 0, plan.collectionFee, plan.collectionFeeMode) : 0;
       feeEl.value = prefCollFee > 0 ? prefCollFee.toFixed(2) : '';
@@ -8863,12 +9067,20 @@ function fpLocalDateKey(date) {
       ? window.getDirectCreditChargeBalances(txn)
       : null;
 
+    const origTxnAcc = txn.paymentMethodId || txn.accountId || '';
+    const defaultSettleAcc = (isDirectCc && typeof window.getDefaultSettlementAccountId === 'function')
+      ? window.getDefaultSettlementAccountId(origTxnAcc)
+      : origTxnAcc;
+
     if (isDirectCc && overrides.isPartialOrBillSettlement && ccBalBefore && overrides.amount !== undefined) {
       const requestedPay = Math.round((parseFloat(overrides.amount) || 0) * 100) / 100;
       if (requestedPay > 0 && requestedPay + 0.005 < ccBalBefore.unpaidAmount) {
+        const resolvedPartialAcc = (typeof window.resolveCashImpactAccountId === 'function')
+          ? window.resolveCashImpactAccountId(overrides.accountId || defaultSettleAcc)
+          : (overrides.accountId || defaultSettleAcc);
         window.recordDirectCreditChargeSettlement(txnId, requestedPay, {
           date: paidDate,
-          accountId: overrides.accountId || txn.paymentMethodId || txn.accountId || ''
+          accountId: resolvedPartialAcc
         });
         return txn;
       }
@@ -8877,9 +9089,15 @@ function fpLocalDateKey(date) {
     const nextAmt = (overrides.amount !== undefined && Number.isFinite(parseFloat(overrides.amount)) && parseFloat(overrides.amount) > 0)
       ? Math.round(parseFloat(overrides.amount) * 100) / 100
       : origCcAmt;
-    const nextAcc = (overrides.accountId !== undefined && overrides.accountId !== '')
+    const chosenAcc = (overrides.accountId !== undefined && overrides.accountId !== '')
       ? overrides.accountId
-      : (txn.paymentMethodId || txn.accountId || '');
+      : defaultSettleAcc;
+    let nextAcc = chosenAcc;
+    if (typeof window.isLinkedDebitCardAccount === 'function' && window.isLinkedDebitCardAccount(chosenAcc)) {
+      txn.paymentCardId = chosenAcc;
+      txn.paymentMethod = txn.paymentMethod || 'debit_card';
+      nextAcc = window.resolveCashImpactAccountId(chosenAcc);
+    }
 
     txn.status = 'confirmed';
     txn.confirmedAt = new Date().toISOString();
@@ -8893,6 +9111,10 @@ function fpLocalDateKey(date) {
           accountId: nextAcc,
           appliedAt: new Date().toISOString()
         });
+      }
+      if (origTxnAcc && nextAcc && nextAcc !== origTxnAcc) {
+        if (!txn.paymentCardId) txn.paymentCardId = origTxnAcc;
+        txn.settledFromAccountId = nextAcc;
       }
       txn.originalAmount = origCcAmt;
       txn.settledAmount = origCcAmt;
@@ -13290,7 +13512,10 @@ function fpLocalDateKey(date) {
       }
       if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
       const expAccSel = document.getElementById('edit-expense-account');
-      if (expAccSel && txnAccId) expAccSel.value = txnAccId;
+      const expSelectedAcc = (txn.paymentCardId && (window.accounts || []).some(a => a && a.id === txn.paymentCardId && window.isLinkedDebitCardAccount && window.isLinkedDebitCardAccount(a)))
+        ? txn.paymentCardId
+        : txnAccId;
+      if (expAccSel && expSelectedAcc) expAccSel.value = expSelectedAcc;
 
       const feeInput = document.getElementById('edit-expense-instapay-fee');
       const editIpCb = document.getElementById('edit-expense-use-instapay');
@@ -13486,7 +13711,10 @@ function fpLocalDateKey(date) {
       document.getElementById('edit-income-desc').value = txn.description || '';
       if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
       const incAccSel = document.getElementById('edit-income-account');
-      if (incAccSel && txnAccId) incAccSel.value = txnAccId;
+      const incSelectedAcc = (txn.paymentCardId && (window.accounts || []).some(a => a && a.id === txn.paymentCardId && window.isLinkedDebitCardAccount && window.isLinkedDebitCardAccount(a)))
+        ? txn.paymentCardId
+        : txnAccId;
+      if (incAccSel && incSelectedAcc) incAccSel.value = incSelectedAcc;
 
       if (typeof window.resetIncomingScopeFields === 'function') {
         window.resetIncomingScopeFields('edit');
@@ -13622,8 +13850,17 @@ function fpLocalDateKey(date) {
       txn.icon = window.getCategoryIcon ? window.getCategoryIcon(cleanCat, txn.icon) : '🏷️';
       txn.amount = Math.round(amount * 100) / 100;
       txn.description = safeDesc;
-      txn.accountId = accountId;
-      txn.paymentMethodId = accountId;
+      if (typeof window.isLinkedDebitCardAccount === 'function' && window.isLinkedDebitCardAccount(accountId)) {
+        txn.paymentCardId = accountId;
+        txn.paymentMethod = txn.paymentMethod || 'debit_card';
+        const resolvedParentId = window.resolveCashImpactAccountId(accountId);
+        txn.accountId = resolvedParentId;
+        txn.paymentMethodId = resolvedParentId;
+      } else {
+        if (!txn.settledFromAccountId) delete txn.paymentCardId;
+        txn.accountId = accountId;
+        txn.paymentMethodId = accountId;
+      }
       const statusSel = document.getElementById('edit-expense-status');
       const dueDateIn = document.getElementById('edit-expense-due-date');
       const wasDirectCc = typeof window.isDirectCreditCharge === 'function' && window.isDirectCreditCharge(txn);
@@ -14187,8 +14424,17 @@ function fpLocalDateKey(date) {
 
       txn.date = date;
       txn.amount = Math.round(amount * 100) / 100;
-      txn.accountId = accountId;
-      txn.paymentMethodId = accountId;
+      if (typeof window.isLinkedDebitCardAccount === 'function' && window.isLinkedDebitCardAccount(accountId)) {
+        txn.paymentCardId = accountId;
+        txn.paymentMethod = txn.paymentMethod || 'debit_card';
+        const resolvedParentId = window.resolveCashImpactAccountId(accountId);
+        txn.accountId = resolvedParentId;
+        txn.paymentMethodId = resolvedParentId;
+      } else {
+        delete txn.paymentCardId;
+        txn.accountId = accountId;
+        txn.paymentMethodId = accountId;
+      }
       txn.transferDirection = 'incoming';
 
       if (incPayload.incomingScope === 'another_workspace') {
@@ -16295,7 +16541,7 @@ function fpLocalDateKey(date) {
         if (r.isTransfer) {
           return r.fromId === filterAccount || r.toId === filterAccount;
         }
-        return (r.paymentMethodId || r.accountId || '') === filterAccount;
+        return (r.paymentMethodId || r.accountId || '') === filterAccount || (r.paymentCardId || '') === filterAccount;
       });
     }
     if (searchVal) {
@@ -16399,10 +16645,14 @@ function fpLocalDateKey(date) {
         const displayCat = window.getCategoryDisplayLabel ? window.getCategoryDisplayLabel(cleanCat) : cleanCat;
         const displaySub = r.subcategory ? (window.getSubcategoryDisplayLabel ? window.getSubcategoryDisplayLabel(r.subcategory, cleanCat) : r.subcategory) : '';
         const rAccId = r.paymentMethodId || r.accountId || '';
-        const acc = (window.accounts || []).find(a => a.id === rAccId);
-        const accLabel = acc
-          ? `${window.accountIcon ? window.accountIcon(acc.type) : '💳'} ${window.escapeHtml(acc.label)}`
-          : (rAccId ? `💳 ${window.escapeHtml(rAccId)}` : '<span class="text-slate-400 font-normal">—</span>');
+        const rCardId = r.paymentCardId || '';
+        const acc = (window.accounts || []).find(a => a && a.id === rAccId);
+        const cardAcc = rCardId ? (window.accounts || []).find(a => a && a.id === rCardId) : null;
+        const accLabel = (cardAcc && typeof window.isLinkedDebitCardAccount === 'function' && window.isLinkedDebitCardAccount(cardAcc))
+          ? `<span title="${window.escapeHtml(acc ? `${isAr ? 'الرصيد الرئيسي:' : 'Main balance:'} ${acc.label}` : '')}">${window.escapeHtml(window.formatAccountOptionLabel(cardAcc, isAr))}</span>`
+          : (acc
+            ? `${window.accountIcon ? window.accountIcon(acc.type) : '💳'} ${window.escapeHtml(acc.label)}`
+            : (rAccId ? `💳 ${window.escapeHtml(rAccId)}` : '<span class="text-slate-400 font-normal">—</span>'));
         const safeRowId = window.escapeHtml(r.id);
 
         const isPending = window.isPendingTransaction(r);

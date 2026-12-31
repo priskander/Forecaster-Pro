@@ -698,8 +698,20 @@
     const isSettled = t => (typeof window.isSettledTransaction === 'function') ? window.isSettledTransaction(t) : (!t || (String(t.status || '').toLowerCase() !== 'pending' && String(t.status || '').toLowerCase() !== 'pending_confirmation'));
     const isAccounted = t => (typeof window.isLedgerAccountedTransaction === 'function') ? window.isLedgerAccountedTransaction(t) : (isSettled(t) && !t.isHandoffClearing);
     const isAr = (typeof window.getAppLanguageSafe === 'function' && window.getAppLanguageSafe() === 'ar');
-    const data = (window.accounts || []).map(acc => {
-      const matchAcc = (t) => (t.paymentMethodId || t.accountId || '') === acc.id;
+    const allAccs = Array.isArray(window.accounts) ? window.accounts : [];
+    const isLinkedDebit = (a) => (typeof window.isLinkedDebitCardAccount === 'function')
+      ? window.isLinkedDebitCardAccount(a)
+      : false;
+    const data = allAccs.filter(acc => acc && !isLinkedDebit(acc)).map(acc => {
+      const childDebitIds = new Set(
+        allAccs
+          .filter(c => c && isLinkedDebit(c) && String(c.parentAccountId ?? c.parent_account_id ?? '').trim() === String(acc.id))
+          .map(c => c.id)
+      );
+      const matchAcc = (t) => {
+        const tid = (t.paymentMethodId || t.accountId || '');
+        return tid === acc.id || childDebitIds.has(tid);
+      };
       const income = (window.transactions || []).filter(t => t && isAccounted(t) && t.type === 'income' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
       const expense = (window.transactions || []).filter(t => t && isAccounted(t) && t.type === 'expense' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
       const transfersIn = (window.accountTransfers || []).filter(tr => tr.toId === acc.id).reduce((s, tr) => s + parseFloat(tr.amount || 0), 0);
@@ -981,6 +993,27 @@
       out.paymentDueDaysAfterStatement = (Number.isFinite(pdd) && pdd >= 0 && pdd <= 120) ? pdd : (out.statementDay !== null ? 25 : null);
       const gd = parseInt(String(out.gracePeriodDays ?? out.grace_period_days ?? '').trim(), 10);
       out.gracePeriodDays = (Number.isFinite(gd) && gd >= 1 && gd <= 180) ? gd : null;
+      const rawPid = String(out.parentAccountId ?? out.parent_account_id ?? '').trim();
+      out.parentAccountId = (rawPid && rawPid !== String(out.id || '')) ? rawPid : null;
+      const rawRole = String(out.cardRole ?? out.card_role ?? '').trim().toLowerCase();
+      if (rawRole === 'debit' || rawRole === 'credit') {
+        out.cardRole = rawRole;
+      } else if (String(out.type || '').toLowerCase() === 'credit') {
+        out.cardRole = 'credit';
+      } else if (String(out.type || '').toLowerCase() === 'card') {
+        const m = String(out.mode || '').trim().toLowerCase();
+        out.cardRole = (m === 'debit' || m === 'credit') ? m : null;
+      } else {
+        out.cardRole = null;
+      }
+      if (out.parentAccountId && out.cardRole === 'debit') {
+        out.supportsRevolvingLimit = false;
+        out.creditLimit = 0;
+        out.statementDay = null;
+        out.paymentDueDaysAfterStatement = null;
+        out.gracePeriodDays = null;
+        out.initialBalance = 0;
+      }
     }
 
     out.pciCompliant = true;
@@ -1214,10 +1247,74 @@
     }
   };
 
+  window.populateParentBankAccountOptions = function(excludeId) {
+    const sel = document.getElementById('account-parent-bank');
+    if (!sel) return;
+    const isAr = (typeof window.getAppLanguageSafe === 'function' && window.getAppLanguageSafe() === 'ar');
+    const currentVal = sel.value;
+    const excl = String(excludeId ?? editingAccountId ?? '').trim();
+    const bankAccs = (Array.isArray(window.accounts) ? window.accounts : []).filter(a => {
+      if (!a || !a.id) return false;
+      if (excl && String(a.id) === excl) return false;
+      const t = String(a.type || '').toLowerCase();
+      return t === 'bank_account' || t === 'bank';
+    });
+    const noneLabel = isAr ? 'بدون ربط (مستقل)' : 'None (Standalone)';
+    let html = `<option value="">${escHtml(noneLabel)}</option>`;
+    bankAccs.forEach(b => {
+      const l4 = (b.last4 && /^\d{4}$/.test(String(b.last4))) ? ` (•••• ${b.last4})` : '';
+      html += `<option value="${escHtml(b.id)}">🏦 ${escHtml(b.label || b.bank || b.id)}${l4}</option>`;
+    });
+    if (sel.innerHTML !== html) {
+      sel.innerHTML = html;
+      if (currentVal && bankAccs.some(b => String(b.id) === String(currentVal))) {
+        sel.value = currentVal;
+      } else {
+        sel.value = '';
+      }
+    } else if (sel.options && sel.options.length > 0 && sel.options[0].value === '') {
+      sel.options[0].textContent = noneLabel;
+    }
+  };
+
   window.toggleAccountRevolvingLimitFields = function() {
+    const typeVal = document.getElementById('account-type')?.value || 'general';
+    const modeVal = String(document.getElementById('account-card-mode')?.value || 'Debit').trim().toLowerCase();
+    const parentWrap = document.getElementById('account-parent-link-wrap');
+    const parentSel = document.getElementById('account-parent-bank');
+    const helperEl = document.getElementById('account-linked-debit-helper');
+    const revSection = document.getElementById('account-revolving-limit-section');
     const revCb = document.getElementById('account-supports-revolving-limit');
     const revFields = document.getElementById('account-revolving-limit-fields');
-    if (revFields && revCb) {
+
+    const isCardLinkEligible = typeVal === 'card' && (modeVal === 'debit' || modeVal === 'credit');
+    if (parentWrap) {
+      parentWrap.classList.toggle('hidden', !isCardLinkEligible);
+    }
+    if (isCardLinkEligible && typeof window.populateParentBankAccountOptions === 'function') {
+      window.populateParentBankAccountOptions(editingAccountId);
+    }
+    const selectedParentId = (isCardLinkEligible && parentSel) ? String(parentSel.value || '').trim() : '';
+    const isLinkedDebit = isCardLinkEligible && modeVal === 'debit' && Boolean(selectedParentId);
+
+    if (helperEl) {
+      const isAr = (typeof window.getAppLanguageSafe === 'function' && window.getAppLanguageSafe() === 'ar');
+      helperEl.textContent = isAr
+        ? 'يستخدم رصيد الحساب البنكي المرتبط مباشرة.'
+        : 'Uses the linked bank account balance directly.';
+      helperEl.classList.toggle('hidden', !isLinkedDebit);
+    }
+
+    if (revSection) {
+      revSection.classList.toggle('hidden', isLinkedDebit);
+      revSection.querySelectorAll('input, select').forEach(el => {
+        el.disabled = isLinkedDebit;
+      });
+    }
+    if (isLinkedDebit) {
+      if (revCb) revCb.checked = false;
+      if (revFields) revFields.classList.add('hidden');
+    } else if (revFields && revCb) {
       revFields.classList.toggle('hidden', !revCb.checked);
     }
   };
@@ -1408,7 +1505,22 @@
     const nowIso = new Date().toISOString();
     const instapayLinked = Boolean(document.getElementById('account-instapay-linked')?.checked) || /instapay|\bipn\b/i.test(`${provider} ${label}`);
 
-    const supportsRevolvingLimit = Boolean(document.getElementById('account-supports-revolving-limit')?.checked);
+    const modeLowerForLink = String(mode || '').trim().toLowerCase();
+    const cardRole = (type === 'card' && (modeLowerForLink === 'debit' || modeLowerForLink === 'credit'))
+      ? modeLowerForLink
+      : null;
+    const rawParentBankId = (cardRole !== null)
+      ? String(document.getElementById('account-parent-bank')?.value || '').trim()
+      : '';
+    const validParentBank = rawParentBankId
+      ? (window.accounts || []).find(a => a && String(a.id) === rawParentBankId && String(a.id) !== String(editingAccountId || '') && (String(a.type || '').toLowerCase() === 'bank_account' || String(a.type || '').toLowerCase() === 'bank'))
+      : null;
+    const parentAccountId = validParentBank ? String(validParentBank.id) : null;
+    const isLinkedDebitCard = Boolean(cardRole === 'debit' && parentAccountId);
+
+    const supportsRevolvingLimit = isLinkedDebitCard
+      ? false
+      : Boolean(document.getElementById('account-supports-revolving-limit')?.checked);
     const rawCreditLimit = document.getElementById('account-credit-limit')?.value;
     const parsedCreditLimit = (rawCreditLimit !== undefined && rawCreditLimit !== null && String(rawCreditLimit).trim() !== '')
       ? (typeof window.parseAccountRevolvingNumber === 'function'
@@ -1455,7 +1567,7 @@
         return;
       }
       gracePeriodDays = gd;
-    } else if (supportsRevolvingLimit && type === 'card' && String(mode).toLowerCase() === 'credit') {
+    } else if (supportsRevolvingLimit && type === 'card' && modeLowerForLink === 'credit') {
       gracePeriodDays = 55;
     }
 
@@ -1481,11 +1593,14 @@
         kind,
         last4: rawLast4,
         instapayLinked,
+        parentAccountId,
+        cardRole,
         supportsRevolvingLimit,
         creditLimit,
         statementDay,
         paymentDueDaysAfterStatement,
         gracePeriodDays,
+        ...(isLinkedDebitCard ? { initialBalance: 0 } : {}),
         updatedAt: nowIso
       };
     } else {
@@ -1503,6 +1618,8 @@
         kind,
         last4: rawLast4,
         instapayLinked,
+        parentAccountId,
+        cardRole,
         supportsRevolvingLimit,
         creditLimit,
         statementDay,
@@ -1564,6 +1681,8 @@
       const el = document.getElementById(fid);
       if (el) el.value = '';
     });
+    const parentSelReset = document.getElementById('account-parent-bank');
+    if (parentSelReset) parentSelReset.value = '';
     if (typeSelect) typeSelect.value = 'general';
     const subtypeSelect = document.getElementById('account-bank-subtype');
     if (subtypeSelect) subtypeSelect.value = 'Current';
@@ -1697,6 +1816,16 @@
     if (pddElEdit) pddElEdit.value = (revDueDays !== null && revDueDays !== undefined && revDueDays !== '') ? String(revDueDays) : '';
     const gdElEdit = document.getElementById('account-grace-period-days');
     if (gdElEdit) gdElEdit.value = (revGraceDays !== null && revGraceDays !== undefined && revGraceDays !== '') ? String(revGraceDays) : '';
+    if (typeof window.populateParentBankAccountOptions === 'function') {
+      window.populateParentBankAccountOptions(acc.id);
+    }
+    const parentSelEdit = document.getElementById('account-parent-bank');
+    if (parentSelEdit) {
+      const savedParent = String(acc.parentAccountId ?? acc.parent_account_id ?? '').trim();
+      parentSelEdit.value = (savedParent && Array.from(parentSelEdit.options).some(o => o.value === savedParent))
+        ? savedParent
+        : '';
+    }
     if (typeof window.toggleAccountRevolvingLimitFields === 'function') window.toggleAccountRevolvingLimitFields();
 
     const submitBtn = document.querySelector('#account-form button[type="submit"]');
@@ -1722,6 +1851,8 @@
       const el = document.getElementById(fid);
       if (el) el.value = '';
     });
+    const parentSelCancel = document.getElementById('account-parent-bank');
+    if (parentSelCancel) parentSelCancel.value = '';
     if (typeof window.toggleAccountRevolvingLimitFields === 'function') window.toggleAccountRevolvingLimitFields();
     const typeSelect = document.getElementById('account-type');
     if (typeSelect) typeSelect.value = 'general';
@@ -1755,16 +1886,27 @@
 
     const txnCount = (window.transactions || []).filter(t => (t.paymentMethodId || t.accountId || '') === id).length;
     const transferCount = (window.accountTransfers || []).filter(tr => tr.fromId === id || tr.toId === id).length;
+    const linkedChildren = (window.accounts || []).filter(a => a && a.id !== id && String(a.parentAccountId ?? a.parent_account_id ?? '').trim() === String(id));
 
     let confirmMsg = `Delete payment account "${acc.label}"?`;
     if (txnCount > 0 || transferCount > 0) {
       confirmMsg += `\n\nNotice: This account is referenced in ${txnCount} transaction(s) and ${transferCount} transfer(s).`;
     }
+    if (linkedChildren.length > 0) {
+      confirmMsg += `\n\nNotice: ${linkedChildren.length} linked card(s) will be unlinked and kept as standalone accounts.`;
+    }
 
     const confirmed = confirm(confirmMsg);
     if (!confirmed) return;
 
-    window.accounts = (window.accounts || []).filter(a => a.id !== id);
+    window.accounts = (window.accounts || [])
+      .filter(a => a.id !== id)
+      .map(a => {
+        if (a && String(a.parentAccountId ?? a.parent_account_id ?? '').trim() === String(id)) {
+          return { ...a, parentAccountId: null };
+        }
+        return a;
+      });
 
     if (Array.isArray(window.transactions)) {
       window.transactions.forEach(t => {
@@ -2301,8 +2443,75 @@
         return isAr ? 'رصيد عام' : 'General Balance';
       };
 
-      cardsContainer.innerHTML = accounts.map(acc => {
-        const matchAcc = (t) => (t.paymentMethodId || t.accountId || '') === acc.id;
+      const isLinkedDebit = (a) => (typeof window.isLinkedDebitCardAccount === 'function')
+        ? window.isLinkedDebitCardAccount(a)
+        : false;
+      const getParentBank = (a) => (typeof window.getParentBankAccount === 'function')
+        ? window.getParentBankAccount(a)
+        : null;
+      const getRole = (a) => (typeof window.getCardRole === 'function')
+        ? window.getCardRole(a)
+        : null;
+
+      const childrenByParent = new Map();
+      const topLevelAccounts = [];
+      accounts.forEach(acc => {
+        if (!acc) return;
+        const parent = getParentBank(acc);
+        const role = getRole(acc);
+        if (parent && (role === 'debit' || role === 'credit')) {
+          if (!childrenByParent.has(parent.id)) childrenByParent.set(parent.id, []);
+          childrenByParent.get(parent.id).push(acc);
+        } else {
+          topLevelAccounts.push(acc);
+        }
+      });
+
+      const renderLinkedDebitSubRow = (cardAcc) => {
+        const hasValidLast4 = cardAcc.last4 && /^\d{4}$/.test(String(cardAcc.last4));
+        const modeLower = String(cardAcc.mode || 'Debit').trim().toLowerCase();
+        const roleLbl = modeLower === 'prepaid'
+          ? (isAr ? 'مسبقة الدفع' : 'Prepaid')
+          : (isAr ? 'خصم' : 'Debit');
+        const last4Frag = hasValidLast4
+          ? `<span data-privacy-field="pii" dir="ltr">•••• ${escHtml(cardAcc.last4)}</span>`
+          : '';
+        const linkedText = isAr ? 'مرتبط بالرصيد الرئيسي' : 'Linked to main balance';
+        const summaryParts = [roleLbl];
+        if (last4Frag) summaryParts.push(last4Frag);
+        const fullTitle = [cardAcc.label || roleLbl, linkedText].filter(Boolean).join(' · ');
+
+        return `
+          <div class="registered-account-row registered-account-row--linked-debit" data-account-id="${escHtml(cardAcc.id)}" data-parent-account-id="${escHtml(cardAcc.parentAccountId || '')}">
+            <div class="registered-account-row__compact-line">
+              <span class="registered-account-row__compact-text" title="${escHtml(fullTitle)}">
+                <span class="registered-account-row__branch-glyph" aria-hidden="true">↳</span>
+                <span class="registered-account-row__compact-label">${summaryParts.join(' ')} · ${escHtml(linkedText)}</span>
+              </span>
+              <div class="registered-account-row__compact-actions">
+                <button type="button" onclick="window.editAccount('${escHtml(cardAcc.id)}', event)" class="registered-account-row__action-btn registered-account-row__action-btn--edit" title="${isAr ? 'تعديل البطاقة' : 'Edit Card'}">
+                  <span aria-hidden="true">✏️</span>
+                </button>
+                <button type="button" onclick="window.deleteAccount('${escHtml(cardAcc.id)}', event)" class="registered-account-row__action-btn registered-account-row__action-btn--delete" title="${isAr ? 'حذف البطاقة' : 'Delete Card'}">
+                  <span aria-hidden="true">🗑️</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      };
+
+      const renderStandardOrRevolvingRow = (acc, opts = {}) => {
+        const isNestedCredit = Boolean(opts.isNestedCredit);
+        const childDebitIds = new Set(
+          (childrenByParent.get(acc.id) || [])
+            .filter(c => c && isLinkedDebit(c))
+            .map(c => c.id)
+        );
+        const matchAcc = (t) => {
+          const tid = (t.paymentMethodId || t.accountId || '');
+          return tid === acc.id || childDebitIds.has(tid);
+        };
         const income = (window.transactions || []).filter(t => t && isAccounted(t) && t.type === 'income' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
         const expense = (window.transactions || []).filter(t => t && isAccounted(t) && t.type === 'expense' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
         const pendingCommitments = (window.transactions || []).filter(t => t && isPending(t) && t.type === 'expense' && matchAcc(t)).reduce((s, t) => s + parseFloat(t.amount || 0), 0);
@@ -2375,6 +2584,8 @@
             };
 
         const showRevolvingSummary = Boolean(revLimit && revLimit.supportsRevolvingLimit === true);
+        const nestedClass = isNestedCredit ? ' registered-account-row--linked-credit' : '';
+        const parentAttr = isNestedCredit ? ` data-parent-account-id="${escHtml(acc.parentAccountId || '')}"` : '';
 
         if (showRevolvingSummary) {
           const safeTotal = Number.isFinite(Number(revLimit.creditLimit)) ? Number(revLimit.creditLimit) : 0;
@@ -2410,9 +2621,10 @@
           revMetaParts.push(...metaParts);
 
           return `
-            <div class="registered-account-row registered-account-row--revolving" data-account-id="${escHtml(acc.id)}">
+            <div class="registered-account-row registered-account-row--revolving${nestedClass}" data-account-id="${escHtml(acc.id)}"${parentAttr}>
               <div class="registered-account-row__line registered-account-row__line--head">
                 <div class="registered-account-row__start">
+                  ${isNestedCredit ? '<span class="registered-account-row__branch-glyph" aria-hidden="true">↳</span>' : ''}
                   ${iconHtml}
                   <span class="registered-account-row__name" title="${escHtml(rawDisplayName)}">${escHtml(displayName)}</span>
                 </div>
@@ -2442,9 +2654,10 @@
         }
 
         return `
-          <div class="registered-account-row" data-account-id="${escHtml(acc.id)}">
+          <div class="registered-account-row${nestedClass}" data-account-id="${escHtml(acc.id)}"${parentAttr}>
             <div class="registered-account-row__line">
               <div class="registered-account-row__start">
+                ${isNestedCredit ? '<span class="registered-account-row__branch-glyph" aria-hidden="true">↳</span>' : ''}
                 ${iconHtml}
                 <span class="registered-account-row__name" title="${escHtml(rawDisplayName)}">${escHtml(displayName)}</span>
               </div>
@@ -2467,6 +2680,26 @@
                   <span aria-hidden="true">🗑️</span><span>${isAr ? 'حذف' : 'Delete'}</span>
                 </button>
               </div>
+            </div>
+          </div>
+        `;
+      };
+
+      cardsContainer.innerHTML = topLevelAccounts.map(acc => {
+        const children = childrenByParent.get(acc.id) || [];
+        if (children.length === 0) {
+          return renderStandardOrRevolvingRow(acc);
+        }
+        const childrenHtml = children.map(child => (
+          isLinkedDebit(child)
+            ? renderLinkedDebitSubRow(child)
+            : renderStandardOrRevolvingRow(child, { isNestedCredit: true })
+        )).join('');
+        return `
+          <div class="registered-account-group" data-group-parent-id="${escHtml(acc.id)}">
+            ${renderStandardOrRevolvingRow(acc)}
+            <div class="registered-account-children">
+              ${childrenHtml}
             </div>
           </div>
         `;
@@ -2555,42 +2788,54 @@
     const selects = document.querySelectorAll('.payment-account-select');
     const accounts = Array.isArray(window.accounts) ? window.accounts : [];
     const selectableAccounts = accounts.filter(a => a && a.type !== 'clearing');
+    const isLinkedDebit = (a) => (typeof window.isLinkedDebitCardAccount === 'function')
+      ? window.isLinkedDebitCardAccount(a)
+      : false;
+    const transferSelectableAccounts = selectableAccounts.filter(a => !isLinkedDebit(a));
     const isAr = (typeof window.getAppLanguageSafe === 'function' && window.getAppLanguageSafe() === 'ar');
-    const baseOptionsHTML = selectableAccounts.map(a => {
+    const buildOpt = (a) => {
+      if (typeof window.formatAccountOptionLabel === 'function') {
+        return `<option value="${escHtml(a.id)}">${escHtml(window.formatAccountOptionLabel(a, isAr))}</option>`;
+      }
       const l4 = (a.last4 && /^\d{4}$/.test(String(a.last4))) ? ` (•••• ${a.last4})` : '';
       return `<option value="${escHtml(a.id)}">${window.accountIcon(a.type)} ${escHtml(a.label)}${l4}</option>`;
-    }).join('') || `<option value="">No Accounts Registered</option>`;
+    };
+    const baseOptionsHTML = selectableAccounts.map(buildOpt).join('') || `<option value="">No Accounts Registered</option>`;
+    const transferBaseOptionsHTML = transferSelectableAccounts.map(buildOpt).join('') || `<option value="">No Accounts Registered</option>`;
 
     const extGroupLabel = isAr ? 'خارجي / مساحة عمل أخرى' : 'External / Other Workspace';
     const extOptionLabel = isAr ? '🤝 خارجي / مساحة عمل أخرى / عضو' : '🤝 External / Other Workspace / Member';
-    const transferToOptionsHTML = `${baseOptionsHTML}<optgroup label="${escHtml(extGroupLabel)}"><option value="external_handoff">${extOptionLabel}</option></optgroup>`;
+    const transferToOptionsHTML = `${transferBaseOptionsHTML}<optgroup label="${escHtml(extGroupLabel)}"><option value="external_handoff">${extOptionLabel}</option></optgroup>`;
 
     selects.forEach(sel => {
       if (sel.id === 'rental-pay-account') return;
       if (document.activeElement === sel) return;
 
+      const isTransferFrom = (sel.id === 'form-transfer-from' || sel.id === 'modal-transfer-from');
       const isTransferTo = (sel.id === 'form-transfer-to' || sel.id === 'modal-transfer-to');
-      const targetHtml = isTransferTo ? transferToOptionsHTML : baseOptionsHTML;
+      const targetHtml = isTransferTo ? transferToOptionsHTML : (isTransferFrom ? transferBaseOptionsHTML : baseOptionsHTML);
+      const validPool = (isTransferTo || isTransferFrom) ? transferSelectableAccounts : selectableAccounts;
       const currentVal = sel.value;
       if (sel.innerHTML !== targetHtml) {
         sel.innerHTML = targetHtml;
         if (isTransferTo && currentVal === 'external_handoff') {
           sel.value = 'external_handoff';
-        } else if (currentVal && selectableAccounts.some(a => a.id === currentVal)) {
+        } else if (currentVal && validPool.some(a => a.id === currentVal)) {
           sel.value = currentVal;
-        } else if (isTransferTo && selectableAccounts.length > 1) {
-          sel.value = selectableAccounts[1].id;
-        } else if (selectableAccounts.length > 0) {
-          sel.value = selectableAccounts[0].id;
+        } else if (isTransferTo && validPool.length > 1) {
+          sel.value = validPool[1].id;
+        } else if (validPool.length > 0) {
+          sel.value = validPool[0].id;
         }
-      } else if (!sel.value && selectableAccounts.length > 0) {
-        sel.value = selectableAccounts[0].id;
+      } else if (!sel.value && validPool.length > 0) {
+        sel.value = validPool[0].id;
       }
     });
     if (typeof window.onTransferToChange === 'function') {
       window.onTransferToChange('form');
       window.onTransferToChange('modal');
     }
+    if (typeof window.populateParentBankAccountOptions === 'function') window.populateParentBankAccountOptions(editingAccountId);
     if (typeof window.populateRentalPayAccountSelect === 'function') window.populateRentalPayAccountSelect();
     if (typeof window.toggleExpenseInstaPayFeeVisibility === 'function') window.toggleExpenseInstaPayFeeVisibility();
     if (typeof window.toggleTransferInstaPayFeeVisibility === 'function') window.toggleTransferInstaPayFeeVisibility();
@@ -2602,11 +2847,14 @@
   window.populateAccountFilterSelect = function() {
     const filterSelectors = ['filter-account', 'filter-txn-account'];
     const accounts = Array.isArray(window.accounts) ? window.accounts : [];
-    const newHtml = `<option value="">All Accounts</option>` +
+    const isAr = (typeof window.getAppLanguageSafe === 'function' && window.getAppLanguageSafe() === 'ar');
+    const newHtml = `<option value="">${isAr ? 'كل الحسابات' : 'All Accounts'}</option>` +
       accounts.map(a => {
-        const l4 = (a.last4 && /^\d{4}$/.test(String(a.last4))) ? ` (•••• ${a.last4})` : '';
         const clTag = a.type === 'clearing' ? ' [Clearing]' : '';
-        return `<option value="${escHtml(a.id)}">${window.accountIcon(a.type)} ${escHtml(a.label)}${l4}${clTag}</option>`;
+        const text = (typeof window.formatAccountOptionLabel === 'function')
+          ? window.formatAccountOptionLabel(a, isAr)
+          : `${window.accountIcon(a.type)} ${a.label}${(a.last4 && /^\d{4}$/.test(String(a.last4))) ? ` (•••• ${a.last4})` : ''}`;
+        return `<option value="${escHtml(a.id)}">${escHtml(text)}${clTag}</option>`;
       }).join('');
 
     filterSelectors.forEach(id => {
