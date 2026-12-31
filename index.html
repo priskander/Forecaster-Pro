@@ -1145,53 +1145,101 @@
                   </div>
                 </div>
                 <div id="form-txn-inst-provider-custom-wrap" class="hidden">
-                  <input id="form-txn-inst-provider-custom" type="text" maxlength="60" placeholder="Enter custom provider name..." class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                  <input id="form-txn-inst-provider-custom" type="text" maxlength="60" placeholder="Enter custom provider name..." oninput="window.recalcUnifiedInstallmentPreview('provider')" class="w-full min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
                 </div>
                 <div id="form-txn-inst-new-fields" class="space-y-2">
-                  <div class="grid grid-cols-2 gap-2">
-                    <div>
-                      <label id="lbl-inst-total" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Total Price / Principal</label>
-                      <input id="form-txn-inst-total" type="number" min="0" step="0.01" placeholder="0.00" oninput="window.recalcUnifiedInstallmentPreview('principal')" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div class="min-w-0">
+                      <label id="lbl-inst-total" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="form-txn-inst-total">Total Amount / Principal</label>
+                      <input id="form-txn-inst-total" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcUnifiedInstallmentPreview('principal')" class="w-full min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
                     </div>
-                    <div>
-                      <label id="lbl-inst-downpayment" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Down Payment Paid (EGP)</label>
-                      <input id="form-txn-inst-downpayment" type="number" min="0" step="0.01" value="0" oninput="window.recalcUnifiedInstallmentPreview('downpayment')" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                    <div class="min-w-0">
+                      <label id="lbl-inst-downpayment" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="form-txn-inst-downpayment">Down Payment Paid (EGP)</label>
+                      <input id="form-txn-inst-downpayment" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcUnifiedInstallmentPreview('downpayment')" class="w-full min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
                     </div>
                   </div>
-                  <div class="grid grid-cols-2 gap-2">
-                    <div>
-                      <label id="lbl-inst-tenure" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Tenure (Months)</label>
-                      <input id="form-txn-inst-count" type="number" min="1" max="120" step="1" value="6" oninput="window.recalcUnifiedInstallmentPreview('tenure')" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div class="min-w-0">
+                      <label id="lbl-inst-tenure" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="form-txn-inst-count">Tenure (Months)</label>
+                      <input id="form-txn-inst-count" type="number" inputmode="numeric" dir="ltr" min="1" step="1" placeholder="e.g. 6" oninput="window.recalcUnifiedInstallmentPreview('tenure')" class="w-full min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
                     </div>
-                    <div>
-                      <label id="lbl-inst-fee" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Admin Fee / APR (Opt.)</label>
-                      <div class="flex gap-1">
-                        <input id="form-txn-inst-fee" type="number" min="0" step="0.01" placeholder="0" oninput="window.recalcUnifiedInstallmentPreview('fee')" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
-                        <select id="form-txn-inst-fee-mode" onchange="window.recalcUnifiedInstallmentPreview('fee')" class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-1.5 text-[11px] font-bold">
+                    <div class="min-w-0">
+                      <label id="lbl-inst-fee" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="form-txn-inst-fee">Admin / Markup Fee (Opt.)</label>
+                      <div class="flex gap-1 min-w-0">
+                        <input id="form-txn-inst-fee" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcUnifiedInstallmentPreview('fee')" class="w-full min-w-0 min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                        <select id="form-txn-inst-fee-mode" onchange="window.recalcUnifiedInstallmentPreview('fee')" class="shrink-0 min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-1.5 text-[11px] font-bold">
                           <option value="flat">EGP</option>
+                          <option value="pct">% Flat</option>
                           <option value="apr">% APR</option>
                         </select>
                       </div>
                     </div>
                   </div>
-                  <div class="grid grid-cols-2 gap-2">
-                    <div>
-                      <label id="lbl-inst-remaining" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Remaining Balance (EGP)</label>
-                      <input id="form-txn-inst-remaining" type="number" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcUnifiedInstallmentPreview('remaining')" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div class="min-w-0">
+                      <label id="lbl-inst-fee-handling" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="form-txn-inst-fee-handling">Financing Fee Handling</label>
+                      <select id="form-txn-inst-fee-handling" onchange="window.recalcUnifiedInstallmentPreview('fee')" class="w-full min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold">
+                        <option value="financed">Add to schedule</option>
+                        <option value="separate">Track separately (fees)</option>
+                      </select>
                     </div>
-                    <div>
-                      <label id="lbl-inst-monthly" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Monthly Installment</label>
-                      <input id="form-txn-inst-monthly" type="number" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                    <div class="min-w-0">
+                      <label id="lbl-inst-collection-fee" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="form-txn-inst-collection-fee">Collection Fee / Payment</label>
+                      <div class="flex gap-1 min-w-0">
+                        <input id="form-txn-inst-collection-fee" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcUnifiedInstallmentPreview('collection')" class="w-full min-w-0 min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                        <select id="form-txn-inst-collection-fee-mode" onchange="window.recalcUnifiedInstallmentPreview('collection')" class="shrink-0 min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-1.5 text-[11px] font-bold">
+                          <option value="flat">EGP</option>
+                          <option value="pct">%</option>
+                        </select>
+                      </div>
                     </div>
                   </div>
-                  <div>
-                    <label id="lbl-inst-due-date" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">First Due Date</label>
-                    <input id="form-txn-inst-due-date" type="date" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div class="min-w-0">
+                      <label id="lbl-inst-rounding" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="form-txn-inst-rounding">Rounding Mode</label>
+                      <select id="form-txn-inst-rounding" onchange="this.dataset.userSelected='1'; window.recalcUnifiedInstallmentPreview('rounding')" class="w-full min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold">
+                        <option value="exact_last">Exact 2-dec (remainder final)</option>
+                        <option value="exact_first">Exact 2-dec (remainder first)</option>
+                        <option value="floor_last">Floor 2-dec (remainder final)</option>
+                        <option value="whole_last">Whole unit (remainder final)</option>
+                        <option value="whole_floor_last">Whole floor (remainder final)</option>
+                        <option value="whole_ceil_last">Whole ceil (remainder final)</option>
+                      </select>
+                    </div>
+                    <div class="min-w-0">
+                      <label id="lbl-inst-provider-tag" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="form-txn-inst-provider-tag">Provider Tag (Opt.)</label>
+                      <input id="form-txn-inst-provider-tag" type="text" maxlength="60" placeholder="e.g. {provider} x/N" oninput="window.recalcUnifiedInstallmentPreview('tag')" class="w-full min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                    </div>
                   </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div class="min-w-0">
+                      <label id="lbl-inst-remaining" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="form-txn-inst-remaining">Financed / Remaining (EGP)</label>
+                      <input id="form-txn-inst-remaining" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcUnifiedInstallmentPreview('remaining')" class="w-full min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                    </div>
+                    <div class="min-w-0">
+                      <label id="lbl-inst-monthly" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="form-txn-inst-monthly">Monthly Installment</label>
+                      <input id="form-txn-inst-monthly" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcUnifiedInstallmentPreview('monthly')" class="w-full min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div class="min-w-0">
+                      <label id="lbl-inst-due-date" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="form-txn-inst-due-date">First Due Date</label>
+                      <input id="form-txn-inst-due-date" type="date" dir="ltr" onchange="window.recalcUnifiedInstallmentPreview('due')" class="w-full min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold"/>
+                    </div>
+                    <div class="min-w-0">
+                      <label id="lbl-inst-reminder-window" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Reminder Days (Start–End)</label>
+                      <div class="flex items-center gap-1 min-w-0">
+                        <input id="form-txn-inst-reminder-start" type="number" inputmode="numeric" dir="ltr" min="1" max="31" step="1" placeholder="1" oninput="window.recalcUnifiedInstallmentPreview('reminder')" class="w-full min-w-0 min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold text-center"/>
+                        <span class="text-slate-400 text-xs font-bold">–</span>
+                        <input id="form-txn-inst-reminder-end" type="number" inputmode="numeric" dir="ltr" min="1" max="31" step="1" placeholder="5" oninput="window.recalcUnifiedInstallmentPreview('reminder')" class="w-full min-w-0 min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold text-center"/>
+                      </div>
+                    </div>
+                  </div>
+                  <div id="form-txn-inst-preview" class="hidden"></div>
                 </div>
                 <div id="form-txn-inst-existing-wrap" class="hidden">
                   <label id="lbl-inst-existing-plan" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Select Active Plan</label>
-                  <select id="form-txn-inst-plan-select" class="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold text-slate-800 dark:text-slate-100"></select>
+                  <select id="form-txn-inst-plan-select" class="w-full min-h-[40px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 text-xs font-semibold text-slate-800 dark:text-slate-100"></select>
                 </div>
               </div>
             </div>
@@ -1503,13 +1551,24 @@
       <div id="installment-plans-ledger-card" class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
         <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
           <div>
-            <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2"><span>🧾</span> Installment Plans &amp; Remaining Balances</h2>
-            <p class="text-xs text-slate-500 dark:text-slate-400">Tracks future installment commitments separately without distorting today's spent cash</p>
+            <h2 id="lbl-inst-ledger-title" class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2"><span>🧾</span> Installment Plans &amp; Remaining Balances</h2>
+            <p id="lbl-inst-ledger-sub" class="text-xs text-slate-500 dark:text-slate-400">Tracks future installment commitments separately without distorting today's spent cash</p>
           </div>
-          <div class="flex items-center gap-3 text-right">
-            <div>
-              <span class="block text-[10px] font-bold uppercase text-slate-400">Total Remaining Installments</span>
-              <span id="inst-total-remaining" data-privacy-field="money" class="text-base font-black text-amber-600 dark:text-amber-400">EGP 0.00</span>
+          <div class="flex flex-wrap items-center gap-2.5 sm:gap-3">
+            <div class="min-w-0">
+              <label id="lbl-inst-global-rounding" for="inst-global-rounding-mode" class="block text-[10px] font-bold uppercase text-slate-400">Default Rounding</label>
+              <select id="inst-global-rounding-mode" onchange="window.setGlobalInstallmentRoundingMode?.(this.value)" class="mt-0.5 max-w-[200px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                <option value="exact_last">Exact 2-dec (final adj.)</option>
+                <option value="exact_first">Exact 2-dec (first adj.)</option>
+                <option value="floor_last">Floor 2-dec (final adj.)</option>
+                <option value="whole_last">Whole unit (final adj.)</option>
+                <option value="whole_floor_last">Whole floor (final adj.)</option>
+                <option value="whole_ceil_last">Whole ceil (final adj.)</option>
+              </select>
+            </div>
+            <div class="text-end">
+              <span id="lbl-inst-total-remaining-label" class="block text-[10px] font-bold uppercase text-slate-400">Total Remaining Installments</span>
+              <span id="inst-total-remaining" data-privacy-field="money" dir="ltr" class="text-base font-black text-amber-600 dark:text-amber-400 inline-block">EGP 0.00</span>
             </div>
             <span id="inst-active-count" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">0 Active / 0 Total</span>
           </div>
@@ -2651,29 +2710,30 @@
                   </select>
                 </div>
                 <div id="vehicle-fuel-inst-provider-custom-wrap" class="hidden min-w-0">
-                  <input id="vehicle-fuel-inst-provider-custom" type="text" maxlength="60" placeholder="Enter custom provider name..." class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                  <input id="vehicle-fuel-inst-provider-custom" type="text" maxlength="60" placeholder="Enter custom provider name..." oninput="window.recalcVehicleFuelInstallmentPreview?.('provider')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div class="min-w-0">
-                    <label id="lbl-vehicle-fuel-inst-total" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-total">Total Price / Principal</label>
-                    <input id="vehicle-fuel-inst-total" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcVehicleFuelInstallmentPreview?.('principal')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                    <label id="lbl-vehicle-fuel-inst-total" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-total">Total Amount / Principal</label>
+                    <input id="vehicle-fuel-inst-total" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcVehicleFuelInstallmentPreview?.('principal')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
                   </div>
                   <div class="min-w-0">
                     <label id="lbl-vehicle-fuel-inst-downpayment" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-downpayment">Down Payment Paid (EGP)</label>
-                    <input id="vehicle-fuel-inst-downpayment" type="number" inputmode="decimal" min="0" step="0.01" value="0" oninput="window.recalcVehicleFuelInstallmentPreview?.('downpayment')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                    <input id="vehicle-fuel-inst-downpayment" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcVehicleFuelInstallmentPreview?.('downpayment')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
                   </div>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div class="min-w-0">
                     <label id="lbl-vehicle-fuel-inst-tenure" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-count">Tenure (Months)</label>
-                    <input id="vehicle-fuel-inst-count" type="number" inputmode="numeric" min="1" max="120" step="1" value="6" oninput="window.recalcVehicleFuelInstallmentPreview?.('tenure')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                    <input id="vehicle-fuel-inst-count" type="number" inputmode="numeric" dir="ltr" min="1" step="1" placeholder="e.g. 6" oninput="window.recalcVehicleFuelInstallmentPreview?.('tenure')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
                   </div>
                   <div class="min-w-0">
-                    <label id="lbl-vehicle-fuel-inst-fee" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-fee">Admin Fee / APR (Opt.)</label>
-                    <div class="flex gap-1.5">
-                      <input id="vehicle-fuel-inst-fee" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0" oninput="window.recalcVehicleFuelInstallmentPreview?.('fee')" class="w-full min-w-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                    <label id="lbl-vehicle-fuel-inst-fee" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-fee">Admin / Markup Fee (Opt.)</label>
+                    <div class="flex gap-1.5 min-w-0">
+                      <input id="vehicle-fuel-inst-fee" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcVehicleFuelInstallmentPreview?.('fee')" class="w-full min-w-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
                       <select id="vehicle-fuel-inst-fee-mode" onchange="window.recalcVehicleFuelInstallmentPreview?.('fee')" class="shrink-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2 text-[11px] font-bold">
                         <option value="flat">EGP</option>
+                        <option value="pct">% Flat</option>
                         <option value="apr">% APR</option>
                       </select>
                     </div>
@@ -2681,20 +2741,67 @@
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div class="min-w-0">
-                    <label id="lbl-vehicle-fuel-inst-remaining" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-remaining">Remaining Balance (EGP)</label>
-                    <input id="vehicle-fuel-inst-remaining" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcVehicleFuelInstallmentPreview?.('remaining')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                    <label id="lbl-vehicle-fuel-inst-fee-handling" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-fee-handling">Financing Fee Handling</label>
+                    <select id="vehicle-fuel-inst-fee-handling" onchange="window.recalcVehicleFuelInstallmentPreview?.('fee')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold">
+                      <option value="financed">Add to schedule</option>
+                      <option value="separate">Track separately (fees)</option>
+                    </select>
+                  </div>
+                  <div class="min-w-0">
+                    <label id="lbl-vehicle-fuel-inst-collection-fee" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-collection-fee">Collection Fee / Payment</label>
+                    <div class="flex gap-1.5 min-w-0">
+                      <input id="vehicle-fuel-inst-collection-fee" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcVehicleFuelInstallmentPreview?.('collection')" class="w-full min-w-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                      <select id="vehicle-fuel-inst-collection-fee-mode" onchange="window.recalcVehicleFuelInstallmentPreview?.('collection')" class="shrink-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2 text-[11px] font-bold">
+                        <option value="flat">EGP</option>
+                        <option value="pct">%</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div class="min-w-0">
+                    <label id="lbl-vehicle-fuel-inst-rounding" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-rounding">Rounding Mode</label>
+                    <select id="vehicle-fuel-inst-rounding" onchange="this.dataset.userSelected='1'; window.recalcVehicleFuelInstallmentPreview?.('rounding')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold">
+                      <option value="exact_last">Exact 2-dec (remainder final)</option>
+                      <option value="exact_first">Exact 2-dec (remainder first)</option>
+                      <option value="floor_last">Floor 2-dec (remainder final)</option>
+                      <option value="whole_last">Whole unit (remainder final)</option>
+                      <option value="whole_floor_last">Whole floor (remainder final)</option>
+                      <option value="whole_ceil_last">Whole ceil (remainder final)</option>
+                    </select>
+                  </div>
+                  <div class="min-w-0">
+                    <label id="lbl-vehicle-fuel-inst-provider-tag" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-provider-tag">Provider Tag (Opt.)</label>
+                    <input id="vehicle-fuel-inst-provider-tag" type="text" maxlength="60" placeholder="e.g. {provider} x/N" oninput="window.recalcVehicleFuelInstallmentPreview?.('tag')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div class="min-w-0">
+                    <label id="lbl-vehicle-fuel-inst-remaining" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-remaining">Financed / Remaining (EGP)</label>
+                    <input id="vehicle-fuel-inst-remaining" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcVehicleFuelInstallmentPreview?.('remaining')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
                   </div>
                   <div class="min-w-0">
                     <label id="lbl-vehicle-fuel-inst-monthly" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-monthly">Monthly Installment</label>
-                    <input id="vehicle-fuel-inst-monthly" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                    <input id="vehicle-fuel-inst-monthly" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcVehicleFuelInstallmentPreview?.('monthly')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
                   </div>
                 </div>
-                <div class="min-w-0">
-                  <label id="lbl-vehicle-fuel-inst-due-date" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-due-date">First Billing Date</label>
-                  <input id="vehicle-fuel-inst-due-date" type="date" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div class="min-w-0">
+                    <label id="lbl-vehicle-fuel-inst-due-date" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="vehicle-fuel-inst-due-date">First Billing Date</label>
+                    <input id="vehicle-fuel-inst-due-date" type="date" dir="ltr" onchange="window.recalcVehicleFuelInstallmentPreview?.('due')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                  </div>
+                  <div class="min-w-0">
+                    <label id="lbl-vehicle-fuel-inst-reminder-window" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Reminder Days (Start–End)</label>
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <input id="vehicle-fuel-inst-reminder-start" type="number" inputmode="numeric" dir="ltr" min="1" max="31" step="1" placeholder="1" oninput="window.recalcVehicleFuelInstallmentPreview?.('reminder')" class="w-full min-w-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-xs font-semibold text-center"/>
+                      <span class="text-slate-400 text-xs font-bold">–</span>
+                      <input id="vehicle-fuel-inst-reminder-end" type="number" inputmode="numeric" dir="ltr" min="1" max="31" step="1" placeholder="5" oninput="window.recalcVehicleFuelInstallmentPreview?.('reminder')" class="w-full min-w-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-xs font-semibold text-center"/>
+                    </div>
+                  </div>
                 </div>
+                <div id="vehicle-fuel-inst-preview" class="hidden"></div>
                 <p id="lbl-vehicle-fuel-inst-sep-note" class="text-[10px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/70 dark:border-blue-800/70 rounded-lg px-2.5 py-1.5">
-                  Admin/interest fees are tracked separately and excluded from base Fuel Cost/km. Monthly reminders trigger days 1–5.
+                  Admin/interest fees are tracked separately and excluded from base Fuel Cost/km. Monthly reminders use your custom window (default days 1–5).
                 </p>
               </div>
               <div class="min-w-0"><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" id="lbl-vehicle-fuel-notes">Notes (Optional)</label><input class="w-full min-h-[44px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-medium" id="vehicle-fuel-notes" placeholder="Station, octane, trip notes..." type="text"/></div>
@@ -3494,29 +3601,30 @@
               </select>
             </div>
             <div id="edit-expense-inst-provider-custom-wrap" class="hidden min-w-0">
-              <input id="edit-expense-inst-provider-custom" type="text" maxlength="60" placeholder="Enter custom provider name..." class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+              <input id="edit-expense-inst-provider-custom" type="text" maxlength="60" placeholder="Enter custom provider name..." oninput="window.recalcEditExpenseInstallmentPreview?.('provider')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div class="min-w-0">
-                <label id="lbl-edit-inst-total" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-total">Total Price / Principal</label>
-                <input id="edit-expense-inst-total" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcEditExpenseInstallmentPreview?.('principal')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                <label id="lbl-edit-inst-total" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-total">Total Amount / Principal</label>
+                <input id="edit-expense-inst-total" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcEditExpenseInstallmentPreview?.('principal')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
               </div>
               <div class="min-w-0">
                 <label id="lbl-edit-inst-downpayment" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-downpayment">Down Payment Paid (EGP)</label>
-                <input id="edit-expense-inst-downpayment" type="number" inputmode="decimal" min="0" step="0.01" value="0" oninput="window.recalcEditExpenseInstallmentPreview?.('downpayment')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                <input id="edit-expense-inst-downpayment" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcEditExpenseInstallmentPreview?.('downpayment')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
               </div>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div class="min-w-0">
                 <label id="lbl-edit-inst-tenure" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-count">Tenure (Months)</label>
-                <input id="edit-expense-inst-count" type="number" inputmode="numeric" min="1" max="120" step="1" value="6" oninput="window.recalcEditExpenseInstallmentPreview?.('tenure')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                <input id="edit-expense-inst-count" type="number" inputmode="numeric" dir="ltr" min="1" step="1" placeholder="e.g. 6" oninput="window.recalcEditExpenseInstallmentPreview?.('tenure')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
               </div>
               <div class="min-w-0">
-                <label id="lbl-edit-inst-fee" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-fee">Admin Fee / APR (Opt.)</label>
-                <div class="flex gap-1.5">
-                  <input id="edit-expense-inst-fee" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0" oninput="window.recalcEditExpenseInstallmentPreview?.('fee')" class="w-full min-w-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                <label id="lbl-edit-inst-fee" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-fee">Admin / Markup Fee (Opt.)</label>
+                <div class="flex gap-1.5 min-w-0">
+                  <input id="edit-expense-inst-fee" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcEditExpenseInstallmentPreview?.('fee')" class="w-full min-w-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
                   <select id="edit-expense-inst-fee-mode" onchange="window.recalcEditExpenseInstallmentPreview?.('fee')" class="shrink-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2 text-[11px] font-bold">
                     <option value="flat">EGP</option>
+                    <option value="pct">% Flat</option>
                     <option value="apr">% APR</option>
                   </select>
                 </div>
@@ -3524,18 +3632,65 @@
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div class="min-w-0">
-                <label id="lbl-edit-inst-remaining" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-remaining">Remaining Balance (EGP)</label>
-                <input id="edit-expense-inst-remaining" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcEditExpenseInstallmentPreview?.('remaining')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                <label id="lbl-edit-inst-fee-handling" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-fee-handling">Financing Fee Handling</label>
+                <select id="edit-expense-inst-fee-handling" onchange="window.recalcEditExpenseInstallmentPreview?.('fee')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold">
+                  <option value="financed">Add to schedule</option>
+                  <option value="separate">Track separately (fees)</option>
+                </select>
+              </div>
+              <div class="min-w-0">
+                <label id="lbl-edit-inst-collection-fee" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-collection-fee">Collection Fee / Payment</label>
+                <div class="flex gap-1.5 min-w-0">
+                  <input id="edit-expense-inst-collection-fee" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcEditExpenseInstallmentPreview?.('collection')" class="w-full min-w-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                  <select id="edit-expense-inst-collection-fee-mode" onchange="window.recalcEditExpenseInstallmentPreview?.('collection')" class="shrink-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2 text-[11px] font-bold">
+                    <option value="flat">EGP</option>
+                    <option value="pct">%</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div class="min-w-0">
+                <label id="lbl-edit-inst-rounding" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-rounding">Rounding Mode</label>
+                <select id="edit-expense-inst-rounding" onchange="this.dataset.userSelected='1'; window.recalcEditExpenseInstallmentPreview?.('rounding')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold">
+                  <option value="exact_last">Exact 2-dec (remainder final)</option>
+                  <option value="exact_first">Exact 2-dec (remainder first)</option>
+                  <option value="floor_last">Floor 2-dec (remainder final)</option>
+                  <option value="whole_last">Whole unit (remainder final)</option>
+                  <option value="whole_floor_last">Whole floor (remainder final)</option>
+                  <option value="whole_ceil_last">Whole ceil (remainder final)</option>
+                </select>
+              </div>
+              <div class="min-w-0">
+                <label id="lbl-edit-inst-provider-tag" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-provider-tag">Provider Tag (Opt.)</label>
+                <input id="edit-expense-inst-provider-tag" type="text" maxlength="60" placeholder="e.g. {provider} x/N" oninput="window.recalcEditExpenseInstallmentPreview?.('tag')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div class="min-w-0">
+                <label id="lbl-edit-inst-remaining" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-remaining">Financed / Remaining (EGP)</label>
+                <input id="edit-expense-inst-remaining" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcEditExpenseInstallmentPreview?.('remaining')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
               </div>
               <div class="min-w-0">
                 <label id="lbl-edit-inst-monthly" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-monthly">Monthly Installment</label>
-                <input id="edit-expense-inst-monthly" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+                <input id="edit-expense-inst-monthly" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcEditExpenseInstallmentPreview?.('monthly')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
               </div>
             </div>
-            <div class="min-w-0">
-              <label id="lbl-edit-inst-due-date" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-due-date">First Billing Date</label>
-              <input id="edit-expense-inst-due-date" type="date" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div class="min-w-0">
+                <label id="lbl-edit-inst-due-date" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-inst-due-date">First Billing Date</label>
+                <input id="edit-expense-inst-due-date" type="date" dir="ltr" onchange="window.recalcEditExpenseInstallmentPreview?.('due')" class="w-full min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+              </div>
+              <div class="min-w-0">
+                <label id="lbl-edit-inst-reminder-window" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Reminder Days (Start–End)</label>
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <input id="edit-expense-inst-reminder-start" type="number" inputmode="numeric" dir="ltr" min="1" max="31" step="1" placeholder="1" oninput="window.recalcEditExpenseInstallmentPreview?.('reminder')" class="w-full min-w-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-xs font-semibold text-center"/>
+                  <span class="text-slate-400 text-xs font-bold">–</span>
+                  <input id="edit-expense-inst-reminder-end" type="number" inputmode="numeric" dir="ltr" min="1" max="31" step="1" placeholder="5" oninput="window.recalcEditExpenseInstallmentPreview?.('reminder')" class="w-full min-w-0 min-h-[44px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-xs font-semibold text-center"/>
+                </div>
+              </div>
             </div>
+            <div id="edit-expense-inst-preview" class="hidden"></div>
           </div>
           <div class="min-w-0">
             <label id="lbl-edit-expense-category" class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1" for="edit-expense-category">Category</label>
@@ -3742,31 +3897,43 @@
               </div>
               <input type="hidden" id="input-purchase-mode" value="direct"/>
             </div>
-            <div id="modal-txn-installment-wrap" class="hidden p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
+            <div id="modal-txn-installment-wrap" class="hidden p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-2 text-xs min-w-0">
               <div>
-                <label class="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">Installment Provider</label>
-                <select id="input-inst-provider" onchange="window.handleQuickAddInstallmentProviderChange?.()" class="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold">
+                <label id="lbl-quick-inst-provider" class="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">Installment Provider</label>
+                <select id="input-inst-provider" onchange="window.handleQuickAddInstallmentProviderChange?.(); window.recalcQuickAddInstallmentPreview('provider')" class="w-full min-h-[38px] px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold">
                   <option value="Halan / MNT-Halan">💳 Halan / MNT-Halan</option>
                   <option value="Fawry">🧾 Fawry</option>
                   <option value="ValU">💠 ValU</option>
                   <option value="Card Installment">🏦 Card Installment</option>
                   <option value="Custom">✨ Custom Provider</option>
                 </select>
-                <input id="input-inst-provider-custom" type="text" maxlength="60" placeholder="Custom provider name..." class="hidden mt-1.5 w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/>
+                <input id="input-inst-provider-custom" type="text" maxlength="60" placeholder="Custom provider name..." oninput="window.recalcQuickAddInstallmentPreview('provider')" class="hidden mt-1.5 w-full min-h-[38px] px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/>
               </div>
-              <div class="grid grid-cols-2 gap-2">
-                <div><label class="block text-[10px] font-bold text-slate-500 mb-0.5">Total Price</label><input id="input-inst-total" type="number" min="0" step="0.01" placeholder="0.00" oninput="window.recalcQuickAddInstallmentPreview('principal')" class="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
-                <div><label class="block text-[10px] font-bold text-slate-500 mb-0.5">Down Payment</label><input id="input-inst-downpayment" type="number" min="0" step="0.01" value="0" oninput="window.recalcQuickAddInstallmentPreview('downpayment')" class="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="min-w-0"><label id="lbl-quick-inst-total" class="block text-[10px] font-bold text-slate-500 mb-0.5">Total Amount</label><input id="input-inst-total" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcQuickAddInstallmentPreview('principal')" class="w-full min-h-[38px] px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
+                <div class="min-w-0"><label id="lbl-quick-inst-downpayment" class="block text-[10px] font-bold text-slate-500 mb-0.5">Down Payment</label><input id="input-inst-downpayment" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcQuickAddInstallmentPreview('downpayment')" class="w-full min-h-[38px] px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
               </div>
-              <div class="grid grid-cols-2 gap-2">
-                <div><label class="block text-[10px] font-bold text-slate-500 mb-0.5">Tenure (Months)</label><input id="input-inst-count" type="number" min="1" max="120" step="1" value="6" oninput="window.recalcQuickAddInstallmentPreview('tenure')" class="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
-                <div><label class="block text-[10px] font-bold text-slate-500 mb-0.5">Admin Fee / APR</label><div class="flex gap-1"><input id="input-inst-fee" type="number" min="0" step="0.01" placeholder="0" oninput="window.recalcQuickAddInstallmentPreview('fee')" class="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/><select id="input-inst-fee-mode" onchange="window.recalcQuickAddInstallmentPreview('fee')" class="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-1 text-[10px] font-bold"><option value="flat">EGP</option><option value="apr">%</option></select></div></div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="min-w-0"><label id="lbl-quick-inst-tenure" class="block text-[10px] font-bold text-slate-500 mb-0.5">Tenure (Months)</label><input id="input-inst-count" type="number" inputmode="numeric" dir="ltr" min="1" step="1" placeholder="e.g. 6" oninput="window.recalcQuickAddInstallmentPreview('tenure')" class="w-full min-h-[38px] px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
+                <div class="min-w-0"><label id="lbl-quick-inst-fee" class="block text-[10px] font-bold text-slate-500 mb-0.5">Admin / Markup Fee</label><div class="flex gap-1 min-w-0"><input id="input-inst-fee" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcQuickAddInstallmentPreview('fee')" class="w-full min-w-0 min-h-[38px] px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/><select id="input-inst-fee-mode" onchange="window.recalcQuickAddInstallmentPreview('fee')" class="shrink-0 min-h-[38px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-1 text-[10px] font-bold"><option value="flat">EGP</option><option value="pct">%</option><option value="apr">APR</option></select></div></div>
               </div>
-              <div class="grid grid-cols-2 gap-2">
-                <div><label class="block text-[10px] font-bold text-slate-500 mb-0.5">Remaining</label><input id="input-inst-remaining" type="number" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcQuickAddInstallmentPreview('remaining')" class="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
-                <div><label class="block text-[10px] font-bold text-slate-500 mb-0.5">Monthly</label><input id="input-inst-monthly" type="number" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'" class="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="min-w-0"><label id="lbl-quick-inst-fee-handling" class="block text-[10px] font-bold text-slate-500 mb-0.5">Fee Handling</label><select id="input-inst-fee-handling" onchange="window.recalcQuickAddInstallmentPreview('fee')" class="w-full min-h-[38px] px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"><option value="financed">Add to schedule</option><option value="separate">Separate fee</option></select></div>
+                <div class="min-w-0"><label id="lbl-quick-inst-collection-fee" class="block text-[10px] font-bold text-slate-500 mb-0.5">Collection Fee/mo</label><div class="flex gap-1 min-w-0"><input id="input-inst-collection-fee" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcQuickAddInstallmentPreview('collection')" class="w-full min-w-0 min-h-[38px] px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/><select id="input-inst-collection-fee-mode" onchange="window.recalcQuickAddInstallmentPreview('collection')" class="shrink-0 min-h-[38px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-1 text-[10px] font-bold"><option value="flat">EGP</option><option value="pct">%</option></select></div></div>
               </div>
-              <div><label class="block text-[10px] font-bold text-slate-500 mb-0.5">First Due Date</label><input id="input-inst-due-date" type="date" class="w-full px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="min-w-0"><label id="lbl-quick-inst-rounding" class="block text-[10px] font-bold text-slate-500 mb-0.5">Rounding Mode</label><select id="input-inst-rounding" onchange="this.dataset.userSelected='1'; window.recalcQuickAddInstallmentPreview('rounding')" class="w-full min-h-[38px] px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"><option value="exact_last">Exact 2-dec (final)</option><option value="exact_first">Exact 2-dec (first)</option><option value="floor_last">Floor 2-dec (final)</option><option value="whole_last">Whole unit (final)</option><option value="whole_floor_last">Whole floor (final)</option><option value="whole_ceil_last">Whole ceil (final)</option></select></div>
+                <div class="min-w-0"><label id="lbl-quick-inst-provider-tag" class="block text-[10px] font-bold text-slate-500 mb-0.5">Provider Tag (Opt.)</label><input id="input-inst-provider-tag" type="text" maxlength="60" placeholder="{provider} x/N" oninput="window.recalcQuickAddInstallmentPreview('tag')" class="w-full min-h-[38px] px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="min-w-0"><label id="lbl-quick-inst-remaining" class="block text-[10px] font-bold text-slate-500 mb-0.5">Financed / Remaining</label><input id="input-inst-remaining" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcQuickAddInstallmentPreview('remaining')" class="w-full min-h-[38px] px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
+                <div class="min-w-0"><label id="lbl-quick-inst-monthly" class="block text-[10px] font-bold text-slate-500 mb-0.5">Monthly</label><input id="input-inst-monthly" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcQuickAddInstallmentPreview('monthly')" class="w-full min-h-[38px] px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="min-w-0"><label id="lbl-quick-inst-due-date" class="block text-[10px] font-bold text-slate-500 mb-0.5">First Due Date</label><input id="input-inst-due-date" type="date" dir="ltr" onchange="window.recalcQuickAddInstallmentPreview('due')" class="w-full min-h-[38px] px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold"/></div>
+                <div class="min-w-0"><label id="lbl-quick-inst-reminder-window" class="block text-[10px] font-bold text-slate-500 mb-0.5">Reminder Days</label><div class="flex items-center gap-1 min-w-0"><input id="input-inst-reminder-start" type="number" inputmode="numeric" dir="ltr" min="1" max="31" step="1" placeholder="1" oninput="window.recalcQuickAddInstallmentPreview('reminder')" class="w-full min-w-0 min-h-[38px] px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold text-center"/><span class="text-slate-400">–</span><input id="input-inst-reminder-end" type="number" inputmode="numeric" dir="ltr" min="1" max="31" step="1" placeholder="5" oninput="window.recalcQuickAddInstallmentPreview('reminder')" class="w-full min-w-0 min-h-[38px] px-2 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold text-center"/></div></div>
+              </div>
+              <div id="input-inst-preview" class="hidden"></div>
             </div>
           </div>
           <div id="wrapper-category"><label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Category</label><select class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold" id="input-category"></select></div>
@@ -4454,12 +4621,144 @@
           <select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="pay-inst-account" onchange="window.onPayInstallmentAccountChange?.()"></select>
         </div>
         <div class="hidden" id="pay-inst-instapay-fee-wrap">
-          <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">InstaPay Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(0.1%, min 0.50 / max 20)</span></label>
-          <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="pay-inst-instapay-fee" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/>
+          <label id="lbl-pay-inst-fee" class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Collection / Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(Split to Bank &amp; Transfer Fees)</span></label>
+          <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" dir="ltr" id="pay-inst-instapay-fee" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/>
         </div>
         <div class="flex gap-2 justify-end pt-2">
-          <button class="bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-600 transition" onclick="window.closeModal()" type="button">Cancel</button>
-          <button class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-xs font-bold transition shadow-sm" type="submit">Record Payment</button>
+          <button id="btn-pay-inst-cancel" class="bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-600 transition cursor-pointer" onclick="window.closeModal()" type="button">Cancel</button>
+          <button id="btn-pay-inst-submit" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer" type="submit">Record Payment</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- EDIT INSTALLMENT PLAN MODAL -->
+    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-lg w-full p-4 sm:p-6 shadow-2xl relative text-slate-900 dark:text-white max-h-[90vh] overflow-y-auto" id="edit-installment-plan-modal">
+      <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
+        <div class="min-w-0">
+          <span id="edit-plan-modal-badge" class="text-[10px] uppercase font-black tracking-wider text-blue-600 dark:text-blue-400">Installment Plan Editor</span>
+          <h4 id="edit-plan-modal-heading" class="text-base font-black flex items-center gap-2"><span>✏️</span> Edit Installment Plan</h4>
+        </div>
+        <button class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xl leading-none cursor-pointer" onclick="window.closeModal()" type="button">&times;</button>
+      </div>
+      <form class="space-y-3 pt-3" id="edit-installment-plan-form" onsubmit="window.handleEditInstallmentPlanSubmit(event)">
+        <input type="hidden" id="edit-plan-id" value=""/>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="min-w-0">
+            <label id="lbl-edit-plan-title" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-plan-title">Plan Title</label>
+            <input id="edit-plan-title" type="text" maxlength="140" required class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+          </div>
+          <div class="min-w-0">
+            <label id="lbl-edit-plan-account" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-plan-account">Payment Account</label>
+            <select id="edit-plan-account" class="payment-account-select w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"></select>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="min-w-0">
+            <label id="lbl-edit-plan-provider" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-plan-provider">Installment Provider</label>
+            <select id="edit-plan-provider" onchange="window.handleEditPlanProviderChange?.(); window.recalcEditPlanInstallmentPreview?.('provider')" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold">
+              <option value="Halan / MNT-Halan">💳 Halan / MNT-Halan</option>
+              <option value="Fawry">🧾 Fawry</option>
+              <option value="ValU">💠 ValU</option>
+              <option value="Card Installment">🏦 Card Installment</option>
+              <option value="Custom">✨ Custom Provider</option>
+            </select>
+          </div>
+          <div class="min-w-0">
+            <label id="lbl-edit-plan-provider-tag" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-plan-provider-tag">Provider Tag (Opt.)</label>
+            <input id="edit-plan-provider-tag" type="text" maxlength="60" placeholder="e.g. {provider} x/N" oninput="window.recalcEditPlanInstallmentPreview?.('tag')" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+          </div>
+        </div>
+        <div id="edit-plan-provider-custom-wrap" class="hidden min-w-0">
+          <input id="edit-plan-provider-custom" type="text" maxlength="60" placeholder="Enter custom provider name..." oninput="window.recalcEditPlanInstallmentPreview?.('provider')" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="min-w-0">
+            <label id="lbl-edit-plan-total" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-plan-total">Total Amount / Principal</label>
+            <input id="edit-plan-total" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" required oninput="window.recalcEditPlanInstallmentPreview?.('principal')" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+          </div>
+          <div class="min-w-0">
+            <label id="lbl-edit-plan-downpayment" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-plan-downpayment">Down Payment Paid (EGP)</label>
+            <input id="edit-plan-downpayment" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcEditPlanInstallmentPreview?.('downpayment')" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="min-w-0">
+            <label id="lbl-edit-plan-tenure" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-plan-count">Tenure (Months)</label>
+            <input id="edit-plan-count" type="number" inputmode="numeric" dir="ltr" min="1" step="1" required oninput="window.recalcEditPlanInstallmentPreview?.('tenure')" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+          </div>
+          <div class="min-w-0">
+            <label id="lbl-edit-plan-fee" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-plan-fee">Admin / Markup Fee (Opt.)</label>
+            <div class="flex gap-1.5 min-w-0">
+              <input id="edit-plan-fee" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcEditPlanInstallmentPreview?.('fee')" class="w-full min-w-0 min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+              <select id="edit-plan-fee-mode" onchange="window.recalcEditPlanInstallmentPreview?.('fee')" class="shrink-0 min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 text-[11px] font-bold">
+                <option value="flat">EGP</option>
+                <option value="pct">% Flat</option>
+                <option value="apr">% APR</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="min-w-0">
+            <label id="lbl-edit-plan-fee-handling" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-plan-fee-handling">Financing Fee Handling</label>
+            <select id="edit-plan-fee-handling" onchange="window.recalcEditPlanInstallmentPreview?.('fee')" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold">
+              <option value="financed">Add to schedule</option>
+              <option value="separate">Track separately (fees)</option>
+            </select>
+          </div>
+          <div class="min-w-0">
+            <label id="lbl-edit-plan-collection-fee" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-plan-collection-fee">Collection Fee / Payment</label>
+            <div class="flex gap-1.5 min-w-0">
+              <input id="edit-plan-collection-fee" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="window.recalcEditPlanInstallmentPreview?.('collection')" class="w-full min-w-0 min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+              <select id="edit-plan-collection-fee-mode" onchange="window.recalcEditPlanInstallmentPreview?.('collection')" class="shrink-0 min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 text-[11px] font-bold">
+                <option value="flat">EGP</option>
+                <option value="pct">%</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="min-w-0">
+            <label id="lbl-edit-plan-rounding" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-plan-rounding">Rounding Mode</label>
+            <select id="edit-plan-rounding" onchange="this.dataset.userSelected='1'; window.recalcEditPlanInstallmentPreview?.('rounding')" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold">
+              <option value="exact_last">Exact 2-dec (remainder final)</option>
+              <option value="exact_first">Exact 2-dec (remainder first)</option>
+              <option value="floor_last">Floor 2-dec (remainder final)</option>
+              <option value="whole_last">Whole unit (remainder final)</option>
+              <option value="whole_floor_last">Whole floor (remainder final)</option>
+              <option value="whole_ceil_last">Whole ceil (remainder final)</option>
+            </select>
+          </div>
+          <div class="min-w-0">
+            <label id="lbl-edit-plan-due-date" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-plan-due-date">First Due Date</label>
+            <input id="edit-plan-due-date" type="date" dir="ltr" onchange="window.recalcEditPlanInstallmentPreview?.('due')" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="min-w-0">
+            <label id="lbl-edit-plan-remaining" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-plan-remaining">Financed / Remaining (EGP)</label>
+            <input id="edit-plan-remaining" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcEditPlanInstallmentPreview?.('remaining')" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+          </div>
+          <div class="min-w-0">
+            <label id="lbl-edit-plan-monthly" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="edit-plan-monthly">Monthly Installment</label>
+            <input id="edit-plan-monthly" type="number" inputmode="decimal" dir="ltr" min="0" step="0.01" placeholder="0.00" oninput="this.dataset.userEdited='1'; window.recalcEditPlanInstallmentPreview?.('monthly')" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold"/>
+          </div>
+        </div>
+        <div class="min-w-0">
+          <label id="lbl-edit-plan-reminder-window" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Reminder Days (Start–End)</label>
+          <div class="flex items-center gap-1.5 min-w-0">
+            <input id="edit-plan-reminder-start" type="number" inputmode="numeric" dir="ltr" min="1" max="31" step="1" placeholder="1" oninput="window.recalcEditPlanInstallmentPreview?.('reminder')" class="w-full min-w-0 min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-xs font-semibold text-center"/>
+            <span class="text-slate-400 text-xs font-bold">–</span>
+            <input id="edit-plan-reminder-end" type="number" inputmode="numeric" dir="ltr" min="1" max="31" step="1" placeholder="5" oninput="window.recalcEditPlanInstallmentPreview?.('reminder')" class="w-full min-w-0 min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-xs font-semibold text-center"/>
+          </div>
+        </div>
+        <div id="edit-plan-preview" class="hidden"></div>
+        <p id="lbl-edit-plan-safety-note" class="text-[10px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/70 dark:border-blue-800/70 rounded-lg px-2.5 py-1.5">
+          Confirmed repayments stay intact. Only pending installments and linked pending fees are rebuilt with zero rounding drift.
+        </p>
+        <div class="flex flex-wrap gap-2 justify-end pt-2">
+          <button id="btn-edit-plan-cancel" class="bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-600 transition cursor-pointer" onclick="window.closeModal()" type="button">Cancel</button>
+          <button id="btn-edit-plan-save" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer" type="submit">Save &amp; Rebuild Schedule</button>
         </div>
       </form>
     </div>

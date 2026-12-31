@@ -7641,7 +7641,7 @@ function fpLocalDateKey(date) {
         paidRows.push(t);
         if (t.installmentMeta && t.installmentMeta.isDownPayment) {
           paidDownPayments.push(t);
-        } else if (!t.isInstaPayFee && !t.isOrderFee && !(t.installmentMeta && t.installmentMeta.isPlanAnchor)) {
+        } else if (!t.isInstaPayFee && !t.isCollectionFee && !t.isAdminFeeSplit && !t.isOrderFee && !(t.installmentMeta && t.installmentMeta.isPlanAnchor)) {
           paidMonthlyRows.push(t);
         }
       }
@@ -7682,8 +7682,21 @@ function fpLocalDateKey(date) {
       }
     });
 
+    // Cascade-remove any orphaned linked fee rows attached to removed direct or pending fuel rows
     if (removedTxns.length > 0) {
       const removeIds = new Set(removedTxns.map(t => t.id));
+      const removeGroups = new Set(removedTxns.map(t => t.transferGroupId).filter(Boolean));
+      const removeOrders = new Set(removedTxns.map(t => t.orderGroupId).filter(Boolean));
+      window.transactions.forEach(t => {
+        if (!t || removeIds.has(t.id)) return;
+        const isLinkedFee = (t.linkedMainTxnId && removeIds.has(t.linkedMainTxnId)) ||
+          (t.transferGroupId && removeGroups.has(t.transferGroupId) && (t.isInstaPayFee || t.isCollectionFee)) ||
+          (t.orderGroupId && removeOrders.has(t.orderGroupId) && t.isOrderFee);
+        if (isLinkedFee && (!options.preserveConfirmed || isFuelTxnPending(t) || (t.linkedMainTxnId && removeIds.has(t.linkedMainTxnId)))) {
+          removedTxns.push(t);
+          removeIds.add(t.id);
+        }
+      });
       window.transactions = window.transactions.filter(t => !(t && removeIds.has(t.id)));
       if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
       if (window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
@@ -7716,9 +7729,16 @@ function fpLocalDateKey(date) {
     delete fuel.installmentMeta;
     delete fuel.installmentCount;
     delete fuel.provider;
+    delete fuel.providerTag;
     delete fuel.downPayment;
     delete fuel.feeMode;
+    delete fuel.feeHandling;
     delete fuel.feeInputVal;
+    delete fuel.collectionFee;
+    delete fuel.collectionFeeMode;
+    delete fuel.roundingMode;
+    delete fuel.reminderStartDay;
+    delete fuel.reminderEndDay;
     delete fuel.monthlyAmount;
     delete fuel.firstDueDate;
     delete fuel.totalFinancedCost;
@@ -7768,7 +7788,7 @@ function fpLocalDateKey(date) {
       let monthlyAmt = isInst ? Math.max(0, Number(f.monthlyAmount ?? meta.monthlyAmount ?? plan?.monthlyAmount ?? 0) || 0) : 0;
 
       if (isInst && f.installmentPlanId) {
-        const planTxns = txns.filter(t => t && t.installmentPlanId === f.installmentPlanId && !t.isInstaPayFee && !t.isOrderFee && !(t.installmentMeta && (t.installmentMeta.isDownPayment || t.installmentMeta.isPlanAnchor)));
+        const planTxns = txns.filter(t => t && t.installmentPlanId === f.installmentPlanId && !t.isInstaPayFee && !t.isCollectionFee && !t.isAdminFeeSplit && !t.isOrderFee && !(t.installmentMeta && (t.installmentMeta.isDownPayment || t.installmentMeta.isPlanAnchor)));
         planTxns.forEach(t => {
           const amt = Math.max(0, Number(t.amount || 0) || 0);
           const isPend = (typeof window.isPendingTransaction === 'function')
@@ -7926,69 +7946,82 @@ function fpLocalDateKey(date) {
         }
         return;
       }
-      const provSel = document.getElementById('vehicle-fuel-inst-provider')?.value || 'Card Installment';
-      const customProv = (document.getElementById('vehicle-fuel-inst-provider-custom')?.value || '').trim();
-      if (provSel === 'Custom' && !customProv) {
-        if (typeof window.triggerToast === 'function') {
-          window.triggerToast(isAr ? 'يرجى إدخال اسم مزود التقسيط المخصص.' : 'Please enter a custom installment provider name.', 'error');
+      const extracted = (typeof window.extractInstallmentFieldsControl === 'function' && window.VEHICLE_FUEL_INST_FIELD_CONFIG)
+        ? window.extractInstallmentFieldsControl(window.VEHICLE_FUEL_INST_FIELD_CONFIG, localDate)
+        : null;
+      const principalRaw = extracted ? extracted.principal : parseFloat(document.getElementById('vehicle-fuel-inst-total')?.value || '0');
+      const resolvedPrincipal = (Number.isFinite(principalRaw) && principalRaw > 0) ? principalRaw : rawCost;
+      const payloadToValidate = extracted
+        ? { ...extracted, principal: resolvedPrincipal }
+        : {
+            providerSel: document.getElementById('vehicle-fuel-inst-provider')?.value || 'Card Installment',
+            customProvider: (document.getElementById('vehicle-fuel-inst-provider-custom')?.value || '').trim(),
+            provider: (document.getElementById('vehicle-fuel-inst-provider')?.value === 'Custom')
+              ? ((document.getElementById('vehicle-fuel-inst-provider-custom')?.value || '').trim() || 'Custom')
+              : (document.getElementById('vehicle-fuel-inst-provider')?.value || 'Card Installment'),
+            providerTag: (document.getElementById('vehicle-fuel-inst-provider-tag')?.value || '').trim(),
+            principal: resolvedPrincipal,
+            downPayment: parseFloat(document.getElementById('vehicle-fuel-inst-downpayment')?.value || '0') || 0,
+            tenure: Number(document.getElementById('vehicle-fuel-inst-count')?.value || ''),
+            feeVal: parseFloat(document.getElementById('vehicle-fuel-inst-fee')?.value || '0') || 0,
+            feeMode: document.getElementById('vehicle-fuel-inst-fee-mode')?.value || 'flat',
+            feeHandling: document.getElementById('vehicle-fuel-inst-fee-handling')?.value === 'separate' ? 'separate' : 'financed',
+            collectionFee: parseFloat(document.getElementById('vehicle-fuel-inst-collection-fee')?.value || '0') || 0,
+            collectionFeeMode: document.getElementById('vehicle-fuel-inst-collection-fee-mode')?.value === 'pct' ? 'pct' : 'flat',
+            roundingMode: (document.getElementById('vehicle-fuel-inst-rounding')?.value || 'exact_last'),
+            firstDueDate: (typeof window.addLocalMonths === 'function' ? window.addLocalMonths(localDate, 1) : localDate),
+            reminderStartDay: document.getElementById('vehicle-fuel-inst-reminder-start')?.value ?? '',
+            reminderEndDay: document.getElementById('vehicle-fuel-inst-reminder-end')?.value ?? ''
+          };
+
+      if (typeof window.validateInstallmentInputPayload === 'function') {
+        const check = window.validateInstallmentInputPayload(payloadToValidate, isAr);
+        if (!check.ok) {
+          if (typeof window.triggerToast === 'function') window.triggerToast(check.message, 'error');
+          return;
         }
-        return;
-      }
-      const provider = (provSel === 'Custom') ? customProv : provSel;
-      const principalInput = parseFloat(document.getElementById('vehicle-fuel-inst-total')?.value || '0');
-      const principal = principalInput > 0 ? principalInput : rawCost;
-      const dpRaw = document.getElementById('vehicle-fuel-inst-downpayment')?.value ?? '0';
-      const downPayment = dpRaw === '' ? 0 : parseFloat(dpRaw);
-      const tenure = parseInt(document.getElementById('vehicle-fuel-inst-count')?.value || '0', 10);
-      const feeRaw = document.getElementById('vehicle-fuel-inst-fee')?.value ?? '0';
-      const feeVal = feeRaw === '' ? 0 : parseFloat(feeRaw);
-      const feeMode = document.getElementById('vehicle-fuel-inst-fee-mode')?.value === 'apr' ? 'apr' : 'flat';
-      const remEl = document.getElementById('vehicle-fuel-inst-remaining');
-      const monEl = document.getElementById('vehicle-fuel-inst-monthly');
-      const remainingOverride = (remEl && remEl.dataset.userEdited === '1' && remEl.value !== '') ? remEl.value : undefined;
-      const monthlyOverride = (monEl && monEl.dataset.userEdited === '1' && monEl.value !== '') ? monEl.value : undefined;
-      const rawFirstDue = document.getElementById('vehicle-fuel-inst-due-date')?.value;
-      const firstDueDate = (typeof window.normalizeCalendarDateKey === 'function' ? window.normalizeCalendarDateKey(rawFirstDue) : '') ||
-        (typeof window.addLocalMonths === 'function' ? window.addLocalMonths(localDate, 1) : localDate);
-
-      const isFiniteM = (typeof window.isFiniteMoney === 'function')
-        ? window.isFiniteMoney
-        : (val, allowZero) => { const n = Number(val); return Number.isFinite(n) && (allowZero ? n >= 0 : n > 0); };
-
-      if (!isFiniteM(principal, false)) {
-        if (typeof window.triggerToast === 'function') window.triggerToast(isAr ? 'يرجى إدخال إجمالي سعر/أصل أكبر من صفر.' : 'Please enter a Total Price / Principal greater than zero.', 'error');
-        return;
-      }
-      if (!isFiniteM(downPayment, true) || !isFiniteM(feeVal, true)) {
-        if (typeof window.triggerToast === 'function') window.triggerToast(isAr ? 'يرجى إدخال قيم صحيحة للمقدم والرسوم.' : 'Please enter valid non-negative down payment and fee amounts.', 'error');
-        return;
-      }
-      if (!Number.isInteger(tenure) || tenure < 1 || tenure > 120) {
-        if (typeof window.triggerToast === 'function') window.triggerToast(isAr ? 'يرجى إدخال عدد أشهر صحيح (١–١٢٠).' : 'Please enter a valid number of months (1–120).', 'error');
-        return;
-      }
-      if (remainingOverride !== undefined && !isFiniteM(remainingOverride, true)) {
-        if (typeof window.triggerToast === 'function') window.triggerToast(isAr ? 'يرجى إدخال رصيد متبقي صحيح.' : 'Please enter a valid remaining balance.', 'error');
-        return;
-      }
-      if (monthlyOverride !== undefined && !isFiniteM(monthlyOverride, true)) {
-        if (typeof window.triggerToast === 'function') window.triggerToast(isAr ? 'يرجى إدخال قيمة قسط شهري صحيحة.' : 'Please enter a valid monthly payment amount.', 'error');
-        return;
       }
 
-      const math = window.computeInstallmentMath(principal, downPayment, tenure, feeVal, feeMode, remainingOverride);
-      const monthlyAmt = (monthlyOverride !== undefined)
-        ? Math.max(0, Math.round(parseFloat(monthlyOverride) * 100) / 100)
-        : math.monthly;
+      const win = (typeof window.normalizeReminderWindow === 'function')
+        ? window.normalizeReminderWindow(payloadToValidate.reminderStartDay, payloadToValidate.reminderEndDay)
+        : { startDay: 1, endDay: 5 };
+      const roundingMode = (typeof window.normalizeInstallmentRoundingMode === 'function')
+        ? window.normalizeInstallmentRoundingMode(payloadToValidate.roundingMode)
+        : 'exact_last';
+      const math = window.computeInstallmentMath(
+        payloadToValidate.principal,
+        payloadToValidate.downPayment,
+        payloadToValidate.tenure,
+        payloadToValidate.feeVal,
+        payloadToValidate.feeMode,
+        payloadToValidate.remainingOverride,
+        {
+          feeHandling: payloadToValidate.feeHandling,
+          roundingMode,
+          collectionFee: payloadToValidate.collectionFee,
+          collectionFeeMode: payloadToValidate.collectionFeeMode,
+          monthlyOverride: payloadToValidate.monthlyOverride,
+          firstDueDate: payloadToValidate.firstDueDate,
+          provider: payloadToValidate.provider,
+          providerTag: payloadToValidate.providerTag
+        }
+      );
 
       instPayload = {
-        provider: typeof window.sanitizeSensitiveMetadataText === 'function' ? window.sanitizeSensitiveMetadataText(provider, 60) : provider,
-        feeVal: Math.max(0, feeVal),
+        provider: typeof window.sanitizeSensitiveMetadataText === 'function' ? window.sanitizeSensitiveMetadataText(payloadToValidate.provider, 60) : payloadToValidate.provider,
+        providerTag: typeof window.sanitizeSensitiveMetadataText === 'function' ? window.sanitizeSensitiveMetadataText(payloadToValidate.providerTag || '', 60) : (payloadToValidate.providerTag || ''),
+        feeVal: Math.max(0, payloadToValidate.feeVal),
+        feeHandling: payloadToValidate.feeHandling,
+        collectionFee: Math.max(0, Math.round((parseFloat(payloadToValidate.collectionFee) || 0) * 100) / 100),
+        collectionFeeMode: payloadToValidate.collectionFeeMode,
+        roundingMode,
+        reminderStartDay: win.startDay,
+        reminderEndDay: win.endDay,
         math,
-        monthlyAmt,
-        firstDueDate,
-        remainingOverride,
-        monthlyOverride
+        monthlyAmt: math.monthly,
+        firstDueDate: payloadToValidate.firstDueDate,
+        remainingOverride: payloadToValidate.remainingOverride,
+        monthlyOverride: payloadToValidate.monthlyOverride
       };
     }
 
@@ -8067,11 +8100,18 @@ function fpLocalDateKey(date) {
         icon: '⛽',
         title: fuelDesc,
         provider: instPayload.provider,
+        providerTag: instPayload.providerTag,
         principal: instPayload.math.principal,
         downPayment: instPayload.math.downPayment,
         tenure: instPayload.math.tenure,
         feeVal: instPayload.feeVal,
         feeMode: instPayload.math.feeMode,
+        feeHandling: instPayload.feeHandling,
+        collectionFee: instPayload.collectionFee,
+        collectionFeeMode: instPayload.collectionFeeMode,
+        roundingMode: instPayload.roundingMode,
+        reminderStartDay: instPayload.reminderStartDay,
+        reminderEndDay: instPayload.reminderEndDay,
         remainingOverride: instPayload.remainingOverride,
         monthlyOverride: instPayload.monthlyOverride,
         firstDueDate: instPayload.firstDueDate,
@@ -8184,10 +8224,17 @@ function fpLocalDateKey(date) {
 
             existingPlan.title = typeof window.sanitizeSensitiveMetadataText === 'function' ? window.sanitizeSensitiveMetadataText(fuelDesc, 140) : fuelDesc;
             existingPlan.provider = instPayload.provider;
+            existingPlan.providerTag = instPayload.providerTag;
             existingPlan.principalAmount = instPayload.math.principal;
             existingPlan.adminFee = instPayload.math.adminFee;
             existingPlan.feeMode = instPayload.math.feeMode;
+            existingPlan.feeHandling = instPayload.feeHandling;
             existingPlan.feeInputVal = instPayload.feeVal;
+            existingPlan.collectionFee = instPayload.collectionFee;
+            existingPlan.collectionFeeMode = instPayload.collectionFeeMode;
+            existingPlan.roundingMode = instPayload.roundingMode;
+            existingPlan.reminderStartDay = instPayload.reminderStartDay;
+            existingPlan.reminderEndDay = instPayload.reminderEndDay;
             existingPlan.totalAmount = instPayload.math.totalAmount;
             existingPlan.downPayment = instPayload.math.downPayment;
             existingPlan.installmentCount = instPayload.math.tenure;
@@ -8211,31 +8258,42 @@ function fpLocalDateKey(date) {
               const nextStartDue = latestPaidDate && typeof window.addLocalMonths === 'function'
                 ? window.addLocalMonths(latestPaidDate, 1)
                 : instPayload.firstDueDate;
-              const perMonth = Math.round((remainingTotal / remainingCount) * 100) / 100;
-              for (let i = 0; i < remainingCount; i++) {
-                const dueDt = typeof window.addLocalMonths === 'function' ? window.addLocalMonths(nextStartDue, i) : nextStartDue;
-                const isLast = (i === remainingCount - 1);
-                const itemAmt = isLast
-                  ? Math.max(0, Math.round((remainingTotal - perMonth * (remainingCount - 1)) * 100) / 100)
-                  : perMonth;
-                if (itemAmt <= 0) continue;
-                const seqNum = paidMonthlyCount + i + 1;
+              const rebuilt = (typeof window.generateInstallmentSchedule === 'function')
+                ? window.generateInstallmentSchedule({
+                    targetAmount: remainingTotal,
+                    tenure: remainingCount,
+                    roundingMode: instPayload.roundingMode,
+                    monthlyOverride: instPayload.monthlyOverride,
+                    firstDueDate: nextStartDue,
+                    startIndex: paidMonthlyCount + 1,
+                    totalCount: instPayload.math.tenure,
+                    provider: existingPlan.provider,
+                    providerTag: existingPlan.providerTag,
+                    collectionFee: instPayload.collectionFee,
+                    collectionFeeMode: instPayload.collectionFeeMode
+                  })
+                : { items: [] };
+              rebuilt.items.forEach((item, idx) => {
+                if (!item || item.amount <= 0) return;
+                const tagLabel = (typeof window.formatInstallmentProviderTag === 'function')
+                  ? window.formatInstallmentProviderTag(existingPlan.provider, existingPlan.providerTag, item.number, item.count)
+                  : `Installment ${item.number}/${item.count} (${existingPlan.provider})`;
                 const newPending = {
-                  date: dueDt,
-                  dueDate: dueDt,
+                  date: item.dueDate,
+                  dueDate: item.dueDate,
                   category: 'Transportation',
                   subcategory: 'Fuel & Petrol',
                   icon: '⛽',
-                  amount: itemAmt,
-                  description: `${existingPlan.title} — Installment ${seqNum}/${instPayload.math.tenure} (${existingPlan.provider})`,
+                  amount: item.amount,
+                  description: `${existingPlan.title} — ${tagLabel}`,
                   type: 'expense',
                   status: 'pending',
                   purchaseMode: 'installment',
                   accountId,
                   paymentMethodId: paymentMethodField,
                   installmentPlanId: existingPlan.id,
-                  installmentNumber: seqNum,
-                  installmentCount: instPayload.math.tenure,
+                  installmentNumber: item.number,
+                  installmentCount: item.count,
                   refType: 'fuel',
                   refId: fuel.id,
                   isFuelInstallment: true,
@@ -8243,25 +8301,32 @@ function fpLocalDateKey(date) {
                   vehicleId: v.id,
                   installmentMeta: {
                     provider: existingPlan.provider,
+                    providerTag: existingPlan.providerTag,
                     planId: existingPlan.id,
                     planTitle: existingPlan.title,
-                    installmentNumber: seqNum,
-                    installmentCount: instPayload.math.tenure,
+                    installmentNumber: item.number,
+                    installmentCount: item.count,
                     principal: instPayload.math.principal,
                     adminFee: instPayload.math.adminFee,
                     feeMode: instPayload.math.feeMode,
+                    feeHandling: instPayload.feeHandling,
                     feeInputVal: instPayload.feeVal,
+                    collectionFee: instPayload.collectionFee,
+                    collectionFeeMode: instPayload.collectionFeeMode,
+                    roundingMode: instPayload.roundingMode,
                     downPayment: instPayload.math.downPayment,
-                    monthlyAmount: perMonth,
-                    firstDueDate: instPayload.firstDueDate
+                    monthlyAmount: instPayload.monthlyAmt,
+                    firstDueDate: instPayload.firstDueDate,
+                    reminderStartDay: instPayload.reminderStartDay,
+                    reminderEndDay: instPayload.reminderEndDay
                   }
                 };
                 if (typeof window.recordExpenseWithOptionalInstaPayFee === 'function') {
                   window.recordExpenseWithOptionalInstaPayFee(newPending, 0);
                 } else if (Array.isArray(window.transactions)) {
-                  window.transactions.unshift({ id: 'tx_fi_' + Date.now() + '_' + i, ...newPending });
+                  window.transactions.unshift({ id: 'tx_fi_' + Date.now() + '_' + idx, ...newPending });
                 }
-              }
+              });
             }
             if (typeof window.recalculateInstallmentPlan === 'function') window.recalculateInstallmentPlan(existingPlan);
             if (typeof window.saveInstallmentPlansDatabase === 'function') window.saveInstallmentPlansDatabase();
@@ -8277,9 +8342,16 @@ function fpLocalDateKey(date) {
 
           fuel.purchaseMode = 'installment';
           fuel.provider = instPayload.provider;
+          fuel.providerTag = instPayload.providerTag;
           fuel.adminFee = instPayload.math.adminFee;
           fuel.feeMode = instPayload.math.feeMode;
+          fuel.feeHandling = instPayload.feeHandling;
           fuel.feeInputVal = instPayload.feeVal;
+          fuel.collectionFee = instPayload.collectionFee;
+          fuel.collectionFeeMode = instPayload.collectionFeeMode;
+          fuel.roundingMode = instPayload.roundingMode;
+          fuel.reminderStartDay = instPayload.reminderStartDay;
+          fuel.reminderEndDay = instPayload.reminderEndDay;
           fuel.downPayment = instPayload.math.downPayment;
           fuel.installmentCount = instPayload.math.tenure;
           fuel.monthlyAmount = instPayload.monthlyAmt;
@@ -8290,6 +8362,7 @@ function fpLocalDateKey(date) {
             fuel.installmentPlanId = plan.id;
             fuel.installmentMeta = {
               provider: plan.provider,
+              providerTag: plan.providerTag || instPayload.providerTag,
               planId: plan.id,
               planTitle: plan.title,
               installmentCount: instPayload.math.tenure,
@@ -8297,9 +8370,15 @@ function fpLocalDateKey(date) {
               downPayment: instPayload.math.downPayment,
               adminFee: instPayload.math.adminFee,
               feeMode: instPayload.math.feeMode,
+              feeHandling: instPayload.feeHandling,
               feeInputVal: instPayload.feeVal,
+              collectionFee: instPayload.collectionFee,
+              collectionFeeMode: instPayload.collectionFeeMode,
+              roundingMode: instPayload.roundingMode,
               monthlyAmount: instPayload.monthlyAmt,
-              firstDueDate: instPayload.firstDueDate
+              firstDueDate: instPayload.firstDueDate,
+              reminderStartDay: instPayload.reminderStartDay,
+              reminderEndDay: instPayload.reminderEndDay
             };
           }
         }
@@ -8339,9 +8418,16 @@ function fpLocalDateKey(date) {
     if (purchaseMode === 'installment' && instPayload) {
       const plan = createFuelInstallmentSchedule(fuel);
       fuel.provider = instPayload.provider;
+      fuel.providerTag = instPayload.providerTag;
       fuel.adminFee = instPayload.math.adminFee;
       fuel.feeMode = instPayload.math.feeMode;
+      fuel.feeHandling = instPayload.feeHandling;
       fuel.feeInputVal = instPayload.feeVal;
+      fuel.collectionFee = instPayload.collectionFee;
+      fuel.collectionFeeMode = instPayload.collectionFeeMode;
+      fuel.roundingMode = instPayload.roundingMode;
+      fuel.reminderStartDay = instPayload.reminderStartDay;
+      fuel.reminderEndDay = instPayload.reminderEndDay;
       fuel.downPayment = instPayload.math.downPayment;
       fuel.installmentCount = instPayload.math.tenure;
       fuel.monthlyAmount = instPayload.monthlyAmt;
@@ -8352,6 +8438,7 @@ function fpLocalDateKey(date) {
         fuel.installmentPlanId = plan.id;
         fuel.installmentMeta = {
           provider: plan.provider,
+          providerTag: plan.providerTag || instPayload.providerTag,
           planId: plan.id,
           planTitle: plan.title,
           installmentCount: instPayload.math.tenure,
@@ -8359,9 +8446,15 @@ function fpLocalDateKey(date) {
           downPayment: instPayload.math.downPayment,
           adminFee: instPayload.math.adminFee,
           feeMode: instPayload.math.feeMode,
+          feeHandling: instPayload.feeHandling,
           feeInputVal: instPayload.feeVal,
+          collectionFee: instPayload.collectionFee,
+          collectionFeeMode: instPayload.collectionFeeMode,
+          roundingMode: instPayload.roundingMode,
           monthlyAmount: instPayload.monthlyAmt,
-          firstDueDate: instPayload.firstDueDate
+          firstDueDate: instPayload.firstDueDate,
+          reminderStartDay: instPayload.reminderStartDay,
+          reminderEndDay: instPayload.reminderEndDay
         };
       }
     } else {
@@ -8428,22 +8521,29 @@ function fpLocalDateKey(date) {
     if (isInst && typeof window.hydrateInstallmentFieldsControl === 'function' && window.VEHICLE_FUEL_INST_FIELD_CONFIG) {
       const principalVal = f.principalAmount ?? meta.principal ?? linkedPlan?.principalAmount ?? f.cost;
       const dpVal = f.downPayment ?? meta.downPayment ?? linkedPlan?.downPayment ?? 0;
-      const tenureVal = f.installmentCount ?? meta.installmentCount ?? linkedPlan?.installmentCount ?? 6;
+      const tenureVal = f.installmentCount ?? meta.installmentCount ?? linkedPlan?.installmentCount ?? '';
       const feeModeVal = f.feeMode || meta.feeMode || linkedPlan?.feeMode || 'flat';
       const feeInputVal = f.feeInputVal ?? meta.feeInputVal ?? linkedPlan?.feeInputVal ?? f.adminFee ?? linkedPlan?.adminFee ?? 0;
       const firstDueVal = fuelLocalDateKey(f.firstDueDate || meta.firstDueDate || linkedPlan?.firstDueDate || (typeof window.addLocalMonths === 'function' ? window.addLocalMonths(fuelLocalDateKey(f.dateTime), 1) : ''));
 
       window.hydrateInstallmentFieldsControl(window.VEHICLE_FUEL_INST_FIELD_CONFIG, {
         provider: f.provider || meta.provider || linkedPlan?.provider || '',
+        providerTag: f.providerTag || meta.providerTag || linkedPlan?.providerTag || '',
         defaultProvider: (f.paymentMethod === 'credit_card' || (window.isCreditCardAccount && window.isCreditCardAccount(f.accountId))) ? 'Card Installment' : 'Halan / MNT-Halan',
         principal: principalVal,
         downPayment: dpVal,
         tenure: tenureVal,
         feeVal: feeInputVal,
         feeMode: feeModeVal,
+        feeHandling: f.feeHandling || meta.feeHandling || linkedPlan?.feeHandling || 'financed',
+        collectionFee: f.collectionFee ?? meta.collectionFee ?? linkedPlan?.collectionFee ?? 0,
+        collectionFeeMode: f.collectionFeeMode || meta.collectionFeeMode || linkedPlan?.collectionFeeMode || 'flat',
+        roundingMode: f.roundingMode || meta.roundingMode || linkedPlan?.roundingMode || (window.getGlobalInstallmentRoundingMode ? window.getGlobalInstallmentRoundingMode() : 'exact_last'),
         remaining: linkedPlan?.remainingAmount,
         monthly: f.monthlyAmount ?? meta.monthlyAmount ?? linkedPlan?.monthlyAmount,
-        firstDueDate: firstDueVal
+        firstDueDate: firstDueVal,
+        reminderStartDay: f.reminderStartDay ?? meta.reminderStartDay ?? linkedPlan?.reminderStartDay,
+        reminderEndDay: f.reminderEndDay ?? meta.reminderEndDay ?? linkedPlan?.reminderEndDay
       });
     } else if (typeof window.resetInstallmentFieldsControl === 'function' && window.VEHICLE_FUEL_INST_FIELD_CONFIG) {
       window.resetInstallmentFieldsControl(window.VEHICLE_FUEL_INST_FIELD_CONFIG);
@@ -8879,11 +8979,18 @@ function fpLocalDateKey(date) {
           const accLabel = acc ? acc.label : (x.accountId || 'General');
           const pmLbl = formatPaymentMethodLabel(x.paymentMethod, isAr);
           const isInst = em.mode === 'installment';
+          const linkedTagLabel = (isInst && (x.providerTag || x.installmentMeta?.providerTag) && typeof window.formatInstallmentProviderTag === 'function')
+            ? window.formatInstallmentProviderTag(em.provider, x.providerTag || x.installmentMeta?.providerTag, Math.max(1, em.paidCount || 1), em.tenure || 1)
+            : em.provider;
+          const collFeeAmt = Math.max(0, Number(x.collectionFee ?? x.installmentMeta?.collectionFee ?? 0) || 0);
+          const collFeeHint = collFeeAmt > 0
+            ? `<div class="text-[9px] font-semibold text-indigo-600 dark:text-indigo-400">${isAr ? 'تحصيل' : 'Coll.'}: ${(x.collectionFeeMode || x.installmentMeta?.collectionFeeMode) === 'pct' ? `${collFeeAmt}%` : money(collFeeAmt)}</div>`
+            : '';
           const modeBadge = isInst
-            ? `<div class="space-y-0.5"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">📆 ${isAr ? 'قسط وقود' : 'Fuel Installment'}</span>${em.provider ? `<div class="text-[9px] font-bold text-indigo-600 dark:text-indigo-400">${esc(em.provider)}</div>` : ''}${em.tenure > 0 ? `<div class="text-[9px] text-slate-400">${em.paidCount}/${em.tenure} ${isAr ? 'مدفوع' : 'paid'}${em.pendingCount > 0 ? ` • ${em.pendingCount} ${isAr ? 'معلق' : 'pending'}` : ''}</div>` : ''}</div>`
+            ? `<div class="space-y-0.5"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">📆 ${isAr ? 'قسط وقود' : 'Fuel Installment'}</span>${linkedTagLabel ? `<div class="text-[9px] font-bold text-indigo-600 dark:text-indigo-400">${esc(linkedTagLabel)}</div>` : ''}${em.tenure > 0 ? `<div class="text-[9px] text-slate-400">${em.paidCount}/${em.tenure} ${isAr ? 'مدفوع' : 'paid'}${em.pendingCount > 0 ? ` • ${em.pendingCount} ${isAr ? 'معلق' : 'pending'}` : ''}</div>` : ''}</div>`
             : `<div class="space-y-0.5"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">⛽ ${isAr ? 'وقود مباشر' : 'Direct Fuel'}</span>${x.status === 'pending' && x.thresholdDays ? `<div class="text-[9px] font-bold text-amber-600 dark:text-amber-400">⏳ ${isAr ? `دورة ${x.thresholdDays} يوم` : `${x.thresholdDays}d cycle`}</div>` : ''}</div>`;
           const costCell = isInst
-            ? `<div class="font-black text-slate-900 dark:text-white">${money(em.basePrincipal)}</div><div class="text-[9px] font-semibold text-amber-600 dark:text-amber-400">+ ${isAr ? 'رسوم' : 'Fees'} ${money(em.adminFee)}</div>${em.monthlyAmount > 0 ? `<div class="text-[9px] text-slate-400">${money(em.monthlyAmount)}/${isAr ? 'شهر' : 'mo'}</div>` : ''}`
+            ? `<div class="font-black text-slate-900 dark:text-white">${money(em.basePrincipal)}</div><div class="text-[9px] font-semibold text-amber-600 dark:text-amber-400">+ ${isAr ? 'رسوم' : 'Fees'} ${money(em.adminFee)}</div>${collFeeHint}${em.monthlyAmount > 0 ? `<div class="text-[9px] text-slate-400">${money(em.monthlyAmount)}/${isAr ? 'شهر' : 'mo'}</div>` : ''}`
             : `<div class="font-black text-rose-600">${money(em.basePrincipal)}</div>${x.pricePerLiter > 0 ? `<div class="text-[9px] text-slate-400">${Number(x.pricePerLiter).toFixed(2)}/L</div>` : ''}`;
           return `<tr><td class="py-3 px-2 font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">${esc(dtStr)}</td><td class="py-3 px-2 font-bold whitespace-nowrap">${v?esc(v.make+' '+v.model):'Unknown'}</td><td class="py-3 px-2 align-top whitespace-nowrap">${modeBadge}</td><td class="py-3 px-2 font-semibold whitespace-nowrap">${Number(x.odometer||0).toFixed(1)} km</td><td class="py-3 px-2 text-end font-bold text-blue-600 whitespace-nowrap">${Number(x.liters||0).toFixed(2)} L</td><td data-privacy-field="money" class="py-3 px-2 text-end whitespace-nowrap">${costCell}</td><td class="py-3 px-2 text-slate-500 whitespace-nowrap"><div>${esc(accLabel)}</div>${pmLbl ? `<div class="text-[9px] text-slate-400">${esc(pmLbl)}</div>` : ''}</td><td class="py-3 px-2 text-slate-500 italic max-w-[180px] truncate" title="${esc(x.notes||'')}">${esc(x.notes||'—')}</td><td class="py-3 px-2 text-center whitespace-nowrap"><button onclick="editVehicleFuel('${esc(x.id)}')" class="text-[10px] text-blue-600 font-bold hover:underline cursor-pointer">${isAr ? 'تعديل' : 'Edit'}</button><span class="text-slate-300 mx-1">|</span><button onclick="deleteVehicleFuel('${esc(x.id)}')" class="text-[10px] text-rose-600 font-bold hover:underline cursor-pointer">${isAr ? 'حذف' : 'Delete'}</button></td></tr>`;
         }).join('')||`<tr><td colspan="9" class="py-8 text-center text-xs text-slate-400">${isAr ? 'لا توجد سجلات وقود.' : 'No fueling records found.'}</td></tr>`;
