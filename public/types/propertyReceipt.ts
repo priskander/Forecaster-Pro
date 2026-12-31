@@ -257,6 +257,8 @@ export interface ReceiptDispatchRecord {
   deliveryStatus: string;
 }
 
+export type TenantWorkspaceScope = 'same_workspace' | 'another_workspace' | 'external';
+
 export interface PropertyReceipt {
   id: string;
   receiptNumber: string;
@@ -265,6 +267,8 @@ export interface PropertyReceipt {
   propertyNameAR: string;
   unitCode: string;
   tenantName: string;
+  tenantNameEN?: string;
+  tenantNameAR?: string;
   tenantPhone: string;
   tenantEmail: string;
   tenantIds?: string[];
@@ -277,6 +281,22 @@ export interface PropertyReceipt {
   rentalTerm?: 'Monthly' | 'Quarterly' | 'Semi-Annual' | 'Annual' | string;
   category: 'Monthly Rent' | 'Security Deposit' | 'Utilities Settlement' | 'Maintenance Fee' | 'Contract Renewal';
   paymentMethod: 'Bank Transfer' | 'Instapay' | 'Cash' | 'Cheque' | 'Card';
+  paymentMethodId?: string;
+  accountId?: string;
+  accountName?: string;
+  accountNameAR?: string;
+  tenantScope?: TenantWorkspaceScope;
+  sourceWorkspaceId?: string;
+  sourceWorkspaceName?: string;
+  externalTenantRef?: string;
+  sourceReceiptId?: string;
+  linkedTransactionId?: string;
+  contractId?: string;
+  taxPaidBy?: 'landlord' | 'tenant' | string;
+  taxTransactionId?: string;
+  rentalGroupId?: string;
+  bilingual?: boolean;
+  languages?: string[];
   baseRent: number;
   utilitiesAmount: number;
   securityDepositAmount: number;
@@ -288,7 +308,6 @@ export interface PropertyReceipt {
   notesEN: string;
   notesAR: string;
   rentalRole?: 'landlord' | 'tenant';
-  accountName?: string;
   localizedPayloads?: {
     en: Record<string, unknown>;
     ar: Record<string, unknown>;

@@ -1213,8 +1213,23 @@
               localStorage.setItem('pro_custom_subcategories', JSON.stringify(normSubs));
             }
             if (Array.isArray(remote.installmentPlans)) {
-              window.installmentPlans = remote.installmentPlans;
-              localStorage.setItem('pro_installment_plans_v1', JSON.stringify(remote.installmentPlans));
+              const curLocalPlans = Array.isArray(window.installmentPlans) ? window.installmentPlans : [];
+              const mergedPlanMap = new Map();
+              remote.installmentPlans.forEach(p => { if (p && p.id) mergedPlanMap.set(String(p.id), p); });
+              curLocalPlans.forEach(lp => {
+                if (!lp || !lp.id) return;
+                const pid = String(lp.id);
+                const rem = mergedPlanMap.get(pid);
+                if (!rem) {
+                  mergedPlanMap.set(pid, lp);
+                } else {
+                  const lTs = Date.parse(lp.updatedAt || lp.createdAt || '') || 0;
+                  const rTs = Date.parse(rem.updatedAt || rem.createdAt || '') || 0;
+                  if (lTs > rTs) mergedPlanMap.set(pid, lp);
+                }
+              });
+              window.installmentPlans = Array.from(mergedPlanMap.values());
+              localStorage.setItem('pro_installment_plans_v1', JSON.stringify(window.installmentPlans));
             }
             if (remote.categoryIconOverrides && typeof remote.categoryIconOverrides === 'object') {
               window.categoryIconOverrides = remote.categoryIconOverrides;
@@ -1634,7 +1649,21 @@
       }
       if (Array.isArray(remoteVault.installmentPlans)) {
         const curPlans = Array.isArray(window.installmentPlans) ? window.installmentPlans : [];
-        const targetPlans = mergePendingArray(curPlans, remoteVault.installmentPlans);
+        const planMap = new Map();
+        remoteVault.installmentPlans.forEach(p => { if (p && p.id) planMap.set(String(p.id), p); });
+        curPlans.forEach(lp => {
+          if (!lp || !lp.id) return;
+          const pid = String(lp.id);
+          const rem = planMap.get(pid);
+          if (!rem) {
+            planMap.set(pid, lp);
+          } else {
+            const lTs = Date.parse(lp.updatedAt || lp.createdAt || '') || 0;
+            const rTs = Date.parse(rem.updatedAt || rem.createdAt || '') || 0;
+            if (hasPendingLocal ? lTs >= rTs : lTs > rTs) planMap.set(pid, lp);
+          }
+        });
+        const targetPlans = Array.from(planMap.values());
         if (isDiff(window.installmentPlans, targetPlans)) {
           window.installmentPlans = targetPlans;
           localStorage.setItem('pro_installment_plans_v1', JSON.stringify(window.installmentPlans));

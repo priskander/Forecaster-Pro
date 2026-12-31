@@ -64,6 +64,22 @@ import {
   upsertLocalReceipt
 } from '../utils/receiptStore';
 
+function syncReceiptToLedgerWindow(receipt: PropertyReceipt | { id: string }, removeOnly = false) {
+  if (typeof window === 'undefined') return;
+  const win = window as any;
+  try {
+    if (typeof win.upsertTransactionForRentalReceipt === 'function') {
+      win.upsertTransactionForRentalReceipt(receipt, { removeOnly, triggerRender: true });
+      return;
+    }
+    if (typeof win.reconcileMissingRentalReceiptTransactions === 'function' && !removeOnly) {
+      win.reconcileMissingRentalReceiptTransactions({ silent: true, receipts: [receipt] });
+    }
+  } catch (err) {
+    console.warn('[propertyApi] Ledger receipt sync skipped:', err);
+  }
+}
+
 interface UserScopeContext {
   id?: string;
   email?: string;
@@ -1308,6 +1324,7 @@ export const propertyApi = {
         true
       );
       dispatchReceiptWorkspaceRefresh();
+      syncReceiptToLedgerWindow(savedDemo, false);
       return { ok: true, receipt: savedDemo, auditEvent: demoRes.auditEvent, synced: true };
     }
 
@@ -1332,6 +1349,7 @@ export const propertyApi = {
       scope.isDemo
     );
     dispatchReceiptWorkspaceRefresh();
+    syncReceiptToLedgerWindow(localReceipt, false);
 
     if (await isSupabaseSessionActive()) {
       const sbOk = await trySupabaseUpsert('upsertRentalReceipt', localReceipt);
@@ -1343,6 +1361,7 @@ export const propertyApi = {
           scope.isDemo
         );
         dispatchReceiptWorkspaceRefresh();
+        syncReceiptToLedgerWindow(reconciled, false);
         return { ok: true, receipt: reconciled, synced: true };
       }
       notifyCloudSyncDirty();
@@ -1371,11 +1390,13 @@ export const propertyApi = {
           localReceipt.id
         );
         dispatchReceiptWorkspaceRefresh();
+        syncReceiptToLedgerWindow(reconciled, false);
         return { ok: true, receipt: reconciled, auditEvent: res.auditEvent, synced: true };
       }
     } catch (err) {
       if (!shouldFallbackOffline(err)) {
         removeLocalReceipt(localReceipt.id, scope.id, scope.email, scope.isDemo);
+        syncReceiptToLedgerWindow({ id: localReceipt.id }, true);
         dispatchReceiptWorkspaceRefresh();
         throw err;
       }
@@ -1401,6 +1422,7 @@ export const propertyApi = {
         true
       );
       dispatchReceiptWorkspaceRefresh();
+      syncReceiptToLedgerWindow(savedDemo, false);
       return { ok: true, receipt: savedDemo, auditEvent: demoRes.auditEvent, synced: true };
     }
 
@@ -1412,6 +1434,7 @@ export const propertyApi = {
       scope.isDemo
     );
     dispatchReceiptWorkspaceRefresh();
+    syncReceiptToLedgerWindow(localReceipt, false);
 
     if (await isSupabaseSessionActive()) {
       const sbOk = await trySupabaseUpsert('upsertRentalReceipt', localReceipt);
@@ -1423,6 +1446,7 @@ export const propertyApi = {
           scope.isDemo
         );
         dispatchReceiptWorkspaceRefresh();
+        syncReceiptToLedgerWindow(reconciled, false);
         return { ok: true, receipt: reconciled, synced: true };
       }
       notifyCloudSyncDirty();
@@ -1443,6 +1467,7 @@ export const propertyApi = {
           scope.isDemo
         );
         dispatchReceiptWorkspaceRefresh();
+        syncReceiptToLedgerWindow(reconciled, false);
         return { ok: true, receipt: reconciled, auditEvent: res.auditEvent, synced: true };
       }
     } catch (err) {
@@ -1462,14 +1487,17 @@ export const propertyApi = {
               id
             );
             dispatchReceiptWorkspaceRefresh();
+            syncReceiptToLedgerWindow(reconciled, false);
             return { ok: true, receipt: reconciled, auditEvent: promoted.auditEvent, synced: true };
           }
         } catch (postErr) {
           if (!shouldFallbackOffline(postErr)) {
             if (prevLocal) {
               restoreLocalReceiptSnapshot(prevLocal, scope.id, scope.email, scope.isDemo);
+              syncReceiptToLedgerWindow(prevLocal, false);
             } else {
               removeLocalReceipt(id, scope.id, scope.email, scope.isDemo);
+              syncReceiptToLedgerWindow({ id }, true);
             }
             dispatchReceiptWorkspaceRefresh();
             throw postErr;
@@ -1478,8 +1506,10 @@ export const propertyApi = {
       } else if (!shouldFallbackOffline(err)) {
         if (prevLocal) {
           restoreLocalReceiptSnapshot(prevLocal, scope.id, scope.email, scope.isDemo);
+          syncReceiptToLedgerWindow(prevLocal, false);
         } else {
           removeLocalReceipt(id, scope.id, scope.email, scope.isDemo);
+          syncReceiptToLedgerWindow({ id }, true);
         }
         dispatchReceiptWorkspaceRefresh();
         throw err;
@@ -1499,12 +1529,14 @@ export const propertyApi = {
         { method: 'DELETE' }
       );
       removeLocalReceipt(id, scope.id || 'demo_local_session', scope.email, true);
+      syncReceiptToLedgerWindow({ id }, true);
       dispatchReceiptWorkspaceRefresh();
       return { ok: true, deletedId: demoRes.deletedId || id, auditEvent: demoRes.auditEvent, synced: true };
     }
 
     const prevLocal = loadLocalReceipts(scope.id, scope.email, scope.isDemo).find(r => r.id === id);
     removeLocalReceipt(id, scope.id, scope.email, scope.isDemo);
+    syncReceiptToLedgerWindow(prevLocal || { id }, true);
     dispatchReceiptWorkspaceRefresh();
 
     if (await isSupabaseSessionActive()) {
@@ -1525,6 +1557,7 @@ export const propertyApi = {
       if (status !== 404 && !shouldFallbackOffline(err)) {
         if (prevLocal) {
           restoreLocalReceiptSnapshot(prevLocal, scope.id, scope.email, scope.isDemo);
+          syncReceiptToLedgerWindow(prevLocal, false);
           dispatchReceiptWorkspaceRefresh();
         }
         throw err;

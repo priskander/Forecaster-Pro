@@ -9,6 +9,7 @@ import {
   MessageCircle,
   Plus,
   Printer,
+  RefreshCw,
   Search,
   Sparkles,
   Trash2,
@@ -24,6 +25,7 @@ import type {
   ReceiptCoTenantRef,
   ReceiptTemplateConfig,
   TenantProfile,
+  TenantWorkspaceScope,
   UserSession
 } from '../types/propertyReceipt';
 import {
@@ -171,6 +173,8 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | PropertyReceipt['status']>('ALL');
+  const [scopeFilter, setScopeFilter] = useState<'ALL' | TenantWorkspaceScope>('ALL');
+  const [syncingLedger, setSyncingLedger] = useState(false);
   const [selectedId, setSelectedId] = useState<string>(() => safeReceipts[0]?.id || '');
 
   // Form Modal State
@@ -214,6 +218,35 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
   const [notesAR, setNotesAR] = useState('');
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
   const [linkedAccountId, setLinkedAccountId] = useState('');
+  const [tenantScope, setTenantScope] = useState<TenantWorkspaceScope>('external');
+  const [sourceWorkspaceId, setSourceWorkspaceId] = useState('');
+  const [sourceWorkspaceName, setSourceWorkspaceName] = useState('');
+  const [externalTenantRef, setExternalTenantRef] = useState('');
+
+  const availableAccounts = useMemo(() => {
+    if (typeof window === 'undefined') return [] as Array<{ id: string; label: string; type?: string }>;
+    const raw = (window as any).accounts;
+    if (!Array.isArray(raw)) return [] as Array<{ id: string; label: string; type?: string }>;
+    return raw
+      .filter((a: any) => a && a.id)
+      .map((a: any) => ({
+        id: String(a.id),
+        label: String(a.label || a.name || a.id),
+        type: String(a.type || '')
+      }));
+  }, [refreshTick, formOpen]);
+
+  const inferMethodFromAccount = (accId: string): PropertyReceipt['paymentMethod'] | null => {
+    const acc = availableAccounts.find(a => a.id === accId);
+    if (!acc) return null;
+    const t = `${acc.type || ''} ${acc.label || ''}`.toLowerCase();
+    if (/instapay/.test(t)) return 'Instapay';
+    if (/cash|نقد|كاش/.test(t)) return 'Cash';
+    if (/card|credit|debit|بطاقة|فيزا|ماستر/.test(t)) return 'Card';
+    if (/cheque|check|شيك/.test(t)) return 'Cheque';
+    if (/bank|بنك|account|حساب/.test(t)) return 'Bank Transfer';
+    return null;
+  };
 
   const manualEditsRef = useRef({
     baseRent: false,
@@ -410,12 +443,39 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     const q = safeTrim(search).toLowerCase();
     return safeReceipts.filter(r => {
       if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
+      const rScope: TenantWorkspaceScope =
+        r.tenantScope === 'same_workspace' || r.tenantScope === 'another_workspace' || r.tenantScope === 'external'
+          ? r.tenantScope
+          : (r.sourceWorkspaceId ? 'another_workspace' : 'external');
+      if (scopeFilter !== 'ALL' && rScope !== scopeFilter) return false;
       if (!q) return true;
-      return `${safeText(r.receiptNumber)} ${safeText(r.tenantName)} ${safeText(r.propertyNameEN)} ${safeText(r.unitCode)} ${safeText(r.billingPeriod)}`
+      return `${safeText(r.receiptNumber)} ${safeText(r.tenantName)} ${safeText(r.propertyNameEN)} ${safeText(r.unitCode)} ${safeText(r.billingPeriod)} ${safeText(r.accountName)} ${safeText(r.paymentMethod)} ${safeText(r.sourceWorkspaceName)} ${safeText(r.sourceWorkspaceId)} ${safeText(r.externalTenantRef)} ${rScope}`
         .toLowerCase()
         .includes(q);
     });
-  }, [safeReceipts, search, statusFilter]);
+  }, [safeReceipts, search, statusFilter, scopeFilter]);
+
+  const handleSyncMissingReceipts = () => {
+    if (typeof window === 'undefined') return;
+    setSyncingLedger(true);
+    try {
+      const fn = (window as any).reconcileMissingRentalReceiptTransactions;
+      if (typeof fn === 'function') {
+        const res = fn({ receipts: safeReceipts, forceRender: true });
+        const inserted = Number(res?.inserted || 0);
+        const updated = Number(res?.updated || 0);
+        if (inserted > 0 || updated > 0) {
+          onNotify('success', `Synced ${inserted} missing and updated ${updated} linked receipt transaction(s).`);
+        } else {
+          onNotify('success', 'All saved rental receipts are already synced in Transactions & Ledger.');
+        }
+      } else {
+        onNotify('error', 'Ledger reconciliation helper is not ready yet. Reload and try again.');
+      }
+    } finally {
+      setSyncingLedger(false);
+    }
+  };
 
   const resolveLinkedCoTenants = (unitId: string) => {
     const cleanUnitId = safeTrim(unitId);
@@ -632,7 +692,12 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     setSecurityDepositAmount('0');
     setVatRate(String(defaultTaxRate));
     setCurrency(activeCtr?.unitSnapshot?.currency || defaultUnit?.currency || 'EGP');
-    setLinkedAccountId(resolveLinkedAccountFromRecords(activeCtr, defaultUnit));
+    const resolvedAccId = resolveLinkedAccountFromRecords(activeCtr, defaultUnit);
+    setLinkedAccountId(resolvedAccId);
+    setTenantScope('external');
+    setSourceWorkspaceId('');
+    setSourceWorkspaceName('');
+    setExternalTenantRef('');
     setStatus('Paid');
     setNotesEN('');
     setNotesAR('');
@@ -677,6 +742,15 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
     setVatRate(String(safeNumber(safeItem.vatRate, 0)));
     setCurrency(safeItem.currency);
     setLinkedAccountId(safeTrim(savedRec.accountId ?? savedRec.paymentMethodId, ''));
+    const existingScope = safeTrim(savedRec.tenantScope, '').toLowerCase();
+    setTenantScope(
+      existingScope === 'same_workspace' || existingScope === 'another_workspace' || existingScope === 'external'
+        ? (existingScope as TenantWorkspaceScope)
+        : (safeTrim(savedRec.sourceWorkspaceId) ? 'another_workspace' : 'external')
+    );
+    setSourceWorkspaceId(safeTrim(savedRec.sourceWorkspaceId, ''));
+    setSourceWorkspaceName(safeTrim(savedRec.sourceWorkspaceName, ''));
+    setExternalTenantRef(safeTrim(savedRec.externalTenantRef, ''));
     setStatus(safeItem.status);
     setNotesEN(safeItem.notesEN);
     setNotesAR(safeItem.notesAR);
@@ -869,7 +943,26 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
         notesEN,
         notesAR,
         customFieldValues,
-        ...(linkedAccountId ? { accountId: linkedAccountId, paymentMethodId: linkedAccountId } : {}),
+        ...(linkedAccountId
+          ? {
+              accountId: linkedAccountId,
+              paymentMethodId: linkedAccountId,
+              accountName: availableAccounts.find(a => a.id === linkedAccountId)?.label || editingReceipt?.accountName || ''
+            }
+          : {}),
+        tenantScope,
+        ...(tenantScope === 'another_workspace'
+          ? {
+              sourceWorkspaceId: safeTrim(sourceWorkspaceId),
+              sourceWorkspaceName: safeTrim(sourceWorkspaceName)
+            }
+          : {}),
+        ...(tenantScope === 'external' && safeTrim(externalTenantRef)
+          ? { externalTenantRef: safeTrim(externalTenantRef) }
+          : {}),
+        ...(matchedContract?.id ? { contractId: matchedContract.id } : (editingReceipt?.contractId ? { contractId: editingReceipt.contractId } : {})),
+        taxPaidBy: matchedContract?.taxPaidBy || editingReceipt?.taxPaidBy || 'landlord',
+        ...(editingReceipt?.sourceReceiptId ? { sourceReceiptId: editingReceipt.sourceReceiptId } : {}),
         createdBy: editingReceipt?.createdBy || user?.name || user?.email || 'Workspace User'
       } as Partial<PropertyReceipt>;
 
@@ -1332,18 +1425,51 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
               </button>
             ))}
           </div>
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-[11px] font-semibold">
+            {([
+              { id: 'ALL', label: 'All Scopes' },
+              { id: 'same_workspace', label: 'Same WS' },
+              { id: 'another_workspace', label: 'Other WS' },
+              { id: 'external', label: 'External' }
+            ] as const).map(sc => (
+              <button
+                key={sc.id}
+                type="button"
+                onClick={() => setScopeFilter(sc.id)}
+                className={`px-2 py-1 rounded-lg cursor-pointer transition-colors whitespace-nowrap ${
+                  scopeFilter === sc.id
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {sc.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {canCreate && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => openCreateModal()}
-            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            disabled={syncingLedger}
+            onClick={handleSyncMissingReceipts}
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
-            <span>New Transaction &amp; Receipt</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingLedger ? 'animate-spin' : ''}`} />
+            <span>Sync Missing Receipt Transactions</span>
           </button>
-        )}
+
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => openCreateModal()}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>New Transaction &amp; Receipt</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Main Split View: Ledger Table + Live Bilingual Receipt */}
@@ -1415,6 +1541,27 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                         <p className="text-[11px] text-slate-500">
                           {item.unitCode} • {item.billingPeriod}
                         </p>
+                        <div className="flex flex-wrap items-center gap-1 mt-1">
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700/70 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                            {item.paymentMethod}
+                            {item.accountName ? ` · ${item.accountName}` : ''}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                              item.tenantScope === 'same_workspace'
+                                ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300'
+                                : item.tenantScope === 'another_workspace'
+                                ? 'bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300'
+                                : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {item.tenantScope === 'same_workspace'
+                              ? 'Same WS'
+                              : item.tenantScope === 'another_workspace'
+                              ? `Other WS${item.sourceWorkspaceName || item.sourceWorkspaceId ? `: ${item.sourceWorkspaceName || item.sourceWorkspaceId}` : ''}`
+                              : 'External'}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="text-right">
@@ -1751,6 +1898,80 @@ export const ReceiptWorkspace: React.FC<ReceiptWorkspaceProps> = ({
                   </select>
                 </div>
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Payment Account</label>
+                  <select
+                    value={linkedAccountId}
+                    onChange={e => {
+                      const nextId = e.target.value;
+                      manualEditsRef.current.accountId = true;
+                      setLinkedAccountId(nextId);
+                      const inferred = inferMethodFromAccount(nextId);
+                      if (inferred) setPaymentMethod(inferred);
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  >
+                    <option value="">-- Unlinked / Default Account --</option>
+                    {availableAccounts.map(acc => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Tenant Workspace Scope</label>
+                  <select
+                    value={tenantScope}
+                    onChange={e => setTenantScope(e.target.value as TenantWorkspaceScope)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  >
+                    <option value="external">External Tenant (Standalone Income)</option>
+                    <option value="same_workspace">Same Workspace (Internal / No Double-Count)</option>
+                    <option value="another_workspace">Another Workspace (Cross-Workspace)</option>
+                  </select>
+                </div>
+              </div>
+
+              {tenantScope === 'another_workspace' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl border border-purple-200 dark:border-purple-900 bg-purple-50/40 dark:bg-purple-950/20">
+                  <div>
+                    <label className="block font-semibold text-purple-700 dark:text-purple-300 mb-1">Source Workspace ID</label>
+                    <input
+                      type="text"
+                      value={sourceWorkspaceId}
+                      onChange={e => setSourceWorkspaceId(e.target.value)}
+                      placeholder="e.g. ws_tenant_cairo"
+                      className="w-full px-3 py-2 rounded-xl border border-purple-200 dark:border-purple-800 bg-white dark:bg-slate-900 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-purple-700 dark:text-purple-300 mb-1">Source Workspace Name (Opt.)</label>
+                    <input
+                      type="text"
+                      value={sourceWorkspaceName}
+                      onChange={e => setSourceWorkspaceName(e.target.value)}
+                      placeholder="e.g. Tenant Family Ledger"
+                      className="w-full px-3 py-2 rounded-xl border border-purple-200 dark:border-purple-800 bg-white dark:bg-slate-900"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {tenantScope === 'external' && (
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-400 mb-1">External Tenant Reference (Optional)</label>
+                  <input
+                    type="text"
+                    value={externalTenantRef}
+                    onChange={e => setExternalTenantRef(e.target.value)}
+                    placeholder="e.g. Contract ref, phone, or national ID note"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  />
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>

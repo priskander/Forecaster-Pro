@@ -1571,6 +1571,7 @@
               <span id="inst-total-remaining" data-privacy-field="money" dir="ltr" class="text-base font-black text-amber-600 dark:text-amber-400 inline-block">EGP 0.00</span>
             </div>
             <span id="inst-active-count" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">0 Active / 0 Total</span>
+            <button id="btn-inst-lump-sum-pay" type="button" onclick="window.openLumpSumInstallmentPaymentModal?.()" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition shadow-sm cursor-pointer whitespace-nowrap">💸 Pay / Allocate</button>
           </div>
         </div>
         <div id="inst-provider-breakdown" class="flex flex-wrap items-center gap-2"></div>
@@ -4170,6 +4171,29 @@
         </div>
 
         <div>
+          <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" for="rental-pay-tenant-scope">Tenant Workspace Scope</label>
+          <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="rental-pay-tenant-scope" onchange="window.onRentalPayTenantScopeChange?.()">
+            <option value="external">External Tenant (Standalone Income)</option>
+            <option value="same_workspace">Same Workspace (Internal / No Double-Count)</option>
+            <option value="another_workspace">Another Workspace (Cross-Workspace)</option>
+          </select>
+        </div>
+        <div class="hidden grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-2.5 rounded-xl border border-purple-200 dark:border-purple-900 bg-purple-50/40 dark:bg-purple-950/20" id="rental-pay-other-ws-wrap">
+          <div>
+            <label class="block text-[11px] font-bold text-purple-700 dark:text-purple-300 mb-1" for="rental-pay-source-workspace-id">Source Workspace ID</label>
+            <input class="w-full bg-white dark:bg-slate-900 border border-purple-200 dark:border-purple-800 rounded-xl px-2.5 py-1.5 text-xs font-mono" id="rental-pay-source-workspace-id" placeholder="ws_tenant_id" type="text"/>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-purple-700 dark:text-purple-300 mb-1" for="rental-pay-source-workspace-name">Workspace Name (Opt.)</label>
+            <input class="w-full bg-white dark:bg-slate-900 border border-purple-200 dark:border-purple-800 rounded-xl px-2.5 py-1.5 text-xs font-semibold" id="rental-pay-source-workspace-name" placeholder="Tenant Ledger" type="text"/>
+          </div>
+        </div>
+        <div id="rental-pay-ext-ref-wrap">
+          <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1" for="rental-pay-external-ref">External Tenant Reference (Optional)</label>
+          <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-semibold" id="rental-pay-external-ref" placeholder="Contract ref, phone, or note" type="text"/>
+        </div>
+
+        <div>
           <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Description</label>
           <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="rental-pay-desc" type="text" placeholder="e.g. Rent Payment - Oct 2026"/>
         </div>
@@ -4585,9 +4609,9 @@
     </div>
 
     <!-- PAY / CONFIRM PENDING MODAL -->
-    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl relative text-slate-900 dark:text-white" id="pay-installment-modal">
+    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-lg w-full p-4 sm:p-6 shadow-2xl relative text-slate-900 dark:text-white max-h-[90vh] overflow-y-auto" id="pay-installment-modal">
       <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
-        <div>
+        <div class="min-w-0">
           <span id="pay-inst-modal-badge" class="text-[10px] uppercase font-black tracking-wider text-blue-600 dark:text-blue-400">Installment Plan Settlement</span>
           <h4 id="pay-inst-modal-heading" class="text-base font-black flex items-center gap-2"><span>🧾</span> Pay / Confirm Entry</h4>
         </div>
@@ -4600,29 +4624,67 @@
       <form class="space-y-3.5 pt-3" id="pay-installment-form" onsubmit="window.handlePayInstallmentSubmit(event)">
         <input type="hidden" id="pay-inst-plan-id" value=""/>
         <input type="hidden" id="pay-inst-txn-id" value=""/>
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Amount (EGP)</label>
-            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="pay-inst-amount" min="0.01" oninput="window.handlePayInstallmentAmountInstaPaySync?.()" step="0.01" required type="number"/>
+            <label id="lbl-pay-inst-amount" class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" for="pay-inst-amount">Payment Amount (EGP)</label>
+            <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" dir="ltr" id="pay-inst-amount" min="0.01" oninput="window.handlePayInstallmentAmountInstaPaySync?.(); window.recomputePayInstallmentAllocationPreview?.()" step="0.01" required type="number"/>
           </div>
           <div>
-            <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Payment Date</label>
+            <label id="lbl-pay-inst-date" class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" for="pay-inst-date">Payment Date</label>
             <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="pay-inst-date" required type="date"/>
           </div>
         </div>
-        <div>
-          <div class="flex items-center justify-between mb-1">
-            <label class="block text-xs font-bold text-slate-600 dark:text-slate-300">Payment Account</label>
-            <label class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-600 dark:text-amber-400 cursor-pointer select-none" id="pay-inst-use-instapay-label">
-              <input class="rounded border-slate-300 text-amber-600 focus:ring-amber-500" id="pay-inst-use-instapay" onchange="this.dataset.userToggled='1'; window.togglePayInstallmentInstaPayFeeVisibility?.()" type="checkbox"/>
-              <span>⚡ Via InstaPay</span>
-            </label>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <div class="flex items-center justify-between mb-1 gap-2">
+              <label class="block text-xs font-bold text-slate-600 dark:text-slate-300" for="pay-inst-account">Payment Account</label>
+              <label class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-600 dark:text-amber-400 cursor-pointer select-none" id="pay-inst-use-instapay-label">
+                <input class="rounded border-slate-300 text-amber-600 focus:ring-amber-500" id="pay-inst-use-instapay" onchange="this.dataset.userToggled='1'; window.togglePayInstallmentInstaPayFeeVisibility?.()" type="checkbox"/>
+                <span>⚡ InstaPay</span>
+              </label>
+            </div>
+            <select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="pay-inst-account" onchange="window.onPayInstallmentAccountChange?.()"></select>
           </div>
-          <select class="payment-account-select w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="pay-inst-account" onchange="window.onPayInstallmentAccountChange?.()"></select>
+          <div>
+            <label id="lbl-pay-inst-method" class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" for="pay-inst-method">Payment Method</label>
+            <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" id="pay-inst-method">
+              <option value="Bank Transfer">Bank Transfer</option>
+              <option value="InstaPay">InstaPay</option>
+              <option value="Cash">Cash</option>
+              <option value="Card">Card</option>
+              <option value="Wallet">Digital Wallet</option>
+              <option value="Fawry">Fawry</option>
+            </select>
+          </div>
         </div>
         <div class="hidden" id="pay-inst-instapay-fee-wrap">
           <label id="lbl-pay-inst-fee" class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Collection / Transfer Fee (EGP) <span class="font-normal text-[10px] text-slate-400">(Split to Bank &amp; Transfer Fees)</span></label>
           <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold" dir="ltr" id="pay-inst-instapay-fee" min="0" oninput="this.dataset.userEdited='1'" placeholder="0.00" step="0.01" type="number"/>
+        </div>
+        <div id="pay-inst-alloc-section" class="hidden space-y-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span id="lbl-pay-inst-alloc-title" class="text-xs font-black text-slate-800 dark:text-slate-100">Select Pending Installments to Cover</span>
+            <div class="flex items-center gap-1.5 text-[10px] font-bold">
+              <button type="button" onclick="window.toggleAllPayInstallmentAllocations?.(true)" class="px-2 py-0.5 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 cursor-pointer">Select All</button>
+              <button type="button" onclick="window.toggleAllPayInstallmentAllocations?.(false)" class="px-2 py-0.5 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 cursor-pointer">Clear</button>
+            </div>
+          </div>
+          <div id="pay-inst-alloc-list" class="max-h-52 overflow-y-auto space-y-1.5 pr-0.5"></div>
+          <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200 dark:border-slate-700 text-[11px] font-mono">
+            <div class="p-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-center">
+              <span id="lbl-pay-inst-cnt-pay" class="block text-[9px] font-sans font-bold uppercase text-slate-400">Payment</span>
+              <strong id="pay-inst-alloc-payment-total" dir="ltr" class="text-slate-900 dark:text-white">EGP 0.00</strong>
+            </div>
+            <div class="p-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-center">
+              <span id="lbl-pay-inst-cnt-sel" class="block text-[9px] font-sans font-bold uppercase text-slate-400">Selected</span>
+              <strong id="pay-inst-alloc-selected-total" dir="ltr" class="text-blue-600 dark:text-blue-400">EGP 0.00</strong>
+            </div>
+            <div class="p-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-center">
+              <span id="pay-inst-alloc-diff-label" class="block text-[9px] font-sans font-bold uppercase text-slate-400">Remaining</span>
+              <strong id="pay-inst-alloc-diff-total" dir="ltr" class="text-emerald-600 dark:text-emerald-400">EGP 0.00</strong>
+            </div>
+          </div>
+          <p id="pay-inst-alloc-validation" class="hidden text-[11px] font-semibold px-2.5 py-1.5 rounded-lg"></p>
         </div>
         <div class="flex gap-2 justify-end pt-2">
           <button id="btn-pay-inst-cancel" class="bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-600 transition cursor-pointer" onclick="window.closeModal()" type="button">Cancel</button>

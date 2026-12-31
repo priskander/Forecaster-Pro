@@ -5060,6 +5060,15 @@ function fpLocalDateKey(date) {
       if (linkedAccountId) {
         applyRentalPayAccountDefault(linkedAccountId);
       }
+      const scopeEl = document.getElementById('rental-pay-tenant-scope');
+      const wsIdEl = document.getElementById('rental-pay-source-workspace-id');
+      const wsNameEl = document.getElementById('rental-pay-source-workspace-name');
+      const extRefEl = document.getElementById('rental-pay-external-ref');
+      if (scopeEl) scopeEl.value = 'external';
+      if (wsIdEl) wsIdEl.value = '';
+      if (wsNameEl) wsNameEl.value = '';
+      if (extRefEl) extRefEl.value = '';
+      if (typeof window.onRentalPayTenantScopeChange === 'function') window.onRentalPayTenantScopeChange();
       _rentalPayLastContractKey = nextContractKey;
       _rentalPayLastPaymentKind = activeKind;
     }
@@ -5161,6 +5170,292 @@ function fpLocalDateKey(date) {
     return taxEntry;
   }
 
+  window.onRentalPayTenantScopeChange = function () {
+    const scope = String(document.getElementById('rental-pay-tenant-scope')?.value || 'external').toLowerCase();
+    const otherWrap = document.getElementById('rental-pay-other-ws-wrap');
+    const extWrap = document.getElementById('rental-pay-ext-ref-wrap');
+    if (otherWrap) otherWrap.classList.toggle('hidden', scope !== 'another_workspace');
+    if (extWrap) extWrap.classList.toggle('hidden', scope !== 'external');
+  };
+
+  function getLocalAuthScopeForReceipt() {
+    let userId = '';
+    let email = '';
+    try {
+      const raw = window.localStorage ? window.localStorage.getItem('forecaster_auth_user') : null;
+      const parsed = raw ? JSON.parse(raw) : null;
+      userId = (parsed && parsed.id) ? String(parsed.id) : '';
+      email = (parsed && parsed.email) ? String(parsed.email) : '';
+    } catch (_) {}
+    return { userId, email, isDemo: rentalIsDemo() };
+  }
+
+  function normalizeTenantScopeValue(raw, sourceWorkspaceId) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (s === 'same_workspace' || s === 'another_workspace' || s === 'external') return s;
+    return sourceWorkspaceId ? 'another_workspace' : 'external';
+  }
+
+  function findLinkedTxnIndexForReceipt(txns, receipt) {
+    if (!Array.isArray(txns) || !receipt) return -1;
+    const rid = String(receipt.id || receipt.sourceReceiptId || '').trim();
+    const linkedTxId = String(receipt.linkedTransactionId || '').trim();
+    const deterministicId = rid ? ('tx_' + rid) : '';
+    return txns.findIndex(function (t) {
+      if (!t || t.isRentalTax || t.isInstaPayFee || t.isCollectionFee || t.isOrderFee) return false;
+      const tid = String(t.id || '').trim();
+      if (rid && (t.sourceReceiptId === rid || t.receiptId === rid)) return true;
+      if (linkedTxId && tid === linkedTxId) return true;
+      if (deterministicId && tid === deterministicId) return true;
+      return false;
+    });
+  }
+
+  function buildTransactionPayloadFromReceipt(receipt, existingTxn) {
+    const rid = String(receipt.id || receipt.sourceReceiptId || '').trim();
+    const linkedTxId = String(receipt.linkedTransactionId || (existingTxn && existingTxn.id) || ('tx_' + rid)).trim();
+    const srcWsId = String(receipt.sourceWorkspaceId || '').trim();
+    const srcWsName = String(receipt.sourceWorkspaceName || '').trim();
+    const extRef = String(receipt.externalTenantRef || '').trim();
+    const scope = normalizeTenantScopeValue(receipt.tenantScope || receipt.incomingScope, srcWsId);
+    const isExpense = String(receipt.rentalRole || '').toLowerCase() === 'tenant' && String(receipt.category || '') !== 'Monthly Rent';
+    const accId = String(receipt.accountId || receipt.paymentMethodId || (existingTxn && (existingTxn.accountId || existingTxn.paymentMethodId)) || '').trim();
+    const matchedAcc = Array.isArray(window.accounts) ? window.accounts.find(a => a && a.id === accId) : null;
+    const accName = String(receipt.accountName || (matchedAcc && (matchedAcc.label || matchedAcc.name)) || (existingTxn && (existingTxn.accountName || existingTxn.paymentAccount)) || '').trim();
+    const payMethod = String(receipt.paymentMethod || (existingTxn && existingTxn.paymentMethod) || 'Bank Transfer').trim();
+    const statusRaw = String(receipt.status || 'Paid').toLowerCase();
+    const isRefunded = statusRaw === 'refunded';
+    const isPending = statusRaw === 'pending' || statusRaw === 'overdue';
+    const totalAmt = Math.round((Number(receipt.totalAmount ?? receipt.amount ?? ((Number(receipt.baseRent) || 0) + (Number(receipt.utilitiesAmount) || 0) + (Number(receipt.securityDepositAmount) || 0) + (Number(receipt.vatAmount) || 0))) || 0) * 100) / 100;
+    const localDate = String(receipt.paymentDate || receipt.date || fpLocalDateKey()).slice(0, 10);
+    const unitLabel = receipt.unitCode || receipt.propertyNameEN || receipt.propertyNameAR || 'Unit';
+    const recNo = receipt.receiptNumber || receipt.receiptSerial || rid;
+    const tenantLabel = receipt.tenantName || receipt.tenantNameEN || receipt.tenantNameAR || 'Tenant';
+    const desc = (existingTxn && existingTxn.description) || `${recNo} — ${tenantLabel} (${unitLabel})`;
+    const vatAmt = Math.round((Number(receipt.vatAmount) || 0) * 100) / 100;
+    const vatRateVal = Number(receipt.vatRate) || 0;
+    const cat = isExpense ? 'Rental Expense' : 'Rental Income';
+    const subcat = String(receipt.category || (existingTxn && existingTxn.subcategory) || 'Monthly Rent');
+
+    const out = Object.assign({}, existingTxn || {}, {
+      id: linkedTxId,
+      date: localDate,
+      category: (existingTxn && existingTxn.category) || cat,
+      subcategory: subcat,
+      icon: subcat === 'Security Deposit' ? '🔒' : '🏠',
+      type: isRefunded ? 'expense' : ((existingTxn && existingTxn.type) || (isExpense ? 'expense' : 'income')),
+      status: isPending ? 'pending' : 'confirmed',
+      amount: totalAmt,
+      currency: receipt.currency || 'EGP',
+      description: desc,
+      accountId: accId,
+      paymentMethodId: receipt.paymentMethodId || accId,
+      paymentMethod: payMethod,
+      ...(accName ? { accountName: accName, paymentAccount: accName } : {}),
+      tenantScope: scope,
+      incomingScope: scope,
+      ...(scope === 'same_workspace' ? { isInternalTransfer: true, excludeFromIncomeTotals: true } : { isInternalTransfer: false, excludeFromIncomeTotals: false }),
+      ...(srcWsId ? { sourceWorkspaceId: srcWsId } : {}),
+      ...(srcWsName ? { sourceWorkspaceName: srcWsName } : {}),
+      ...(extRef ? { externalTenantRef: extRef } : {}),
+      ...(receipt.propertyId ? { propertyId: receipt.propertyId } : {}),
+      ...(receipt.contractId ? { contractId: receipt.contractId } : {}),
+      billingPeriod: receipt.coverageStart || receipt.billingPeriod || localDate.slice(0, 7),
+      ...(receipt.coverageStart ? { coverageStart: receipt.coverageStart } : {}),
+      ...(receipt.coverageEnd ? { coverageEnd: receipt.coverageEnd } : {}),
+      ...(receipt.coverageMode ? { coverageMode: receipt.coverageMode } : {}),
+      ...(receipt.rentalTerm ? { rentalTerm: receipt.rentalTerm } : {}),
+      ...(receipt.baseRent !== undefined ? { baseRent: Number(receipt.baseRent) || 0 } : {}),
+      ...(receipt.utilitiesAmount !== undefined ? { utilitiesAmount: Number(receipt.utilitiesAmount) || 0 } : {}),
+      ...(receipt.securityDepositAmount !== undefined ? { securityDepositAmount: Number(receipt.securityDepositAmount) || 0 } : {}),
+      vatRate: vatRateVal,
+      vatAmount: vatAmt,
+      taxRate: vatRateVal,
+      taxAmount: vatAmt,
+      taxPaidBy: receipt.taxPaidBy || (existingTxn && existingTxn.taxPaidBy) || 'landlord',
+      ...(receipt.rentalGroupId ? { rentalGroupId: receipt.rentalGroupId } : {}),
+      source: 'property-suite',
+      receiptId: rid,
+      sourceReceiptId: rid,
+      linkedTransactionId: linkedTxId,
+      updatedAt: new Date().toISOString()
+    });
+    if (typeof window.normalizeTransactionPaymentAccount === 'function') {
+      window.normalizeTransactionPaymentAccount(out);
+    }
+    return out;
+  }
+
+  window.upsertTransactionForRentalReceipt = function (receipt, opts) {
+    if (!receipt || typeof receipt !== 'object') return { action: 'skipped', txn: null };
+    const options = (opts && typeof opts === 'object') ? opts : {};
+    const rid = String(receipt.id || receipt.sourceReceiptId || '').trim();
+    if (!rid) return { action: 'skipped', txn: null };
+    if (!Array.isArray(window.transactions)) window.transactions = [];
+
+    const existingIdx = findLinkedTxnIndexForReceipt(window.transactions, receipt);
+
+    if (options.removeOnly) {
+      const idsToRemove = new Set();
+      const groupIds = new Set();
+      const mainIds = new Set();
+      if (receipt.rentalGroupId) groupIds.add(String(receipt.rentalGroupId));
+      if (receipt.taxTransactionId) idsToRemove.add(String(receipt.taxTransactionId));
+      window.transactions.forEach(function (t) {
+        if (!t) return;
+        const tid = String(t.id || '');
+        const isMainMatch =
+          (t.sourceReceiptId === rid || t.receiptId === rid) ||
+          (receipt.linkedTransactionId && tid === receipt.linkedTransactionId) ||
+          tid === ('tx_' + rid);
+        if (isMainMatch) {
+          idsToRemove.add(tid);
+          mainIds.add(tid);
+          if (t.rentalGroupId) groupIds.add(String(t.rentalGroupId));
+        }
+      });
+      window.transactions.forEach(function (t) {
+        if (!t || !t.id) return;
+        if (t.isRentalTax || t.isInstaPayFee || t.isCollectionFee || t.isOrderFee) {
+          if ((t.linkedMainTxnId && mainIds.has(String(t.linkedMainTxnId))) ||
+              (t.rentalGroupId && groupIds.has(String(t.rentalGroupId))) ||
+              t.sourceReceiptId === rid || t.receiptId === rid) {
+            idsToRemove.add(String(t.id));
+          }
+        }
+      });
+      if (idsToRemove.size > 0) {
+        window.transactions = window.transactions.filter(function (t) { return t && !idsToRemove.has(String(t.id || '')); });
+        if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+        if (!rentalIsDemo() && window.ForecasterSupabase && typeof window.ForecasterSupabase.deleteTransaction === 'function') {
+          idsToRemove.forEach(function (delId) { window.ForecasterSupabase.deleteTransaction(delId); });
+        }
+        if (options.triggerRender && typeof window.renderAllViews === 'function') window.renderAllViews();
+        return { action: 'removed', removedIds: Array.from(idsToRemove) };
+      }
+      return { action: 'none', removedIds: [] };
+    }
+
+    const existingTxn = existingIdx >= 0 ? window.transactions[existingIdx] : null;
+    const nextTxn = buildTransactionPayloadFromReceipt(receipt, existingTxn);
+    if (existingIdx >= 0) {
+      window.transactions[existingIdx] = nextTxn;
+    } else {
+      window.transactions.unshift(nextTxn);
+      window._lastAddedTxnId = nextTxn.id;
+    }
+    if (typeof window.saveTransactionsDatabase === 'function') {
+      window.saveTransactionsDatabase();
+    }
+    if (!rentalIsDemo() && window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+      window.ForecasterSupabase.upsertTransaction(nextTxn);
+    }
+    if (options.triggerRender && typeof window.renderAllViews === 'function') {
+      window.renderAllViews();
+    }
+    return { action: existingIdx >= 0 ? 'updated' : 'inserted', txn: nextTxn };
+  };
+
+  let _reconcilingReceipts = false;
+  window.reconcileMissingRentalReceiptTransactions = function (opts) {
+    if (_reconcilingReceipts) return { inserted: 0, updated: 0, skipped: 0 };
+    const options = (opts && typeof opts === 'object') ? opts : {};
+    _reconcilingReceipts = true;
+    try {
+      if (!Array.isArray(window.transactions)) window.transactions = [];
+      const candidates = [];
+      const seenIds = new Set();
+      const pushReceipt = function (r) {
+        if (!r || typeof r !== 'object') return;
+        const rid = String(r.id || r.sourceReceiptId || '').trim();
+        if (!rid || seenIds.has(rid)) return;
+        seenIds.add(rid);
+        candidates.push(r);
+      };
+
+      if (Array.isArray(options.receipts)) {
+        options.receipts.forEach(pushReceipt);
+      }
+      if (window.ForecasterReceiptStore && typeof window.ForecasterReceiptStore.loadLocalReceipts === 'function') {
+        try {
+          const sc = getLocalAuthScopeForReceipt();
+          const stored = window.ForecasterReceiptStore.loadLocalReceipts(sc.userId, sc.email, sc.isDemo);
+          if (Array.isArray(stored)) stored.forEach(pushReceipt);
+        } catch (_) {}
+      }
+      try {
+        if (window.localStorage) {
+          ['pro_registered_receipts_v1', 'pro_rental_receipts_v1'].forEach(function (key) {
+            const raw = window.localStorage.getItem(key);
+            if (!raw) return;
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              parsed.forEach(pushReceipt);
+            } else if (parsed && typeof parsed === 'object') {
+              Object.values(parsed).forEach(function (bucket) {
+                if (Array.isArray(bucket)) bucket.forEach(pushReceipt);
+              });
+            }
+          });
+        }
+      } catch (_) {}
+
+      let inserted = 0;
+      let updated = 0;
+      let skipped = 0;
+
+      candidates.forEach(function (r) {
+        const idx = findLinkedTxnIndexForReceipt(window.transactions, r);
+        if (idx >= 0) {
+          const existing = window.transactions[idx];
+          const rid = String(r.id || r.sourceReceiptId || '').trim();
+          const needsBackfillMeta =
+            !existing.sourceReceiptId ||
+            !existing.tenantScope ||
+            (!existing.paymentMethod && r.paymentMethod) ||
+            (!existing.accountName && r.accountName);
+          if (needsBackfillMeta) {
+            window.transactions[idx] = buildTransactionPayloadFromReceipt(r, existing);
+            if (!window.transactions[idx].sourceReceiptId) window.transactions[idx].sourceReceiptId = rid;
+            updated += 1;
+          } else {
+            skipped += 1;
+          }
+        } else {
+          const total = Number(r.totalAmount ?? r.amount ?? ((Number(r.baseRent) || 0) + (Number(r.utilitiesAmount) || 0) + (Number(r.securityDepositAmount) || 0) + (Number(r.vatAmount) || 0)));
+          if (!Number.isFinite(total) || total <= 0) {
+            skipped += 1;
+            return;
+          }
+          const statusStr = String(r.status || 'Paid').toLowerCase();
+          if (statusStr === 'refunded' && !options.includeRefunded) {
+            skipped += 1;
+            return;
+          }
+          const built = buildTransactionPayloadFromReceipt(r, null);
+          window.transactions.unshift(built);
+          inserted += 1;
+        }
+      });
+
+      if (inserted > 0 || updated > 0) {
+        if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+        if (!rentalIsDemo() && window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+          candidates.forEach(function (r) {
+            const i = findLinkedTxnIndexForReceipt(window.transactions, r);
+            if (i >= 0) window.ForecasterSupabase.upsertTransaction(window.transactions[i]);
+          });
+        }
+        if ((options.forceRender || !options.silent) && typeof window.renderAllViews === 'function') {
+          window.renderAllViews();
+        }
+      }
+      return { inserted, updated, skipped, totalChecked: candidates.length };
+    } finally {
+      _reconcilingReceipts = false;
+    }
+  };
+
   window.handleRentalPaymentSubmit = function(event) {
     if (event && typeof event.preventDefault === 'function') event.preventDefault();
     if (_rentalPaySubmitting) return;
@@ -5208,6 +5503,11 @@ function fpLocalDateKey(date) {
       const rawPayMethod = document.getElementById('rental-pay-method')?.value || 'Cash';
       const rawCustomMethod = document.getElementById('rental-pay-method-custom')?.value || '';
       const paymentMethod = normalizeRentalPaymentMethod(rawPayMethod, rawCustomMethod);
+      const rawTenantScope = String(document.getElementById('rental-pay-tenant-scope')?.value || 'external').trim().toLowerCase();
+      const tenantScope = (rawTenantScope === 'same_workspace' || rawTenantScope === 'another_workspace' || rawTenantScope === 'external') ? rawTenantScope : 'external';
+      const sourceWorkspaceId = tenantScope === 'another_workspace' ? rentalSanitizeText(document.getElementById('rental-pay-source-workspace-id')?.value || '', 80) : '';
+      const sourceWorkspaceName = tenantScope === 'another_workspace' ? rentalSanitizeText(document.getElementById('rental-pay-source-workspace-name')?.value || '', 120) : '';
+      const externalTenantRef = tenantScope === 'external' ? rentalSanitizeText(document.getElementById('rental-pay-external-ref')?.value || '', 120) : '';
       const rawSubcat = String(document.getElementById('rental-pay-subcategory')?.value || '').trim();
       const defaultExpSubcat = profileRole === 'landlord' ? 'Building Maintenance' : 'Monthly Lease';
       const resolvedSubcat = requestedType === 'income'
@@ -5395,6 +5695,13 @@ function fpLocalDateKey(date) {
         accountId: accountId,
         paymentMethodId: accountId,
         paymentMethod: paymentMethod,
+        ...(accountNameENSnap ? { accountName: accountNameENSnap, paymentAccount: accountNameENSnap } : {}),
+        tenantScope,
+        incomingScope: tenantScope,
+        ...(tenantScope === 'same_workspace' ? { isInternalTransfer: true, excludeFromIncomeTotals: true } : {}),
+        ...(sourceWorkspaceId ? { sourceWorkspaceId } : {}),
+        ...(sourceWorkspaceName ? { sourceWorkspaceName } : {}),
+        ...(externalTenantRef ? { externalTenantRef } : {}),
         contractId: contractId || null,
         billingPeriod: billingPeriod,
         coverageStart,
@@ -5450,7 +5757,7 @@ function fpLocalDateKey(date) {
         } : {}),
         ...(rentalGroupId ? { rentalGroupId } : {}),
         ...(ctx && ctx.propertyId ? { propertyId: ctx.propertyId } : {}),
-        ...(receiptId ? { receiptId: receiptId, linkedTransactionId: txId } : {})
+        ...(receiptId ? { receiptId: receiptId, sourceReceiptId: receiptId, linkedTransactionId: txId } : {})
       };
 
       if (typeof window.normalizeTransactionPaymentAccount === 'function') {
@@ -5533,6 +5840,16 @@ function fpLocalDateKey(date) {
           } : {}),
           accountId: accountId || '',
           paymentMethodId: accountId || '',
+          accountName: accountNameENSnap,
+          accountNameAR: accountNameARSnap,
+          tenantScope,
+          ...(sourceWorkspaceId ? { sourceWorkspaceId } : {}),
+          ...(sourceWorkspaceName ? { sourceWorkspaceName } : {}),
+          ...(externalTenantRef ? { externalTenantRef } : {}),
+          sourceReceiptId: receiptId,
+          taxPaidBy: resolvedTaxPaidBy,
+          ...(taxEntry && taxEntry.id ? { taxTransactionId: taxEntry.id } : {}),
+          ...(rentalGroupId ? { rentalGroupId } : {}),
           contractId: contractId || null,
           linkedTransactionId: txId
         };
@@ -5847,6 +6164,37 @@ function fpLocalDateKey(date) {
     recomputeContractPaymentSummary(c);
     c.updatedAt = new Date().toISOString();
 
+    if (histItem.receiptId && window.ForecasterReceiptStore && typeof window.ForecasterReceiptStore.upsertLocalReceipt === 'function') {
+      try {
+        const sc = getLocalAuthScopeForReceipt();
+        const existingRecs = typeof window.ForecasterReceiptStore.loadLocalReceipts === 'function'
+          ? window.ForecasterReceiptStore.loadLocalReceipts(sc.userId, sc.email, sc.isDemo)
+          : [];
+        const matchedRec = Array.isArray(existingRecs) ? existingRecs.find(r => r && r.id === histItem.receiptId) : null;
+        if (matchedRec) {
+          const matchedAcc = Array.isArray(window.accounts) ? window.accounts.find(a => a && a.id === nextAcc) : null;
+          window.ForecasterReceiptStore.upsertLocalReceipt(
+            Object.assign({}, matchedRec, {
+              paymentDate: nextDate,
+              accountId: nextAcc,
+              paymentMethodId: nextAcc,
+              ...(matchedAcc ? { accountName: matchedAcc.label || matchedAcc.name || matchedRec.accountName } : {}),
+              baseRent: histItem.paymentKind === 'security_deposit' ? 0 : roundedAmt,
+              securityDepositAmount: histItem.paymentKind === 'security_deposit' ? roundedAmt : 0,
+              vatRate: shouldHaveTaxTxn ? nextTaxRate : 0,
+              vatAmount: shouldHaveTaxTxn ? newTaxAmount : 0,
+              totalAmount: roundedAmt,
+              taxPaidBy: nextTaxPaidBy,
+              sourceReceiptId: histItem.receiptId,
+              linkedTransactionId: paymentId,
+              updatedAt: new Date().toISOString()
+            }),
+            sc.userId, sc.email, sc.isDemo
+          );
+          dispatchRentalWorkspaceRefresh();
+        }
+      } catch (_) {}
+    }
     if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
     saveRentalDatabase();
     if (!rentalIsDemo() && window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertRentalContract === 'function') {
@@ -5906,6 +6254,14 @@ function fpLocalDateKey(date) {
       if (!rentalIsDemo() && window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertRentalContract === 'function') {
         window.ForecasterSupabase.upsertRentalContract(c);
       }
+    }
+
+    if (histItem && histItem.receiptId && window.ForecasterReceiptStore && typeof window.ForecasterReceiptStore.removeLocalReceipt === 'function') {
+      try {
+        const sc = getLocalAuthScopeForReceipt();
+        window.ForecasterReceiptStore.removeLocalReceipt(histItem.receiptId, sc.userId, sc.email, sc.isDemo);
+        dispatchRentalWorkspaceRefresh();
+      } catch (_) {}
     }
 
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
@@ -7709,7 +8065,7 @@ function fpLocalDateKey(date) {
       if (idx !== -1) {
         const plan = window.installmentPlans[idx];
         const stillLinkedPending = (window.transactions || []).some(t => t && t.installmentPlanId === oldPlanId && isFuelTxnPending(t));
-        if (!stillLinkedPending && (plan.refId === fuelId || plan.fuelId === fuelId || preservedPaidTxns.length === 0)) {
+        if (!stillLinkedPending && (plan.refId === fuelId || plan.fuelId === fuelId || plan.fuelLogId === fuelId || preservedPaidTxns.length === 0)) {
           window.installmentPlans.splice(idx, 1);
           if (typeof window.saveInstallmentPlansDatabase === 'function') window.saveInstallmentPlansDatabase();
         }
@@ -8396,9 +8752,9 @@ function fpLocalDateKey(date) {
       }
     }
 
-    // Create new fueling record
+    // Create new fueling record (collision-proof unique ID even for same-ms saves)
     const fuel = {
-      id: 'fuel_' + Date.now(),
+      id: 'fuel_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       vehicleId,
       dateTime: dt,
       odometer: od,

@@ -204,6 +204,46 @@ export const ReceiptPreviewSheet: React.FC<ReceiptPreviewSheetProps> = ({ receip
           <p className="text-sm font-semibold text-slate-900">
             {safeReceipt.paymentMethod || '—'} — {safeReceipt.category || 'Monthly Rent'}
           </p>
+          {(safeReceipt.accountName || safeReceipt.accountId) && (
+            <p className="text-[11px] text-slate-600 pt-0.5 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-1">
+              {!isArOnly && (
+                <span>
+                  Account: <strong className="text-slate-800">{safeReceipt.accountName || safeReceipt.accountId}</strong>
+                </span>
+              )}
+              {!isEnOnly && (
+                <span dir="rtl" className="font-arabic">
+                  الحساب: <strong className="text-slate-800">{safeReceipt.accountNameAR || safeReceipt.accountName || safeReceipt.accountId}</strong>
+                </span>
+              )}
+            </p>
+          )}
+          <p className="text-[10px] text-slate-500 flex flex-wrap items-center justify-between gap-1">
+            {!isArOnly && (
+              <span>
+                Tenant Scope:{' '}
+                <strong className="text-slate-700">
+                  {safeReceipt.tenantScope === 'same_workspace'
+                    ? 'Same Workspace (Internal)'
+                    : safeReceipt.tenantScope === 'another_workspace'
+                    ? `Another Workspace${safeReceipt.sourceWorkspaceName || safeReceipt.sourceWorkspaceId ? ` (${safeReceipt.sourceWorkspaceName || safeReceipt.sourceWorkspaceId})` : ''}`
+                    : `External Tenant${safeReceipt.externalTenantRef ? ` (${safeReceipt.externalTenantRef})` : ''}`}
+                </strong>
+              </span>
+            )}
+            {!isEnOnly && (
+              <span dir="rtl" className="font-arabic">
+                النطاق:{' '}
+                <strong className="text-slate-700">
+                  {safeReceipt.tenantScope === 'same_workspace'
+                    ? 'نفس مساحة العمل (تحويل داخلي)'
+                    : safeReceipt.tenantScope === 'another_workspace'
+                    ? `مساحة عمل أخرى${safeReceipt.sourceWorkspaceName || safeReceipt.sourceWorkspaceId ? ` (${safeReceipt.sourceWorkspaceName || safeReceipt.sourceWorkspaceId})` : ''}`
+                    : `مستأجر خارجي${safeReceipt.externalTenantRef ? ` (${safeReceipt.externalTenantRef})` : ''}`}
+                </strong>
+              </span>
+            )}
+          </p>
         </div>
       </div>
 

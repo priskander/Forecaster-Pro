@@ -161,6 +161,17 @@ export interface PropertyReceiptRecord {
   customFieldValues: Record<string, string>;
   dispatchHistory: ReceiptDispatchLog[];
   accountId?: string;
+  accountName?: string;
+  accountNameAR?: string;
+  paymentMethodId?: string;
+  tenantScope?: 'same_workspace' | 'another_workspace' | 'external';
+  sourceWorkspaceId?: string;
+  sourceWorkspaceName?: string;
+  externalTenantRef?: string;
+  sourceReceiptId?: string;
+  taxPaidBy?: 'landlord' | 'tenant' | string;
+  taxTransactionId?: string;
+  rentalGroupId?: string;
   contractId?: string | null;
   linkedTransactionId?: string;
   createdAt: string;
@@ -706,20 +717,52 @@ export function mirrorReceiptTransactionToVault(db: any, vaultId: string, receip
   if (!Array.isArray(vault.transactions)) vault.transactions = [];
 
   const linkedTxId = `tx_${receipt.id}`;
-  const existingIdx = vault.transactions.findIndex((t: any) => {
+  const isMatch = (t: any): boolean => {
     const tid = String(t?.id || '');
-    return tid === linkedTxId || (receipt.linkedTransactionId && tid === receipt.linkedTransactionId) || t?.receiptId === receipt.id;
-  });
+    return (
+      tid === linkedTxId ||
+      (Boolean(receipt.linkedTransactionId) && tid === receipt.linkedTransactionId) ||
+      t?.sourceReceiptId === receipt.id ||
+      t?.receiptId === receipt.id
+    );
+  };
+  const existingIdx = vault.transactions.findIndex(isMatch);
 
   if (removeOnly || receipt.status !== 'Paid') {
-    if (existingIdx >= 0) {
-      vault.transactions.splice(existingIdx, 1);
+    const prevLen = vault.transactions.length;
+    const removedGroupIds = new Set<string>();
+    const removedMainIds = new Set<string>();
+    vault.transactions.forEach((t: any) => {
+      if (isMatch(t)) {
+        if (t?.id) removedMainIds.add(String(t.id));
+        if (t?.rentalGroupId) removedGroupIds.add(String(t.rentalGroupId));
+      }
+    });
+    if (receipt.rentalGroupId) removedGroupIds.add(String(receipt.rentalGroupId));
+    vault.transactions = vault.transactions.filter((t: any) => {
+      if (isMatch(t)) return false;
+      if (removeOnly && t?.isRentalTax) {
+        if (receipt.taxTransactionId && String(t?.id || '') === receipt.taxTransactionId) return false;
+        if (t?.linkedMainTxnId && removedMainIds.has(String(t.linkedMainTxnId))) return false;
+        if (t?.rentalGroupId && removedGroupIds.has(String(t.rentalGroupId))) return false;
+        if (t?.sourceReceiptId === receipt.id || t?.receiptId === receipt.id) return false;
+      }
+      return true;
+    });
+    if (vault.transactions.length !== prevLen) {
       vault.updatedAt = new Date().toISOString();
     }
     return;
   }
 
-  const txRecord = {
+  const tenantScope: 'same_workspace' | 'another_workspace' | 'external' =
+    receipt.tenantScope === 'same_workspace' || receipt.tenantScope === 'another_workspace' || receipt.tenantScope === 'external'
+      ? receipt.tenantScope
+      : (receipt.sourceWorkspaceId ? 'another_workspace' : 'external');
+  const resolvedAccountId = receipt.accountId || receipt.paymentMethodId || '';
+  const resolvedAccountName = receipt.accountName || '';
+  const resolvedPaymentMethod = receipt.paymentMethod || 'Bank Transfer';
+  const txRecord: Record<string, any> = {
     id: linkedTxId,
     date: receipt.paymentDate,
     description: `${receipt.receiptNumber} — ${receipt.tenantName} (${receipt.unitCode})`,
@@ -727,13 +770,32 @@ export function mirrorReceiptTransactionToVault(db: any, vaultId: string, receip
     subcategory: receipt.category || 'Monthly Rent',
     icon: '🏠',
     type: 'income',
+    status: 'confirmed',
     amount: receipt.totalAmount,
     currency: receipt.currency,
-    accountId: receipt.accountId || '',
+    accountId: resolvedAccountId,
+    paymentMethodId: receipt.paymentMethodId || resolvedAccountId,
+    paymentMethod: resolvedPaymentMethod,
+    ...(resolvedAccountName ? { paymentAccount: resolvedAccountName, accountName: resolvedAccountName } : {}),
+    tenantScope,
+    incomingScope: tenantScope,
+    ...(tenantScope === 'same_workspace' ? { isInternalTransfer: true, excludeFromIncomeTotals: true } : {}),
+    ...(receipt.sourceWorkspaceId ? { sourceWorkspaceId: receipt.sourceWorkspaceId } : {}),
+    ...(receipt.sourceWorkspaceName ? { sourceWorkspaceName: receipt.sourceWorkspaceName } : {}),
+    ...(receipt.externalTenantRef ? { externalTenantRef: receipt.externalTenantRef } : {}),
+    ...(receipt.baseRent !== undefined ? { baseRent: receipt.baseRent } : {}),
+    ...(receipt.utilitiesAmount !== undefined ? { utilitiesAmount: receipt.utilitiesAmount } : {}),
+    ...(receipt.securityDepositAmount !== undefined ? { securityDepositAmount: receipt.securityDepositAmount } : {}),
+    ...(receipt.vatRate !== undefined ? { vatRate: receipt.vatRate } : {}),
+    ...(receipt.vatAmount !== undefined ? { vatAmount: receipt.vatAmount, taxAmount: receipt.vatAmount } : {}),
+    ...(receipt.taxPaidBy ? { taxPaidBy: receipt.taxPaidBy } : {}),
+    ...(receipt.rentalGroupId ? { rentalGroupId: receipt.rentalGroupId } : {}),
     contractId: receipt.contractId || null,
     linkedTransactionId: linkedTxId,
     source: 'property-suite',
-    receiptId: receipt.id
+    receiptId: receipt.id,
+    sourceReceiptId: receipt.sourceReceiptId || receipt.id,
+    updatedAt: new Date().toISOString()
   };
 
   if (existingIdx >= 0) {
@@ -1195,6 +1257,19 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
         customFieldValues,
         dispatchHistory: [],
         accountId: body.accountId ? sanitizeSafeText(body.accountId, 60) : '',
+        paymentMethodId: body.paymentMethodId ? sanitizeSafeText(body.paymentMethodId, 60) : (body.accountId ? sanitizeSafeText(body.accountId, 60) : ''),
+        ...(body.accountName ? { accountName: sanitizeSafeText(body.accountName, 100) } : {}),
+        ...(body.accountNameAR ? { accountNameAR: sanitizeSafeText(body.accountNameAR, 100) } : {}),
+        tenantScope: (['same_workspace', 'another_workspace', 'external'].includes(String(body.tenantScope || body.incomingScope || '').toLowerCase())
+          ? (String(body.tenantScope || body.incomingScope).toLowerCase() as 'same_workspace' | 'another_workspace' | 'external')
+          : (sanitizeSafeText(body.sourceWorkspaceId, 80) ? 'another_workspace' : 'external')),
+        ...(body.sourceWorkspaceId ? { sourceWorkspaceId: sanitizeSafeText(body.sourceWorkspaceId, 80) } : {}),
+        ...(body.sourceWorkspaceName ? { sourceWorkspaceName: sanitizeSafeText(body.sourceWorkspaceName, 120) } : {}),
+        ...(body.externalTenantRef ? { externalTenantRef: sanitizeSafeText(body.externalTenantRef, 120) } : {}),
+        sourceReceiptId: resolvedId,
+        ...(body.taxPaidBy ? { taxPaidBy: sanitizeSafeText(body.taxPaidBy, 24) } : {}),
+        ...(body.taxTransactionId ? { taxTransactionId: sanitizeSafeText(body.taxTransactionId, 80) } : {}),
+        ...(body.rentalGroupId ? { rentalGroupId: sanitizeSafeText(body.rentalGroupId, 80) } : {}),
         contractId: body.contractId ? sanitizeSafeText(body.contractId, 60) : null,
         linkedTransactionId,
         createdAt: now,
@@ -1290,6 +1365,26 @@ export function registerPropertySuiteRoutes(app: express.Application, deps: Prop
       }
       if (['EGP', 'USD', 'SAR', 'EUR'].includes(body.currency)) existing.currency = body.currency;
       if (['Paid', 'Pending', 'Overdue', 'Refunded'].includes(body.status)) existing.status = body.status;
+      if (body.accountId !== undefined) {
+        existing.accountId = sanitizeSafeText(body.accountId, 60);
+        if (body.paymentMethodId === undefined) existing.paymentMethodId = existing.accountId;
+      }
+      if (body.paymentMethodId !== undefined) existing.paymentMethodId = sanitizeSafeText(body.paymentMethodId, 60);
+      if (body.accountName !== undefined) existing.accountName = sanitizeSafeText(body.accountName, 100) || undefined;
+      if (body.accountNameAR !== undefined) existing.accountNameAR = sanitizeSafeText(body.accountNameAR, 100) || undefined;
+      if (body.tenantScope !== undefined || body.incomingScope !== undefined) {
+        const nextScope = String(body.tenantScope ?? body.incomingScope ?? '').toLowerCase();
+        if (nextScope === 'same_workspace' || nextScope === 'another_workspace' || nextScope === 'external') {
+          existing.tenantScope = nextScope;
+        }
+      }
+      if (body.sourceWorkspaceId !== undefined) existing.sourceWorkspaceId = sanitizeSafeText(body.sourceWorkspaceId, 80) || undefined;
+      if (body.sourceWorkspaceName !== undefined) existing.sourceWorkspaceName = sanitizeSafeText(body.sourceWorkspaceName, 120) || undefined;
+      if (body.externalTenantRef !== undefined) existing.externalTenantRef = sanitizeSafeText(body.externalTenantRef, 120) || undefined;
+      if (body.taxPaidBy !== undefined) existing.taxPaidBy = sanitizeSafeText(body.taxPaidBy, 24) || undefined;
+      if (body.taxTransactionId !== undefined) existing.taxTransactionId = sanitizeSafeText(body.taxTransactionId, 80) || undefined;
+      if (body.rentalGroupId !== undefined) existing.rentalGroupId = sanitizeSafeText(body.rentalGroupId, 80) || undefined;
+      if (!existing.sourceReceiptId) existing.sourceReceiptId = existing.id;
       if (body.notesEN !== undefined) existing.notesEN = sanitizeSafeText(body.notesEN, 500);
       if (body.notesAR !== undefined) existing.notesAR = sanitizeSafeText(body.notesAR, 500);
       if (Array.isArray(body.tenantIds)) {

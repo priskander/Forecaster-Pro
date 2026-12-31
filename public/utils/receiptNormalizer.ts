@@ -527,15 +527,42 @@ export function normalizePropertyReceipt(
   const rentalRole: PropertyReceipt['rentalRole'] =
     rawRole === 'landlord' || rawRole === 'tenant' ? rawRole : undefined;
   const accountName = safeTrim(src.accountName, '');
+  const accountNameAR = safeTrim(src.accountNameAR, '');
+  const accountId = safeTrim(src.accountId, '');
+  const paymentMethodId = safeTrim(src.paymentMethodId, '') || accountId;
+  const rawTenantScope = safeTrim(src.tenantScope ?? src.incomingScope, '').toLowerCase();
+  const tenantScope: PropertyReceipt['tenantScope'] =
+    rawTenantScope === 'same_workspace' || rawTenantScope === 'another_workspace' || rawTenantScope === 'external'
+      ? (rawTenantScope as PropertyReceipt['tenantScope'])
+      : (safeTrim(src.sourceWorkspaceId) ? 'another_workspace' : 'external');
+  const sourceWorkspaceId = safeTrim(src.sourceWorkspaceId, '');
+  const sourceWorkspaceName = safeTrim(src.sourceWorkspaceName, '');
+  const externalTenantRef = safeTrim(src.externalTenantRef, '');
+  const receiptIdVal = safeTrim(src.id, `rcp_safe_${fallbackIndex}`) || `rcp_safe_${fallbackIndex}`;
+  const sourceReceiptId = safeTrim(src.sourceReceiptId, '') || receiptIdVal;
+  const linkedTransactionId = safeTrim(src.linkedTransactionId, '');
+  const contractId = safeTrim(src.contractId, '');
+  const rawTaxPaidBy = safeTrim(src.taxPaidBy, '').toLowerCase();
+  const taxPaidBy = rawTaxPaidBy === 'tenant' || rawTaxPaidBy === 'landlord' ? rawTaxPaidBy : (rawTaxPaidBy || undefined);
+  const taxTransactionId = safeTrim(src.taxTransactionId, '');
+  const rentalGroupId = safeTrim(src.rentalGroupId, '');
+  const tenantNameEN = safeTrim(src.tenantNameEN, '');
+  const tenantNameAR = safeTrim(src.tenantNameAR, '');
+  const bilingual = typeof src.bilingual === 'boolean' ? src.bilingual : undefined;
+  const languages = Array.isArray(src.languages)
+    ? src.languages.map(l => safeTrim(l)).filter(Boolean)
+    : undefined;
 
   return {
-    id: safeTrim(src.id, `rcp_safe_${fallbackIndex}`) || `rcp_safe_${fallbackIndex}`,
+    id: receiptIdVal,
     receiptNumber: safeTrim(src.receiptNumber, `RCP-${fallbackIndex + 1}`) || `RCP-${fallbackIndex + 1}`,
     propertyId: safeText(src.propertyId, ''),
     propertyNameEN: safeText(src.propertyNameEN ?? src.propertyName, 'Property Unit'),
     propertyNameAR: safeText(src.propertyNameAR, ''),
     unitCode: safeText(src.unitCode, '—'),
     tenantName: safeText(src.tenantName, '—') || '—',
+    ...(tenantNameEN ? { tenantNameEN } : {}),
+    ...(tenantNameAR ? { tenantNameAR } : {}),
     tenantPhone: safeText(src.tenantPhone, ''),
     tenantEmail: safeText(src.tenantEmail, ''),
     ...(tenantIds && tenantIds.length > 0 ? { tenantIds } : {}),
@@ -550,6 +577,22 @@ export function normalizePropertyReceipt(
     ...(safeTrim(src.rentalTerm) ? { rentalTerm: safeTrim(src.rentalTerm) } : {}),
     category,
     paymentMethod,
+    ...(paymentMethodId ? { paymentMethodId } : {}),
+    ...(accountId ? { accountId } : {}),
+    ...(accountName ? { accountName } : {}),
+    ...(accountNameAR ? { accountNameAR } : {}),
+    tenantScope,
+    ...(sourceWorkspaceId ? { sourceWorkspaceId } : {}),
+    ...(sourceWorkspaceName ? { sourceWorkspaceName } : {}),
+    ...(externalTenantRef ? { externalTenantRef } : {}),
+    sourceReceiptId,
+    ...(linkedTransactionId ? { linkedTransactionId } : {}),
+    ...(contractId ? { contractId } : {}),
+    ...(taxPaidBy ? { taxPaidBy } : {}),
+    ...(taxTransactionId ? { taxTransactionId } : {}),
+    ...(rentalGroupId ? { rentalGroupId } : {}),
+    ...(bilingual !== undefined ? { bilingual } : {}),
+    ...(languages && languages.length > 0 ? { languages } : {}),
     baseRent,
     utilitiesAmount,
     securityDepositAmount,
@@ -561,7 +604,6 @@ export function normalizePropertyReceipt(
     notesEN: safeText(src.notesEN, ''),
     notesAR: safeText(src.notesAR, ''),
     ...(rentalRole ? { rentalRole } : {}),
-    ...(accountName ? { accountName } : {}),
     ...(payloadEN && payloadAR ? { localizedPayloads: { en: payloadEN, ar: payloadAR } } : {}),
     ...(payloadEN ? { payloadEN } : {}),
     ...(payloadAR ? { payloadAR } : {}),
@@ -569,6 +611,7 @@ export function normalizePropertyReceipt(
     dispatchHistory,
     createdAt: safeText(src.createdAt, now),
     createdBy: safeText(src.createdBy, 'Workspace User') || 'Workspace User',
+    ...(typeof src.syncPending === 'boolean' ? { syncPending: src.syncPending } : {}),
     updatedAt: safeText(src.updatedAt, now)
   };
 }

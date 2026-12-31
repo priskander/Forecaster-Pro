@@ -6317,36 +6317,195 @@ function fpLocalDateKey(date) {
   window.recalculateInstallmentPlan = function(plan) {
     if (!plan || typeof plan !== 'object') return plan;
     const allTxns = Array.isArray(window.transactions) ? window.transactions : [];
+    const isLumpSumParent = t => Boolean(t && (t.isLumpSumInstallmentPayment === true || (Array.isArray(t.allocations) && t.allocations.length > 0)));
     const linkedTxns = allTxns.filter(t =>
       t &&
       !t.isInstaPayFee &&
       !t.isCollectionFee &&
       !t.isAdminFeeSplit &&
       !t.isOrderFee &&
+      !isLumpSumParent(t) &&
       (t.installmentPlanId === plan.id || (Array.isArray(plan.linkedTransactionIds) && plan.linkedTransactionIds.includes(t.id) && !t.installmentPlanId))
     );
-    const settledTxns = linkedTxns.filter(t => window.isSettledTransaction(t));
+
+    const allocTotalsByItemId = new Map();
+    let totalAllocForPlan = 0;
+    allTxns.forEach(t => {
+      if (!t || !window.isSettledTransaction(t) || !Array.isArray(t.allocations) || t.allocations.length === 0) return;
+      t.allocations.forEach(a => {
+        if (!a || a.planId !== plan.id) return;
+        const amt = Math.max(0, instRound2(parseFloat(a.amountApplied) || 0));
+        if (amt <= 0) return;
+        totalAllocForPlan = instRound2(totalAllocForPlan + amt);
+        if (a.installmentItemId) {
+          allocTotalsByItemId.set(a.installmentItemId, instRound2((allocTotalsByItemId.get(a.installmentItemId) || 0) + amt));
+        }
+      });
+    });
+
+    let paidSum = 0;
+    let countedAllocSum = 0;
+    let partialCount = 0;
+    linkedTxns.forEach(t => {
+      const isAnchor = Boolean(t && t.installmentMeta && t.installmentMeta.isPlanAnchor);
+      const isDown = Boolean(t && t.installmentMeta && t.installmentMeta.isDownPayment);
+      const origAmt = isAnchor
+        ? Math.max(0, Math.min(parseFloat(t.amount) || 0, parseFloat(t.installmentMeta.downPayment) || 0))
+        : Math.max(0, instRound2(parseFloat(t.originalAmount ?? t.amount) || 0));
+      const appliedAmt = instRound2(allocTotalsByItemId.get(t.id) || 0);
+
+      if (!isAnchor && !isDown) {
+        t.originalAmount = origAmt;
+      }
+
+      if (appliedAmt > 0) {
+        const cappedApplied = Math.min(origAmt, appliedAmt);
+        t.amountPaid = instRound2(cappedApplied);
+        t.remainingBalance = Math.max(0, instRound2(origAmt - t.amountPaid));
+        t.paymentStatus = t.remainingBalance <= 0.005 ? 'paid' : 'partial';
+        if (t.paymentStatus === 'partial') partialCount += 1;
+        paidSum = instRound2(paidSum + t.amountPaid);
+        countedAllocSum = instRound2(countedAllocSum + appliedAmt);
+      } else if (window.isSettledTransaction(t)) {
+        t.amountPaid = instRound2(origAmt);
+        t.remainingBalance = 0;
+        t.paymentStatus = 'paid';
+        paidSum = instRound2(paidSum + origAmt);
+      } else {
+        t.amountPaid = 0;
+        t.remainingBalance = instRound2(origAmt);
+        t.paymentStatus = 'pending';
+      }
+    });
+
+    // Include any confirmed allocations whose target item wasn't in linkedTxns (prevents lost balance reductions)
+    const orphanAlloc = Math.max(0, instRound2(totalAllocForPlan - countedAllocSum));
+    if (orphanAlloc > 0) {
+      paidSum = instRound2(paidSum + orphanAlloc);
+    }
+
     const pendingTxns = linkedTxns
-      .filter(t => window.isPendingTransaction(t))
+      .filter(t => t.paymentStatus !== 'paid' && ((parseFloat(t.remainingBalance) || 0) > 0.005 || window.isPendingTransaction(t)))
       .sort((a, b) => String(a.dueDate || a.date || '').localeCompare(String(b.dueDate || b.date || '')));
 
-    const paidSum = settledTxns.reduce((sum, t) => {
-      if (t && t.installmentMeta && t.installmentMeta.isPlanAnchor) {
-        return sum + Math.max(0, Math.min(parseFloat(t.amount) || 0, parseFloat(t.installmentMeta.downPayment) || 0));
-      }
-      return sum + (parseFloat(t.amount) || 0);
-    }, 0);
     const total = Math.max(0, instRound2(parseFloat(plan.totalAmount) || 0));
     plan.totalAmount = total;
     plan.paidAmount = Math.max(0, instRound2(paidSum));
     plan.remainingAmount = Math.max(0, instRound2(plan.totalAmount - plan.paidAmount));
     plan.linkedTransactionIds = linkedTxns.map(t => t.id);
+    plan.partialItemCount = partialCount;
+    plan.pendingItemCount = pendingTxns.length;
     if (pendingTxns.length > 0) {
       plan.nextDueDate = pendingTxns[0].dueDate || pendingTxns[0].date || plan.nextDueDate;
     }
-    plan.status = (plan.totalAmount > 0 && plan.remainingAmount <= 0.005) ? 'completed' : 'active';
+    if (plan.totalAmount > 0 && plan.remainingAmount <= 0.005) {
+      plan.status = 'completed';
+    } else if (plan.paidAmount <= 0.005 && pendingTxns.length > 0) {
+      plan.status = 'pending';
+    } else {
+      plan.status = 'active';
+    }
     plan.updatedAt = new Date().toISOString();
     return plan;
+  };
+
+  let _rehydratingInstPlans = false;
+  window.rehydrateMissingInstallmentPlansFromTransactions = function(opts = {}) {
+    if (_rehydratingInstPlans) return 0;
+    _rehydratingInstPlans = true;
+    try {
+      if (!Array.isArray(window.installmentPlans)) window.installmentPlans = [];
+      const allTxns = Array.isArray(window.transactions) ? window.transactions : [];
+      if (allTxns.length === 0) return 0;
+
+      const existingIds = new Set(window.installmentPlans.filter(Boolean).map(p => p.id));
+      const grouped = new Map();
+
+      allTxns.forEach(t => {
+        if (!t || !t.installmentPlanId) return;
+        const pid = String(t.installmentPlanId).trim();
+        if (!pid || existingIds.has(pid)) return;
+        if (t.isLumpSumInstallmentPayment || (Array.isArray(t.allocations) && t.allocations.length > 0)) return;
+        if (t.isInstaPayFee || t.isCollectionFee || t.isOrderFee) return;
+        if (!grouped.has(pid)) grouped.set(pid, []);
+        grouped.get(pid).push(t);
+      });
+
+      let added = 0;
+      grouped.forEach((txns, pid) => {
+        const coreTxns = txns.filter(t => !t.isAdminFeeSplit);
+        if (coreTxns.length === 0) return;
+        const metaSrc = coreTxns.find(t => t.installmentMeta) || coreTxns[0];
+        const meta = metaSrc.installmentMeta || {};
+        const fuelSrc = coreTxns.find(t => t.fuelId || t.fuelLogId || t.vehicleId || t.isFuelInstallment) || metaSrc;
+        const downTxn = coreTxns.find(t => t.installmentMeta && t.installmentMeta.isDownPayment);
+        const schedTxns = coreTxns.filter(t => !(t.installmentMeta && (t.installmentMeta.isDownPayment || t.installmentMeta.isPlanAnchor)));
+        schedTxns.sort((a, b) => String(a.dueDate || a.date || '').localeCompare(String(b.dueDate || b.date || '')));
+        const dpVal = downTxn ? Math.max(0, instRound2(parseFloat(downTxn.amount) || 0)) : Math.max(0, instRound2(parseFloat(meta.downPayment) || 0));
+        const schedTotal = instRound2(schedTxns.reduce((s, t) => s + Math.max(0, parseFloat(t.originalAmount ?? t.amount) || 0), 0));
+        const totalAmt = instRound2(dpVal + schedTotal) || Math.max(0, instRound2(parseFloat(meta.principal) || 0));
+        const adminFeeTx = txns.find(t => t.isAdminFeeSplit);
+        const adminFeeVal = adminFeeTx ? Math.max(0, instRound2(parseFloat(adminFeeTx.amount) || 0)) : Math.max(0, instRound2(parseFloat(meta.adminFee) || 0));
+        const resolvedFuelId = fuelSrc.fuelLogId || fuelSrc.fuelId || (fuelSrc.refType === 'fuel' ? fuelSrc.refId : '') || '';
+        const plan = {
+          id: pid,
+          title: window.sanitizeSensitiveMetadataText ? window.sanitizeSensitiveMetadataText(meta.planTitle || String(metaSrc.description || '').replace(/\s*—.*$/, '') || `${metaSrc.category || 'Others'} Plan`, 140) : (meta.planTitle || metaSrc.description || 'Installment Plan'),
+          category: metaSrc.category || 'Others',
+          provider: meta.provider || 'Card Installment',
+          providerTag: meta.providerTag || '',
+          providerCategoryId: metaSrc.category || 'Others',
+          principalAmount: Math.max(0, instRound2(parseFloat(meta.principal) || totalAmt)),
+          adminFee: adminFeeVal,
+          feeMode: meta.feeMode || 'flat',
+          feeHandling: meta.feeHandling || (adminFeeTx ? 'separate' : 'financed'),
+          feeInputVal: Math.max(0, parseFloat(meta.feeInputVal) || adminFeeVal),
+          collectionFee: Math.max(0, parseFloat(meta.collectionFee) || 0),
+          collectionFeeMode: meta.collectionFeeMode || 'flat',
+          roundingMode: meta.roundingMode || 'last_adjustment',
+          roundingRemainder: Math.max(0, parseFloat(meta.roundingRemainder) || 0),
+          feeMetadata: {
+            adminFee: adminFeeVal,
+            feeMode: meta.feeMode || 'flat',
+            feeHandling: meta.feeHandling || (adminFeeTx ? 'separate' : 'financed'),
+            collectionFee: Math.max(0, parseFloat(meta.collectionFee) || 0),
+            collectionFeeMode: meta.collectionFeeMode || 'flat'
+          },
+          totalAmount: totalAmt,
+          downPayment: dpVal,
+          paidAmount: 0,
+          remainingAmount: totalAmt,
+          installmentCount: meta.installmentCount || schedTxns.length || 1,
+          monthlyAmount: Math.max(0, instRound2(parseFloat(meta.monthlyAmount) || (schedTxns[0] ? parseFloat(schedTxns[0].amount) || 0 : totalAmt))),
+          startDate: (downTxn && downTxn.date) || metaSrc.date || window.toLocalIsoDate(new Date()),
+          firstDueDate: meta.firstDueDate || (schedTxns[0] && (schedTxns[0].dueDate || schedTxns[0].date)) || metaSrc.date,
+          nextDueDate: (schedTxns[0] && (schedTxns[0].dueDate || schedTxns[0].date)) || metaSrc.date,
+          reminderStartDay: meta.reminderStartDay || 1,
+          reminderEndDay: meta.reminderEndDay || 10,
+          status: 'active',
+          linkedTransactionIds: coreTxns.map(t => t.id),
+          accountId: metaSrc.accountId || '',
+          paymentMethodId: metaSrc.paymentMethodId || metaSrc.accountId || '',
+          ...(fuelSrc.refType ? { refType: fuelSrc.refType } : {}),
+          ...(fuelSrc.refId ? { refId: fuelSrc.refId } : {}),
+          ...(fuelSrc.isFuelInstallment ? { isFuelInstallment: true } : {}),
+          ...(resolvedFuelId ? { fuelId: resolvedFuelId, fuelLogId: resolvedFuelId } : {}),
+          ...(fuelSrc.vehicleId ? { vehicleId: fuelSrc.vehicleId } : {}),
+          createdAt: metaSrc.createdAt || new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        };
+        window.recalculateInstallmentPlan(plan);
+        window.installmentPlans.unshift(plan);
+        existingIds.add(pid);
+        added += 1;
+      });
+
+      if (added > 0 && !opts.silent && typeof window.saveInstallmentPlansDatabase === 'function') {
+        window.saveInstallmentPlansDatabase();
+      }
+      return added;
+    } finally {
+      _rehydratingInstPlans = false;
+    }
   };
 
   window.recalculateAllInstallmentPlans = function(opts = {}) {
@@ -7599,6 +7758,369 @@ function fpLocalDateKey(date) {
     window.toggleUnifiedInstallmentFields();
   };
 
+  window._instPlanSeq = window._instPlanSeq || 0;
+  function nextUniqueInstId(prefix) {
+    window._instPlanSeq = (window._instPlanSeq || 0) + 1;
+    return `${prefix}_${Date.now()}_${window._instPlanSeq}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  window.getPendingInstallmentAllocationItems = function(planIdFilter) {
+    if (typeof window.rehydrateMissingInstallmentPlansFromTransactions === 'function') {
+      window.rehydrateMissingInstallmentPlansFromTransactions({ silent: true });
+    }
+    const plans = Array.isArray(window.installmentPlans) ? window.installmentPlans : [];
+    const planMap = new Map(plans.filter(Boolean).map(p => [p.id, p]));
+    const allTxns = Array.isArray(window.transactions) ? window.transactions : [];
+    const items = [];
+
+    allTxns.forEach(t => {
+      if (!t || !t.installmentPlanId) return;
+      if (planIdFilter && t.installmentPlanId !== planIdFilter) return;
+      if (t.isInstaPayFee || t.isCollectionFee || t.isAdminFeeSplit || t.isOrderFee) return;
+      if (t.isLumpSumInstallmentPayment || (Array.isArray(t.allocations) && t.allocations.length > 0)) return;
+      if (t.installmentMeta && (t.installmentMeta.isDownPayment || t.installmentMeta.isPlanAnchor)) return;
+
+      const origAmt = Math.max(0, instRound2(parseFloat(t.originalAmount ?? t.amount) || 0));
+      const paidAmt = Math.max(0, instRound2(parseFloat(t.amountPaid) || (window.isSettledTransaction(t) ? origAmt : 0)));
+      const remAmt = t.remainingBalance !== undefined
+        ? Math.max(0, instRound2(parseFloat(t.remainingBalance) || 0))
+        : Math.max(0, instRound2(origAmt - paidAmt));
+      const payStatus = remAmt <= 0.005 ? 'paid' : (paidAmt > 0.005 ? 'partial' : 'pending');
+      if (payStatus === 'paid' || remAmt <= 0.005) return;
+
+      const plan = planMap.get(t.installmentPlanId);
+      items.push({
+        installmentItemId: t.id,
+        planId: t.installmentPlanId,
+        planTitle: (plan && plan.title) || (t.installmentMeta && t.installmentMeta.planTitle) || t.description || 'Installment Plan',
+        provider: (plan && plan.provider) || (t.installmentMeta && t.installmentMeta.provider) || '',
+        category: t.category || (plan && plan.category) || 'Others',
+        dueDate: t.dueDate || t.date || '',
+        description: t.description || '',
+        installmentNumber: t.installmentNumber || (t.installmentMeta && t.installmentMeta.installmentNumber) || null,
+        installmentCount: t.installmentCount || (t.installmentMeta && t.installmentMeta.installmentCount) || null,
+        originalAmount: origAmt,
+        amountPaid: paidAmt,
+        remainingBalance: remAmt,
+        paymentStatus: payStatus
+      });
+    });
+
+    items.sort((a, b) => {
+      const dc = String(a.dueDate || '').localeCompare(String(b.dueDate || ''));
+      if (dc !== 0) return dc;
+      return String(a.planTitle || '').localeCompare(String(b.planTitle || ''));
+    });
+    return items;
+  };
+
+  window.renderPayInstallmentAllocationItems = function(planIdFilter, precheckFirst) {
+    const section = document.getElementById('pay-inst-alloc-section');
+    const listEl = document.getElementById('pay-inst-alloc-list');
+    if (!section || !listEl) return [];
+
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const items = window.getPendingInstallmentAllocationItems(planIdFilter || '');
+    if (items.length === 0) {
+      section.classList.add('hidden');
+      listEl.innerHTML = '';
+      return [];
+    }
+
+    section.classList.remove('hidden');
+    listEl.innerHTML = items.map((it, idx) => {
+      const checkedAttr = (precheckFirst && idx === 0) ? 'checked' : '';
+      const statusBadge = it.paymentStatus === 'partial'
+        ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 text-[9px] font-black">${isAr ? 'جزئي' : 'Partial'}</span>`
+        : `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 text-[9px] font-black">${isAr ? 'معلق' : 'Pending'}</span>`;
+      const seqLabel = (it.installmentNumber && it.installmentCount) ? ` #${it.installmentNumber}/${it.installmentCount}` : '';
+      return `
+        <label class="flex items-start gap-2 p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-blue-400 transition cursor-pointer" data-alloc-row="${window.escapeHtml(it.installmentItemId)}">
+          <input type="checkbox" class="mt-0.5 w-4 h-4 accent-blue-600 rounded shrink-0"
+            data-alloc-item-id="${window.escapeHtml(it.installmentItemId)}"
+            data-alloc-plan-id="${window.escapeHtml(it.planId)}"
+            data-alloc-remaining="${it.remainingBalance.toFixed(2)}"
+            onchange="window.recomputePayInstallmentAllocationPreview()" ${checkedAttr}>
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="text-xs font-bold text-slate-900 dark:text-white truncate">${window.escapeHtml(it.planTitle)}${seqLabel}</span>
+              <span class="text-xs font-mono font-black text-rose-600 dark:text-rose-400 shrink-0" dir="ltr">EGP ${it.remainingBalance.toFixed(2)}</span>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-1 mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+              <span>${it.provider ? `${window.escapeHtml(it.provider)} • ` : ''}<span dir="ltr">${window.escapeHtml(it.dueDate)}</span>${it.amountPaid > 0 ? ` • ${isAr ? 'مدفوع' : 'Paid'}: EGP ${it.amountPaid.toFixed(2)}` : ''}</span>
+              <span class="flex items-center gap-1">${statusBadge}<span data-alloc-preview="${window.escapeHtml(it.installmentItemId)}" class="font-bold text-slate-400"></span></span>
+            </div>
+          </div>
+        </label>
+      `;
+    }).join('');
+    window.recomputePayInstallmentAllocationPreview();
+    return items;
+  };
+
+  window.toggleAllPayInstallmentAllocations = function(checked) {
+    const listEl = document.getElementById('pay-inst-alloc-list');
+    if (!listEl) return;
+    listEl.querySelectorAll('input[type="checkbox"][data-alloc-item-id]').forEach(cb => {
+      cb.checked = Boolean(checked);
+    });
+    window.recomputePayInstallmentAllocationPreview();
+  };
+
+  window.computeCheckedInstallmentAllocations = function() {
+    const amount = Math.max(0, instRound2(parseFloat(document.getElementById('pay-inst-amount')?.value || '0') || 0));
+    const listEl = document.getElementById('pay-inst-alloc-list');
+    const cbs = listEl ? Array.from(listEl.querySelectorAll('input[type="checkbox"][data-alloc-item-id]:checked')) : [];
+    let selectedTotal = 0;
+    let remainingPool = amount;
+    const allocations = [];
+    const previewMap = {};
+
+    cbs.forEach(cb => {
+      const itemId = cb.getAttribute('data-alloc-item-id') || '';
+      const planId = cb.getAttribute('data-alloc-plan-id') || '';
+      const itemRem = Math.max(0, instRound2(parseFloat(cb.getAttribute('data-alloc-remaining') || '0') || 0));
+      selectedTotal = instRound2(selectedTotal + itemRem);
+      const applyAmt = Math.max(0, instRound2(Math.min(remainingPool, itemRem)));
+      remainingPool = Math.max(0, instRound2(remainingPool - applyAmt));
+      if (applyAmt > 0.004) {
+        allocations.push({ planId, installmentItemId: itemId, amountApplied: applyAmt });
+      }
+      previewMap[itemId] = {
+        itemRem,
+        applyAmt,
+        status: applyAmt <= 0.004 ? 'uncovered' : (applyAmt + 0.005 >= itemRem ? 'full' : 'partial')
+      };
+    });
+
+    const allocatedTotal = instRound2(allocations.reduce((s, a) => s + a.amountApplied, 0));
+    const diff = instRound2(amount - selectedTotal);
+    return { amount, selectedTotal, allocatedTotal, diff, allocations, previewMap, checkedCount: cbs.length };
+  };
+
+  window.recomputePayInstallmentAllocationPreview = function() {
+    const section = document.getElementById('pay-inst-alloc-section');
+    if (!section || section.classList.contains('hidden')) return;
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const res = window.computeCheckedInstallmentAllocations();
+
+    const payTotEl = document.getElementById('pay-inst-alloc-payment-total');
+    const selTotEl = document.getElementById('pay-inst-alloc-selected-total');
+    const diffLblEl = document.getElementById('pay-inst-alloc-diff-label');
+    const diffTotEl = document.getElementById('pay-inst-alloc-diff-total');
+    const valEl = document.getElementById('pay-inst-alloc-validation');
+
+    if (payTotEl) payTotEl.textContent = `EGP ${res.amount.toFixed(2)}`;
+    if (selTotEl) selTotEl.textContent = `EGP ${res.selectedTotal.toFixed(2)}`;
+    if (diffLblEl && diffTotEl) {
+      if (res.diff >= -0.005) {
+        diffLblEl.textContent = isAr ? 'المتبقي / غير مخصص' : 'Remaining / Unallocated';
+        diffTotEl.textContent = `EGP ${Math.max(0, res.diff).toFixed(2)}`;
+        diffTotEl.className = 'text-xs font-mono font-black text-emerald-600 dark:text-emerald-400';
+      } else {
+        diffLblEl.textContent = isAr ? 'عجز' : 'Shortfall';
+        diffTotEl.textContent = `EGP ${Math.abs(res.diff).toFixed(2)}`;
+        diffTotEl.className = 'text-xs font-mono font-black text-rose-600 dark:text-rose-400';
+      }
+    }
+
+    const listEl = document.getElementById('pay-inst-alloc-list');
+    if (listEl) {
+      listEl.querySelectorAll('[data-alloc-preview]').forEach(el => {
+        const iid = el.getAttribute('data-alloc-preview') || '';
+        const p = res.previewMap[iid];
+        if (!p) {
+          el.textContent = '';
+          el.className = 'font-bold text-slate-400';
+        } else if (p.status === 'full') {
+          el.textContent = isAr ? 'مغطى بالكامل' : 'Full';
+          el.className = 'font-black text-emerald-600 dark:text-emerald-400';
+        } else if (p.status === 'partial') {
+          el.textContent = isAr ? `جزئي: ${p.applyAmt.toFixed(2)}` : `Partial: ${p.applyAmt.toFixed(2)}`;
+          el.className = 'font-black text-indigo-600 dark:text-indigo-400';
+        } else {
+          el.textContent = isAr ? 'غير مغطى' : 'Uncovered';
+          el.className = 'font-black text-rose-600 dark:text-rose-400';
+        }
+      });
+    }
+
+    if (valEl) {
+      const baseCls = 'text-[11px] font-semibold px-2.5 py-1.5 rounded-lg';
+      if (res.checkedCount > 0 && res.amount <= 0) {
+        valEl.className = `${baseCls} bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800`;
+        valEl.textContent = isAr ? 'أدخل مبلغ سداد أكبر من صفر لتغطية البنود المحددة.' : 'Enter a payment amount greater than zero to cover selected items.';
+      } else if (res.diff < -0.005 && res.amount > 0) {
+        valEl.className = `${baseCls} bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800`;
+        valEl.textContent = isAr
+          ? `مبلغ السداد أقل من إجمالي المحدد بمقدار EGP ${Math.abs(res.diff).toFixed(2)} — سيتم تغطية آخر بند محدد جزئيًا.`
+          : `Payment is EGP ${Math.abs(res.diff).toFixed(2)} less than selected total — the last checked item will receive partial coverage.`;
+      } else if (res.checkedCount > 0 && res.diff > 0.005) {
+        valEl.className = `${baseCls} bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800`;
+        valEl.textContent = isAr
+          ? `سيبقى EGP ${res.diff.toFixed(2)} غير مخصص بعد تغطية البنود المحددة.`
+          : `EGP ${res.diff.toFixed(2)} will remain unallocated after covering the selected items.`;
+      } else {
+        valEl.textContent = '';
+        valEl.className = `hidden ${baseCls}`;
+      }
+    }
+  };
+
+  window.applyInstallmentPaymentAllocations = function(allocations, paymentTxnId) {
+    if (!Array.isArray(allocations) || allocations.length === 0 || !paymentTxnId) return [];
+    if (!Array.isArray(window.transactions)) window.transactions = [];
+    const affectedPlanIds = new Set();
+    const nowIso = new Date().toISOString();
+
+    allocations.forEach(alloc => {
+      if (!alloc || !alloc.installmentItemId) return;
+      const amt = Math.max(0, instRound2(parseFloat(alloc.amountApplied) || 0));
+      if (amt <= 0) return;
+      const item = window.transactions.find(t => t && t.id === alloc.installmentItemId);
+      if (!item) return;
+
+      const origAmt = Math.max(0, instRound2(parseFloat(item.originalAmount ?? item.amount) || 0));
+      item.originalAmount = origAmt;
+      if (!Array.isArray(item.appliedAllocations)) item.appliedAllocations = [];
+      item.appliedAllocations = item.appliedAllocations.filter(x => x && x.paymentTxnId !== paymentTxnId);
+      item.appliedAllocations.push({ paymentTxnId, amountApplied: amt, appliedAt: nowIso });
+
+      const paidTotal = Math.min(origAmt, instRound2(item.appliedAllocations.reduce((s, x) => s + (parseFloat(x.amountApplied) || 0), 0)));
+      const remBal = Math.max(0, instRound2(origAmt - paidTotal));
+      item.amountPaid = paidTotal;
+      item.remainingBalance = remBal;
+      item.paymentStatus = remBal <= 0.005 ? 'paid' : (paidTotal > 0.005 ? 'partial' : 'pending');
+      if (remBal <= 0.005) {
+        item.status = 'confirmed';
+        item.settledByPaymentTxnId = paymentTxnId;
+      } else {
+        item.status = 'pending';
+      }
+      item.updatedAt = nowIso;
+      if (alloc.planId) affectedPlanIds.add(alloc.planId);
+      if (item.installmentPlanId) affectedPlanIds.add(item.installmentPlanId);
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+        window.ForecasterSupabase.upsertTransaction(item);
+      }
+    });
+
+    if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+    affectedPlanIds.forEach(pid => {
+      const p = (window.installmentPlans || []).find(x => x && x.id === pid);
+      if (p) window.recalculateInstallmentPlan(p);
+    });
+    if (affectedPlanIds.size > 0 && typeof window.saveInstallmentPlansDatabase === 'function') {
+      window.saveInstallmentPlansDatabase();
+    }
+    return Array.from(affectedPlanIds);
+  };
+
+  window.reverseInstallmentPaymentAllocations = function(paymentTxn) {
+    if (!paymentTxn || !paymentTxn.id || !Array.isArray(paymentTxn.allocations) || paymentTxn.allocations.length === 0) return [];
+    if (!Array.isArray(window.transactions)) return [];
+    const affectedPlanIds = new Set();
+    const nowIso = new Date().toISOString();
+
+    paymentTxn.allocations.forEach(alloc => {
+      if (!alloc || !alloc.installmentItemId) return;
+      if (alloc.planId) affectedPlanIds.add(alloc.planId);
+      const item = window.transactions.find(t => t && t.id === alloc.installmentItemId);
+      if (!item) return;
+
+      const origAmt = Math.max(0, instRound2(parseFloat(item.originalAmount ?? item.amount) || 0));
+      item.originalAmount = origAmt;
+      if (Array.isArray(item.appliedAllocations)) {
+        item.appliedAllocations = item.appliedAllocations.filter(x => x && x.paymentTxnId !== paymentTxn.id);
+      }
+      const paidTotal = Array.isArray(item.appliedAllocations)
+        ? Math.min(origAmt, instRound2(item.appliedAllocations.reduce((s, x) => s + (parseFloat(x.amountApplied) || 0), 0)))
+        : 0;
+      const remBal = Math.max(0, instRound2(origAmt - paidTotal));
+      item.amountPaid = paidTotal;
+      item.remainingBalance = remBal;
+      item.paymentStatus = remBal <= 0.005 ? 'paid' : (paidTotal > 0.005 ? 'partial' : 'pending');
+      if (remBal > 0.005) {
+        item.status = 'pending';
+        if (item.settledByPaymentTxnId === paymentTxn.id) delete item.settledByPaymentTxnId;
+      }
+      item.updatedAt = nowIso;
+      if (item.installmentPlanId) affectedPlanIds.add(item.installmentPlanId);
+      if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
+        window.ForecasterSupabase.upsertTransaction(item);
+      }
+    });
+
+    if (typeof window.saveTransactionsDatabase === 'function') window.saveTransactionsDatabase();
+    affectedPlanIds.forEach(pid => {
+      const p = (window.installmentPlans || []).find(x => x && x.id === pid);
+      if (p) window.recalculateInstallmentPlan(p);
+    });
+    if (affectedPlanIds.size > 0 && typeof window.saveInstallmentPlansDatabase === 'function') {
+      window.saveInstallmentPlansDatabase();
+    }
+    return Array.from(affectedPlanIds);
+  };
+
+  window.openLumpSumInstallmentPaymentModal = function(planId) {
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot record installment payments.', 'error');
+      return;
+    }
+    if (typeof window.rehydrateMissingInstallmentPlansFromTransactions === 'function') {
+      window.rehydrateMissingInstallmentPlansFromTransactions({ silent: true });
+    }
+    window.recalculateAllInstallmentPlans({ silent: true });
+
+    const customModalEl = document.getElementById('custom-modal');
+    if (customModalEl) {
+      customModalEl.classList.remove('hidden');
+      if (customModalEl.style) customModalEl.style.display = 'flex';
+    }
+    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'medical-dispense-modal', 'medical-reconcile-modal', 'medical-family-modal', 'medical-documents-modal', 'edit-installment-plan-modal'].forEach(mid => {
+      const mEl = document.getElementById(mid);
+      if (mEl) mEl.classList.add('hidden');
+    });
+
+    const modal = document.getElementById('pay-installment-modal');
+    if (!modal) return;
+    modal.classList.remove('hidden');
+    if (typeof window.populateAccountSelects === 'function') window.populateAccountSelects();
+
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const badgeEl = document.getElementById('pay-inst-modal-badge');
+    const headEl = document.getElementById('pay-inst-modal-heading');
+    const idEl = document.getElementById('pay-inst-plan-id');
+    const txnIdEl = document.getElementById('pay-inst-txn-id');
+    const titleEl = document.getElementById('pay-inst-title');
+    const remEl = document.getElementById('pay-inst-remaining');
+    const amtEl = document.getElementById('pay-inst-amount');
+    const dateEl = document.getElementById('pay-inst-date');
+    const feeEl = document.getElementById('pay-inst-instapay-fee');
+
+    const pendingItems = window.getPendingInstallmentAllocationItems(planId || '');
+    const totalPending = instRound2(pendingItems.reduce((s, it) => s + it.remainingBalance, 0));
+
+    if (badgeEl) badgeEl.textContent = isAr ? 'سداد وتوزيع الأقساط' : 'Lump-Sum Installment Allocation';
+    if (headEl) headEl.innerHTML = `<span>💸</span> ${isAr ? 'سداد / توزيع دفعة أقساط' : 'Pay & Allocate Installments'}`;
+    if (idEl) idEl.value = planId || '';
+    if (txnIdEl) txnIdEl.value = '';
+    if (titleEl) titleEl.textContent = isAr ? `جميع خطط التقسيط (${pendingItems.length} بند معلق)` : `All Active Plans (${pendingItems.length} pending items)`;
+    if (remEl) remEl.textContent = `${isAr ? 'إجمالي المتبقي' : 'Total Pending'}: EGP ${totalPending.toFixed(2)}`;
+    if (amtEl) amtEl.value = '';
+    if (dateEl) dateEl.value = window.toLocalIsoDate(new Date());
+    if (feeEl) {
+      feeEl.value = '';
+      delete feeEl.dataset.userEdited;
+      delete feeEl.dataset.feeSource;
+    }
+    const instCb = document.getElementById('pay-inst-use-instapay');
+    if (instCb) delete instCb.dataset.userToggled;
+
+    window.renderPayInstallmentAllocationItems(planId || '', false);
+    window.togglePayInstallmentInstaPayFeeVisibility(true);
+  };
+
   window.openPayInstallmentModal = function(planId) {
     if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
       if (typeof window.triggerToast === 'function') window.triggerToast('Read-only access: Viewer role cannot record installment payments.', 'error');
@@ -7660,6 +8182,7 @@ function fpLocalDateKey(date) {
     const instCb = document.getElementById('pay-inst-use-instapay');
     if (instCb) delete instCb.dataset.userToggled;
 
+    window.renderPayInstallmentAllocationItems(plan.id, true);
     window.togglePayInstallmentInstaPayFeeVisibility(true);
   };
 
@@ -7723,6 +8246,10 @@ function fpLocalDateKey(date) {
     }
     const instCb = document.getElementById('pay-inst-use-instapay');
     if (instCb) delete instCb.dataset.userToggled;
+    const allocSec = document.getElementById('pay-inst-alloc-section');
+    const allocList = document.getElementById('pay-inst-alloc-list');
+    if (allocSec) allocSec.classList.add('hidden');
+    if (allocList) allocList.innerHTML = '';
 
     window.togglePayInstallmentInstaPayFeeVisibility(true);
   };
@@ -8070,9 +8597,10 @@ function fpLocalDateKey(date) {
     const txnId = document.getElementById('pay-inst-txn-id')?.value || '';
     const planId = document.getElementById('pay-inst-plan-id')?.value || '';
     const plan = planId ? (window.installmentPlans || []).find(p => p && p.id === planId) : null;
-    const amount = parseFloat(document.getElementById('pay-inst-amount')?.value || '0') || 0;
+    const amount = instRound2(parseFloat(document.getElementById('pay-inst-amount')?.value || '0') || 0);
     const date = document.getElementById('pay-inst-date')?.value || window.toLocalIsoDate(new Date());
     const accountId = document.getElementById('pay-inst-account')?.value || '';
+    const paymentMethod = document.getElementById('pay-inst-method')?.value || '';
     const feeEl = document.getElementById('pay-inst-instapay-fee');
     const feeWrap = document.getElementById('pay-inst-instapay-fee-wrap');
     const hasConfiguredCollectionFee = Boolean(plan && (parseFloat(plan.collectionFee) || 0) > 0);
@@ -8087,9 +8615,10 @@ function fpLocalDateKey(date) {
               Boolean(document.getElementById('pay-inst-use-instapay')?.checked || window.isInstaPayLinkedAccount(accountId))
             ));
     const isCollectionSplit = Boolean(hasConfiguredCollectionFee || (feeEl && feeEl.dataset.feeSource === 'collection'));
+    const isAr = window.getAppLanguageSafe() === 'ar';
 
     if (amount <= 0) {
-      if (typeof window.triggerToast === 'function') window.triggerToast('Enter an amount greater than zero.', 'error');
+      if (typeof window.triggerToast === 'function') window.triggerToast(isAr ? 'أدخل مبلغًا أكبر من صفر.' : 'Enter an amount greater than zero.', 'error');
       return;
     }
 
@@ -8098,12 +8627,12 @@ function fpLocalDateKey(date) {
         amount: instRound2(amount),
         date,
         accountId,
+        ...(paymentMethod ? { paymentMethod } : {}),
         instaPayFee: fee,
         isCollectionFee: isCollectionSplit
       });
       window.closeModal();
       if (confirmed && typeof window.triggerToast === 'function') {
-        const isAr = window.getAppLanguageSafe() === 'ar';
         const feeNote = fee > 0 ? (isAr ? ` + رسوم ${fee.toFixed(2)} ج.م` : ` + EGP ${fee.toFixed(2)} ${isCollectionSplit ? 'collection fee' : 'fee'}`) : '';
         window.triggerToast(
           isAr ? `تم تأكيد العملية بمبلغ ${confirmed.amount.toFixed(2)} ج.م${feeNote}` : `Confirmed entry of EGP ${confirmed.amount.toFixed(2)}${feeNote}!`,
@@ -8114,7 +8643,74 @@ function fpLocalDateKey(date) {
       return;
     }
 
-    if (!plan) return;
+    const allocSection = document.getElementById('pay-inst-alloc-section');
+    const isAllocVisible = Boolean(allocSection && !allocSection.classList.contains('hidden'));
+    const allocResult = isAllocVisible ? window.computeCheckedInstallmentAllocations() : { checkedCount: 0, allocations: [] };
+
+    if (isAllocVisible && allocResult.checkedCount > 0 && allocResult.allocations.length > 0) {
+      const uniquePlanIds = Array.from(new Set(allocResult.allocations.map(a => a.planId).filter(Boolean)));
+      const singlePlan = uniquePlanIds.length === 1 ? (window.installmentPlans || []).find(p => p && p.id === uniquePlanIds[0]) : plan;
+      const cat = (singlePlan && (singlePlan.category || singlePlan.providerCategoryId)) || 'Others';
+      const payTxnId = nextUniqueInstId('tx_instpay');
+      const desc = uniquePlanIds.length === 1 && singlePlan
+        ? `Installment Payment — ${singlePlan.title} (${allocResult.allocations.length} ${allocResult.allocations.length === 1 ? 'item' : 'items'})`
+        : `Installment Lump-Sum Payment (${allocResult.allocations.length} items across ${uniquePlanIds.length} plans)`;
+
+      window.recordExpenseWithOptionalInstaPayFee({
+        id: payTxnId,
+        date,
+        category: cat,
+        subcategory: 'Installment Payment',
+        icon: window.getCategoryIcon(cat),
+        amount: instRound2(amount),
+        description: desc,
+        type: 'expense',
+        status: 'confirmed',
+        purchaseMode: 'installment',
+        accountId,
+        paymentMethodId: accountId,
+        ...(paymentMethod ? { paymentMethod } : {}),
+        installmentPlanId: uniquePlanIds.length === 1 ? uniquePlanIds[0] : '',
+        isLumpSumInstallmentPayment: true,
+        allocations: allocResult.allocations.map(a => ({
+          planId: a.planId,
+          installmentItemId: a.installmentItemId,
+          amountApplied: instRound2(a.amountApplied)
+        })),
+        installmentMeta: {
+          planId: uniquePlanIds.length === 1 ? uniquePlanIds[0] : '',
+          planTitle: singlePlan ? singlePlan.title : 'Multi-Plan Allocation',
+          provider: singlePlan ? (singlePlan.provider || singlePlan.legacyProviderCategoryId || '') : 'Multiple',
+          allocatedCount: allocResult.allocations.length,
+          allocatedTotal: allocResult.allocatedTotal
+        }
+      }, fee, isCollectionSplit ? {
+        isCollectionFee: true,
+        transferFeeSubcategory: 'Installment Collection Fee',
+        transferFeeLabelPrefix: 'Collection Fee'
+      } : undefined);
+
+      window.applyInstallmentPaymentAllocations(allocResult.allocations, payTxnId);
+      window.closeModal();
+      if (typeof window.triggerToast === 'function') {
+        const feeMsg = fee > 0 ? (isAr ? ` + رسوم ${fee.toFixed(2)} ج.م` : ` + EGP ${fee.toFixed(2)} ${isCollectionSplit ? 'collection fee' : 'fee'}`) : '';
+        window.triggerToast(
+          isAr
+            ? `تم سداد ${amount.toFixed(2)} ج.م${feeMsg} وتوزيعها على ${allocResult.allocations.length} بند (${allocResult.allocatedTotal.toFixed(2)} ج.م مخصص).`
+            : `Recorded EGP ${amount.toFixed(2)}${feeMsg} across ${allocResult.allocations.length} item(s) (EGP ${allocResult.allocatedTotal.toFixed(2)} applied)!`,
+          'success'
+        );
+      }
+      if (typeof window.renderAllViews === 'function') window.renderAllViews();
+      return;
+    }
+
+    if (!plan) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(isAr ? 'اختر بند قسط واحدًا على الأقل لتوزيع السداد.' : 'Select at least one pending installment item to allocate payment.', 'error');
+      }
+      return;
+    }
 
     const cat = plan.category || plan.providerCategoryId || 'Others';
     window.recordExpenseWithOptionalInstaPayFee({
@@ -8129,6 +8725,7 @@ function fpLocalDateKey(date) {
       purchaseMode: 'installment',
       accountId,
       paymentMethodId: accountId,
+      ...(paymentMethod ? { paymentMethod } : {}),
       installmentPlanId: plan.id,
       installmentMeta: {
         provider: plan.provider || plan.legacyProviderCategoryId || '',
@@ -8152,7 +8749,6 @@ function fpLocalDateKey(date) {
 
     window.closeModal();
     if (typeof window.triggerToast === 'function') {
-      const isAr = window.getAppLanguageSafe() === 'ar';
       const feeMsg = fee > 0 ? (isAr ? ` + رسوم ${fee.toFixed(2)} ج.م` : ` + EGP ${fee.toFixed(2)} ${isCollectionSplit ? 'collection fee' : 'InstaPay fee'}`) : '';
       window.triggerToast(
         isAr
@@ -8517,6 +9113,10 @@ function fpLocalDateKey(date) {
     const breakdownEl = document.getElementById('inst-provider-breakdown');
     if (!card || !listEl) return;
 
+    if (typeof window.rehydrateMissingInstallmentPlansFromTransactions === 'function') {
+      window.rehydrateMissingInstallmentPlansFromTransactions({ silent: true });
+    }
+
     const isAr = window.getAppLanguageSafe() === 'ar';
     const globalRoundSel = document.getElementById('inst-global-rounding-mode');
     if (globalRoundSel) {
@@ -8526,8 +9126,10 @@ function fpLocalDateKey(date) {
     const plans = Array.isArray(window.installmentPlans) ? window.installmentPlans : [];
     plans.forEach(p => window.recalculateInstallmentPlan(p));
 
-    const activePlans = plans.filter(p => p.status !== 'completed' && (parseFloat(p.remainingAmount) || 0) > 0);
-    const totalRemaining = activePlans.reduce((sum, p) => sum + (parseFloat(p.remainingAmount) || 0), 0);
+    const openPlans = plans.filter(p => p.status !== 'completed' && (parseFloat(p.remainingAmount) || 0) > 0.005);
+    const pendingPlans = openPlans.filter(p => p.status === 'pending');
+    const activePlans = openPlans.filter(p => p.status !== 'pending');
+    const totalRemaining = openPlans.reduce((sum, p) => sum + (parseFloat(p.remainingAmount) || 0), 0);
 
     if (totalRemEl) {
       const txt = `EGP ${totalRemaining.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -8536,13 +9138,13 @@ function fpLocalDateKey(date) {
     }
     if (activeCountEl) {
       activeCountEl.textContent = isAr
-        ? `${activePlans.length} نشط / ${plans.length} إجمالي`
-        : `${activePlans.length} Active / ${plans.length} Total`;
+        ? `${activePlans.length} نشط / ${pendingPlans.length} معلق / ${plans.length} إجمالي`
+        : `${activePlans.length} Active / ${pendingPlans.length} Pending / ${plans.length} Total`;
     }
 
     if (breakdownEl) {
       const byProvider = {};
-      activePlans.forEach(p => {
+      openPlans.forEach(p => {
         const prov = p.provider || p.legacyProviderCategoryId || p.providerCategoryId || 'Custom';
         byProvider[prov] = (byProvider[prov] || 0) + (parseFloat(p.remainingAmount) || 0);
       });
@@ -8579,6 +9181,7 @@ function fpLocalDateKey(date) {
       const rem = Math.max(0, parseFloat(p.remainingAmount) || 0);
       const pct = total > 0 ? Math.min(100, (paid / total) * 100) : 0;
       const isDone = p.status === 'completed' || rem <= 0.005;
+      const isPend = !isDone && p.status === 'pending';
       const planCat = p.category || p.providerCategoryId || 'Others';
       const provLabel = p.provider || p.legacyProviderCategoryId || 'Installment';
       const icon = window.getCategoryIcon(planCat);
@@ -8589,11 +9192,19 @@ function fpLocalDateKey(date) {
       const adminFeeVal = Math.max(0, parseFloat(p.adminFee) || 0);
       const collFeeVal = Math.max(0, parseFloat(p.collectionFee) || 0);
       const tagSample = p.providerTag ? window.formatInstallmentProviderTag(provLabel, p.providerTag, 1, p.installmentCount || 1) : '';
+      const fuelRef = p.fuelLogId || p.fuelId || '';
+      const statusBadgeClass = isDone
+        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+        : (isPend ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300');
+      const statusBadgeText = isDone ? (isAr ? 'مكتمل' : 'Completed') : (isPend ? (isAr ? 'معلق' : 'Pending') : (isAr ? 'نشط' : 'Active'));
       const metaBadges = [
+        `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono text-slate-500 dark:text-slate-400" dir="ltr">ID: ${window.escapeHtml(String(p.id || '').slice(0, 18))}</span>`,
+        (p.vehicleId || fuelRef) ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-teal-50 dark:bg-teal-950/50 text-[10px] font-bold text-teal-700 dark:text-teal-300" dir="ltr">⛽ ${window.escapeHtml(p.vehicleId || 'Fuel')}${fuelRef ? ` · ${window.escapeHtml(String(fuelRef).slice(-6))}` : ''}</span>` : '',
         `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300">${isAr ? `تذكير ${win.startDay}–${win.endDay}` : `Due days ${win.startDay}–${win.endDay}`}</span>`,
         roundMeta ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-500 dark:text-slate-400">${window.escapeHtml(isAr ? roundMeta.labelAr : roundMeta.labelEn)}</span>` : '',
         adminFeeVal > 0 ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-[10px] font-bold text-amber-700 dark:text-amber-300" dir="ltr">${isAr ? 'رسوم' : 'Fee'}: EGP ${adminFeeVal.toFixed(2)} (${p.feeHandling === 'separate' ? (isAr ? 'منفصل' : 'sep') : (isAr ? 'مضمن' : 'inc')})</span>` : '',
         collFeeVal > 0 ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-[10px] font-bold text-indigo-700 dark:text-indigo-300" dir="ltr">${isAr ? 'تحصيل' : 'Coll.'}: ${p.collectionFeeMode === 'pct' ? `${collFeeVal}%` : `EGP ${collFeeVal.toFixed(2)}`}</span>` : '',
+        p.partialItemCount > 0 ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">${p.partialItemCount} ${isAr ? 'جزئي' : 'partial'}</span>` : '',
         tagSample ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-[10px] font-bold text-blue-700 dark:text-blue-300">${window.escapeHtml(tagSample)}</span>` : ''
       ].filter(Boolean).join('');
 
@@ -8610,7 +9221,7 @@ function fpLocalDateKey(date) {
               </div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
-              <span class="px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${isDone ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'}">${isDone ? (isAr ? 'مكتمل' : 'Completed') : (isAr ? 'نشط' : 'Active')}</span>
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${statusBadgeClass}">${statusBadgeText}</span>
               ${canEdit ? `<button type="button" onclick="window.openEditInstallmentPlanModal('${window.escapeHtml(p.id)}')" class="p-1 text-slate-500 hover:text-blue-600 transition cursor-pointer" title="${isAr ? 'تعديل خطة التقسيط' : 'Edit Installment Plan'}">✏️</button>` : ''}
               ${(!isDone && canEdit) ? `<button type="button" onclick="window.openPayInstallmentModal('${window.escapeHtml(p.id)}')" class="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition cursor-pointer">${isAr ? 'سداد' : 'Pay'}</button>` : ''}
               ${canDelete ? `<button type="button" onclick="window.deleteInstallmentPlan('${window.escapeHtml(p.id)}', event)" class="p-1 text-slate-400 hover:text-rose-600 transition cursor-pointer" title="${isAr ? 'حذف خطة التقسيط' : 'Delete Installment Plan'}">🗑️</button>` : ''}
@@ -8667,11 +9278,12 @@ function fpLocalDateKey(date) {
     } = params;
 
     const resolvedPmId = paymentMethodId || accountId;
+    const resolvedFuelLogId = fuelId || '';
     const refExtras = {
       ...(refType ? { refType } : {}),
       ...(refId ? { refId } : {}),
       ...(isFuelInstallment ? { isFuelInstallment: true } : {}),
-      ...(fuelId ? { fuelId } : {}),
+      ...(resolvedFuelLogId ? { fuelId: resolvedFuelLogId, fuelLogId: resolvedFuelLogId } : {}),
       ...(vehicleId ? { vehicleId } : {})
     };
 
@@ -8695,9 +9307,12 @@ function fpLocalDateKey(date) {
       providerTag: cleanProviderTag
     });
     const monthlyAmt = math.monthly;
+    const roundingRemainder = (math.schedule && math.schedule.finalAmount !== undefined)
+      ? instRound2((parseFloat(math.schedule.finalAmount) || 0) - (parseFloat(math.schedule.monthlyAmount) || 0))
+      : 0;
 
     const plan = {
-      id: 'inst_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      id: nextUniqueInstId('inst'),
       title: window.sanitizeSensitiveMetadataText(title || `${category} Plan`, 140),
       category,
       provider: cleanProvider,
@@ -8711,6 +9326,14 @@ function fpLocalDateKey(date) {
       collectionFee: resolvedCollectionFee,
       collectionFeeMode: resolvedCollectionFeeMode,
       roundingMode: resolvedRoundingMode,
+      roundingRemainder,
+      feeMetadata: {
+        adminFee: math.adminFee,
+        feeMode: math.feeMode,
+        feeHandling: resolvedFeeHandling,
+        collectionFee: resolvedCollectionFee,
+        collectionFeeMode: resolvedCollectionFeeMode
+      },
       totalAmount: math.totalAmount,
       downPayment: math.downPayment,
       paidAmount: 0,
@@ -8722,7 +9345,7 @@ function fpLocalDateKey(date) {
       nextDueDate: startDue,
       reminderStartDay: win.startDay,
       reminderEndDay: win.endDay,
-      status: 'active',
+      status: math.downPayment > 0 ? 'active' : 'pending',
       linkedTransactionIds: [],
       accountId,
       paymentMethodId: resolvedPmId,
@@ -12444,7 +13067,7 @@ function fpLocalDateKey(date) {
         } else {
           const planTitle = window.sanitizeSensitiveMetadataText(safeDesc || `${cleanCat} (${instPayload.provider})`, 140);
           linkedPlan = {
-            id: 'inst_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            id: nextUniqueInstId('inst'),
             title: planTitle,
             category: cleanCat,
             provider: instPayload.provider,
@@ -12763,11 +13386,35 @@ function fpLocalDateKey(date) {
         window.syncRentalPaymentOnTransactionEdit(txn);
       }
 
+      // Re-apply lump-sum installment allocations proportionally/sequentially when payment amount is edited
+      if (Array.isArray(txn.allocations) && txn.allocations.length > 0 && typeof window.reverseInstallmentPaymentAllocations === 'function' && typeof window.applyInstallmentPaymentAllocations === 'function') {
+        const priorAllocs = txn.allocations.map(a => ({ ...a }));
+        window.reverseInstallmentPaymentAllocations(txn);
+        let pool = Math.max(0, instRound2(parseFloat(txn.amount) || 0));
+        const nextAllocs = [];
+        priorAllocs.forEach(a => {
+          if (pool <= 0.004) return;
+          const item = (window.transactions || []).find(t => t && t.id === a.installmentItemId);
+          const cap = item
+            ? Math.max(0, instRound2(parseFloat(item.remainingBalance ?? item.originalAmount ?? item.amount) || 0))
+            : Math.max(0, instRound2(parseFloat(a.amountApplied) || 0));
+          const applyAmt = instRound2(Math.min(pool, cap));
+          if (applyAmt > 0.004) {
+            nextAllocs.push({ planId: a.planId, installmentItemId: a.installmentItemId, amountApplied: applyAmt });
+            pool = Math.max(0, instRound2(pool - applyAmt));
+          }
+        });
+        txn.allocations = nextAllocs;
+        if (nextAllocs.length > 0) {
+          window.applyInstallmentPaymentAllocations(nextAllocs, txn.id);
+        }
+      }
+
       window.saveTransactionsDatabase();
       if (window.ForecasterSupabase && typeof window.ForecasterSupabase.upsertTransaction === 'function') {
         window.ForecasterSupabase.upsertTransaction(txn);
       }
-      if ((oldPlanId || txn.installmentPlanId) && typeof window.recalculateAllInstallmentPlans === 'function') {
+      if ((oldPlanId || txn.installmentPlanId || (Array.isArray(txn.allocations) && txn.allocations.length > 0)) && typeof window.recalculateAllInstallmentPlans === 'function') {
         window.recalculateAllInstallmentPlans();
       }
       window.triggerToast("Expense modified successfully!", "success");
@@ -13035,6 +13682,10 @@ function fpLocalDateKey(date) {
     if (linkedTransferIdsToDelete.size > 0 && Array.isArray(window.accountTransfers)) {
       window.accountTransfers = window.accountTransfers.filter(tr => tr && !linkedTransferIdsToDelete.has(String(tr.id)));
       window.saveAccountsDatabase();
+    }
+
+    if (targetTxn && Array.isArray(targetTxn.allocations) && targetTxn.allocations.length > 0 && typeof window.reverseInstallmentPaymentAllocations === 'function') {
+      window.reverseInstallmentPaymentAllocations(targetTxn);
     }
 
     window.transactions = (window.transactions || []).filter(t => t && !idsToDelete.has(t.id));
@@ -13956,6 +14607,12 @@ function fpLocalDateKey(date) {
 
   /* MAIN ORCHESTRATOR */
   window.renderAllViews = function() {
+    if (typeof window.reconcileMissingRentalReceiptTransactions === 'function') {
+      try { window.reconcileMissingRentalReceiptTransactions({ silent: true }); } catch(e) { console.warn('receipt reconcile error:', e?.name || 'WARN'); }
+    }
+    if (typeof window.rehydrateMissingInstallmentPlansFromTransactions === 'function') {
+      try { window.rehydrateMissingInstallmentPlansFromTransactions({ silent: true }); } catch(e) { console.warn('inst rehydrate error:', e?.name || 'WARN'); }
+    }
     try { window.reconcilePharmacyAndStockTransactions(); } catch(e) { console.warn('reconcile error:', e?.name || 'WARN'); }
     try { window.populateAllocationsMonthFilter(); } catch(e) { console.warn('populateAllocationsMonthFilter error:', e?.name || 'WARN'); }
     try { window.autoCalculateAllocations(false); } catch(e) { console.warn('autoCalculateAllocations error:', e?.name || 'WARN'); }
@@ -15098,6 +15755,13 @@ function fpLocalDateKey(date) {
         const crossWsTag = isCrossWsIn
           ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200/80 dark:border-purple-800 ml-1">${isAr ? 'مساحة عمل أخرى' : 'Another Workspace'}${(r.sourceWorkspaceName || r.sourceWorkspaceId) ? `: ${window.escapeHtml(r.sourceWorkspaceName || r.sourceWorkspaceId)}` : ''}</span>${r.linkedPendingHandoffTxnId ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 ml-1">${isAr ? 'تسليم مرتبط' : 'Linked Handoff'}</span>` : ''}`
           : '';
+        const tenantScopeTag = (!isCrossWsIn && r.tenantScope)
+          ? (r.tenantScope === 'same_workspace'
+              ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800 ml-1">${isAr ? 'نفس مساحة العمل' : 'Same WS'}</span>`
+              : (r.tenantScope === 'another_workspace'
+                  ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200/80 dark:border-purple-800 ml-1">${isAr ? 'مساحة عمل أخرى' : 'Other WS'}${(r.sourceWorkspaceName || r.sourceWorkspaceId) ? `: ${window.escapeHtml(r.sourceWorkspaceName || r.sourceWorkspaceId)}` : ''}</span>`
+                  : `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 ml-1">${isAr ? 'مستأجر خارجي' : 'External'}</span>`))
+          : '';
         const pendingActionsHtml = (handoff && isPending && canEdit)
           ? `<button type="button" onclick="window.openAcceptHandoffModal('${safeRowId}')" class="px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold border border-indigo-200 dark:border-indigo-800 transition" title="${isAr ? 'قبول وتعيين حساب' : 'Accept & Assign Account'}">${isAr ? 'قبول وتعيين حساب' : 'Accept & Assign Account'}</button>`
           : ((isPending && canEdit)
@@ -15119,7 +15783,7 @@ function fpLocalDateKey(date) {
                 ${displaySub ? `<span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-200/60 dark:bg-slate-700/60 px-1.5 py-0.5 rounded-md">• ${window.escapeHtml(displaySub)}</span>` : ''}
               </span>
             </td>
-            <td class="py-3 px-2 text-slate-900 dark:text-slate-100">${window.escapeHtml(r.description)}${statusBadgeHtml}${crossWsTag}${instProviderTag}</td>
+            <td class="py-3 px-2 text-slate-900 dark:text-slate-100">${window.escapeHtml(r.description)}${statusBadgeHtml}${crossWsTag}${tenantScopeTag}${instProviderTag}</td>
             <td class="py-3 px-2 whitespace-nowrap text-xs font-semibold text-slate-700 dark:text-slate-300">
               ${accLabel}
             </td>
