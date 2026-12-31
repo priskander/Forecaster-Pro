@@ -1006,7 +1006,8 @@
         };
 
         window.transactions = parseArr('pro_transactions', snapData.transactions);
-        window.accounts = parseArr('pro_accounts', snapData.accounts);
+        window.accounts = parseArr('pro_accounts', snapData.accounts)
+          .map(a => (typeof window.normalizeAccountCycleFields === 'function' ? window.normalizeAccountCycleFields(a) : a));
         window.accountTransfers = parseArr('pro_account_transfers', snapData.accountTransfers);
         window.budgetLimits = parseObj('pro_budget_limits', snapData.budgetLimits);
         window.stockData = parseArr('pro_stock', snapData.stockData);
@@ -1176,7 +1177,8 @@
             localStorage.setItem('pro_transactions', JSON.stringify(window.transactions));
 
             if (Array.isArray(remote.accounts) && remote.accounts.length > 0) {
-              window.accounts = remote.accounts;
+              window.accounts = remote.accounts
+                .map(a => (typeof window.normalizeAccountCycleFields === 'function' ? window.normalizeAccountCycleFields(a) : a));
               localStorage.setItem('pro_accounts', JSON.stringify(window.accounts));
             } else if (vaultId === 'demo-showcase-vault') {
               window.accounts = [
@@ -1583,7 +1585,9 @@
           } catch (_) {}
         }
 
-        const targetAccounts = mergePendingArray(curAccounts, remoteVault.accounts);
+        const rawTargetAccounts = mergePendingArray(curAccounts, remoteVault.accounts);
+        const targetAccounts = rawTargetAccounts
+          .map(a => (typeof window.normalizeAccountCycleFields === 'function' ? window.normalizeAccountCycleFields(a) : a));
         if (isDiff(window.accounts, targetAccounts)) {
           window.accounts = targetAccounts;
           localStorage.setItem('pro_accounts', JSON.stringify(window.accounts));

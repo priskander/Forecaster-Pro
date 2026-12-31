@@ -1470,8 +1470,40 @@ html.dark .registered-account-row__action-btn--delete:hover {
   background-color: rgba(136, 19, 55, 0.4);
 }
 
+.registered-account-row--revolving {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+}
+
+.registered-account-row__line--head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: 8px;
+  row-gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+
+.registered-account-row--revolving .registered-account-row__start {
+  min-width: min(140px, 100%);
+  flex: 1 1 140px;
+}
+
+.registered-account-row--revolving .registered-account-row__name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .registered-account-row__limit-total {
   flex: 0 0 auto;
+  margin-inline-start: auto;
   font-size: 0.75rem;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
@@ -1485,20 +1517,29 @@ html.dark .registered-account-row__limit-total {
 }
 
 .registered-account-row__limit-summary {
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 8px;
   row-gap: 4px;
+  width: 100%;
+  min-width: 0;
 }
 
 .registered-account-row__limit-pair {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px 6px;
   font-size: 0.75rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  line-height: 1.35;
   color: #475569;
+  text-align: start;
   min-width: 0;
+  max-width: 100%;
 }
 
 html.dark .registered-account-row__limit-pair {
@@ -1508,6 +1549,7 @@ html.dark .registered-account-row__limit-pair {
 .registered-account-row__avail {
   color: #059669;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 html.dark .registered-account-row__avail {
@@ -1516,6 +1558,7 @@ html.dark .registered-account-row__avail {
 
 .registered-account-row__used {
   color: #334155;
+  white-space: nowrap;
 }
 
 html.dark .registered-account-row__used {

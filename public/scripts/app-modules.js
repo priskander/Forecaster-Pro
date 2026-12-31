@@ -969,15 +969,17 @@
     if (typeof window.normalizeAccountCycleFields === 'function') {
       window.normalizeAccountCycleFields(out);
     } else {
-      out.supportsRevolvingLimit = Boolean(out.supportsRevolvingLimit === true);
-      const rawLim = out.creditLimit ?? out.limit;
-      const lim = (rawLim === null || rawLim === undefined || rawLim === '') ? 0 : Number(rawLim);
-      out.creditLimit = (Number.isFinite(lim) && lim >= 0) ? Math.round(lim * 100) / 100 : 0;
-      const sd = parseInt(out.statementDay, 10);
+      const rawSup = out.supportsRevolvingLimit ?? out.supports_revolving_limit ?? out.hasRevolvingLimit;
+      out.supportsRevolvingLimit = (rawSup === true || rawSup === 1 || String(rawSup ?? '').trim().toLowerCase() === 'true' || String(rawSup ?? '').trim() === '1');
+      const rawLim = out.creditLimit ?? out.credit_limit ?? out.limit;
+      const cleanLim = (rawLim === null || rawLim === undefined || rawLim === '') ? 0 : Number(String(rawLim).replace(/,/g, '').trim());
+      out.creditLimit = (Number.isFinite(cleanLim) && cleanLim >= 0) ? Math.round(cleanLim * 100) / 100 : 0;
+      const sd = parseInt(String(out.statementDay ?? out.statement_day ?? '').trim(), 10);
       out.statementDay = (Number.isFinite(sd) && sd >= 1 && sd <= 31) ? sd : null;
-      const pdd = parseInt(out.paymentDueDaysAfterStatement, 10);
+      const pddRaw = out.paymentDueDaysAfterStatement ?? out.payment_due_days_after_statement;
+      const pdd = parseInt(String(pddRaw ?? '').trim(), 10);
       out.paymentDueDaysAfterStatement = (Number.isFinite(pdd) && pdd >= 0 && pdd <= 120) ? pdd : (out.statementDay !== null ? 25 : null);
-      const gd = parseInt(out.gracePeriodDays, 10);
+      const gd = parseInt(String(out.gracePeriodDays ?? out.grace_period_days ?? '').trim(), 10);
       out.gracePeriodDays = (Number.isFinite(gd) && gd >= 1 && gd <= 180) ? gd : null;
     }
 
@@ -1408,7 +1410,11 @@
 
     const supportsRevolvingLimit = Boolean(document.getElementById('account-supports-revolving-limit')?.checked);
     const rawCreditLimit = document.getElementById('account-credit-limit')?.value;
-    const parsedCreditLimit = (rawCreditLimit !== undefined && rawCreditLimit !== null && rawCreditLimit !== '') ? Number(rawCreditLimit) : 0;
+    const parsedCreditLimit = (rawCreditLimit !== undefined && rawCreditLimit !== null && String(rawCreditLimit).trim() !== '')
+      ? (typeof window.parseAccountRevolvingNumber === 'function'
+        ? window.parseAccountRevolvingNumber(rawCreditLimit)
+        : Number(String(rawCreditLimit).replace(/,/g, '').trim()))
+      : 0;
     const creditLimit = (supportsRevolvingLimit && Number.isFinite(parsedCreditLimit) && parsedCreditLimit >= 0)
       ? Math.round(parsedCreditLimit * 100) / 100
       : 0;
@@ -1456,7 +1462,7 @@
     let candidateRecord;
     const wasEditing = Boolean(editingAccountId);
     if (editingAccountId) {
-      const idx = window.accounts.findIndex(a => a.id === editingAccountId);
+      const idx = window.accounts.findIndex(a => a && String(a.id) === String(editingAccountId));
       if (idx === -1) {
         editingAccountId = null;
         return;
@@ -1519,7 +1525,7 @@
     }
 
     if (wasEditing) {
-      const idx = window.accounts.findIndex(a => a.id === editingAccountId);
+      const idx = window.accounts.findIndex(a => a && String(a.id) === String(editingAccountId));
       if (idx !== -1) window.accounts[idx] = safeAccount;
       editingAccountId = null;
       const submitBtn = document.querySelector('#account-form button[type="submit"]');
@@ -1552,6 +1558,12 @@
     document.getElementById('account-form')?.reset();
     const ipCbReset = document.getElementById('account-instapay-linked');
     if (ipCbReset) ipCbReset.checked = false;
+    const revCbReset = document.getElementById('account-supports-revolving-limit');
+    if (revCbReset) revCbReset.checked = false;
+    ['account-credit-limit', 'account-statement-day', 'account-payment-due-days', 'account-grace-period-days'].forEach(fid => {
+      const el = document.getElementById(fid);
+      if (el) el.value = '';
+    });
     if (typeSelect) typeSelect.value = 'general';
     const subtypeSelect = document.getElementById('account-bank-subtype');
     if (subtypeSelect) subtypeSelect.value = 'Current';
@@ -1577,7 +1589,7 @@
       return;
     }
 
-    const acc = (window.accounts || []).find(a => a.id === id);
+    const acc = (window.accounts || []).find(a => a && String(a.id) === String(id));
     if (!acc) return;
 
     editingAccountId = id;
@@ -1663,16 +1675,28 @@
     const ipCbEdit = document.getElementById('account-instapay-linked');
     if (ipCbEdit) ipCbEdit.checked = typeof window.isInstaPayLinkedAccount === 'function' ? window.isInstaPayLinkedAccount(acc) : Boolean(acc.instapayLinked);
 
+    const revRawSup = acc.supportsRevolvingLimit ?? acc.supports_revolving_limit ?? acc.hasRevolvingLimit;
+    const revIsEnabled = (typeof window.coerceAccountRevolvingBool === 'function')
+      ? window.coerceAccountRevolvingBool(revRawSup)
+      : (revRawSup === true || revRawSup === 1 || String(revRawSup ?? '').trim().toLowerCase() === 'true' || String(revRawSup ?? '').trim() === '1');
+    const revRawLim = acc.creditLimit ?? acc.credit_limit ?? acc.limit;
+    const revLimNum = (typeof window.parseAccountRevolvingNumber === 'function')
+      ? window.parseAccountRevolvingNumber(revRawLim)
+      : Number(String(revRawLim ?? '').replace(/,/g, '').trim());
+    const revStmtDay = acc.statementDay ?? acc.statement_day;
+    const revDueDays = acc.paymentDueDaysAfterStatement ?? acc.payment_due_days_after_statement;
+    const revGraceDays = acc.gracePeriodDays ?? acc.grace_period_days;
+
     const revCbEdit = document.getElementById('account-supports-revolving-limit');
-    if (revCbEdit) revCbEdit.checked = Boolean(acc.supportsRevolvingLimit === true);
+    if (revCbEdit) revCbEdit.checked = revIsEnabled;
     const limElEdit = document.getElementById('account-credit-limit');
-    if (limElEdit) limElEdit.value = (Number(acc.creditLimit) > 0) ? String(acc.creditLimit) : '';
+    if (limElEdit) limElEdit.value = (Number.isFinite(revLimNum) && revLimNum > 0) ? String(revLimNum) : '';
     const sdElEdit = document.getElementById('account-statement-day');
-    if (sdElEdit) sdElEdit.value = (acc.statementDay !== null && acc.statementDay !== undefined && acc.statementDay !== '') ? String(acc.statementDay) : '';
+    if (sdElEdit) sdElEdit.value = (revStmtDay !== null && revStmtDay !== undefined && revStmtDay !== '') ? String(revStmtDay) : '';
     const pddElEdit = document.getElementById('account-payment-due-days');
-    if (pddElEdit) pddElEdit.value = (acc.paymentDueDaysAfterStatement !== null && acc.paymentDueDaysAfterStatement !== undefined && acc.paymentDueDaysAfterStatement !== '') ? String(acc.paymentDueDaysAfterStatement) : '';
+    if (pddElEdit) pddElEdit.value = (revDueDays !== null && revDueDays !== undefined && revDueDays !== '') ? String(revDueDays) : '';
     const gdElEdit = document.getElementById('account-grace-period-days');
-    if (gdElEdit) gdElEdit.value = (acc.gracePeriodDays !== null && acc.gracePeriodDays !== undefined && acc.gracePeriodDays !== '') ? String(acc.gracePeriodDays) : '';
+    if (gdElEdit) gdElEdit.value = (revGraceDays !== null && revGraceDays !== undefined && revGraceDays !== '') ? String(revGraceDays) : '';
     if (typeof window.toggleAccountRevolvingLimitFields === 'function') window.toggleAccountRevolvingLimitFields();
 
     const submitBtn = document.querySelector('#account-form button[type="submit"]');
@@ -1694,6 +1718,10 @@
     if (ipCbCancel) ipCbCancel.checked = false;
     const revCbCancel = document.getElementById('account-supports-revolving-limit');
     if (revCbCancel) revCbCancel.checked = false;
+    ['account-credit-limit', 'account-statement-day', 'account-payment-due-days', 'account-grace-period-days'].forEach(fid => {
+      const el = document.getElementById(fid);
+      if (el) el.value = '';
+    });
     if (typeof window.toggleAccountRevolvingLimitFields === 'function') window.toggleAccountRevolvingLimitFields();
     const typeSelect = document.getElementById('account-type');
     if (typeSelect) typeSelect.value = 'general';
@@ -2322,14 +2350,39 @@
           ? `<span class="registered-account-row__icon" aria-hidden="true">${accIcon}</span>`
           : '';
 
+        const rawRevSup = acc.supportsRevolvingLimit ?? acc.supports_revolving_limit ?? acc.hasRevolvingLimit;
+        const fallbackRevSupports = (typeof window.coerceAccountRevolvingBool === 'function')
+          ? window.coerceAccountRevolvingBool(rawRevSup)
+          : (rawRevSup === true || rawRevSup === 1 || String(rawRevSup ?? '').trim().toLowerCase() === 'true' || String(rawRevSup ?? '').trim() === '1');
+        const rawFallbackLim = acc.creditLimit ?? acc.credit_limit ?? acc.limit;
+        const parsedFallbackLim = (typeof window.parseAccountRevolvingNumber === 'function')
+          ? window.parseAccountRevolvingNumber(rawFallbackLim)
+          : Number(String(rawFallbackLim ?? '').replace(/,/g, '').trim());
+        const fallbackCreditLimit = (fallbackRevSupports && Number.isFinite(parsedFallbackLim) && parsedFallbackLim > 0)
+          ? Math.round(parsedFallbackLim * 100) / 100
+          : 0;
+        const fallbackStmtDay = parseInt(String(acc.statementDay ?? acc.statement_day ?? '').trim(), 10);
+
         const revLimit = (typeof window.computeAccountRevolvingLimit === 'function')
           ? window.computeAccountRevolvingLimit(acc)
-          : { supportsRevolvingLimit: false, creditLimit: 0, usedLimit: 0, availableLimit: 0, urgentCharge: null };
+          : {
+              supportsRevolvingLimit: fallbackRevSupports,
+              creditLimit: fallbackCreditLimit,
+              usedLimit: 0,
+              availableLimit: fallbackCreditLimit,
+              statementDay: (Number.isFinite(fallbackStmtDay) && fallbackStmtDay >= 1 && fallbackStmtDay <= 31) ? fallbackStmtDay : null,
+              urgentCharge: null
+            };
 
-        if (revLimit.supportsRevolvingLimit) {
-          const totalLimitStr = formatBalanceHtml(revLimit.creditLimit);
-          const availStr = formatBalanceHtml(revLimit.availableLimit);
-          const usedStr = formatBalanceHtml(revLimit.usedLimit);
+        const showRevolvingSummary = Boolean(revLimit && revLimit.supportsRevolvingLimit === true);
+
+        if (showRevolvingSummary) {
+          const safeTotal = Number.isFinite(Number(revLimit.creditLimit)) ? Number(revLimit.creditLimit) : 0;
+          const safeUsed = Number.isFinite(Number(revLimit.usedLimit)) ? Number(revLimit.usedLimit) : 0;
+          const safeAvail = Number.isFinite(Number(revLimit.availableLimit)) ? Number(revLimit.availableLimit) : Math.max(0, safeTotal - safeUsed);
+          const totalLimitStr = formatBalanceHtml(safeTotal);
+          const availStr = formatBalanceHtml(safeAvail);
+          const usedStr = formatBalanceHtml(safeUsed);
           let urgencyBadgeHtml = '';
           if (revLimit.urgentCharge) {
             const uc = revLimit.urgentCharge;
@@ -2344,31 +2397,37 @@
               urgencyBadgeHtml = `<span class="registered-account-row__urgency is-due-soon" title="${escHtml(isAr ? uc.labelAr : uc.labelEn)}">${txt}</span>`;
             }
           }
-          if (revLimit.statementDay) {
-            metaParts.push(`<span dir="ltr">${isAr ? `إقفال يوم ${revLimit.statementDay}` : `Closes ${revLimit.statementDay}`}</span>`);
+
+          const revMetaParts = [
+            `<span class="registered-account-row__badge">${escHtml(typeBadge)}</span>`
+          ];
+          if (hasValidLast4) {
+            revMetaParts.push(last4Html);
           }
+          if (revLimit.statementDay) {
+            revMetaParts.push(`<span dir="ltr">${isAr ? `إقفال يوم ${revLimit.statementDay}` : `Closes ${revLimit.statementDay}`}</span>`);
+          }
+          revMetaParts.push(...metaParts);
 
           return `
             <div class="registered-account-row registered-account-row--revolving" data-account-id="${escHtml(acc.id)}">
-              <div class="registered-account-row__line">
+              <div class="registered-account-row__line registered-account-row__line--head">
                 <div class="registered-account-row__start">
                   ${iconHtml}
                   <span class="registered-account-row__name" title="${escHtml(rawDisplayName)}">${escHtml(displayName)}</span>
-                  ${last4Html}
-                  <span class="registered-account-row__badge">${escHtml(typeBadge)}</span>
                 </div>
                 <span data-privacy-field="money" class="registered-account-row__limit-total">${isAr ? 'الحد' : 'Limit'}: ${totalLimitStr}</span>
               </div>
               <div class="registered-account-row__line registered-account-row__limit-summary">
                 <span data-privacy-field="money" class="registered-account-row__limit-pair">
-                  <span class="registered-account-row__avail">${isAr ? 'المتاح' : 'Avail'}: ${availStr}</span>
+                  <span class="registered-account-row__avail">${isAr ? 'المتاح' : 'Available'}: ${availStr}</span>
                   <span aria-hidden="true">•</span>
                   <span class="registered-account-row__used">${isAr ? 'المستخدم' : 'Used'}: ${usedStr}</span>
                 </span>
                 ${urgencyBadgeHtml}
               </div>
               <div class="registered-account-row__meta-bar">
-                <div class="registered-account-row__meta">${metaParts.join('<span aria-hidden="true">•</span>')}</div>
+                <div class="registered-account-row__meta">${revMetaParts.join('<span aria-hidden="true">•</span>')}</div>
                 <div class="registered-account-row__actions">
                   <button type="button" onclick="window.editAccount('${escHtml(acc.id)}', event)" class="registered-account-row__action-btn registered-account-row__action-btn--edit" title="${isAr ? 'تعديل الحساب' : 'Edit Account'}">
                     <span aria-hidden="true">✏️</span><span>${isAr ? 'تعديل' : 'Edit'}</span>

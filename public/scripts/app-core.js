@@ -1007,10 +1007,31 @@ function fpLocalDateKey(date) {
     return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
   };
 
+  const _coerceRevolvingBool = (v) => {
+    if (v === true || v === 1) return true;
+    if (typeof v === 'string') {
+      const s = v.trim().toLowerCase();
+      return s === 'true' || s === '1' || s === 'yes';
+    }
+    return false;
+  };
+
+  const _parseRevolvingNumber = (v) => {
+    if (v === null || v === undefined || v === '') return NaN;
+    if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;
+    const cleaned = String(v).replace(/,/g, '').trim();
+    if (!cleaned) return NaN;
+    const n = Number(cleaned);
+    return Number.isFinite(n) ? n : NaN;
+  };
+
+  window.coerceAccountRevolvingBool = _coerceRevolvingBool;
+  window.parseAccountRevolvingNumber = _parseRevolvingNumber;
+
   const _resolveAccountObj = (accOrId) => {
     if (!accOrId) return null;
     if (typeof accOrId === 'object') return accOrId;
-    return (window.accounts || []).find(a => a && a.id === accOrId) || null;
+    return (window.accounts || []).find(a => a && String(a.id) === String(accOrId)) || null;
   };
 
   const _clampStatementDayForMonth = (year, monthIndex, statementDay) => {
@@ -1020,32 +1041,32 @@ function fpLocalDateKey(date) {
 
   window.normalizeAccountCycleFields = function(acc) {
     if (!acc || typeof acc !== 'object') return acc;
-    const rawSupports = acc.supportsRevolvingLimit;
-    const supportsRevolvingLimit = Boolean(rawSupports === true);
-    const rawLimit = acc.creditLimit ?? acc.limit;
-    const parsedLimit = (rawLimit === null || rawLimit === undefined || rawLimit === '') ? 0 : Number(rawLimit);
+    const rawSupports = acc.supportsRevolvingLimit ?? acc.supports_revolving_limit ?? acc.hasRevolvingLimit;
+    const supportsRevolvingLimit = _coerceRevolvingBool(rawSupports);
+    const rawLimit = acc.creditLimit ?? acc.credit_limit ?? acc.limit;
+    const parsedLimit = _parseRevolvingNumber(rawLimit);
     const creditLimit = (Number.isFinite(parsedLimit) && parsedLimit >= 0) ? _revRound2(parsedLimit) : 0;
 
-    const rawStmtDay = acc.statementDay;
+    const rawStmtDay = acc.statementDay ?? acc.statement_day;
     let statementDay = null;
     if (rawStmtDay !== null && rawStmtDay !== undefined && rawStmtDay !== '') {
-      const n = parseInt(rawStmtDay, 10);
+      const n = parseInt(String(rawStmtDay).trim(), 10);
       if (Number.isFinite(n) && n >= 1 && n <= 31) statementDay = n;
     }
 
-    const rawDueDays = acc.paymentDueDaysAfterStatement;
+    const rawDueDays = acc.paymentDueDaysAfterStatement ?? acc.payment_due_days_after_statement;
     let paymentDueDaysAfterStatement = null;
     if (rawDueDays !== null && rawDueDays !== undefined && rawDueDays !== '') {
-      const n = parseInt(rawDueDays, 10);
+      const n = parseInt(String(rawDueDays).trim(), 10);
       if (Number.isFinite(n) && n >= 0 && n <= 120) paymentDueDaysAfterStatement = n;
     } else if (statementDay !== null) {
       paymentDueDaysAfterStatement = 25;
     }
 
-    const rawGraceDays = acc.gracePeriodDays;
+    const rawGraceDays = acc.gracePeriodDays ?? acc.grace_period_days;
     let gracePeriodDays = null;
     if (rawGraceDays !== null && rawGraceDays !== undefined && rawGraceDays !== '') {
-      const n = parseInt(rawGraceDays, 10);
+      const n = parseInt(String(rawGraceDays).trim(), 10);
       if (Number.isFinite(n) && n >= 1 && n <= 180) gracePeriodDays = n;
     }
 
@@ -1140,7 +1161,7 @@ function fpLocalDateKey(date) {
       if (window.isCreditCardAccount && window.isCreditCardAccount(acc)) {
         return true;
       }
-      if (acc.supportsRevolvingLimit === true && (window.isPendingTransaction(txn) || txn.isStatementSettled === false || Boolean(txn.thresholdDays))) {
+      if (_coerceRevolvingBool(acc.supportsRevolvingLimit ?? acc.supports_revolving_limit ?? acc.hasRevolvingLimit) && (window.isPendingTransaction(txn) || txn.isStatementSettled === false || Boolean(txn.thresholdDays))) {
         return true;
       }
     }
@@ -1301,17 +1322,20 @@ function fpLocalDateKey(date) {
       };
     }
 
-    const supports = Boolean(acc.supportsRevolvingLimit === true);
-    const rawLimit = Number(acc.creditLimit ?? acc.limit);
-    const creditLimit = (supports && Number.isFinite(rawLimit) && rawLimit > 0) ? _revRound2(rawLimit) : 0;
-    const statementDay = (acc.statementDay !== null && acc.statementDay !== undefined && acc.statementDay !== '')
-      ? (parseInt(acc.statementDay, 10) || null)
+    const supports = _coerceRevolvingBool(acc.supportsRevolvingLimit ?? acc.supports_revolving_limit ?? acc.hasRevolvingLimit);
+    const parsedLimit = _parseRevolvingNumber(acc.creditLimit ?? acc.credit_limit ?? acc.limit);
+    const creditLimit = (supports && Number.isFinite(parsedLimit) && parsedLimit > 0) ? _revRound2(parsedLimit) : 0;
+    const rawStmtDay = acc.statementDay ?? acc.statement_day;
+    const statementDay = (rawStmtDay !== null && rawStmtDay !== undefined && rawStmtDay !== '')
+      ? (parseInt(String(rawStmtDay).trim(), 10) || null)
       : null;
-    const paymentDueDaysAfterStatement = (acc.paymentDueDaysAfterStatement !== null && acc.paymentDueDaysAfterStatement !== undefined && acc.paymentDueDaysAfterStatement !== '')
-      ? parseInt(acc.paymentDueDaysAfterStatement, 10)
+    const rawDueAfter = acc.paymentDueDaysAfterStatement ?? acc.payment_due_days_after_statement;
+    const paymentDueDaysAfterStatement = (rawDueAfter !== null && rawDueAfter !== undefined && rawDueAfter !== '')
+      ? parseInt(String(rawDueAfter).trim(), 10)
       : (statementDay !== null ? 25 : null);
-    const gracePeriodDays = (acc.gracePeriodDays !== null && acc.gracePeriodDays !== undefined && acc.gracePeriodDays !== '')
-      ? (parseInt(acc.gracePeriodDays, 10) || null)
+    const rawGraceDays = acc.gracePeriodDays ?? acc.grace_period_days;
+    const gracePeriodDays = (rawGraceDays !== null && rawGraceDays !== undefined && rawGraceDays !== '')
+      ? (parseInt(String(rawGraceDays).trim(), 10) || null)
       : null;
 
     const allPlans = Array.isArray(window.installmentPlans) ? window.installmentPlans : [];
