@@ -7341,6 +7341,299 @@ async function runSecurityTestSuite() {
       `pharmOpened=${pharmOpened} medDelegated=${medDelegated} vitalsOk=${vitalsOk} enMed=${enMedI18n.tabMedicalCases} arMed=${arMedI18n.tabMedicalCases}`
     );
 
+    // 18.8b: Medical Cases Visit Types, Home Follow-Up mode, Explicit Pulse, Rolling Averages & Printable Bilingual Report
+    const medWin = medUiDom.sandbox.window;
+    medWin.transactions = [];
+    medWin.medicalCases = [];
+    medWin.medicalDeductionLogs = [];
+    medWin.persistMedicalCases = () => {};
+    medWin.saveTransactions = () => {};
+    medWin.renderTransactions = () => {};
+    medWin.renderMedicalFileViews = () => {};
+    medWin.updateDashboard = () => {};
+    medWin.triggerToast = () => {};
+    medUiDom.storage.set('forecaster_lang', 'en');
+
+    // (a) Backward compatibility: omitted visitType defaults to "doctor_visit"
+    const legacyNormVisit = medWin.normalizeMedicalVisitRecord({
+      id: 'v_legacy_1',
+      visitDate: '2027-01-01',
+      doctor: 'Dr. Legacy',
+      totalBill: 200,
+      patientPaid: 50,
+      vitals: { bp: { systolic: 122, diastolic: 80, pulse: 74, context: 'clinic', recordedAt: '2027-01-01T09:00' } }
+    });
+    const visitTypeBackwardCompatOk =
+      legacyNormVisit.visitType === 'doctor_visit' &&
+      medWin.getEffectiveVisitPulse(legacyNormVisit) === 74 &&
+      medWin.getEffectiveVisitPulse({ pulse: 68, vitals: { bp: { systolic: 120, diastolic: 80, pulse: 90 } } }) === 68;
+
+    // (b) Home Follow-Up saves BP, explicit pulse, and glucose without creating transactions or incrementing clinical counts
+    const saveHomeRes = medWin.saveMedicalCaseData({
+      title: 'Hypertension Follow-Up',
+      patientName: 'Tariq',
+      status: 'active',
+      createdAt: '2026-12-01',
+      visits: [
+        {
+          visitId: 'v_er_1',
+          visitType: 'emergency_room',
+          visitDate: '2026-12-20',
+          doctorName: 'Dr. ER',
+          specialty: 'Emergency',
+          facilityType: 'er',
+          billing: { grossAmount: 500, insuranceCovered: true, coverageMode: 'amount', coverageValue: 400 },
+          vitals: { bp: { systolic: 150, diastolic: 95, pulse: 98, context: 'clinic', recordedAt: '2026-12-20T14:00:00Z' } }
+        },
+        {
+          visitId: 'v_hf_1',
+          visitType: 'home_followup',
+          visitDate: '2027-01-01',
+          visitTime: '08:30',
+          doctorName: 'ShouldBeCleared',
+          specialty: 'Cardiology',
+          facilityType: 'clinic',
+          billing: { grossAmount: 999, insuranceCovered: true, coverageMode: 'amount', coverageValue: 100 },
+          pulse: 32, // Extreme low pulse -> soft warning, MUST NOT block save
+          notes: 'Took Lisinopril 10mg at 08:00',
+          vitals: {
+            bp: { systolic: 124, diastolic: 82, context: 'home', recordedAt: '2027-01-01T08:30:00Z' },
+            glucose: { value: 6.0, unit: 'mmol/L', context: 'fasting', recordedAt: '2027-01-01T08:30:00Z' }
+          }
+        }
+      ]
+    });
+    const savedHfCase = saveHomeRes?.medicalCase;
+    const hfVisit = savedHfCase?.visits?.find((v: any) => v.visitId === 'v_hf_1');
+    const hfCounts = medWin.computeCaseVisitCounts(savedHfCase?.visits || []);
+    const hfTotals = medWin.computeCaseFinancialTotals(savedHfCase?.visits || []);
+    const hfTxns = (medWin.transactions || []).filter((tx: any) => tx.medicalCaseId === savedHfCase?.id);
+    const extremeHighWarn = medWin.validateVisitVitals({ bp: null, glucose: null }, 195);
+    const extremeLowWarn = medWin.validateVisitVitals({ bp: null, glucose: null }, 32);
+    const hfOk =
+      Boolean(saveHomeRes?.ok) &&
+      Boolean(hfVisit) &&
+      hfVisit.visitType === 'home_followup' &&
+      hfVisit.pulse === 32 &&
+      hfVisit.billing.grossAmount === 0 &&
+      hfVisit.billing.netOutOfPocket === 0 &&
+      hfVisit.doctorName === '' &&
+      hfVisit.specialty === '' &&
+      hfCounts.emergency_room === 1 &&
+      hfCounts.home_followup === 1 &&
+      hfCounts.clinicalTotal === 1 &&
+      hfTotals.totalVisitsCount === 1 &&
+      hfTotals.totalHomeFollowupsCount === 1 &&
+      hfTotals.totalGross === 500 &&
+      hfTotals.totalOutOfPocket === 100 &&
+      hfTxns.length === 1 &&
+      hfTxns.every((tx: any) => tx.medicalVisitId !== 'v_hf_1') &&
+      extremeHighWarn.warnings.includes('pulse_out_of_range') &&
+      extremeLowWarn.warnings.includes('pulse_out_of_range');
+
+    // (c) Rolling averages: exact 7d/30d cutoffs, mixed glucose unit normalization, independent n counts, empty windows, invalid dates, read-only, scoping
+    const anchor = new Date('2027-01-15T12:00:00.000Z');
+    const DAY = 24 * 60 * 60 * 1000;
+    const at = (offsetMs: number) => new Date(anchor.getTime() + offsetMs).toISOString();
+    const rollingInput = [
+      {
+        caseId: 'case_roll',
+        patientName: 'Tariq',
+        visitDate: '2027-01-08',
+        pulse: 70,
+        vitals: {
+          bp: { systolic: 120, diastolic: 80, recordedAt: at(-7 * DAY) },
+          glucose: { value: 100, unit: 'mg/dL', recordedAt: at(-7 * DAY) }
+        }
+      },
+      {
+        caseId: 'case_roll',
+        patientName: 'Tariq',
+        visitDate: '2027-01-15',
+        vitals: {
+          bp: { systolic: 130, diastolic: 84, pulse: 80, recordedAt: at(0) },
+          glucose: { value: 10.0, unit: 'mmol/L', recordedAt: at(0) }
+        }
+      },
+      {
+        caseId: 'case_roll',
+        patientName: 'Tariq',
+        visitDate: '2027-01-08',
+        pulse: 60,
+        pulseRecordedAt: at(-7 * DAY - 1)
+      },
+      {
+        caseId: 'case_roll',
+        patientName: 'Tariq',
+        visitDate: '2026-12-16',
+        vitals: {
+          glucose: { value: 140, unit: 'mg/dL', recordedAt: at(-30 * DAY) }
+        }
+      },
+      {
+        caseId: 'case_roll',
+        patientName: 'Tariq',
+        visitDate: '2026-12-16',
+        pulse: 110,
+        pulseRecordedAt: at(-30 * DAY - 1)
+      },
+      {
+        caseId: 'case_roll',
+        patientName: 'Tariq',
+        visitDate: '2027-01-15',
+        pulse: 150,
+        pulseRecordedAt: at(1)
+      },
+      {
+        caseId: 'case_roll',
+        patientName: 'Tariq',
+        visitDate: '2027-02-30',
+        pulse: 72
+      },
+      {
+        caseId: 'case_other',
+        patientName: 'Other Patient',
+        visitDate: '2027-01-15',
+        pulse: 199,
+        vitals: {
+          bp: { systolic: 200, diastolic: 120, recordedAt: at(0) },
+          glucose: { value: 400, unit: 'mg/dL', recordedAt: at(0) }
+        }
+      }
+    ];
+    const snapshotBefore = JSON.stringify(rollingInput);
+    const rollMg = medWin.computeMedicalVitalsRollingAverages(rollingInput, anchor, {
+      displayUnit: 'mg/dL',
+      caseId: 'case_roll',
+      patientName: 'Tariq'
+    });
+    const rollMmol = medWin.computeMedicalVitalsRollingAverages(rollingInput, anchor, {
+      displayUnit: 'mmol/L',
+      caseId: 'case_roll',
+      patientName: 'Tariq'
+    });
+    const rollEmpty = medWin.computeMedicalVitalsRollingAverages([], anchor, { displayUnit: 'mg/dL' });
+    const snapshotAfter = JSON.stringify(rollingInput);
+    const rollingOk =
+      snapshotBefore === snapshotAfter &&
+      rollMg.windows.d7.nBp === 2 &&
+      rollMg.windows.d7.bp.systolic === 125 &&
+      rollMg.windows.d7.bp.diastolic === 82 &&
+      rollMg.windows.d7.nPulse === 2 &&
+      rollMg.windows.d7.pulse.value === 75 &&
+      rollMg.windows.d7.nGlucose === 2 &&
+      rollMg.windows.d7.glucose.value === 140 &&
+      rollMg.windows.d7.mixedGlucoseUnits === true &&
+      rollMg.windows.d30.nBp === 2 &&
+      rollMg.windows.d30.nPulse === 3 &&
+      rollMg.windows.d30.pulse.value === 70 &&
+      rollMg.windows.d30.nGlucose === 3 &&
+      rollMmol.windows.d7.glucose.value === 7.8 &&
+      rollMmol.windows.d7.glucose.unit === 'mmol/L' &&
+      rollMg.excludedInvalidDates >= 1 &&
+      rollEmpty.windows.d7.bp === null &&
+      rollEmpty.windows.d7.pulse === null &&
+      rollEmpty.windows.d7.glucose === null &&
+      rollEmpty.windows.d30.bp === null &&
+      rollEmpty.windows.d30.pulse === null &&
+      rollEmpty.windows.d30.glucose === null &&
+      !JSON.stringify(rollEmpty).includes('NaN');
+
+    // (d) Printable bilingual report HTML covers all 5 visit types, rolling averages, Pulse (bpm), chronological rows, attachments & deduction logs
+    medWin.medicalDeductionLogs = [
+      {
+        id: 'ded_log_rep_1',
+        medicalCaseId: 'case_rep_1',
+        deductedAt: '2027-01-10T09:00:00Z',
+        itemNameSnapshot: 'Metformin 500mg',
+        stockDeducted: 2,
+        unit: 'strips',
+        status: 'deducted',
+        note: 'Dispensed from home cabinet'
+      },
+      {
+        id: 'ded_log_rep_2',
+        caseId: 'case_rep_1',
+        deductedAt: '2027-01-12T09:00:00Z',
+        itemNameSnapshot: 'Amlodipine 5mg',
+        stockDeducted: 1,
+        unit: 'box',
+        status: 'deducted'
+      }
+    ];
+    const reportCase = {
+      id: 'case_rep_1',
+      title: 'Comprehensive Cardio-Metabolic Case',
+      patientName: 'Tariq Al-Mansoor',
+      status: 'active',
+      createdAt: '2026-12-01',
+      visits: [
+        {
+          visitId: 'rv_1',
+          visitType: 'emergency_room',
+          visitDate: '2026-12-18',
+          visitTime: '11:00',
+          doctorName: 'Dr. A',
+          specialty: 'ER',
+          facilityType: 'er',
+          notes: 'Acute spike',
+          labTests: [{ labId: 'lb_1', name: 'Troponin', attachmentIds: ['doc_ecg_1'] }],
+          attachments: [{ docId: 'doc_ecg_1', fileName: 'ecg-report.pdf', mimeType: 'application/pdf' }],
+          vitals: { bp: { systolic: 160, diastolic: 100, pulse: 104, recordedAt: '2026-12-18T11:00:00Z' } }
+        },
+        { visitId: 'rv_2', visitType: 'doctor_visit', visitDate: '2026-12-28', visitTime: '09:00', doctorName: 'Dr. B', specialty: 'Internal', facilityType: 'clinic', notes: 'Started beta blocker', pulse: 82, vitals: { bp: { systolic: 140, diastolic: 88, recordedAt: '2026-12-28T09:00:00Z' } } },
+        { visitId: 'rv_3', visitType: 'clinic', visitDate: '2027-01-05', visitTime: '10:00', doctorName: 'Dr. C', specialty: 'Family', facilityType: 'clinic', notes: 'Routine check', vitals: { glucose: { value: 118, unit: 'mg/dL', context: 'fasting', recordedAt: '2027-01-05T10:00:00Z' } } },
+        {
+          visitId: 'rv_4',
+          visitType: 'outpatient_clinic',
+          visitDate: '2027-01-10',
+          visitTime: '12:00',
+          doctorName: 'Dr. D',
+          specialty: 'Cardiology',
+          facilityType: 'hospital',
+          notes: 'Echo follow-up',
+          imagingTests: [{ imagingId: 'im_1', name: 'Echocardiogram', attachmentIds: ['doc_echo_1'] }],
+          attachments: [{ docId: 'doc_echo_1', fileName: 'echo-scan.png', mimeType: 'image/png' }],
+          pulse: 74,
+          vitals: { bp: { systolic: 128, diastolic: 82, recordedAt: '2027-01-10T12:00:00Z' } }
+        },
+        { visitId: 'rv_5', visitType: 'home_followup', visitDate: '2027-01-14', visitTime: '08:00', notes: 'Morning home reading post-dose', pulse: 68, vitals: { bp: { systolic: 122, diastolic: 78, recordedAt: '2027-01-14T08:00:00Z' }, glucose: { value: 5.8, unit: 'mmol/L', context: 'fasting', recordedAt: '2027-01-14T08:00:00Z' } } }
+      ]
+    };
+    const enRepHtml = medWin.buildMedicalReportHtml(reportCase, 'en', { generatedAt: anchor, displayUnit: 'mg/dL' });
+    const arRepHtml = medWin.buildMedicalReportHtml(reportCase, 'ar', { generatedAt: anchor, displayUnit: 'mmol/L' });
+    const emptyRepHtml = medWin.buildMedicalReportHtml({ id: 'case_empty', title: 'Empty Case', patientName: 'None', status: 'active', visits: [] }, 'en', { generatedAt: anchor });
+    const reportAll5Counts =
+      enRepHtml.includes('data-count-visit-type="emergency_room"') &&
+      enRepHtml.includes('data-count-visit-type="doctor_visit"') &&
+      enRepHtml.includes('data-count-visit-type="clinic"') &&
+      enRepHtml.includes('data-count-visit-type="outpatient_clinic"') &&
+      enRepHtml.includes('data-count-visit-type="home_followup"');
+    const reportChronoOk =
+      enRepHtml.indexOf('2026-12-18') < enRepHtml.indexOf('2027-01-14') &&
+      enRepHtml.includes('Pulse (bpm)') &&
+      enRepHtml.includes('7-Day Avg') &&
+      enRepHtml.includes('30-Day Avg') &&
+      enRepHtml.includes('ecg-report.pdf') &&
+      enRepHtml.includes('echo-scan.png') &&
+      enRepHtml.includes('Metformin 500mg') &&
+      enRepHtml.includes('Amlodipine 5mg') &&
+      enRepHtml.includes('tabular-nums') &&
+      enRepHtml.includes('2027-01-15') &&
+      arRepHtml.includes('dir="rtl"') &&
+      arRepHtml.includes('متابعة منزلية') &&
+      emptyRepHtml.includes('No readings') &&
+      !emptyRepHtml.includes('NaN');
+    const htmlHomeBtnParity =
+      rootHtml.includes('id="btn-medcase-add-home-followup"') &&
+      pubHtml.includes('id="btn-medcase-add-home-followup"');
+
+    assert(
+      visitTypeBackwardCompatOk && hfOk && rollingOk && reportAll5Counts && reportChronoOk && htmlHomeBtnParity,
+      'MedicalUi 18.8b: Visit types, Home Follow-Up zero-billing, explicit Pulse, rolling averages & bilingual printable report pass',
+      `visitType=${visitTypeBackwardCompatOk} hfOk=${hfOk} rollingOk=${rollingOk} reportAll5=${reportAll5Counts} reportChrono=${reportChronoOk} htmlBtn=${htmlHomeBtnParity}`
+    );
+
     // 18.9: Deleted transfers + paired fees do not resurrect across client sync pulls, server member syncs, or Demo Mode
     const syncRegEmail = `sync_reg_${Date.now()}@testcorp.local`;
     const syncRegPw = 'SynthTransferTest#9921';

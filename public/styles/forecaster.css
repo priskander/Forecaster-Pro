@@ -677,6 +677,35 @@ html[dir="rtl"] .settings-chevron-collapsed {
     print-color-adjust: exact !important;
   }
 
+  body[data-print-target="medical-report"] #printable-medical-report-card {
+    font-variant-numeric: tabular-nums !important;
+  }
+
+  body[data-print-target="medical-report"] #printable-medical-report-card table {
+    border-collapse: collapse !important;
+    width: 100% !important;
+    color: #000000 !important;
+  }
+
+  body[data-print-target="medical-report"] #printable-medical-report-card th,
+  body[data-print-target="medical-report"] #printable-medical-report-card td {
+    border-color: #94a3b8 !important;
+    color: #0f172a !important;
+    font-variant-numeric: tabular-nums !important;
+  }
+
+  body[data-print-target="medical-report"] #printable-medical-report-card th {
+    background-color: #f1f5f9 !important;
+    color: #000000 !important;
+  }
+
+  body[data-print-target="medical-report"] #app-primary-nav,
+  body[data-print-target="medical-report"] #mobile-bottom-nav,
+  body[data-print-target="medical-report"] #printable-medical-report-card button,
+  body[data-print-target="medical-report"] #printable-medical-report-card .no-print {
+    display: none !important;
+  }
+
   body[data-print-target="medical-report"] .med-report-charts-grid {
     display: grid !important;
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;

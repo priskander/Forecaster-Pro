@@ -2406,9 +2406,14 @@
                   <label class="text-xs font-black text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                     <span data-med-i18n="visitsSectionLabel">Medical Visits &amp; Billing</span>
                   </label>
-                  <button class="min-h-[36px] px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-extrabold hover:bg-blue-100 transition cursor-pointer shrink-0 whitespace-nowrap" id="btn-medcase-add-visit" onclick="if (typeof window.addMedicalCaseVisitBlock === 'function') window.addMedicalCaseVisitBlock()" type="button">
-                    + <span data-med-i18n="addVisitBtn">Add Visit</span>
-                  </button>
+                  <div class="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                    <button class="min-h-[36px] px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-extrabold hover:bg-emerald-100 transition cursor-pointer shrink-0 whitespace-nowrap" id="btn-medcase-add-home-followup" onclick="if (typeof window.addMedicalCaseVisitBlock === 'function') window.addMedicalCaseVisitBlock({ visitType: 'home_followup' })" type="button">
+                      + <span data-med-i18n="addHomeFollowupBtn">Home Follow-Up</span>
+                    </button>
+                    <button class="min-h-[36px] px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-extrabold hover:bg-blue-100 transition cursor-pointer shrink-0 whitespace-nowrap" id="btn-medcase-add-visit" onclick="if (typeof window.addMedicalCaseVisitBlock === 'function') window.addMedicalCaseVisitBlock()" type="button">
+                      + <span data-med-i18n="addVisitBtn">Add Visit</span>
+                    </button>
+                  </div>
                 </div>
                 <datalist id="medical-specialties-datalist"></datalist>
                 <datalist id="medical-imaging-datalist"></datalist>
@@ -5137,7 +5142,7 @@
           </label>
           <div class="flex flex-wrap items-center gap-2 ms-auto w-full sm:w-auto">
             <button type="button" onclick="window.triggerMedicalReportPrint()" class="flex-1 sm:flex-initial min-h-[40px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 text-xs font-bold transition cursor-pointer whitespace-nowrap">
-              <span data-med-i18n="printReportBtn">Print / Save PDF</span>
+              <span data-med-i18n="reportPrintNowBtn">Print / Save PDF</span>
             </button>
             <button type="button" onclick="window.downloadMedicalReportHtml()" class="flex-1 sm:flex-initial min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 text-xs font-bold transition cursor-pointer whitespace-nowrap">
               <span data-med-i18n="downloadHtmlReportBtn">Save HTML</span>

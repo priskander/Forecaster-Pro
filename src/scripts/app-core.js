@@ -17999,6 +17999,16 @@ function fpLocalDateKey(date) {
     { value: 'urgent_care', icon: '⚡', en: 'Urgent Care', ar: 'رعاية عاجلة' }
   ];
 
+  const MEDICAL_VISIT_TYPES = [
+    { value: 'emergency_room', icon: '🚑', en: 'Emergency Room', ar: 'طوارئ', badgeCls: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800' },
+    { value: 'doctor_visit', icon: '👨‍⚕️', en: 'Doctor Visit', ar: 'زيارة طبيب', badgeCls: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800' },
+    { value: 'clinic', icon: '🩺', en: 'Clinic', ar: 'عيادة', badgeCls: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800' },
+    { value: 'outpatient_clinic', icon: '🏥', en: 'Outpatient Clinic (Hospital)', ar: 'عيادة خارجية (مستشفى)', badgeCls: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800' },
+    { value: 'home_followup', icon: '🏠', en: 'Home Follow-Up (Vitals)', ar: 'متابعة منزلية (قياسات)', badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800' }
+  ];
+  const MEDICAL_VISIT_TYPE_SET = new Set(MEDICAL_VISIT_TYPES.map(vt => vt.value));
+  window.MEDICAL_VISIT_TYPES = MEDICAL_VISIT_TYPES;
+
   const MEDICAL_SPECIALTIES = [
     { en: 'General Practice / Family Medicine', ar: 'طب عام / طب الأسرة' },
     { en: 'Internal Medicine', ar: 'باطنة' },
@@ -18247,7 +18257,7 @@ function fpLocalDateKey(date) {
       conditionDiabetes: 'Diabetes',
       conditionHypertension: 'Hypertension',
       infoDisclaimerShort: 'Reference ranges shown for readings are informational only and do not constitute medical advice.',
-      printReportBtn: 'Print / Save PDF',
+      printReportBtn: 'Print Case Report',
       addReadingBtn: 'Add Reading',
       addReadingTitle: 'Log Health Reading',
       editReadingTitle: 'Edit Health Reading',
@@ -18355,9 +18365,48 @@ function fpLocalDateKey(date) {
       warn_bp_systolic_out_of_range: 'Systolic outside typical range (60–260)',
       warn_bp_diastolic_out_of_range: 'Diastolic outside typical range (30–180)',
       warn_bp_systolic_not_above_diastolic: 'Systolic should exceed diastolic',
-      warn_pulse_out_of_range: 'Pulse outside typical range (30–220)',
+      warn_pulse_out_of_range: 'Pulse outside typical range (40–180 bpm)',
       warn_glucose_non_positive: 'Glucose must be greater than 0',
-      warn_glucose_out_of_range: 'Glucose outside typical range (20–800 mg/dL)'
+      warn_glucose_out_of_range: 'Glucose outside typical range (20–800 mg/dL)',
+      visitTypeLabel: 'Visit Type',
+      visitTypeEmergencyRoom: 'Emergency Room',
+      visitTypeDoctorVisit: 'Doctor Visit',
+      visitTypeClinic: 'Clinic',
+      visitTypeOutpatientClinic: 'Outpatient Clinic (Hospital)',
+      visitTypeHomeFollowup: 'Home Follow-Up (Vitals)',
+      homeFollowupHint: 'Home Follow-Up mode: billing, facility & specialty are hidden and cost is forced to 0 (no ledger transaction).',
+      homeFollowupNotesPlaceholder: 'Medication dose taken, timing, or symptoms...',
+      addHomeFollowupBtn: 'Home Follow-Up',
+      pulseSectionHeading: 'Pulse',
+      pulseClearBtn: 'Clear Pulse',
+      pulseUnitLabel: 'bpm',
+      noReadingsLabel: 'No readings',
+      reportCutoffLabel: 'Rolling Window Cutoff (generatedAt)',
+      reportCreatedDateLabel: 'Created',
+      reportVisitSummaryTitle: 'Visit Summary Counts',
+      reportRollingAveragesTitle: 'Vitals Rolling Averages (7-Day & 30-Day)',
+      reportColMetric: 'Metric',
+      reportColLatest: 'Latest',
+      reportCol7DayAvg: '7-Day Avg (n)',
+      reportCol30DayAvg: '30-Day Avg (n)',
+      reportColRange: 'Range (30d / All)',
+      reportColFlags: 'Flags',
+      reportColDateTime: 'Date / Time',
+      reportColBpUnit: 'Blood Pressure (mmHg)',
+      reportColPulseUnit: 'Pulse (bpm)',
+      reportColGlucoseUnit: 'Glucose',
+      reportColContext: 'Context',
+      reportColWarnings: 'Soft Warning Flags',
+      reportColNotes: 'Notes',
+      reportChronoVitalsTitle: 'Chronological Vitals Progress',
+      reportVisitHistoryTitle: 'Complete Visit History',
+      reportMixedUnitFlag: 'Mixed units normalized to mg/dL',
+      reportFlagWarningPrefix: 'Warnings',
+      reportAttachmentsInlineLabel: 'Attachments',
+      reportShowUnitLabel: 'Glucose Unit',
+      reportNoDeductions: 'No linked pharmacy stock deductions recorded for this case.',
+      reportPrintNowBtn: 'Print / Save PDF',
+      homeFollowupsWord: 'Home Follow-Ups'
     },
     ar: {
       tabStock: 'مخزون الصيدلية',
@@ -18554,7 +18603,7 @@ function fpLocalDateKey(date) {
       conditionDiabetes: 'السكري',
       conditionHypertension: 'ارتفاع ضغط الدم',
       infoDisclaimerShort: 'النطاقات المرجعية المعروضة للقراءات لأغراض إرشادية فقط ولا تُعد تشخيصاً أو نصيحة طبية.',
-      printReportBtn: 'طباعة / حفظ PDF',
+      printReportBtn: 'طباعة التقرير الطبي',
       addReadingBtn: 'إضافة قراءة',
       addReadingTitle: 'تسجيل قراءة صحية',
       editReadingTitle: 'تعديل القراءة الصحية',
@@ -18662,9 +18711,48 @@ function fpLocalDateKey(date) {
       warn_bp_systolic_out_of_range: 'الانقباضي خارج النطاق المعتاد (60–260)',
       warn_bp_diastolic_out_of_range: 'الانبساطي خارج النطاق المعتاد (30–180)',
       warn_bp_systolic_not_above_diastolic: 'يجب أن يكون الانقباضي أعلى من الانبساطي',
-      warn_pulse_out_of_range: 'النبض خارج النطاق المعتاد (30–220)',
+      warn_pulse_out_of_range: 'النبض خارج النطاق المعتاد (40–180 نبضة/دقيقة)',
       warn_glucose_non_positive: 'يجب أن تكون قيمة السكر أكبر من صفر',
-      warn_glucose_out_of_range: 'السكر خارج النطاق المعتاد (20–800 mg/dL)'
+      warn_glucose_out_of_range: 'السكر خارج النطاق المعتاد (20–800 mg/dL)',
+      visitTypeLabel: 'نوع الزيارة',
+      visitTypeEmergencyRoom: 'طوارئ',
+      visitTypeDoctorVisit: 'زيارة طبيب',
+      visitTypeClinic: 'عيادة',
+      visitTypeOutpatientClinic: 'عيادة خارجية (مستشفى)',
+      visitTypeHomeFollowup: 'متابعة منزلية (قياسات)',
+      homeFollowupHint: 'وضع المتابعة المنزلية: يتم إخفاء الفاتورة والمنشأة والتخصص وتثبيت التكلفة عند صفر (بدون قيد مالي).',
+      homeFollowupNotesPlaceholder: 'جرعة الدواء، وقت التناول، أو الأعراض...',
+      addHomeFollowupBtn: 'متابعة منزلية',
+      pulseSectionHeading: 'النبض',
+      pulseClearBtn: 'مسح النبض',
+      pulseUnitLabel: 'bpm',
+      noReadingsLabel: 'لا توجد قراءات',
+      reportCutoffLabel: 'تاريخ القطع للمتوسطات (generatedAt)',
+      reportCreatedDateLabel: 'تاريخ الإنشاء',
+      reportVisitSummaryTitle: 'ملخص عدد الزيارات',
+      reportRollingAveragesTitle: 'متوسطات العلامات الحيوية (7 أيام و30 يوماً)',
+      reportColMetric: 'المؤشر',
+      reportColLatest: 'أحدث قراءة',
+      reportCol7DayAvg: 'متوسط 7 أيام (n)',
+      reportCol30DayAvg: 'متوسط 30 يوماً (n)',
+      reportColRange: 'النطاق (30 يوماً / الكل)',
+      reportColFlags: 'التنبيهات',
+      reportColDateTime: 'التاريخ / الوقت',
+      reportColBpUnit: 'ضغط الدم (mmHg)',
+      reportColPulseUnit: 'النبض (bpm)',
+      reportColGlucoseUnit: 'سكر الدم',
+      reportColContext: 'السياق',
+      reportColWarnings: 'تنبيهات مرجعية',
+      reportColNotes: 'ملاحظات',
+      reportChronoVitalsTitle: 'التسلسل الزمني للعلامات الحيوية',
+      reportVisitHistoryTitle: 'سجل الزيارات الكامل',
+      reportMixedUnitFlag: 'تم توحيد الوحدات المختلطة إلى mg/dL',
+      reportFlagWarningPrefix: 'تنبيهات',
+      reportAttachmentsInlineLabel: 'المرفقات',
+      reportShowUnitLabel: 'وحدة السكر',
+      reportNoDeductions: 'لا توجد حركات خصم صيدلية مرتبطة بهذه الحالة.',
+      reportPrintNowBtn: 'طباعة / حفظ PDF',
+      homeFollowupsWord: 'متابعات منزلية'
     }
   };
 
@@ -18717,6 +18805,52 @@ function fpLocalDateKey(date) {
     const found = MEDICAL_FACILITY_TYPES.find(f => f.value === facType) || MEDICAL_FACILITY_TYPES[0];
     const lang = window.getMedicalLang();
     return { ...found, label: found[lang] || found.en };
+  };
+
+  window.normalizeMedicalVisitType = function(rawVisitType) {
+    const clean = String(rawVisitType || '').trim().toLowerCase();
+    return MEDICAL_VISIT_TYPE_SET.has(clean) ? clean : 'doctor_visit';
+  };
+
+  window.getMedicalVisitTypeMeta = function(visitType, lang) {
+    const norm = window.normalizeMedicalVisitType(visitType);
+    const found = MEDICAL_VISIT_TYPES.find(vt => vt.value === norm) || MEDICAL_VISIT_TYPES[1];
+    const useLang = lang === 'ar' || lang === 'en' ? lang : window.getMedicalLang();
+    return { ...found, label: found[useLang] || found.en };
+  };
+
+  window.computeCaseVisitCounts = function(visits = []) {
+    const counts = {
+      emergency_room: 0,
+      doctor_visit: 0,
+      clinic: 0,
+      outpatient_clinic: 0,
+      home_followup: 0,
+      clinicalTotal: 0,
+      totalEntries: 0
+    };
+    (Array.isArray(visits) ? visits : []).forEach(v => {
+      if (!v) return;
+      const vt = window.normalizeMedicalVisitType(v.visitType);
+      counts[vt] = (counts[vt] || 0) + 1;
+      counts.totalEntries += 1;
+      if (vt !== 'home_followup') counts.clinicalTotal += 1;
+    });
+    return counts;
+  };
+
+  window.getEffectiveVisitPulse = function(visit) {
+    if (!visit || typeof visit !== 'object') return null;
+    const parsePulse = (val) => {
+      if (val === '' || val === null || val === undefined) return null;
+      const n = Number(val);
+      return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+    };
+    const explicit = parsePulse(visit.pulse);
+    if (explicit !== null) return explicit;
+    const vitalsPulse = parsePulse(visit.vitals?.pulse);
+    if (vitalsPulse !== null) return vitalsPulse;
+    return parsePulse(visit.vitals?.bp?.pulse);
   };
 
   window.getMedicalDocCategoryMeta = function(catVal) {
@@ -19057,8 +19191,14 @@ function fpLocalDateKey(date) {
     let totalImagingCount = 0;
     let totalDocsCount = 0;
 
+    const visitCounts = window.computeCaseVisitCounts(visits);
     (Array.isArray(visits) ? visits : []).forEach(v => {
       if (!v) return;
+      const vt = window.normalizeMedicalVisitType(v.visitType);
+      totalDocsCount += Array.isArray(v.attachments) ? v.attachments.length : 0;
+      if (vt === 'home_followup') {
+        return;
+      }
       const b = window.computeBillingNetAndCovered(v.billing);
       totalGross += b.grossAmount;
       totalCovered += b.coveredAmount;
@@ -19095,8 +19235,6 @@ function fpLocalDateKey(date) {
           totalRxExternalNet += rxFin.netOutOfPocket;
         }
       });
-
-      totalDocsCount += Array.isArray(v.attachments) ? v.attachments.length : 0;
     });
 
     return {
@@ -19107,7 +19245,9 @@ function fpLocalDateKey(date) {
       totalLabsNet: window.roundCurrency2(totalLabsNet),
       totalImagingNet: window.roundCurrency2(totalImagingNet),
       totalRxExternalNet: window.roundCurrency2(totalRxExternalNet),
-      totalVisitsCount: Array.isArray(visits) ? visits.length : 0,
+      totalVisitsCount: visitCounts.clinicalTotal,
+      totalHomeFollowupsCount: visitCounts.home_followup,
+      visitTypeCounts: visitCounts,
       totalLabsCount,
       totalImagingCount,
       totalDocsCount
@@ -19165,17 +19305,19 @@ function fpLocalDateKey(date) {
     return dict['warn_' + flag] || String(flag || '');
   };
 
-  window.validateVisitVitals = function(rawVitals) {
+  window.validateVisitVitals = function(rawVitals, explicitPulseArg = undefined) {
     const warnings = [];
-    if (!rawVitals || typeof rawVitals !== 'object') {
-      return { normalized: null, warnings, hasAnyValid: false };
-    }
-
     const parseOptNum = (v) => {
       if (v === '' || v === null || v === undefined) return null;
       const n = Number(v);
       return Number.isFinite(n) ? n : null;
     };
+
+    const rawTopPulse = parseOptNum(explicitPulseArg !== undefined ? explicitPulseArg : (rawVitals && typeof rawVitals === 'object' ? rawVitals.pulse : null));
+    if ((!rawVitals || typeof rawVitals !== 'object') && rawTopPulse === null) {
+      return { normalized: null, warnings, hasAnyValid: false, effectivePulse: null };
+    }
+    const vitObj = (rawVitals && typeof rawVitals === 'object') ? rawVitals : {};
 
     const normalizeTs = (rawTs) => {
       const s = String(rawTs || '').trim();
@@ -19187,12 +19329,13 @@ function fpLocalDateKey(date) {
 
     let bp = null;
     let bpHasValidPair = false;
-    const rawBp = rawVitals.bp;
+    let legacyBpPulse = null;
+    const rawBp = vitObj.bp;
     if (rawBp && typeof rawBp === 'object') {
       const sys = parseOptNum(rawBp.systolic);
       const dia = parseOptNum(rawBp.diastolic);
-      const pulse = parseOptNum(rawBp.pulse);
-      const hasAnyBp = sys !== null || dia !== null || pulse !== null;
+      legacyBpPulse = parseOptNum(rawBp.pulse);
+      const hasAnyBp = sys !== null || dia !== null || legacyBpPulse !== null;
       if (hasAnyBp) {
         if ((sys !== null && dia === null) || (sys === null && dia !== null)) {
           warnings.push('bp_incomplete_pair');
@@ -19206,26 +19349,29 @@ function fpLocalDateKey(date) {
         if (sys !== null && dia !== null && sys <= dia) {
           warnings.push('bp_systolic_not_above_diastolic');
         }
-        if (pulse !== null && (pulse < 30 || pulse > 220)) {
-          warnings.push('pulse_out_of_range');
-        }
         if (sys !== null && dia !== null) bpHasValidPair = true;
         const rawCtx = String(rawBp.context || 'resting').trim().toLowerCase();
         const mappedCtx = (rawCtx === 'seated' || rawCtx === 'standing' || rawCtx === 'supine') ? 'resting' : rawCtx;
         const context = window.MEDICAL_BP_VITALS_CONTEXTS.includes(mappedCtx) ? mappedCtx : 'resting';
+        const effectiveBpPulse = rawTopPulse !== null ? rawTopPulse : legacyBpPulse;
         bp = {
           systolic: sys !== null ? Math.round(sys) : null,
           diastolic: dia !== null ? Math.round(dia) : null,
-          pulse: pulse !== null ? Math.round(pulse) : null,
+          pulse: effectiveBpPulse !== null ? Math.round(effectiveBpPulse) : null,
           context,
-          recordedAt: normalizeTs(rawBp.recordedAt || rawBp.timestamp || '')
+          recordedAt: normalizeTs(rawBp.recordedAt || rawBp.timestamp || vitObj.recordedAt || '')
         };
       }
     }
 
+    const effectivePulse = rawTopPulse !== null ? Math.round(rawTopPulse) : (legacyBpPulse !== null ? Math.round(legacyBpPulse) : null);
+    if (effectivePulse !== null && (effectivePulse < 40 || effectivePulse > 180)) {
+      warnings.push('pulse_out_of_range');
+    }
+
     let glucose = null;
     let glucoseHasValid = false;
-    const rawGlu = rawVitals.glucose;
+    const rawGlu = vitObj.glucose;
     if (rawGlu && typeof rawGlu === 'object') {
       const val = parseOptNum(rawGlu.value !== undefined ? rawGlu.value : rawGlu.glucoseMgDl);
       if (val !== null) {
@@ -19243,20 +19389,26 @@ function fpLocalDateKey(date) {
         const mappedGctx = rawGctx === 'post_meal_2h' ? 'post_meal' : rawGctx;
         const context = window.MEDICAL_GLUCOSE_VITALS_CONTEXTS.includes(mappedGctx) ? mappedGctx : 'fasting';
         glucose = {
-          value: unit === 'mmol/L' ? Math.round(val * 10) / 10 : Math.round(val * 10) / 10,
+          value: Math.round(val * 10) / 10,
           unit,
           context,
-          recordedAt: normalizeTs(rawGlu.recordedAt || rawGlu.timestamp || '')
+          recordedAt: normalizeTs(rawGlu.recordedAt || rawGlu.timestamp || vitObj.recordedAt || '')
         };
       }
     }
 
-    const normalized = (bp || glucose) ? { bp, glucose } : null;
-    return { normalized, warnings, hasAnyValid: bpHasValidPair || glucoseHasValid };
+    const topRecordedAt = normalizeTs(vitObj.recordedAt || '');
+    const normalized = (bp || glucose) ? { bp, glucose, ...(topRecordedAt ? { recordedAt: topRecordedAt } : {}) } : null;
+    return {
+      normalized,
+      warnings,
+      hasAnyValid: bpHasValidPair || glucoseHasValid || (effectivePulse !== null && effectivePulse > 0),
+      effectivePulse
+    };
   };
 
-  window.normalizeVisitVitals = function(rawVitals) {
-    return window.validateVisitVitals(rawVitals).normalized;
+  window.normalizeVisitVitals = function(rawVitals, explicitPulseArg = undefined) {
+    return window.validateVisitVitals(rawVitals, explicitPulseArg).normalized;
   };
 
   window.updateVisitVitalsUI = function(visitDomId) {
@@ -19265,7 +19417,8 @@ function fpLocalDateKey(date) {
     const lang = window.getMedicalLang();
     const sys = vCard.querySelector('.medvisit-vital-bp-sys')?.value ?? '';
     const dia = vCard.querySelector('.medvisit-vital-bp-dia')?.value ?? '';
-    const pulse = vCard.querySelector('.medvisit-vital-bp-pulse')?.value ?? '';
+    const pulseEl = vCard.querySelector('.medvisit-pulse') || vCard.querySelector('.medvisit-vital-bp-pulse');
+    const pulse = pulseEl?.value ?? '';
     const bpCtx = vCard.querySelector('.medvisit-vital-bp-ctx')?.value || 'resting';
     const bpTs = vCard.querySelector('.medvisit-vital-bp-ts')?.value || '';
     const gluVal = vCard.querySelector('.medvisit-vital-glu-val')?.value ?? '';
@@ -19288,7 +19441,7 @@ function fpLocalDateKey(date) {
     const res = window.validateVisitVitals({
       bp: (sys !== '' || dia !== '' || pulse !== '') ? { systolic: sys, diastolic: dia, pulse, context: bpCtx, recordedAt: bpTs } : null,
       glucose: gluVal !== '' ? { value: gluVal, unit: gluUnit, context: gluCtx, recordedAt: gluTs } : null
-    });
+    }, pulse !== '' ? pulse : undefined);
 
     const warnBox = vCard.querySelector('.medvisit-vitals-warnings');
     if (!warnBox) return;
@@ -19311,12 +19464,18 @@ function fpLocalDateKey(date) {
     const vCard = document.getElementById(visitDomId);
     if (!vCard) return;
     if (kind === 'bp' || kind === 'all') {
-      ['.medvisit-vital-bp-sys', '.medvisit-vital-bp-dia', '.medvisit-vital-bp-pulse', '.medvisit-vital-bp-ts'].forEach(sel => {
+      ['.medvisit-vital-bp-sys', '.medvisit-vital-bp-dia', '.medvisit-vital-bp-ts'].forEach(sel => {
         const el = vCard.querySelector(sel);
         if (el) el.value = '';
       });
       const ctxEl = vCard.querySelector('.medvisit-vital-bp-ctx');
       if (ctxEl) ctxEl.value = 'resting';
+    }
+    if (kind === 'pulse' || kind === 'all') {
+      ['.medvisit-pulse', '.medvisit-vital-bp-pulse'].forEach(sel => {
+        const el = vCard.querySelector(sel);
+        if (el) el.value = '';
+      });
     }
     if (kind === 'glucose' || kind === 'all') {
       ['.medvisit-vital-glu-val', '.medvisit-vital-glu-ts'].forEach(sel => {
@@ -19340,13 +19499,17 @@ function fpLocalDateKey(date) {
     const c = (window.medicalCases || []).find(x => x && x.id === caseId);
     if (!c || !Array.isArray(c.visits)) return;
     const v = c.visits.find(x => x && x.visitId === visitId);
-    if (!v || !v.vitals) return;
+    if (!v || (!v.vitals && v.pulse === undefined)) return;
     if (kind === 'bp') {
-      v.vitals = v.vitals.glucose ? { bp: null, glucose: v.vitals.glucose } : null;
+      if (v.vitals) v.vitals = v.vitals.glucose ? { bp: null, glucose: v.vitals.glucose } : null;
+    } else if (kind === 'pulse') {
+      delete v.pulse;
+      if (v.vitals && v.vitals.bp) v.vitals.bp.pulse = null;
     } else if (kind === 'glucose') {
-      v.vitals = v.vitals.bp ? { bp: v.vitals.bp, glucose: null } : null;
+      if (v.vitals) v.vitals = v.vitals.bp ? { bp: v.vitals.bp, glucose: null } : null;
     } else {
       v.vitals = null;
+      delete v.pulse;
     }
     if (!v.vitals) delete v.vitals;
     c.updatedAt = new Date().toISOString();
@@ -19365,7 +19528,7 @@ function fpLocalDateKey(date) {
       const details = target.querySelector('.medvisit-vitals-details');
       if (details) details.open = true;
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      const firstInput = target.querySelector('.medvisit-vital-bp-sys');
+      const firstInput = target.querySelector('.medvisit-vital-bp-sys') || target.querySelector('.medvisit-pulse');
       if (firstInput && typeof firstInput.focus === 'function') firstInput.focus();
     }, 60);
   };
@@ -19431,11 +19594,26 @@ function fpLocalDateKey(date) {
     const v = rawVisit && typeof rawVisit === 'object' ? rawVisit : {};
     const visitId = String(v.visitId || v.id || ('medvis_' + Date.now() + '_' + Math.floor(Math.random() * 10000))).trim();
     const visitDate = String(v.visitDate || v.date || fallbackCase.date || fpLocalDateKey()).trim();
+    const visitType = window.normalizeMedicalVisitType(v.visitType);
+    const isHomeFollowup = visitType === 'home_followup';
     const validFacilities = new Set(MEDICAL_FACILITY_TYPES.map(f => f.value));
     const rawFacility = v.facilityType === 'hospital' ? 'hospital_outpatient' : v.facilityType;
-    const facilityType = validFacilities.has(rawFacility) ? rawFacility : 'clinic';
+    const facilityType = isHomeFollowup ? 'clinic' : (validFacilities.has(rawFacility) ? rawFacility : 'clinic');
 
-    const billing = window.computeBillingNetAndCovered(v.billing);
+    const billing = isHomeFollowup
+      ? {
+          grossAmount: 0,
+          insuranceCovered: false,
+          insuranceProvider: '',
+          policyNumber: '',
+          coverageMode: 'percent',
+          coverageValue: 0,
+          coveredAmount: 0,
+          netOutOfPocket: 0,
+          paymentMethodId: '',
+          transactionId: ''
+        }
+      : window.computeBillingNetAndCovered(v.billing);
 
     const attachments = (Array.isArray(v.attachments) ? v.attachments : []).map((att, idx) => {
       if (!att || typeof att !== 'object') return null;
@@ -19584,20 +19762,25 @@ function fpLocalDateKey(date) {
       };
     }).filter(Boolean);
 
-    const normalizedVitals = window.normalizeVisitVitals(v.vitals);
+    const hasExplicitPulse = v.pulse !== undefined && v.pulse !== null && v.pulse !== '' && Number.isFinite(Number(v.pulse));
+    const explicitPulse = hasExplicitPulse ? Math.round(Number(v.pulse)) : null;
+    const vitalsCheck = window.validateVisitVitals(v.vitals, explicitPulse !== null ? explicitPulse : undefined);
+    const normalizedVitals = vitalsCheck.normalized;
     return {
       visitId,
+      visitType,
       visitDate,
       visitTime: String(v.visitTime || '').trim(),
       facilityType,
-      doctorName: String(v.doctorName || '').trim(),
-      specialty: String(v.specialty || '').trim(),
+      doctorName: isHomeFollowup ? '' : String(v.doctorName || '').trim(),
+      specialty: isHomeFollowup ? '' : String(v.specialty || '').trim(),
       notes: String(v.notes || '').trim(),
       billing,
       labTests,
       imagingTests,
       prescriptions,
       attachments,
+      ...(explicitPulse !== null ? { pulse: explicitPulse } : {}),
       ...(normalizedVitals ? { vitals: normalizedVitals } : {}),
       readings: (Array.isArray(v.readings) ? v.readings : []).map(r => window.normalizeMedicalReading(r, visitId)).filter(Boolean)
     };
@@ -19780,6 +19963,15 @@ function fpLocalDateKey(date) {
     const activeLinkedTxIds = new Set();
     caseObj.visits.forEach((v, vIdx) => {
       if (!v) return;
+      const vt = window.normalizeMedicalVisitType(v.visitType);
+      if (vt === 'home_followup') {
+        v.billing = window.computeBillingNetAndCovered({ grossAmount: 0, insuranceCovered: false, coverageValue: 0, coveredAmount: 0 });
+        v.billing.transactionId = '';
+        (v.labTests || []).forEach(lb => { if (lb) lb.transactionId = ''; });
+        (v.imagingTests || []).forEach(im => { if (im) im.transactionId = ''; });
+        (v.prescriptions || []).forEach(rx => { if (rx) rx.transactionId = ''; });
+        return;
+      }
       const facMeta = window.getMedicalFacilityMeta(v.facilityType);
       const visitPrefix = `${caseObj.title}${v.doctorName ? ` — ${v.doctorName}` : ''} (${facMeta.en})`;
 
@@ -20001,9 +20193,10 @@ function fpLocalDateKey(date) {
         const el = vCard.querySelector(sel);
         if (el) el.placeholder = txt;
       };
+      const isHome = (vCard.querySelector('.medvisit-type')?.value || 'doctor_visit') === 'home_followup';
       setPh('.medvisit-specialty', t.specialtyPlaceholder);
       setPh('.medvisit-doctor', t.doctorNamePlaceholder);
-      setPh('.medvisit-notes', t.visitNotesPlaceholder);
+      setPh('.medvisit-notes', isHome ? t.homeFollowupNotesPlaceholder : t.visitNotesPlaceholder);
       setPh('.medvisit-bill-provider', t.insuranceProviderPlaceholder);
       setPh('.medvisit-bill-policy', t.policyNumberPlaceholder);
       setPh('.medvisit-att-note', t.docNotePlaceholder);
@@ -20012,6 +20205,7 @@ function fpLocalDateKey(date) {
       vCard.querySelectorAll('.medvisit-rx-ext-name').forEach(el => { el.placeholder = t.rxExternalNamePlaceholder; });
       vCard.querySelectorAll('.medvisit-rx-ext-dose').forEach(el => { el.placeholder = t.rxDosagePlaceholder; });
       if (vCard.id) {
+        if (typeof window.applyVisitTypeMode === 'function') window.applyVisitTypeMode(vCard.id);
         if (typeof window.renderDraftVisitAttachmentsList === 'function') window.renderDraftVisitAttachmentsList(vCard.id);
         if (typeof window.refreshVisitExamAttachmentPickers === 'function') window.refreshVisitExamAttachmentPickers(vCard.id);
         if (typeof window.updateVisitBillingCalculations === 'function') window.updateVisitBillingCalculations(vCard.id);
@@ -20913,6 +21107,10 @@ function fpLocalDateKey(date) {
     let covered = 0;
     let net = 0;
     document.querySelectorAll('#medcase-visits-builder .medcase-visit-block').forEach(vCard => {
+      const vt = window.normalizeMedicalVisitType(vCard.querySelector('.medvisit-type')?.value || 'doctor_visit');
+      if (vt === 'home_followup') {
+        return;
+      }
       const bFin = window.computeBillingNetAndCovered({
         grossAmount: vCard.querySelector('.medvisit-bill-gross')?.value || 0,
         insuranceCovered: Boolean(vCard.querySelector('.medvisit-bill-ins-toggle')?.checked),
@@ -20967,6 +21165,44 @@ function fpLocalDateKey(date) {
     `;
   };
 
+  window.applyVisitTypeMode = function(visitDomId) {
+    const card = document.getElementById(visitDomId);
+    if (!card) return;
+    const t = window.getMedicalI18n();
+    const sel = card.querySelector('.medvisit-type');
+    const vt = window.normalizeMedicalVisitType(sel ? sel.value : 'doctor_visit');
+    const isHome = vt === 'home_followup';
+
+    if (typeof card.setAttribute === 'function') card.setAttribute('data-visit-type', vt);
+    const homeHint = typeof card.querySelector === 'function' ? card.querySelector('.medvisit-home-followup-hint') : null;
+    if (homeHint) {
+      if (homeHint.classList && typeof homeHint.classList.toggle === 'function') homeHint.classList.toggle('hidden', !isHome);
+      if (isHome) homeHint.textContent = t.homeFollowupHint;
+    }
+    const toggleHidden = (el, hide) => {
+      if (el && el.classList && typeof el.classList.toggle === 'function') el.classList.toggle('hidden', hide);
+    };
+    const metaWrap = typeof card.querySelector === 'function' ? card.querySelector('.medvisit-clinical-meta') : null;
+    toggleHidden(metaWrap, isHome);
+    const billingWrap = typeof card.querySelector === 'function' ? card.querySelector('.medvisit-billing-section') : null;
+    toggleHidden(billingWrap, isHome);
+    const extrasWrap = typeof card.querySelector === 'function' ? card.querySelector('.medvisit-clinical-extras') : null;
+    toggleHidden(extrasWrap, isHome);
+    const vitalsDetails = typeof card.querySelector === 'function' ? card.querySelector('.medvisit-vitals-details') : null;
+    if (vitalsDetails && isHome) vitalsDetails.open = true;
+    const notesEl = card.querySelector('.medvisit-notes');
+    if (notesEl) notesEl.placeholder = isHome ? t.homeFollowupNotesPlaceholder : t.visitNotesPlaceholder;
+    if (isHome) {
+      const grossEl = card.querySelector('.medvisit-bill-gross');
+      if (grossEl) grossEl.value = '';
+      const insToggle = card.querySelector('.medvisit-bill-ins-toggle');
+      if (insToggle) insToggle.checked = false;
+      const covVal = card.querySelector('.medvisit-bill-cov-val');
+      if (covVal) covVal.value = '';
+    }
+    if (typeof window.updateCaseFormTotalsPreview === 'function') window.updateCaseFormTotalsPreview();
+  };
+
   window.addMedicalCaseVisitBlock = function(prefill = null) {
     const builder = document.getElementById('medcase-visits-builder');
     if (!builder) return null;
@@ -20976,27 +21212,42 @@ function fpLocalDateKey(date) {
     const v = prefill && typeof prefill === 'object' ? prefill : {};
     const visitIdx = builder.querySelectorAll('.medcase-visit-block').length + 1;
     const today = fpLocalDateKey();
-    const billing = window.computeBillingNetAndCovered(v.billing);
+    const visitType = window.normalizeMedicalVisitType(v.visitType);
+    const isHomeFollowup = visitType === 'home_followup';
+    const billing = isHomeFollowup
+      ? window.computeBillingNetAndCovered({ grossAmount: 0, insuranceCovered: false })
+      : window.computeBillingNetAndCovered(v.billing);
+    const prefillPulse = window.getEffectiveVisitPulse(v);
 
     const card = document.createElement('div');
     card.id = visitDomId;
     card.className = 'medcase-visit-block p-3 sm:p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 space-y-3 min-w-0';
+    card.setAttribute('data-visit-type', visitType);
     _setDomMeta(card, {
       visitId: v.visitId || undefined,
       billingTxId: billing.transactionId || undefined
     });
 
+    const visitTypeOpts = MEDICAL_VISIT_TYPES.map(vt =>
+      `<option value="${vt.value}"${visitType === vt.value ? ' selected' : ''}>${vt.icon} ${window.escapeHtml(vt[lang] || vt.en)}</option>`
+    ).join('');
     const facilityOpts = MEDICAL_FACILITY_TYPES.map(f =>
       `<option value="${f.value}"${(v.facilityType || 'clinic') === f.value ? ' selected' : ''}>${f.icon} ${window.escapeHtml(f[lang] || f.en)}</option>`
     ).join('');
     const docCatOpts = MEDICAL_DOC_CATEGORIES.map(c =>
       `<option value="${c.value}">${c.icon} ${window.escapeHtml(c[lang] || c.en)}</option>`
     ).join('');
+    const hasAnyVitals = Boolean((v.vitals && (v.vitals.bp || v.vitals.glucose)) || prefillPulse !== null || isHomeFollowup);
 
     card.innerHTML = `
       <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-700">
         <span class="text-xs font-black text-blue-700 dark:text-blue-300">🏥 ${window.escapeHtml(t.visitHeadingPrefix)} #${visitIdx}</span>
         <button type="button" onclick="document.getElementById('${visitDomId}')?.remove(); delete window._draftVisitAttachments['${visitDomId}']; window.updateCaseFormTotalsPreview();" class="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer shrink-0">${window.escapeHtml(t.removeVisitBtn)}</button>
+      </div>
+      <div class="min-w-0">
+        <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.visitTypeLabel)}</label>
+        <select onchange="window.applyVisitTypeMode('${visitDomId}')" class="medvisit-type w-full min-h-[38px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold">${visitTypeOpts}</select>
+        <div class="medvisit-home-followup-hint ${isHomeFollowup ? '' : 'hidden'} mt-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[10px] font-semibold text-emerald-800 dark:text-emerald-200">${window.escapeHtml(t.homeFollowupHint)}</div>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div class="min-w-0">
@@ -21008,29 +21259,103 @@ function fpLocalDateKey(date) {
           <input type="time" value="${window.escapeHtml(v.visitTime || '')}" class="medvisit-time w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold"/>
         </div>
       </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div class="min-w-0">
-          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.facilityTypeLabel)}</label>
-          <select class="medvisit-facility w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold">${facilityOpts}</select>
+      <div class="medvisit-clinical-meta ${isHomeFollowup ? 'hidden' : ''} space-y-2">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div class="min-w-0">
+            <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.facilityTypeLabel)}</label>
+            <select class="medvisit-facility w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold">${facilityOpts}</select>
+          </div>
+          <div class="min-w-0">
+            <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.specialtyLabel)}</label>
+            <input type="text" list="medical-specialties-datalist" value="${window.escapeHtml(v.specialty || '')}" placeholder="${window.escapeHtml(t.specialtyPlaceholder)}" class="medvisit-specialty w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold"/>
+          </div>
         </div>
-        <div class="min-w-0">
-          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.specialtyLabel)}</label>
-          <input type="text" list="medical-specialties-datalist" value="${window.escapeHtml(v.specialty || '')}" placeholder="${window.escapeHtml(t.specialtyPlaceholder)}" class="medvisit-specialty w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold"/>
-        </div>
-      </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div class="min-w-0">
           <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.doctorNameLabel)}</label>
           <input type="text" value="${window.escapeHtml(v.doctorName || '')}" placeholder="${window.escapeHtml(t.doctorNamePlaceholder)}" class="medvisit-doctor w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold"/>
         </div>
-        <div class="min-w-0">
-          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.visitNotesLabel)}</label>
-          <input type="text" value="${window.escapeHtml(v.notes || '')}" placeholder="${window.escapeHtml(t.visitNotesPlaceholder)}" class="medvisit-notes w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-medium"/>
+      </div>
+
+      <!-- Visit Vitals (Blood Pressure, Explicit Pulse & Glucose) -->
+      <details class="medvisit-vitals-details rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-2 space-y-2"${hasAnyVitals ? ' open' : ''}>
+        <summary class="text-[11px] font-extrabold text-slate-700 dark:text-slate-200 cursor-pointer select-none flex items-center justify-between gap-2">
+          <span>🩺 ${window.escapeHtml(t.vitalsSectionTitle)}</span>
+        </summary>
+        <div class="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-700">
+          <!-- Blood Pressure -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-black text-rose-700 dark:text-rose-300">❤️ ${window.escapeHtml(t.vitalsBpHeading)}</span>
+              <button type="button" onclick="window.clearVisitVitalsInputs('${visitDomId}', 'bp')" class="text-[10px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer">${window.escapeHtml(t.vitalsClearBpBtn)}</button>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <div class="min-w-0">
+                <label class="block text-[9px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.systolicLabel)}</label>
+                <input type="number" inputmode="numeric" dir="ltr" step="1" value="${v.vitals?.bp?.systolic ?? ''}" placeholder="120" oninput="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-bp-sys w-full min-h-[38px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold tabular-nums"/>
+              </div>
+              <div class="min-w-0">
+                <label class="block text-[9px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.diastolicLabel)}</label>
+                <input type="number" inputmode="numeric" dir="ltr" step="1" value="${v.vitals?.bp?.diastolic ?? ''}" placeholder="80" oninput="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-bp-dia w-full min-h-[38px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold tabular-nums"/>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              <select onchange="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-bp-ctx w-full min-h-[38px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold">
+                ${window.MEDICAL_BP_VITALS_CONTEXTS.map(ctx => `<option value="${ctx}"${(v.vitals?.bp?.context || 'resting') === ctx ? ' selected' : ''}>${window.escapeHtml(window.getBpVitalsContextLabel(ctx, lang))}</option>`).join('')}
+              </select>
+              <input type="datetime-local" dir="ltr" value="${window.escapeHtml((v.vitals?.bp?.recordedAt || '').slice(0, 16))}" onchange="window.updateVisitVitalsUI('${visitDomId}')" aria-label="${window.escapeHtml(t.vitalsRecordedAtLabel)}" class="medvisit-vital-bp-ts w-full min-h-[38px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-semibold"/>
+            </div>
+          </div>
+
+          <!-- First-Class Pulse (bpm) -->
+          <div class="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-700">
+            <div class="flex items-center justify-between gap-2">
+              <label for="${visitDomId}-pulse" class="text-[10px] font-black text-amber-700 dark:text-amber-300">💓 ${window.escapeHtml(t.pulseLabel)}</label>
+              <button type="button" onclick="window.clearVisitVitalsInputs('${visitDomId}', 'pulse')" class="text-[10px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer">${window.escapeHtml(t.pulseClearBtn)}</button>
+            </div>
+            <div class="flex items-center gap-2">
+              <input id="${visitDomId}-pulse" type="number" inputmode="numeric" dir="ltr" step="1" value="${prefillPulse !== null ? prefillPulse : ''}" placeholder="72" oninput="window.updateVisitVitalsUI('${visitDomId}')" aria-label="${window.escapeHtml(t.pulseLabel)}" class="medvisit-pulse medvisit-vital-bp-pulse w-full min-h-[38px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1 text-xs font-bold tabular-nums"/>
+              <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400 shrink-0" dir="ltr">bpm</span>
+            </div>
+          </div>
+
+          <!-- Glucose -->
+          <div class="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-700">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-black text-indigo-700 dark:text-indigo-300">🩸 ${window.escapeHtml(t.vitalsGlucoseHeading)} <span class="medvisit-vital-glu-convert font-semibold text-slate-500 dark:text-slate-400 ms-1" dir="ltr"></span></span>
+              <button type="button" onclick="window.clearVisitVitalsInputs('${visitDomId}', 'glucose')" class="text-[10px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer">${window.escapeHtml(t.vitalsClearGlucoseBtn)}</button>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <div class="min-w-0">
+                <label class="block text-[9px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.vitalsGlucoseHeading)}</label>
+                <input type="number" inputmode="decimal" dir="ltr" step="any" value="${v.vitals?.glucose?.value ?? ''}" placeholder="95" oninput="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-glu-val w-full min-h-[38px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold tabular-nums"/>
+              </div>
+              <div class="min-w-0">
+                <label class="block text-[9px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.vitalsUnitLabel)}</label>
+                <select onchange="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-glu-unit w-full min-h-[38px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold">
+                  <option value="mg/dL"${(v.vitals?.glucose?.unit || 'mg/dL') === 'mg/dL' ? ' selected' : ''}>mg/dL</option>
+                  <option value="mmol/L"${v.vitals?.glucose?.unit === 'mmol/L' ? ' selected' : ''}>mmol/L</option>
+                </select>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              <select onchange="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-glu-ctx w-full min-h-[38px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold">
+                ${window.MEDICAL_GLUCOSE_VITALS_CONTEXTS.map(ctx => `<option value="${ctx}"${(v.vitals?.glucose?.context || 'fasting') === ctx ? ' selected' : ''}>${window.escapeHtml(window.getGlucoseVitalsContextLabel(ctx, lang))}</option>`).join('')}
+              </select>
+              <input type="datetime-local" dir="ltr" value="${window.escapeHtml((v.vitals?.glucose?.recordedAt || '').slice(0, 16))}" onchange="window.updateVisitVitalsUI('${visitDomId}')" aria-label="${window.escapeHtml(t.vitalsRecordedAtLabel)}" class="medvisit-vital-glu-ts w-full min-h-[38px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-semibold"/>
+            </div>
+          </div>
+
+          <div class="medvisit-vitals-warnings hidden p-2 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/70" aria-live="polite"></div>
         </div>
+      </details>
+
+      <div class="min-w-0">
+        <label class="block text-[10px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.visitNotesLabel)}</label>
+        <input type="text" value="${window.escapeHtml(v.notes || '')}" placeholder="${window.escapeHtml(isHomeFollowup ? t.homeFollowupNotesPlaceholder : t.visitNotesPlaceholder)}" class="medvisit-notes w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-medium"/>
       </div>
 
       <!-- Billing & Insurance -->
-      <div class="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2">
+      <div class="medvisit-billing-section ${isHomeFollowup ? 'hidden' : ''} p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="text-[11px] font-black text-slate-700 dark:text-slate-200">💳 ${window.escapeHtml(t.billingSectionTitle)}</span>
           <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 cursor-pointer">
@@ -21070,114 +21395,51 @@ function fpLocalDateKey(date) {
         <div class="hidden text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-1 rounded-lg medvisit-bill-zero-hint"></div>
       </div>
 
-      <!-- Lab Tests -->
-      <div class="space-y-1.5">
-        <div class="flex flex-wrap items-center justify-between gap-1">
-          <span class="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">🧪 ${window.escapeHtml(t.labTestsSectionTitle)}</span>
-          <button type="button" onclick="window.addVisitLabRow('${visitDomId}')" class="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer">+ ${window.escapeHtml(t.addLabBtn)}</button>
-        </div>
-        <div class="space-y-1.5 medvisit-labs-list"></div>
-      </div>
-
-      <!-- Imaging & Radiology -->
-      <div class="space-y-1.5">
-        <div class="flex flex-wrap items-center justify-between gap-1">
-          <span class="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">🩻 ${window.escapeHtml(t.imagingTestsSectionTitle)}</span>
-          <button type="button" onclick="window.addVisitImagingRow('${visitDomId}')" class="text-[10px] font-bold text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer">+ ${window.escapeHtml(t.addImagingBtn)}</button>
-        </div>
-        <div class="space-y-1.5 medvisit-imaging-list"></div>
-      </div>
-
-      <!-- Prescriptions (Home Stock vs External Purchase) -->
-      <div class="space-y-1.5">
-        <div class="flex flex-wrap items-center justify-between gap-1">
-          <span class="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">💊 ${window.escapeHtml(t.prescriptionsSectionTitle)}</span>
-          <div class="flex flex-wrap items-center gap-2">
-            <button type="button" onclick="window.addVisitPrescriptionRow('${visitDomId}', 'home_stock')" class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer">${window.escapeHtml(t.addRxHomeBtn)}</button>
-            <button type="button" onclick="window.addVisitPrescriptionRow('${visitDomId}', 'external_purchase')" class="text-[10px] font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer">${window.escapeHtml(t.addRxExternalBtn)}</button>
+      <div class="medvisit-clinical-extras ${isHomeFollowup ? 'hidden' : ''} space-y-3">
+        <!-- Lab Tests -->
+        <div class="space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-1">
+            <span class="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">🧪 ${window.escapeHtml(t.labTestsSectionTitle)}</span>
+            <button type="button" onclick="window.addVisitLabRow('${visitDomId}')" class="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer">+ ${window.escapeHtml(t.addLabBtn)}</button>
           </div>
+          <div class="space-y-1.5 medvisit-labs-list"></div>
         </div>
-        <div class="space-y-1.5 medvisit-rx-list"></div>
-      </div>
 
-      <!-- Visit Vitals (Blood Pressure & Glucose) -->
-      <details class="medvisit-vitals-details rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-2 space-y-2"${(v.vitals && (v.vitals.bp || v.vitals.glucose)) ? ' open' : ''}>
-        <summary class="text-[11px] font-extrabold text-slate-700 dark:text-slate-200 cursor-pointer select-none flex items-center justify-between gap-2">
-          <span>🩺 ${window.escapeHtml(t.vitalsSectionTitle)}</span>
-        </summary>
-        <div class="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-700">
-          <!-- Blood Pressure -->
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-[10px] font-black text-rose-700 dark:text-rose-300">❤️ ${window.escapeHtml(t.vitalsBpHeading)}</span>
-              <button type="button" onclick="window.clearVisitVitalsInputs('${visitDomId}', 'bp')" class="text-[10px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer">${window.escapeHtml(t.vitalsClearBpBtn)}</button>
-            </div>
-            <div class="grid grid-cols-3 gap-1.5">
-              <div class="min-w-0">
-                <label class="block text-[9px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.systolicLabel)}</label>
-                <input type="number" inputmode="numeric" dir="ltr" step="1" value="${v.vitals?.bp?.systolic ?? ''}" placeholder="120" oninput="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-bp-sys w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold tabular-nums"/>
-              </div>
-              <div class="min-w-0">
-                <label class="block text-[9px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.diastolicLabel)}</label>
-                <input type="number" inputmode="numeric" dir="ltr" step="1" value="${v.vitals?.bp?.diastolic ?? ''}" placeholder="80" oninput="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-bp-dia w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold tabular-nums"/>
-              </div>
-              <div class="min-w-0">
-                <label class="block text-[9px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.pulseLabel)}</label>
-                <input type="number" inputmode="numeric" dir="ltr" step="1" value="${v.vitals?.bp?.pulse ?? ''}" placeholder="72" oninput="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-bp-pulse w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold tabular-nums"/>
-              </div>
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-              <select onchange="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-bp-ctx w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold">
-                ${window.MEDICAL_BP_VITALS_CONTEXTS.map(ctx => `<option value="${ctx}"${(v.vitals?.bp?.context || 'resting') === ctx ? ' selected' : ''}>${window.escapeHtml(window.getBpVitalsContextLabel(ctx, lang))}</option>`).join('')}
-              </select>
-              <input type="datetime-local" dir="ltr" value="${window.escapeHtml((v.vitals?.bp?.recordedAt || '').slice(0, 16))}" onchange="window.updateVisitVitalsUI('${visitDomId}')" aria-label="${window.escapeHtml(t.vitalsRecordedAtLabel)}" class="medvisit-vital-bp-ts w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-semibold"/>
+        <!-- Imaging & Radiology -->
+        <div class="space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-1">
+            <span class="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">🩻 ${window.escapeHtml(t.imagingTestsSectionTitle)}</span>
+            <button type="button" onclick="window.addVisitImagingRow('${visitDomId}')" class="text-[10px] font-bold text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer">+ ${window.escapeHtml(t.addImagingBtn)}</button>
+          </div>
+          <div class="space-y-1.5 medvisit-imaging-list"></div>
+        </div>
+
+        <!-- Prescriptions (Home Stock vs External Purchase) -->
+        <div class="space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-1">
+            <span class="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">💊 ${window.escapeHtml(t.prescriptionsSectionTitle)}</span>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="window.addVisitPrescriptionRow('${visitDomId}', 'home_stock')" class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer">${window.escapeHtml(t.addRxHomeBtn)}</button>
+              <button type="button" onclick="window.addVisitPrescriptionRow('${visitDomId}', 'external_purchase')" class="text-[10px] font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer">${window.escapeHtml(t.addRxExternalBtn)}</button>
             </div>
           </div>
+          <div class="space-y-1.5 medvisit-rx-list"></div>
+        </div>
 
-          <!-- Glucose -->
-          <div class="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-700">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-[10px] font-black text-indigo-700 dark:text-indigo-300">🩸 ${window.escapeHtml(t.vitalsGlucoseHeading)} <span class="medvisit-vital-glu-convert font-semibold text-slate-500 dark:text-slate-400 ms-1" dir="ltr"></span></span>
-              <button type="button" onclick="window.clearVisitVitalsInputs('${visitDomId}', 'glucose')" class="text-[10px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer">${window.escapeHtml(t.vitalsClearGlucoseBtn)}</button>
-            </div>
-            <div class="grid grid-cols-2 gap-1.5">
-              <div class="min-w-0">
-                <label class="block text-[9px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.vitalsGlucoseHeading)}</label>
-                <input type="number" inputmode="decimal" dir="ltr" step="any" value="${v.vitals?.glucose?.value ?? ''}" placeholder="95" oninput="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-glu-val w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold tabular-nums"/>
-              </div>
-              <div class="min-w-0">
-                <label class="block text-[9px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.vitalsUnitLabel)}</label>
-                <select onchange="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-glu-unit w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold">
-                  <option value="mg/dL"${(v.vitals?.glucose?.unit || 'mg/dL') === 'mg/dL' ? ' selected' : ''}>mg/dL</option>
-                  <option value="mmol/L"${v.vitals?.glucose?.unit === 'mmol/L' ? ' selected' : ''}>mmol/L</option>
-                </select>
-              </div>
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-              <select onchange="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-glu-ctx w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold">
-                ${window.MEDICAL_GLUCOSE_VITALS_CONTEXTS.map(ctx => `<option value="${ctx}"${(v.vitals?.glucose?.context || 'fasting') === ctx ? ' selected' : ''}>${window.escapeHtml(window.getGlucoseVitalsContextLabel(ctx, lang))}</option>`).join('')}
-              </select>
-              <input type="datetime-local" dir="ltr" value="${window.escapeHtml((v.vitals?.glucose?.recordedAt || '').slice(0, 16))}" onchange="window.updateVisitVitalsUI('${visitDomId}')" aria-label="${window.escapeHtml(t.vitalsRecordedAtLabel)}" class="medvisit-vital-glu-ts w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-semibold"/>
-            </div>
+        <!-- Attachments -->
+        <div class="space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-700">
+          <span class="block text-[11px] font-extrabold text-slate-600 dark:text-slate-300">📎 ${window.escapeHtml(t.attachmentsSectionTitle)}</span>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            <select class="medvisit-att-cat min-w-0 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-semibold">${docCatOpts}</select>
+            <input type="text" placeholder="${window.escapeHtml(t.docNotePlaceholder)}" class="medvisit-att-note min-w-0 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-medium"/>
           </div>
-
-          <div class="medvisit-vitals-warnings hidden p-2 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/70" aria-live="polite"></div>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-dashed border-blue-300 dark:border-blue-700 text-[10px] font-bold text-blue-700 dark:text-blue-300 cursor-pointer hover:bg-blue-50 dark:hover:bg-blue-950/30 transition">
+            <span>📁 ${window.escapeHtml(t.uploadDocBtn)}</span>
+            <input type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp" class="hidden medvisit-att-input" onchange="window.handleDraftVisitAttachmentUpload('${visitDomId}', this)"/>
+          </label>
+          <div class="medvisit-att-headroom text-[10px] font-semibold text-slate-500 dark:text-slate-400 text-start" aria-live="polite">${window.escapeHtml(window.ForecasterAttachmentStaging && window.ForecasterAttachmentStaging.getHeadroomText ? window.ForecasterAttachmentStaging.getHeadroomText() : '')}</div>
+          <div class="space-y-1 medvisit-atts-list"></div>
         </div>
-      </details>
-
-      <!-- Attachments -->
-      <div class="space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-700">
-        <span class="block text-[11px] font-extrabold text-slate-600 dark:text-slate-300">📎 ${window.escapeHtml(t.attachmentsSectionTitle)}</span>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-          <select class="medvisit-att-cat min-w-0 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-semibold">${docCatOpts}</select>
-          <input type="text" placeholder="${window.escapeHtml(t.docNotePlaceholder)}" class="medvisit-att-note min-w-0 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-medium"/>
-        </div>
-        <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-dashed border-blue-300 dark:border-blue-700 text-[10px] font-bold text-blue-700 dark:text-blue-300 cursor-pointer hover:bg-blue-50 dark:hover:bg-blue-950/30 transition">
-          <span>📁 ${window.escapeHtml(t.uploadDocBtn)}</span>
-          <input type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp" class="hidden medvisit-att-input" onchange="window.handleDraftVisitAttachmentUpload('${visitDomId}', this)"/>
-        </label>
-        <div class="medvisit-att-headroom text-[10px] font-semibold text-slate-500 dark:text-slate-400 text-start" aria-live="polite">${window.escapeHtml(window.ForecasterAttachmentStaging && window.ForecasterAttachmentStaging.getHeadroomText ? window.ForecasterAttachmentStaging.getHeadroomText() : '')}</div>
-        <div class="space-y-1 medvisit-atts-list"></div>
       </div>
     `;
 
@@ -21193,6 +21455,7 @@ function fpLocalDateKey(date) {
     window.refreshVisitExamAttachmentPickers(visitDomId);
     window.updateVisitBillingCalculations(visitDomId);
     window.updateVisitVitalsUI(visitDomId);
+    window.applyVisitTypeMode(visitDomId);
     return card;
   };
 
@@ -21353,12 +21616,14 @@ function fpLocalDateKey(date) {
     if (card && typeof card.scrollIntoView === 'function') card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
 
-  window.addVisitToMedicalCase = function(caseId) {
+  window.addVisitToMedicalCase = function(caseId, prefillVisitType = '') {
     window.editMedicalCase(caseId);
-    const newBlock = window.addMedicalCaseVisitBlock();
+    const prefill = prefillVisitType ? { visitType: window.normalizeMedicalVisitType(prefillVisitType) } : null;
+    const newBlock = window.addMedicalCaseVisitBlock(prefill);
     if (newBlock && typeof newBlock.scrollIntoView === 'function') {
       newBlock.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
+    return newBlock;
   };
 
   /* --------------------------------------------------------------------------
@@ -21855,23 +22120,39 @@ function fpLocalDateKey(date) {
     const vitalsWarningsCollected = [];
     for (let vIdx = 0; vIdx < rawVisits.length; vIdx++) {
       const rv = rawVisits[vIdx] || {};
+      const visitType = window.normalizeMedicalVisitType(rv.visitType);
+      const isHomeFollowup = visitType === 'home_followup';
       const preservedReadings = Array.isArray(rv.readings)
         ? rv.readings
         : (rv.visitId && existingVisitReadingsMap.has(rv.visitId) ? existingVisitReadingsMap.get(rv.visitId) : []);
-      const vitalsCheck = window.validateVisitVitals(rv.vitals);
+      const explicitPulseVal = (rv.pulse !== undefined && rv.pulse !== null && rv.pulse !== '' && Number.isFinite(Number(rv.pulse)))
+        ? Math.round(Number(rv.pulse))
+        : null;
+      const vitalsCheck = window.validateVisitVitals(rv.vitals, explicitPulseVal !== null ? explicitPulseVal : undefined);
       if (vitalsCheck.warnings.length > 0) {
         vitalsCheck.warnings.forEach(w => { if (!vitalsWarningsCollected.includes(w)) vitalsWarningsCollected.push(w); });
       }
       const normV = window.normalizeMedicalVisitRecord({
         ...rv,
+        visitType,
+        ...(isHomeFollowup ? {
+          doctorName: '',
+          specialty: '',
+          billing: { grossAmount: 0, insuranceCovered: false, coverageMode: 'percent', coverageValue: 0, coveredAmount: 0, netOutOfPocket: 0, paymentMethodId: '', transactionId: '' },
+          labTests: [],
+          imagingTests: []
+        } : {}),
+        ...(explicitPulseVal !== null ? { pulse: explicitPulseVal } : {}),
         ...(vitalsCheck.normalized ? { vitals: vitalsCheck.normalized } : {}),
         readings: preservedReadings,
         prescriptions: [] // populated below after dosage validation & stock reconciliation
       }, { date: fallbackDate });
 
-      const rawPrescriptions = Array.isArray(rv.prescriptions)
-        ? rv.prescriptions
-        : (Array.isArray(rv.medications) ? rv.medications : []);
+      const rawPrescriptions = isHomeFollowup
+        ? []
+        : (Array.isArray(rv.prescriptions)
+            ? rv.prescriptions
+            : (Array.isArray(rv.medications) ? rv.medications : []));
       const externalRxList = [];
 
       for (let rIdx = 0; rIdx < rawPrescriptions.length; rIdx++) {
@@ -22207,26 +22488,41 @@ function fpLocalDateKey(date) {
     document.querySelectorAll('#medcase-visits-builder .medcase-visit-block').forEach((vCard, vIdx) => {
       const visitDomId = vCard.id;
       const visitId = _getDomMeta(vCard, 'visitId') || ('medvis_' + Date.now() + '_' + vIdx);
+      const visitType = window.normalizeMedicalVisitType(vCard.querySelector('.medvisit-type')?.value || 'doctor_visit');
+      const isHomeFollowup = visitType === 'home_followup';
       const visitDate = vCard.querySelector('.medvisit-date')?.value || fpLocalDateKey();
       const visitTime = vCard.querySelector('.medvisit-time')?.value || '';
-      const facilityType = vCard.querySelector('.medvisit-facility')?.value || 'clinic';
-      const specialty = vCard.querySelector('.medvisit-specialty')?.value || '';
-      const doctorName = vCard.querySelector('.medvisit-doctor')?.value || '';
+      const facilityType = isHomeFollowup ? 'clinic' : (vCard.querySelector('.medvisit-facility')?.value || 'clinic');
+      const specialty = isHomeFollowup ? '' : (vCard.querySelector('.medvisit-specialty')?.value || '');
+      const doctorName = isHomeFollowup ? '' : (vCard.querySelector('.medvisit-doctor')?.value || '');
       const vNotes = vCard.querySelector('.medvisit-notes')?.value || '';
 
-      const billing = {
-        grossAmount: vCard.querySelector('.medvisit-bill-gross')?.value || 0,
-        insuranceCovered: Boolean(vCard.querySelector('.medvisit-bill-ins-toggle')?.checked),
-        insuranceProvider: vCard.querySelector('.medvisit-bill-provider')?.value || '',
-        policyNumber: vCard.querySelector('.medvisit-bill-policy')?.value || '',
-        coverageMode: vCard.querySelector('.medvisit-bill-cov-mode')?.value || 'percent',
-        coverageValue: vCard.querySelector('.medvisit-bill-cov-val')?.value || 0,
-        paymentMethodId: vCard.querySelector('.medvisit-bill-account')?.value || '',
-        transactionId: _getDomMeta(vCard, 'billingTxId') || ''
-      };
+      const billing = isHomeFollowup
+        ? {
+            grossAmount: 0,
+            insuranceCovered: false,
+            insuranceProvider: '',
+            policyNumber: '',
+            coverageMode: 'percent',
+            coverageValue: 0,
+            coveredAmount: 0,
+            netOutOfPocket: 0,
+            paymentMethodId: '',
+            transactionId: ''
+          }
+        : {
+            grossAmount: vCard.querySelector('.medvisit-bill-gross')?.value || 0,
+            insuranceCovered: Boolean(vCard.querySelector('.medvisit-bill-ins-toggle')?.checked),
+            insuranceProvider: vCard.querySelector('.medvisit-bill-provider')?.value || '',
+            policyNumber: vCard.querySelector('.medvisit-bill-policy')?.value || '',
+            coverageMode: vCard.querySelector('.medvisit-bill-cov-mode')?.value || 'percent',
+            coverageValue: vCard.querySelector('.medvisit-bill-cov-val')?.value || 0,
+            paymentMethodId: vCard.querySelector('.medvisit-bill-account')?.value || '',
+            transactionId: _getDomMeta(vCard, 'billingTxId') || ''
+          };
 
       const labTests = [];
-      vCard.querySelectorAll('.medvisit-lab-row').forEach((lRow, lIdx) => {
+      if (!isHomeFollowup) vCard.querySelectorAll('.medvisit-lab-row').forEach((lRow, lIdx) => {
         const lName = String(lRow.querySelector('.medvisit-lab-name')?.value || '').trim();
         if (!lName) return;
         labTests.push({
@@ -22245,7 +22541,7 @@ function fpLocalDateKey(date) {
       });
 
       const imagingTests = [];
-      vCard.querySelectorAll('.medvisit-imaging-row').forEach((imRow, imIdx) => {
+      if (!isHomeFollowup) vCard.querySelectorAll('.medvisit-imaging-row').forEach((imRow, imIdx) => {
         const imName = String(imRow.querySelector('.medvisit-imaging-name')?.value || '').trim();
         if (!imName) return;
         imagingTests.push({
@@ -22264,7 +22560,7 @@ function fpLocalDateKey(date) {
       });
 
       const prescriptions = [];
-      vCard.querySelectorAll('.medcase-med-row').forEach(row => {
+      if (!isHomeFollowup) vCard.querySelectorAll('.medcase-med-row').forEach(row => {
         const sel = row.querySelector('.medcase-row-item');
         const qtyEl = row.querySelector('.medcase-row-qty');
         const unitSel = row.querySelector('.medcase-row-unit');
@@ -22297,7 +22593,7 @@ function fpLocalDateKey(date) {
         });
       });
 
-      vCard.querySelectorAll('.medvisit-rx-ext-row').forEach((rRow, rIdx) => {
+      if (!isHomeFollowup) vCard.querySelectorAll('.medvisit-rx-ext-row').forEach((rRow, rIdx) => {
         const rName = String(rRow.querySelector('.medvisit-rx-ext-name')?.value || '').trim();
         if (!rName) return;
         prescriptions.push({
@@ -22320,26 +22616,31 @@ function fpLocalDateKey(date) {
 
       const vBpSys = vCard.querySelector('.medvisit-vital-bp-sys')?.value ?? '';
       const vBpDia = vCard.querySelector('.medvisit-vital-bp-dia')?.value ?? '';
-      const vBpPulse = vCard.querySelector('.medvisit-vital-bp-pulse')?.value ?? '';
+      const pulseInputEl = vCard.querySelector('.medvisit-pulse') || vCard.querySelector('.medvisit-vital-bp-pulse');
+      const vBpPulse = pulseInputEl?.value ?? '';
+      const explicitPulse = (vBpPulse !== '' && Number.isFinite(Number(vBpPulse))) ? Math.round(Number(vBpPulse)) : null;
       const vBpCtx = vCard.querySelector('.medvisit-vital-bp-ctx')?.value || 'resting';
       const vBpTs = vCard.querySelector('.medvisit-vital-bp-ts')?.value || '';
       const vGluVal = vCard.querySelector('.medvisit-vital-glu-val')?.value ?? '';
       const vGluUnit = vCard.querySelector('.medvisit-vital-glu-unit')?.value || 'mg/dL';
       const vGluCtx = vCard.querySelector('.medvisit-vital-glu-ctx')?.value || 'fasting';
       const vGluTs = vCard.querySelector('.medvisit-vital-glu-ts')?.value || '';
+      const fallbackTs = `${visitDate}T${visitTime || '09:00'}`;
       const vitalsDraft = (vBpSys !== '' || vBpDia !== '' || vBpPulse !== '' || vGluVal !== '')
         ? window.validateVisitVitals({
             bp: (vBpSys !== '' || vBpDia !== '' || vBpPulse !== '')
-              ? { systolic: vBpSys, diastolic: vBpDia, pulse: vBpPulse, context: vBpCtx, recordedAt: vBpTs || `${visitDate}T${visitTime || '09:00'}` }
+              ? { systolic: vBpSys, diastolic: vBpDia, pulse: vBpPulse, context: vBpCtx, recordedAt: vBpTs || fallbackTs }
               : null,
             glucose: vGluVal !== ''
-              ? { value: vGluVal, unit: vGluUnit, context: vGluCtx, recordedAt: vGluTs || `${visitDate}T${visitTime || '09:00'}` }
-              : null
-          }).normalized
+              ? { value: vGluVal, unit: vGluUnit, context: vGluCtx, recordedAt: vGluTs || fallbackTs }
+              : null,
+            recordedAt: vBpTs || vGluTs || fallbackTs
+          }, explicitPulse !== null ? explicitPulse : undefined).normalized
         : null;
 
       visits.push({
         visitId,
+        visitType,
         visitDate,
         visitTime,
         facilityType,
@@ -22351,6 +22652,7 @@ function fpLocalDateKey(date) {
         imagingTests,
         prescriptions,
         attachments,
+        ...(explicitPulse !== null ? { pulse: explicitPulse } : {}),
         ...(vitalsDraft ? { vitals: vitalsDraft } : {})
       });
     });
@@ -23177,6 +23479,7 @@ function fpLocalDateKey(date) {
     (Array.isArray(caseObj.readings) ? caseObj.readings : []).forEach(r => pushItem(r, 'case', r?.visitId || '', 0));
     (Array.isArray(caseObj.visits) ? caseObj.visits : []).forEach((v, vIdx) => {
       if (!v) return;
+      const effectivePulse = window.getEffectiveVisitPulse(v);
       (Array.isArray(v.readings) ? v.readings : []).forEach(r => pushItem(r, 'visit', v.visitId || '', vIdx + 1));
       if (v.vitals && typeof v.vitals === 'object') {
         const bp = v.vitals.bp;
@@ -23185,10 +23488,10 @@ function fpLocalDateKey(date) {
             id: `vv_bp_${v.visitId}`,
             type: 'bp',
             visitId: v.visitId,
-            timestamp: bp.recordedAt || `${v.visitDate || fpLocalDateKey()}T${v.visitTime || '09:00'}`,
+            timestamp: bp.recordedAt || v.vitals.recordedAt || `${v.visitDate || fpLocalDateKey()}T${v.visitTime || '09:00'}`,
             systolic: bp.systolic,
             diastolic: bp.diastolic,
-            pulse: bp.pulse,
+            pulse: effectivePulse !== null ? effectivePulse : bp.pulse,
             posture: bp.context === 'post_activity' ? 'post_activity' : 'resting'
           }, 'visit_vitals', v.visitId || '', vIdx + 1);
         }
@@ -23199,7 +23502,7 @@ function fpLocalDateKey(date) {
             id: `vv_glu_${v.visitId}`,
             type: 'glucose',
             visitId: v.visitId,
-            timestamp: gl.recordedAt || `${v.visitDate || fpLocalDateKey()}T${v.visitTime || '09:00'}`,
+            timestamp: gl.recordedAt || v.vitals.recordedAt || `${v.visitDate || fpLocalDateKey()}T${v.visitTime || '09:00'}`,
             glucoseMgDl: mgDl,
             glucoseContext: gl.context === 'post_meal' ? 'post_meal_2h' : (gl.context || 'fasting')
           }, 'visit_vitals', v.visitId || '', vIdx + 1);
@@ -23220,6 +23523,240 @@ function fpLocalDateKey(date) {
       const tb = Date.parse(b.timestamp) || 0;
       return ta - tb;
     });
+  };
+
+  /* Pure read-only helper: 7-day & 30-day rolling vitals averages */
+  window.computeMedicalVitalsRollingAverages = function(visits, anchorDate = new Date(), options = {}) {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const CONV_FACTOR = 18.0182;
+
+    const parseTsMs = (raw) => {
+      if (raw === null || raw === undefined) return NaN;
+      if (raw instanceof Date) return raw.getTime();
+      if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+      const s = String(raw).trim();
+      if (!s) return NaN;
+      const dateMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (dateMatch) {
+        const y = Number(dateMatch[1]);
+        const m = Number(dateMatch[2]);
+        const d = Number(dateMatch[3]);
+        const check = new Date(Date.UTC(y, m - 1, d));
+        if (check.getUTCFullYear() !== y || check.getUTCMonth() + 1 !== m || check.getUTCDate() !== d) {
+          return NaN;
+        }
+      }
+      const ms = Date.parse(s);
+      return Number.isFinite(ms) ? ms : NaN;
+    };
+
+    const parsedAnchorMs = parseTsMs(anchorDate);
+    const anchorMs = Number.isFinite(parsedAnchorMs) ? parsedAnchorMs : Date.now();
+    const anchor = new Date(anchorMs);
+    const win7StartMs = anchorMs - 7 * DAY_MS;
+    const win30StartMs = anchorMs - 30 * DAY_MS;
+    const displayUnit = options && options.displayUnit === 'mmol/L' ? 'mmol/L' : 'mg/dL';
+    const filterCaseId = options && options.caseId ? String(options.caseId) : '';
+    const filterPatientId = options && options.patientId ? String(options.patientId) : '';
+    const filterPatientName = options && options.patientName ? String(options.patientName).trim().toLowerCase() : '';
+
+    const toDisplayGlucose = (mgDl) => {
+      if (!Number.isFinite(mgDl)) return null;
+      return displayUnit === 'mmol/L'
+        ? Math.round((mgDl / CONV_FACTOR) * 10) / 10
+        : Math.round(mgDl);
+    };
+
+    const bpSamples = [];
+    const pulseSamples = [];
+    const glucoseSamples = [];
+    let excludedInvalidDates = 0;
+
+    const list = Array.isArray(visits) ? visits : [];
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i];
+      if (!v || typeof v !== 'object') continue;
+      if (filterCaseId && v.caseId && String(v.caseId) !== filterCaseId) continue;
+      if (filterPatientId && v.patientId && String(v.patientId) !== filterPatientId) continue;
+      if (filterPatientName && v.patientName && String(v.patientName).trim().toLowerCase() !== filterPatientName) continue;
+
+      const visitFallbackRaw = v.visitDate ? `${String(v.visitDate).trim()}T${String(v.visitTime || '00:00').trim()}` : '';
+      const vVit = v.vitals && typeof v.vitals === 'object' ? v.vitals : null;
+
+      // Blood pressure (requires both systolic and diastolic > 0)
+      if (vVit && vVit.bp && typeof vVit.bp === 'object') {
+        const sys = Number(vVit.bp.systolic);
+        const dia = Number(vVit.bp.diastolic);
+        if (vVit.bp.systolic !== '' && vVit.bp.systolic !== null && vVit.bp.systolic !== undefined &&
+            vVit.bp.diastolic !== '' && vVit.bp.diastolic !== null && vVit.bp.diastolic !== undefined &&
+            Number.isFinite(sys) && Number.isFinite(dia) && sys > 0 && dia > 0) {
+          const tsRaw = vVit.bp.recordedAt || vVit.recordedAt || visitFallbackRaw;
+          const tsMs = parseTsMs(tsRaw);
+          if (Number.isFinite(tsMs)) {
+            bpSamples.push({ tsMs, tsRaw: String(tsRaw || ''), sys, dia });
+          } else {
+            excludedInvalidDates += 1;
+          }
+        }
+      }
+
+      // Pulse: explicit top-level v.pulse first, falling back to legacy v.vitals.bp.pulse
+      const effectivePulse = window.getEffectiveVisitPulse(v);
+      if (effectivePulse !== null && Number.isFinite(effectivePulse) && effectivePulse > 0) {
+        const tsRaw = v.pulseRecordedAt || vVit?.pulseRecordedAt || vVit?.bp?.recordedAt || vVit?.recordedAt || visitFallbackRaw;
+        const tsMs = parseTsMs(tsRaw);
+        if (Number.isFinite(tsMs)) {
+          pulseSamples.push({ tsMs, tsRaw: String(tsRaw || ''), pulse: effectivePulse });
+        } else {
+          excludedInvalidDates += 1;
+        }
+      }
+
+      // Glucose: normalize to mg/dL before averaging
+      if (vVit && vVit.glucose && typeof vVit.glucose === 'object') {
+        const rawG = vVit.glucose.value !== undefined ? vVit.glucose.value : vVit.glucose.glucoseMgDl;
+        const gNum = Number(rawG);
+        if (rawG !== '' && rawG !== null && rawG !== undefined && Number.isFinite(gNum) && gNum > 0) {
+          const unit = String(vVit.glucose.unit || 'mg/dL').trim() === 'mmol/L' ? 'mmol/L' : 'mg/dL';
+          const mgDl = unit === 'mmol/L' ? gNum * CONV_FACTOR : gNum;
+          const tsRaw = vVit.glucose.recordedAt || vVit.recordedAt || visitFallbackRaw;
+          const tsMs = parseTsMs(tsRaw);
+          if (Number.isFinite(tsMs)) {
+            glucoseSamples.push({ tsMs, tsRaw: String(tsRaw || ''), mgDl, originalValue: gNum, originalUnit: unit });
+          } else {
+            excludedInvalidDates += 1;
+          }
+        }
+      }
+    }
+
+    const summarizeWindow = (startMs, endMs, isAll) => {
+      const inWin = (s) => isAll ? true : (s.tsMs >= startMs && s.tsMs <= endMs);
+      const bpW = bpSamples.filter(inWin);
+      const pW = pulseSamples.filter(inWin);
+      const gW = glucoseSamples.filter(inWin);
+
+      let bp = null;
+      if (bpW.length > 0) {
+        const sysList = bpW.map(x => x.sys);
+        const diaList = bpW.map(x => x.dia);
+        const avgSys = Math.round(sysList.reduce((a, b) => a + b, 0) / sysList.length);
+        const avgDia = Math.round(diaList.reduce((a, b) => a + b, 0) / diaList.length);
+        bp = {
+          systolic: avgSys,
+          diastolic: avgDia,
+          minSys: Math.round(Math.min(...sysList)),
+          maxSys: Math.round(Math.max(...sysList)),
+          minDia: Math.round(Math.min(...diaList)),
+          maxDia: Math.round(Math.max(...diaList)),
+          formatted: `${avgSys}/${avgDia} mmHg`
+        };
+      }
+
+      let pulse = null;
+      if (pW.length > 0) {
+        const pList = pW.map(x => x.pulse);
+        const avgPulse = Math.round(pList.reduce((a, b) => a + b, 0) / pList.length);
+        pulse = {
+          value: avgPulse,
+          min: Math.round(Math.min(...pList)),
+          max: Math.round(Math.max(...pList)),
+          formatted: `${avgPulse} bpm`
+        };
+      }
+
+      let glucose = null;
+      let mixedGlucoseUnits = false;
+      if (gW.length > 0) {
+        const hasMgDl = gW.some(x => x.originalUnit === 'mg/dL');
+        const hasMmolL = gW.some(x => x.originalUnit === 'mmol/L');
+        mixedGlucoseUnits = hasMgDl && hasMmolL;
+        const mgVals = gW.map(x => x.mgDl);
+        const avgMgDl = mgVals.reduce((a, b) => a + b, 0) / mgVals.length;
+        const minMgDl = Math.min(...mgVals);
+        const maxMgDl = Math.max(...mgVals);
+        const displayVal = toDisplayGlucose(avgMgDl);
+        const displayMin = toDisplayGlucose(minMgDl);
+        const displayMax = toDisplayGlucose(maxMgDl);
+        const fmtVal = displayUnit === 'mmol/L' ? Number(displayVal).toFixed(1) : String(displayVal);
+        glucose = {
+          mgDl: Math.round(avgMgDl),
+          mmolL: Math.round((avgMgDl / CONV_FACTOR) * 10) / 10,
+          value: displayVal,
+          unit: displayUnit,
+          minMgDl: Math.round(minMgDl),
+          maxMgDl: Math.round(maxMgDl),
+          min: displayMin,
+          max: displayMax,
+          mixedUnits: mixedGlucoseUnits,
+          formatted: `${fmtVal} ${displayUnit}`
+        };
+      }
+
+      return {
+        startIso: isAll ? null : new Date(startMs).toISOString(),
+        endIso: isAll ? null : new Date(endMs).toISOString(),
+        nBp: bpW.length,
+        nPulse: pW.length,
+        nGlucose: gW.length,
+        bp,
+        pulse,
+        glucose,
+        mixedGlucoseUnits
+      };
+    };
+
+    const pickLatest = (arr, formatter) => {
+      if (arr.length === 0) return null;
+      const sorted = arr.slice().sort((a, b) => a.tsMs - b.tsMs);
+      return formatter(sorted[sorted.length - 1]);
+    };
+
+    const d7 = summarizeWindow(win7StartMs, anchorMs, false);
+    const d30 = summarizeWindow(win30StartMs, anchorMs, false);
+    const all = summarizeWindow(0, 0, true);
+
+    const latestBp = pickLatest(bpSamples, (x) => ({
+      systolic: Math.round(x.sys),
+      diastolic: Math.round(x.dia),
+      tsIso: new Date(x.tsMs).toISOString(),
+      tsRaw: x.tsRaw,
+      formatted: `${Math.round(x.sys)}/${Math.round(x.dia)} mmHg`
+    }));
+    const latestPulse = pickLatest(pulseSamples, (x) => ({
+      value: Math.round(x.pulse),
+      tsIso: new Date(x.tsMs).toISOString(),
+      tsRaw: x.tsRaw,
+      formatted: `${Math.round(x.pulse)} bpm`
+    }));
+    const latestGlucose = pickLatest(glucoseSamples, (x) => {
+      const displayVal = toDisplayGlucose(x.mgDl);
+      const fmtVal = displayUnit === 'mmol/L' ? Number(displayVal).toFixed(1) : String(displayVal);
+      return {
+        mgDl: Math.round(x.mgDl),
+        mmolL: Math.round((x.mgDl / CONV_FACTOR) * 10) / 10,
+        value: displayVal,
+        unit: displayUnit,
+        originalValue: x.originalValue,
+        originalUnit: x.originalUnit,
+        tsIso: new Date(x.tsMs).toISOString(),
+        tsRaw: x.tsRaw,
+        formatted: `${fmtVal} ${displayUnit}`
+      };
+    });
+
+    return {
+      anchorIso: anchor.toISOString(),
+      anchorMs,
+      displayUnit,
+      conversionFactor: CONV_FACTOR,
+      excludedInvalidDates,
+      windows: { d7, d30, all },
+      latest: { bp: latestBp, pulse: latestPulse, glucose: latestGlucose },
+      bp: { latest: latestBp, d7: d7.bp, d30: d30.bp, all: all.bp, n7: d7.nBp, n30: d30.nBp, nAll: all.nBp },
+      pulse: { latest: latestPulse, d7: d7.pulse, d30: d30.pulse, all: all.pulse, n7: d7.nPulse, n30: d30.nPulse, nAll: all.nPulse },
+      glucose: { latest: latestGlucose, d7: d7.glucose, d30: d30.glucose, all: all.glucose, n7: d7.nGlucose, n30: d30.nGlucose, nAll: all.nGlucose, mixedUnits7: d7.mixedGlucoseUnits, mixedUnits30: d30.mixedGlucoseUnits, mixedUnitsAll: all.mixedGlucoseUnits }
+    };
   };
 
   window.classifyBpReading = function(sys, dia, lang) {
@@ -23819,8 +24356,14 @@ function fpLocalDateKey(date) {
     const allLogs = Array.isArray(window.medicalDeductionLogs) ? window.medicalDeductionLogs : [];
     const caseId = String(caseObj?.id || '');
     return allLogs
-      .filter(l => l && (String(l.caseId || '') === caseId || (caseObj?.title && String(l.caseTitleSnapshot || '') === String(caseObj.title))))
-      .sort((a, b) => String(b.deductedAt || b.restoredAt || '').localeCompare(String(a.deductedAt || a.restoredAt || '')));
+      .filter(l => {
+        if (!l || typeof l !== 'object') return false;
+        const lCaseId = String(l.medicalCaseId || l.caseId || '');
+        if (caseId && lCaseId === caseId) return true;
+        if (!lCaseId && caseObj?.title && String(l.medicalCaseTitle || l.caseTitleSnapshot || '') === String(caseObj.title)) return true;
+        return false;
+      })
+      .sort((a, b) => String(a.deductedAt || a.restoredAt || '').localeCompare(String(b.deductedAt || b.restoredAt || '')));
   };
 
   window.buildMedicalReportHtml = function(caseObj, lang, opts = {}) {
@@ -23828,86 +24371,210 @@ function fpLocalDateKey(date) {
     const isRtl = useLang === 'ar';
     const dict = MEDICAL_FILE_I18N[useLang] || MEDICAL_FILE_I18N.en;
     const showMmol = Boolean(opts.showMmol);
-    const visits = Array.isArray(caseObj.visits) ? caseObj.visits : [];
-    const docs = window.getAllDocumentsForMedicalCase(caseObj);
-    const summary = window.computeMedicalReadingsSummary(caseObj);
-    const logs = window.getCaseDeductionLogsForReport(caseObj);
-    const conditions = window.normalizeMedicalConditionTags(caseObj.conditionTags)
-      .map(tag => window.getMedicalConditionLabel(tag, useLang));
-    const specialties = [...new Set(visits.map(v => {
-      const dr = String(v?.doctorName || '').trim();
-      const sp = String(v?.specialty || '').trim();
-      if (dr && sp) return `${dr} (${sp})`;
-      return dr || sp;
-    }).filter(Boolean))];
-    const visitDates = visits.map(v => v?.visitDate).filter(Boolean);
-    const readingDates = summary.all.map(r => String(r.timestamp || '').slice(0, 10)).filter(Boolean);
-    const allDates = [...visitDates, ...readingDates].sort();
-    const dateRange = allDates.length > 0
-      ? (allDates[0] === allDates[allDates.length - 1] ? allDates[0] : `${allDates[0]} → ${allDates[allDates.length - 1]}`)
-      : (caseObj.date || '—');
-    const noteCount = (caseObj.notes ? 1 : 0) + visits.filter(v => v && v.notes).length + summary.all.filter(r => r && r.note).length;
-    const generatedDate = new Date().toISOString().slice(0, 10);
+    const displayUnit = opts.displayUnit === 'mmol/L' || (showMmol && !opts.displayUnit) ? 'mmol/L' : 'mg/dL';
+    const rawAnchor = opts.generatedAt !== undefined ? opts.generatedAt : new Date();
+    const parsedAnchor = rawAnchor instanceof Date ? rawAnchor : new Date(rawAnchor);
+    const anchorDate = Number.isNaN(parsedAnchor.getTime()) ? new Date() : parsedAnchor;
+    const generatedAtIso = anchorDate.toISOString();
+    const generatedAtDisplay = window.formatReadingTimestampShort(generatedAtIso);
 
-    const bpRows = summary.bpList.map(r => {
-      const cls = window.classifyBpReading(r.systolic, r.diastolic, useLang);
-      return `
-        <tr class="border-b border-slate-200">
-          <td class="py-1.5 px-2 whitespace-nowrap tabular-nums" dir="ltr">${window.escapeHtml(window.formatReadingTimestampShort(r.timestamp))}</td>
-          <td class="py-1.5 px-2 font-bold tabular-nums" dir="ltr">${r.systolic}/${r.diastolic} mmHg</td>
-          <td class="py-1.5 px-2 tabular-nums" dir="ltr">${r.pulse !== null ? `${r.pulse} bpm` : '—'}</td>
-          <td class="py-1.5 px-2">${window.escapeHtml(window.getMedicalPostureLabel(r.posture, useLang))}</td>
-          <td class="py-1.5 px-2"><span class="font-semibold ${cls.isOutOfRange ? 'text-rose-700' : 'text-emerald-700'}">${window.escapeHtml(cls.label)}</span></td>
-          <td class="py-1.5 px-2 text-slate-600">${window.escapeHtml(r.note || '—')}</td>
-        </tr>
-      `;
-    }).join('');
+    const allVisits = Array.isArray(caseObj.visits) ? caseObj.visits : [];
+    const casePatientId = String(caseObj.patientId || '').trim();
+    const casePatientName = String(caseObj.patientName || '').trim().toLowerCase();
+    const visits = allVisits
+      .filter(v => {
+        if (!v || typeof v !== 'object') return false;
+        if (v.caseId && caseObj.id && String(v.caseId) !== String(caseObj.id)) return false;
+        if (v.patientId && casePatientId && String(v.patientId) !== casePatientId) return false;
+        if (v.patientName && casePatientName && String(v.patientName).trim().toLowerCase() !== casePatientName) return false;
+        return true;
+      })
+      .slice()
+      .sort((a, b) => `${a.visitDate || ''}T${a.visitTime || '00:00'}`.localeCompare(`${b.visitDate || ''}T${b.visitTime || '00:00'}`));
 
-    const glRows = summary.glucoseAllList.map(r => {
-      const glCls = r.glucoseMgDl !== null ? window.classifyGlucoseReading(r.glucoseMgDl, r.glucoseContext, useLang) : null;
-      const a1cCls = r.hba1cPct !== null ? window.classifyHbA1cReading(r.hba1cPct, useLang) : null;
-      const statusText = [
-        glCls ? glCls.label : '',
-        a1cCls ? `${dict.reportHba1cNotePrefix}: ${a1cCls.label}` : ''
-      ].filter(Boolean).join(' · ') || '—';
-      const isOut = Boolean((glCls && glCls.isOutOfRange) || (a1cCls && a1cCls.isOutOfRange));
-      const valDisplay = r.glucoseMgDl !== null
-        ? `${r.glucoseMgDl} mg/dL${showMmol ? ` (${window.mgDlToMmolL(r.glucoseMgDl)} mmol/L)` : ''}`
-        : '—';
-      return `
-        <tr class="border-b border-slate-200">
-          <td class="py-1.5 px-2 whitespace-nowrap tabular-nums" dir="ltr">${window.escapeHtml(window.formatReadingTimestampShort(r.timestamp))}</td>
-          <td class="py-1.5 px-2 font-bold tabular-nums" dir="ltr">${valDisplay}</td>
-          <td class="py-1.5 px-2">${window.escapeHtml(window.getMedicalGlucoseContextLabel(r.glucoseContext, useLang))}</td>
-          <td class="py-1.5 px-2 tabular-nums" dir="ltr">${r.hba1cPct !== null ? `${r.hba1cPct}%` : '—'}</td>
-          <td class="py-1.5 px-2"><span class="font-semibold ${isOut ? 'text-rose-700' : 'text-emerald-700'}">${window.escapeHtml(statusText)}</span></td>
-          <td class="py-1.5 px-2 text-slate-600">${window.escapeHtml(r.note || '—')}</td>
-        </tr>
-      `;
-    }).join('');
-
-    const activeRxs = [];
-    visits.forEach(v => {
-      (Array.isArray(v?.prescriptions) ? v.prescriptions : []).forEach(rx => {
-        if (!rx) return;
-        activeRxs.push({
-          date: v.visitDate || '—',
-          name: rx.itemNameSnapshot || 'Medication',
-          source: rx.source === 'external_purchase' ? dict.rxSourceExternal : dict.rxSourceHome,
-          qty: rx.source === 'external_purchase' ? '—' : `${window.formatStockQty(rx.stockDeducted ?? rx.quantityDeducted ?? 0)} ${rx.unit || ''}`,
-          status: rx.source === 'external_purchase' ? 'External' : dict.logStatusDeducted,
-          note: rx.dosageInstructions || rx.note || ''
-        });
-      });
+    const visitCounts = window.computeCaseVisitCounts(visits);
+    const rolling = window.computeMedicalVitalsRollingAverages(visits, anchorDate, {
+      displayUnit,
+      caseId: caseObj.id || '',
+      patientId: casePatientId,
+      patientName: casePatientName
     });
+    const docs = window.getAllDocumentsForMedicalCase({ ...caseObj, visits });
+    const summary = window.computeMedicalReadingsSummary({ ...caseObj, visits });
+    const logs = window.getCaseDeductionLogsForReport(caseObj);
+    const statusMap = {
+      active: dict.statusActive,
+      ongoing: dict.statusOngoing,
+      resolved: dict.statusResolved
+    };
+    const statusLabel = statusMap[String(caseObj.status || 'active').toLowerCase()] || dict.statusActive;
+    const createdDateDisplay = caseObj.createdAt ? String(caseObj.createdAt).slice(0, 10) : (caseObj.date || '—');
 
-    const logRows = logs.map(l => {
+    const noReadCell = `— <span class="text-[9.5px] text-slate-500">(${window.escapeHtml(dict.noReadingsLabel)})</span>`;
+    const formatAvgCell = (winObj, n, metricObj) => {
+      if (!n || !metricObj) return noReadCell;
+      return `<span class="font-bold tabular-nums" dir="ltr">${window.escapeHtml(metricObj.formatted)}</span> <span class="text-[10px] text-slate-500 tabular-nums" dir="ltr">(n=${n})</span>`;
+    };
+    const formatRangeCell = (w30, wAll, kind) => {
+      const src = (w30 && w30[kind]) ? w30[kind] : (wAll && wAll[kind] ? wAll[kind] : null);
+      const srcAll = wAll && wAll[kind] ? wAll[kind] : null;
+      if (!src && !srcAll) return '—';
+      const fmtOne = (obj) => {
+        if (!obj) return '—';
+        if (kind === 'bp') return `${obj.minSys}–${obj.maxSys} / ${obj.minDia}–${obj.maxDia} mmHg`;
+        if (kind === 'pulse') return `${obj.min}–${obj.max} bpm`;
+        const mn = displayUnit === 'mmol/L' ? Number(obj.min).toFixed(1) : obj.min;
+        const mx = displayUnit === 'mmol/L' ? Number(obj.max).toFixed(1) : obj.max;
+        return `${mn}–${mx} ${displayUnit}`;
+      };
+      const r30Txt = w30 && w30[kind] ? fmtOne(w30[kind]) : '—';
+      const rAllTxt = srcAll ? fmtOne(srcAll) : '—';
+      if (r30Txt === rAllTxt) return `<span class="tabular-nums" dir="ltr">${window.escapeHtml(r30Txt)}</span>`;
+      return `<span class="tabular-nums" dir="ltr">${window.escapeHtml(r30Txt)} / ${window.escapeHtml(rAllTxt)}</span>`;
+    };
+
+    const bpFlags = (() => {
+      const f = [];
+      if (rolling.latest.bp) {
+        const cls = window.classifyBpReading(rolling.latest.bp.systolic, rolling.latest.bp.diastolic, useLang);
+        if (cls.isOutOfRange) f.push(cls.label);
+      }
+      if (summary.bp.outOfRangeCount > 0) f.push(`${dict.refFlagWord}: ${summary.bp.outOfRangeCount}`);
+      return f.length ? f.map(x => window.escapeHtml(x)).join(' · ') : (rolling.bp.nAll > 0 ? window.escapeHtml(dict.inRefWord) : '—');
+    })();
+
+    const pulseFlags = (() => {
+      if (!rolling.pulse.nAll) return '—';
+      const outOfRange = visits.filter(v => {
+        const p = window.getEffectiveVisitPulse(v);
+        return p !== null && (p < 40 || p > 180);
+      }).length;
+      if (outOfRange > 0) return window.escapeHtml(`${window.getVitalsWarningLabel('pulse_out_of_range', useLang)} (${outOfRange})`);
+      return window.escapeHtml(dict.inRefWord);
+    })();
+
+    const gluFlags = (() => {
+      const f = [];
+      if (rolling.glucose.mixedUnits30 || rolling.glucose.mixedUnits7 || rolling.glucose.mixedUnitsAll) {
+        f.push(dict.reportMixedUnitFlag);
+      }
+      if (summary.glucose.outOfRangeCount > 0) {
+        f.push(`${dict.refFlagWord}: ${summary.glucose.outOfRangeCount}`);
+      }
+      if (f.length > 0) return f.map(x => window.escapeHtml(x)).join(' · ');
+      return rolling.glucose.nAll > 0 ? window.escapeHtml(dict.inRefWord) : '—';
+    })();
+
+    // Section 4: Chronological Vitals Progress rows (visits with BP, pulse, or glucose)
+    const chronoEntries = visits.map((v, vIdx) => {
+      const vt = window.normalizeMedicalVisitType(v.visitType);
+      const explicitPulse = (v.pulse !== undefined && v.pulse !== null && v.pulse !== '' && Number.isFinite(Number(v.pulse)))
+        ? Math.round(Number(v.pulse))
+        : null;
+      const effectivePulse = window.getEffectiveVisitPulse(v);
+      const vitRes = window.validateVisitVitals(v.vitals, explicitPulse !== null ? explicitPulse : undefined);
+      const normV = vitRes.normalized;
+      const hasBp = Boolean(normV && normV.bp && (normV.bp.systolic !== null || normV.bp.diastolic !== null));
+      const hasPulse = effectivePulse !== null;
+      const hasGlu = Boolean(normV && normV.glucose && normV.glucose.value !== null && Number(normV.glucose.value) > 0);
+      if (!hasBp && !hasPulse && !hasGlu) return null;
+
+      const tsRaw = normV?.bp?.recordedAt || normV?.glucose?.recordedAt || normV?.recordedAt || `${v.visitDate || ''}T${v.visitTime || '00:00'}`;
+      const sortMs = Date.parse(tsRaw) || 0;
+      const bpTxt = hasBp ? `${normV.bp.systolic ?? '—'}/${normV.bp.diastolic ?? '—'}` : '—';
+      const pulseTxt = hasPulse ? `${effectivePulse}` : '—';
+      let gluTxt = '—';
+      if (hasGlu) {
+        const gVal = Number(normV.glucose.value);
+        const gUnit = normV.glucose.unit === 'mmol/L' ? 'mmol/L' : 'mg/dL';
+        const gMg = gUnit === 'mmol/L' ? gVal * 18.0182 : gVal;
+        if (displayUnit === 'mmol/L') {
+          gluTxt = `${(gMg / 18.0182).toFixed(1)} mmol/L${gUnit === 'mg/dL' ? ` (${Math.round(gVal)} mg/dL)` : ''}`;
+        } else {
+          gluTxt = `${Math.round(gMg)} mg/dL${gUnit === 'mmol/L' ? ` (${gVal.toFixed(1)} mmol/L)` : ''}`;
+        }
+      }
+      const ctxParts = [];
+      if (hasBp && normV.bp.context) ctxParts.push(window.getBpVitalsContextLabel(normV.bp.context, useLang));
+      if (hasGlu && normV.glucose.context) ctxParts.push(window.getGlucoseVitalsContextLabel(normV.glucose.context, useLang));
+      if (vt === 'home_followup' && ctxParts.length === 0) ctxParts.push(dict.visitTypeHomeFollowup);
+
+      const warnLabels = vitRes.warnings.map(fl => window.getVitalsWarningLabel(fl, useLang));
+      return {
+        sortMs,
+        tsDisplay: window.formatReadingTimestampShort(tsRaw),
+        bpTxt,
+        pulseTxt,
+        gluTxt,
+        ctxDisplay: ctxParts.join(' · ') || '—',
+        warnDisplay: warnLabels.length > 0 ? warnLabels.join('; ') : '—',
+        hasWarnings: warnLabels.length > 0,
+        notes: v.notes || '—',
+        visitIndex: vIdx
+      };
+    }).filter(Boolean).sort((a, b) => a.sortMs - b.sortMs);
+
+    const chronoRowsHtml = chronoEntries.map(row => `
+      <tr class="border-b border-slate-300">
+        <td class="py-1.5 px-2 whitespace-nowrap tabular-nums" dir="ltr">${window.escapeHtml(row.tsDisplay)}</td>
+        <td class="py-1.5 px-2 font-bold tabular-nums" dir="ltr">${window.escapeHtml(row.bpTxt)}</td>
+        <td class="py-1.5 px-2 font-bold tabular-nums" dir="ltr">${window.escapeHtml(row.pulseTxt)}</td>
+        <td class="py-1.5 px-2 font-bold tabular-nums" dir="ltr">${window.escapeHtml(row.gluTxt)}</td>
+        <td class="py-1.5 px-2">${window.escapeHtml(row.ctxDisplay)}</td>
+        <td class="py-1.5 px-2 ${row.hasWarnings ? 'font-bold text-slate-900 underline' : 'text-slate-500'}">${window.escapeHtml(row.warnDisplay)}</td>
+        <td class="py-1.5 px-2 text-slate-700">${window.escapeHtml(row.notes)}</td>
+      </tr>
+    `).join('');
+
+    // Section 5: Complete Visit History in chronological order
+    const visitHistoryRowsHtml = visits.map((v, vIdx) => {
+      const vtMeta = window.getMedicalVisitTypeMeta(v.visitType, useLang);
+      const isHome = vtMeta.value === 'home_followup';
+      const facMeta = window.getMedicalFacilityMeta(v.facilityType);
+      const providerParts = isHome ? [] : [
+        v.doctorName || '',
+        v.specialty || '',
+        facMeta.label || ''
+      ].filter(Boolean);
+      const linkedAttNames = [];
+      (Array.isArray(v.labTests) ? v.labTests : []).forEach(lb => {
+        if (!lb || !Array.isArray(lb.attachmentIds) || !lb.attachmentIds.length) return;
+        const atts = (Array.isArray(v.attachments) ? v.attachments : []).filter(a => a && lb.attachmentIds.includes(a.docId));
+        atts.forEach(a => linkedAttNames.push(`${lb.name}: ${a.fileName || 'Document'}`));
+      });
+      (Array.isArray(v.imagingTests) ? v.imagingTests : []).forEach(im => {
+        if (!im || !Array.isArray(im.attachmentIds) || !im.attachmentIds.length) return;
+        const atts = (Array.isArray(v.attachments) ? v.attachments : []).filter(a => a && im.attachmentIds.includes(a.docId));
+        atts.forEach(a => linkedAttNames.push(`${im.name}: ${a.fileName || 'Document'}`));
+      });
+      const visitAttNames = linkedAttNames.length > 0
+        ? linkedAttNames
+        : (Array.isArray(v.attachments) ? v.attachments.map(a => a?.fileName || 'Document') : []);
+
+      return `
+        <div class="border border-slate-300 rounded-md p-2.5 text-[11px] space-y-1 bg-white" style="break-inside: avoid; page-break-inside: avoid;">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="font-black text-slate-900 tabular-nums">#${vIdx + 1}</span>
+              <span class="px-1.5 py-0.5 rounded border border-slate-800 text-slate-900 text-[10px] font-bold" data-report-visit-type="${window.escapeHtml(vtMeta.value)}">${vtMeta.icon} ${window.escapeHtml(vtMeta.label)}</span>
+              <span class="font-semibold text-slate-700 tabular-nums" dir="ltr">${window.escapeHtml(v.visitDate || '—')}${v.visitTime ? ` ${window.escapeHtml(v.visitTime)}` : ''}</span>
+            </div>
+            ${providerParts.length > 0 ? `<div class="text-[10.5px] font-semibold text-slate-700">${window.escapeHtml(providerParts.join(' · '))}</div>` : ''}
+          </div>
+          ${v.notes ? `<div class="text-slate-800 break-words"><strong>${window.escapeHtml(dict.reportColNotes)}:</strong> ${window.escapeHtml(v.notes)}</div>` : ''}
+          ${visitAttNames.length > 0 ? `<div class="text-[10px] text-slate-600 break-words"><strong>${window.escapeHtml(dict.reportAttachmentsInlineLabel)}:</strong> ${visitAttNames.map(n => window.escapeHtml(n)).join(' · ')}</div>` : ''}
+        </div>
+      `;
+    }).join('');
+
+    // Section 6: Medication / Pharmacy Deduction History
+    const logRowsHtml = logs.map(l => {
       const st = String(l.status || 'deducted').toLowerCase();
       const stLabel = st === 'restored' ? dict.logStatusRestored : (st === 'cancelled' ? dict.logStatusCancelled : dict.logStatusDeducted);
       const q = Number(l.stockDeducted ?? l.quantityDeducted ?? 0);
       const sign = st === 'restored' ? '+' : '-';
       return `
-        <tr class="border-b border-slate-200">
+        <tr class="border-b border-slate-300">
           <td class="py-1.5 px-2 whitespace-nowrap tabular-nums" dir="ltr">${window.escapeHtml(String(l.deductedAt || l.restoredAt || '').slice(0, 10) || '—')}</td>
           <td class="py-1.5 px-2 font-semibold">${window.escapeHtml(l.itemNameSnapshot || 'Medication')}</td>
           <td class="py-1.5 px-2 tabular-nums" dir="ltr">${sign}${window.formatStockQty(q)} ${window.escapeHtml(l.unit || '')}</td>
@@ -23917,118 +24584,138 @@ function fpLocalDateKey(date) {
       `;
     }).join('');
 
-    const rxFallbackRows = logRows ? '' : activeRxs.map(rx => `
-      <tr class="border-b border-slate-200">
-        <td class="py-1.5 px-2 whitespace-nowrap tabular-nums" dir="ltr">${window.escapeHtml(rx.date)}</td>
-        <td class="py-1.5 px-2 font-semibold">${window.escapeHtml(rx.name)}</td>
-        <td class="py-1.5 px-2 tabular-nums" dir="ltr">${window.escapeHtml(rx.qty)}</td>
-        <td class="py-1.5 px-2">${window.escapeHtml(rx.source)}</td>
-        <td class="py-1.5 px-2 text-slate-600">${window.escapeHtml(rx.note || '—')}</td>
-      </tr>
-    `).join('');
-
-    const medsTableBody = logRows || rxFallbackRows;
-    const attachmentNames = docs.map(d => `${d.fileName || 'Document'} (${d.visitDate || '—'})`).slice(0, 12);
-
     return `
-      <div class="space-y-4 text-slate-900" dir="${isRtl ? 'rtl' : 'ltr'}" lang="${useLang}">
-        <header class="border-b-2 border-slate-900 pb-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-          <div class="space-y-0.5">
-            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Forecaster Pro · ${window.escapeHtml(dict.doctorReportTitle)}</div>
-            <h1 class="text-lg sm:text-xl font-black text-slate-900 leading-tight">${window.escapeHtml(caseObj.title || 'Medical Case')}</h1>
-            <div class="text-xs font-semibold text-slate-700">${window.escapeHtml(caseObj.patientName || '—')}${conditions.length > 0 ? ` · ${window.escapeHtml(conditions.join(' · '))}` : ''}</div>
+      <div class="space-y-4 text-slate-900 bg-white" dir="${isRtl ? 'rtl' : 'ltr'}" lang="${useLang}">
+        <!-- 1. Case Header -->
+        <header class="med-report-section border-b-2 border-slate-900 pb-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+          <div class="space-y-0.5 min-w-0">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-600">Forecaster Pro · ${window.escapeHtml(dict.doctorReportTitle)}</div>
+            <h1 class="text-lg sm:text-xl font-black text-slate-900 leading-tight break-words">${window.escapeHtml(caseObj.title || 'Medical Case')}</h1>
+            <div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-800 pt-0.5">
+              <span>${window.escapeHtml(dict.patientLabel)}: <strong>${window.escapeHtml(caseObj.patientName || '—')}</strong></span>
+              <span class="px-1.5 py-0.5 rounded border border-slate-800 text-[10px] font-bold">${window.escapeHtml(statusLabel)}</span>
+            </div>
           </div>
-          <div class="text-[11px] text-slate-600 space-y-0.5 sm:text-end tabular-nums">
+          <div class="text-[10.5px] text-slate-700 space-y-0.5 sm:text-end tabular-nums shrink-0">
             <div><strong>${window.escapeHtml(dict.reportCaseIdLabel)}:</strong> <span dir="ltr">${window.escapeHtml(caseObj.id || '—')}</span></div>
-            <div><strong>${window.escapeHtml(dict.reportDateRangeLabel)}:</strong> <span dir="ltr">${window.escapeHtml(dateRange)}</span></div>
-            <div><strong>${window.escapeHtml(dict.reportGeneratedLabel)}:</strong> <span dir="ltr">${generatedDate}</span></div>
+            <div><strong>${window.escapeHtml(dict.reportCreatedDateLabel)}:</strong> <span dir="ltr">${window.escapeHtml(createdDateDisplay)}</span></div>
+            <div><strong>${window.escapeHtml(dict.reportCutoffLabel)}:</strong> <span dir="ltr">${window.escapeHtml(generatedAtDisplay)} (${window.escapeHtml(generatedAtIso.slice(0, 19))}Z)</span></div>
           </div>
         </header>
 
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] border border-slate-200 rounded-lg p-2.5 bg-slate-50">
-          <div><span class="text-slate-500 font-semibold">${window.escapeHtml(dict.reportSpecialtyLabel)}:</span> <strong class="text-slate-900">${window.escapeHtml(specialties.join(', ') || '—')}</strong></div>
-          <div><span class="text-slate-500 font-semibold">${window.escapeHtml(dict.reportConditionsLabel)}:</span> <strong class="text-slate-900">${window.escapeHtml(conditions.join(', ') || '—')}</strong></div>
-          <div><span class="text-slate-500 font-semibold">${window.escapeHtml(dict.reportAttachmentsLabel)}:</span> <strong class="text-slate-900 tabular-nums">${docs.length} / ${noteCount}</strong></div>
-        </div>
-
-        <p class="text-[10px] text-slate-600 border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white">${window.escapeHtml(dict.infoDisclaimerShort)}</p>
-
-        <section class="med-report-section grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-          <div class="border border-slate-200 rounded-lg p-2.5 bg-white">
-            <div class="text-[10px] font-semibold text-slate-500">${window.escapeHtml(dict.readingTypeBp)} (${dict.latestWord})</div>
-            <div class="text-sm font-black text-slate-900 mt-0.5 tabular-nums" dir="ltr">${summary.bp.latest ? `${summary.bp.latest.systolic}/${summary.bp.latest.diastolic}` : '—'}</div>
-            <div class="text-[10px] text-slate-500 tabular-nums" dir="ltr">${summary.bp.count > 0 ? `${dict.avgWord}: ${summary.bp.avgSys}/${summary.bp.avgDia} · n=${summary.bp.count}` : dict.reportNoData}</div>
-          </div>
-          <div class="border border-slate-200 rounded-lg p-2.5 bg-white">
-            <div class="text-[10px] font-semibold text-slate-500">${window.escapeHtml(dict.readingTypeBp)} (${dict.rangeWord})</div>
-            <div class="text-xs font-bold text-slate-900 mt-1 tabular-nums" dir="ltr">${summary.bp.count > 0 ? `${summary.bp.minSys}–${summary.bp.maxSys} / ${summary.bp.minDia}–${summary.bp.maxDia}` : '—'}</div>
-            <div class="text-[10px] text-slate-500 tabular-nums">${summary.bp.count > 0 ? `${dict.refFlagWord}: ${summary.bp.outOfRangeCount}` : ''}</div>
-          </div>
-          <div class="border border-slate-200 rounded-lg p-2.5 bg-white">
-            <div class="text-[10px] font-semibold text-slate-500">${window.escapeHtml(dict.readingTypeGlucose)} (${dict.latestWord})</div>
-            <div class="text-sm font-black text-slate-900 mt-0.5 tabular-nums" dir="ltr">${summary.glucose.latest ? `${summary.glucose.latest.glucoseMgDl} mg/dL` : '—'}</div>
-            <div class="text-[10px] text-slate-500 tabular-nums" dir="ltr">${summary.glucose.count > 0 ? `${dict.avgWord}: ${summary.glucose.avg} · n=${summary.glucose.count}` : dict.reportNoData}</div>
-          </div>
-          <div class="border border-slate-200 rounded-lg p-2.5 bg-white">
-            <div class="text-[10px] font-semibold text-slate-500">HbA1c / ${window.escapeHtml(dict.readingTypeGlucose)}</div>
-            <div class="text-sm font-black text-slate-900 mt-0.5 tabular-nums" dir="ltr">${summary.hba1c.latest ? `${summary.hba1c.latest.hba1cPct}%` : (summary.glucose.count > 0 ? `${summary.glucose.min}–${summary.glucose.max}` : '—')}</div>
-            <div class="text-[10px] text-slate-500 tabular-nums">${summary.glucose.count > 0 ? `${dict.refFlagWord}: ${summary.glucose.outOfRangeCount}` : ''}</div>
-          </div>
-        </section>
-
-        <section class="med-report-charts-grid grid grid-cols-1 md:grid-cols-2 gap-3">
-          ${window.buildBpTrendSvg(summary.bpList, useLang)}
-          ${window.buildGlucoseTrendSvg(summary.glucoseAllList, useLang, { showMmol })}
-        </section>
-
-        ${summary.bpList.length > 0 ? `
-          <section class="med-report-section space-y-1.5">
-            <h2 class="text-xs font-black text-slate-900 border-b border-slate-300 pb-1">${window.escapeHtml(dict.reportBpTableTitle)} (${summary.bpList.length})</h2>
-            <div class="overflow-x-auto">
-              <table class="w-full text-[10.5px] text-start">
-                <thead class="bg-slate-100 text-slate-700 border-b border-slate-300">
-                  <tr>
-                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.readingTimestampLabel)}</th>
-                    <th class="py-1.5 px-2 text-start font-bold">SYS / DIA</th>
-                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.pulseLabel)}</th>
-                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.postureLabel)}</th>
-                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.statusLabel)}</th>
-                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.readingNoteLabel)}</th>
-                  </tr>
-                </thead>
-                <tbody>${bpRows}</tbody>
-              </table>
-            </div>
-          </section>
-        ` : ''}
-
-        ${summary.glucoseAllList.length > 0 ? `
-          <section class="med-report-section space-y-1.5">
-            <h2 class="text-xs font-black text-slate-900 border-b border-slate-300 pb-1">${window.escapeHtml(dict.reportGlucoseTableTitle)} (${summary.glucoseAllList.length})</h2>
-            <div class="overflow-x-auto">
-              <table class="w-full text-[10.5px] text-start">
-                <thead class="bg-slate-100 text-slate-700 border-b border-slate-300">
-                  <tr>
-                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.readingTimestampLabel)}</th>
-                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.glucoseLabel)}</th>
-                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.glucoseContextLabel)}</th>
-                    <th class="py-1.5 px-2 text-start font-bold">HbA1c</th>
-                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.statusLabel)}</th>
-                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.readingNoteLabel)}</th>
-                  </tr>
-                </thead>
-                <tbody>${glRows}</tbody>
-              </table>
-            </div>
-          </section>
-        ` : ''}
-
+        <!-- 2. Visit Summary Counts (all 5 visit types) -->
         <section class="med-report-section space-y-1.5">
-          <h2 class="text-xs font-black text-slate-900 border-b border-slate-300 pb-1">${window.escapeHtml(dict.reportMedsTableTitle)}</h2>
-          ${medsTableBody ? `
+          <h2 class="text-xs font-black text-slate-900 border-b border-slate-900 pb-1">2. ${window.escapeHtml(dict.reportVisitSummaryTitle)}</h2>
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
+            <div class="border border-slate-300 rounded-md p-2 bg-white">
+              <div class="text-[10px] font-semibold text-slate-600">${window.escapeHtml(dict.visitTypeEmergencyRoom)}</div>
+              <div class="text-base font-black text-slate-900 tabular-nums mt-0.5" data-count-visit-type="emergency_room">${visitCounts.emergency_room}</div>
+            </div>
+            <div class="border border-slate-300 rounded-md p-2 bg-white">
+              <div class="text-[10px] font-semibold text-slate-600">${window.escapeHtml(dict.visitTypeDoctorVisit)}</div>
+              <div class="text-base font-black text-slate-900 tabular-nums mt-0.5" data-count-visit-type="doctor_visit">${visitCounts.doctor_visit}</div>
+            </div>
+            <div class="border border-slate-300 rounded-md p-2 bg-white">
+              <div class="text-[10px] font-semibold text-slate-600">${window.escapeHtml(dict.visitTypeClinic)}</div>
+              <div class="text-base font-black text-slate-900 tabular-nums mt-0.5" data-count-visit-type="clinic">${visitCounts.clinic}</div>
+            </div>
+            <div class="border border-slate-300 rounded-md p-2 bg-white">
+              <div class="text-[10px] font-semibold text-slate-600">${window.escapeHtml(dict.visitTypeOutpatientClinic)}</div>
+              <div class="text-base font-black text-slate-900 tabular-nums mt-0.5" data-count-visit-type="outpatient_clinic">${visitCounts.outpatient_clinic}</div>
+            </div>
+            <div class="border border-slate-900 rounded-md p-2 bg-slate-50 col-span-2 sm:col-span-1">
+              <div class="text-[10px] font-semibold text-slate-700">${window.escapeHtml(dict.visitTypeHomeFollowup)}</div>
+              <div class="text-base font-black text-slate-900 tabular-nums mt-0.5" data-count-visit-type="home_followup">${visitCounts.home_followup}</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Vitals Rolling Averages Summary Table -->
+        <section class="med-report-section space-y-2">
+          <h2 class="text-xs font-black text-slate-900 border-b border-slate-900 pb-1">3. ${window.escapeHtml(dict.reportRollingAveragesTitle)}</h2>
+          <div class="overflow-x-auto">
+            <table class="w-full text-[10.5px] text-start border border-slate-300">
+              <thead class="bg-slate-100 text-slate-900 border-b border-slate-900">
+                <tr>
+                  <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.reportColMetric)}</th>
+                  <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.reportColLatest)}</th>
+                  <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.reportCol7DayAvg)}</th>
+                  <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.reportCol30DayAvg)}</th>
+                  <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.reportColRange)}</th>
+                  <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.reportColFlags)}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="border-b border-slate-300">
+                  <td class="py-1.5 px-2 font-bold">${window.escapeHtml(dict.reportColBpUnit)}</td>
+                  <td class="py-1.5 px-2 tabular-nums" dir="ltr">${rolling.latest.bp ? window.escapeHtml(rolling.latest.bp.formatted) : noReadCell}</td>
+                  <td class="py-1.5 px-2">${formatAvgCell(rolling.windows.d7, rolling.windows.d7.nBp, rolling.windows.d7.bp)}</td>
+                  <td class="py-1.5 px-2">${formatAvgCell(rolling.windows.d30, rolling.windows.d30.nBp, rolling.windows.d30.bp)}</td>
+                  <td class="py-1.5 px-2">${formatRangeCell(rolling.windows.d30, rolling.windows.all, 'bp')}</td>
+                  <td class="py-1.5 px-2 text-slate-800">${bpFlags}</td>
+                </tr>
+                <tr class="border-b border-slate-300">
+                  <td class="py-1.5 px-2 font-bold">${window.escapeHtml(dict.reportColPulseUnit)}</td>
+                  <td class="py-1.5 px-2 tabular-nums" dir="ltr">${rolling.latest.pulse ? window.escapeHtml(rolling.latest.pulse.formatted) : noReadCell}</td>
+                  <td class="py-1.5 px-2">${formatAvgCell(rolling.windows.d7, rolling.windows.d7.nPulse, rolling.windows.d7.pulse)}</td>
+                  <td class="py-1.5 px-2">${formatAvgCell(rolling.windows.d30, rolling.windows.d30.nPulse, rolling.windows.d30.pulse)}</td>
+                  <td class="py-1.5 px-2">${formatRangeCell(rolling.windows.d30, rolling.windows.all, 'pulse')}</td>
+                  <td class="py-1.5 px-2 text-slate-800">${pulseFlags}</td>
+                </tr>
+                <tr>
+                  <td class="py-1.5 px-2 font-bold">${window.escapeHtml(dict.reportColGlucoseUnit)} (${displayUnit})</td>
+                  <td class="py-1.5 px-2 tabular-nums" dir="ltr">${rolling.latest.glucose ? window.escapeHtml(rolling.latest.glucose.formatted) : noReadCell}</td>
+                  <td class="py-1.5 px-2">${formatAvgCell(rolling.windows.d7, rolling.windows.d7.nGlucose, rolling.windows.d7.glucose)}</td>
+                  <td class="py-1.5 px-2">${formatAvgCell(rolling.windows.d30, rolling.windows.d30.nGlucose, rolling.windows.d30.glucose)}</td>
+                  <td class="py-1.5 px-2">${formatRangeCell(rolling.windows.d30, rolling.windows.all, 'glucose')}</td>
+                  <td class="py-1.5 px-2 text-slate-800">${gluFlags}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="text-[9.5px] text-slate-600">${window.escapeHtml(dict.infoDisclaimerShort)}</p>
+          <div class="med-report-charts-grid grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+            ${window.buildBpTrendSvg(summary.bpList, useLang)}
+            ${window.buildGlucoseTrendSvg(summary.glucoseAllList, useLang, { showMmol: displayUnit === 'mmol/L' || showMmol })}
+          </div>
+        </section>
+
+        <!-- 4. Chronological Vitals Progress Table -->
+        <section class="med-report-section space-y-1.5">
+          <h2 class="text-xs font-black text-slate-900 border-b border-slate-900 pb-1">4. ${window.escapeHtml(dict.reportChronoVitalsTitle)} (${chronoEntries.length})</h2>
+          ${chronoEntries.length > 0 ? `
             <div class="overflow-x-auto">
-              <table class="w-full text-[10.5px] text-start">
-                <thead class="bg-slate-100 text-slate-700 border-b border-slate-300">
+              <table class="w-full text-[10.5px] text-start border border-slate-300">
+                <thead class="bg-slate-100 text-slate-900 border-b border-slate-900">
+                  <tr>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.reportColDateTime)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.reportColBpUnit)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.reportColPulseUnit)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.reportColGlucoseUnit)} (${displayUnit})</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.reportColContext)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.reportColWarnings)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.reportColNotes)}</th>
+                  </tr>
+                </thead>
+                <tbody>${chronoRowsHtml}</tbody>
+              </table>
+            </div>
+          ` : `<p class="text-[11px] text-slate-600">${window.escapeHtml(dict.noReadingsLabel)}</p>`}
+        </section>
+
+        <!-- 5. Complete Visit History -->
+        <section class="med-report-section space-y-1.5">
+          <h2 class="text-xs font-black text-slate-900 border-b border-slate-900 pb-1">5. ${window.escapeHtml(dict.reportVisitHistoryTitle)} (${visits.length})</h2>
+          ${visitHistoryRowsHtml ? `<div class="space-y-1.5">${visitHistoryRowsHtml}</div>` : `<p class="text-[11px] text-slate-600">${window.escapeHtml(dict.reportNoData)}</p>`}
+        </section>
+
+        <!-- 6. Medication / Pharmacy Deduction History -->
+        <section class="med-report-section space-y-1.5">
+          <h2 class="text-xs font-black text-slate-900 border-b border-slate-900 pb-1">6. ${window.escapeHtml(dict.reportMedsTableTitle)} (${logs.length})</h2>
+          ${logRowsHtml ? `
+            <div class="overflow-x-auto">
+              <table class="w-full text-[10.5px] text-start border border-slate-300">
+                <thead class="bg-slate-100 text-slate-900 border-b border-slate-900">
                   <tr>
                     <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.visitDateLabel)}</th>
                     <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.selectMedicineLabel)}</th>
@@ -24037,15 +24724,10 @@ function fpLocalDateKey(date) {
                     <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.readingNoteLabel)}</th>
                   </tr>
                 </thead>
-                <tbody>${medsTableBody}</tbody>
+                <tbody>${logRowsHtml}</tbody>
               </table>
             </div>
-          ` : `<p class="text-[11px] text-slate-500">${window.escapeHtml(dict.reportNoData)}</p>`}
-        </section>
-
-        <section class="med-report-section border-t border-slate-200 pt-2.5 text-[10.5px] text-slate-600 space-y-1">
-          <div class="font-bold text-slate-800">${window.escapeHtml(dict.reportAttachmentsLabel)}: ${docs.length} · ${visits.length} ${window.escapeHtml(dict.visitsCountWord)} · ${noteCount} notes</div>
-          ${attachmentNames.length > 0 ? `<div>${attachmentNames.map(n => window.escapeHtml(n)).join(' · ')}${docs.length > 12 ? ` (+${docs.length - 12})` : ''}</div>` : ''}
+          ` : `<p class="text-[11px] text-slate-600">${window.escapeHtml(dict.reportNoDeductions)}</p>`}
         </section>
       </div>
     `;
@@ -24054,36 +24736,29 @@ function fpLocalDateKey(date) {
   window.buildMedicalReportPlainText = function(caseObj, lang, opts = {}) {
     const useLang = lang === 'ar' ? 'ar' : 'en';
     const dict = MEDICAL_FILE_I18N[useLang] || MEDICAL_FILE_I18N.en;
-    const summary = window.computeMedicalReadingsSummary(caseObj);
+    const displayUnit = opts.displayUnit === 'mmol/L' || (opts.showMmol && !opts.displayUnit) ? 'mmol/L' : 'mg/dL';
+    const anchorDate = opts.generatedAt ? new Date(opts.generatedAt) : new Date();
+    const visits = Array.isArray(caseObj.visits) ? caseObj.visits : [];
+    const visitCounts = window.computeCaseVisitCounts(visits);
+    const rolling = window.computeMedicalVitalsRollingAverages(visits, anchorDate, {
+      displayUnit,
+      caseId: caseObj.id || '',
+      patientId: caseObj.patientId || '',
+      patientName: caseObj.patientName || ''
+    });
     const docs = window.getAllDocumentsForMedicalCase(caseObj);
     const lines = [
       `${dict.doctorReportTitle}: ${caseObj.title || 'Medical Case'}`,
       `${dict.patientLabel}: ${caseObj.patientName || '—'}`,
       `${dict.reportCaseIdLabel}: ${caseObj.id || '—'}`,
-      dict.infoDisclaimerShort,
-      ''
+      `${dict.reportCutoffLabel}: ${rolling.anchorIso}`,
+      `${dict.reportVisitSummaryTitle}: ER=${visitCounts.emergency_room}, ${dict.visitTypeDoctorVisit}=${visitCounts.doctor_visit}, ${dict.visitTypeClinic}=${visitCounts.clinic}, ${dict.visitTypeOutpatientClinic}=${visitCounts.outpatient_clinic}, ${dict.visitTypeHomeFollowup}=${visitCounts.home_followup}`,
+      `${dict.reportColBpUnit}: 7d=${rolling.windows.d7.bp ? `${rolling.windows.d7.bp.formatted} (n=${rolling.windows.d7.nBp})` : '—'} | 30d=${rolling.windows.d30.bp ? `${rolling.windows.d30.bp.formatted} (n=${rolling.windows.d30.nBp})` : '—'}`,
+      `${dict.reportColPulseUnit}: 7d=${rolling.windows.d7.pulse ? `${rolling.windows.d7.pulse.formatted} (n=${rolling.windows.d7.nPulse})` : '—'} | 30d=${rolling.windows.d30.pulse ? `${rolling.windows.d30.pulse.formatted} (n=${rolling.windows.d30.nPulse})` : '—'}`,
+      `${dict.reportColGlucoseUnit} (${displayUnit}): 7d=${rolling.windows.d7.glucose ? `${rolling.windows.d7.glucose.formatted} (n=${rolling.windows.d7.nGlucose})` : '—'} | 30d=${rolling.windows.d30.glucose ? `${rolling.windows.d30.glucose.formatted} (n=${rolling.windows.d30.nGlucose})` : '—'}`,
+      `${dict.reportAttachmentsLabel}: ${docs.length}`,
+      dict.infoDisclaimerShort
     ];
-    if (summary.bp.count > 0) {
-      lines.push(`${dict.reportBpTableTitle} (${summary.bp.count}):`);
-      lines.push(`  ${dict.latestWord}: ${summary.bp.latest.systolic}/${summary.bp.latest.diastolic} mmHg | ${dict.avgWord}: ${summary.bp.avgSys}/${summary.bp.avgDia} | ${dict.rangeWord}: ${summary.bp.minSys}-${summary.bp.maxSys}/${summary.bp.minDia}-${summary.bp.maxDia}`);
-      summary.bpList.forEach(r => {
-        lines.push(`  - ${window.formatReadingTimestampShort(r.timestamp)}: ${r.systolic}/${r.diastolic} mmHg${r.pulse !== null ? `, ${r.pulse} bpm` : ''} (${window.getMedicalPostureLabel(r.posture, useLang)})`);
-      });
-      lines.push('');
-    }
-    if (summary.glucoseAllList.length > 0) {
-      lines.push(`${dict.reportGlucoseTableTitle} (${summary.glucoseAllList.length}):`);
-      if (summary.glucose.count > 0) {
-        lines.push(`  ${dict.latestWord}: ${summary.glucose.latest.glucoseMgDl} mg/dL | ${dict.avgWord}: ${summary.glucose.avg} | ${dict.rangeWord}: ${summary.glucose.min}-${summary.glucose.max}`);
-      }
-      summary.glucoseAllList.forEach(r => {
-        const gTxt = r.glucoseMgDl !== null ? `${r.glucoseMgDl} mg/dL${opts.showMmol ? ` (${window.mgDlToMmolL(r.glucoseMgDl)} mmol/L)` : ''}` : '—';
-        const aTxt = r.hba1cPct !== null ? ` | HbA1c ${r.hba1cPct}%` : '';
-        lines.push(`  - ${window.formatReadingTimestampShort(r.timestamp)}: ${gTxt} (${window.getMedicalGlucoseContextLabel(r.glucoseContext, useLang)})${aTxt}`);
-      });
-      lines.push('');
-    }
-    lines.push(`${dict.reportAttachmentsLabel}: ${docs.length}`);
     return lines.join('\n');
   };
 
@@ -24125,9 +24800,10 @@ function fpLocalDateKey(date) {
     if (!c || !card) return;
     const lang = window.getEffectiveMedicalReportLang();
     const showMmol = Boolean(document.getElementById('medreport-mmol-toggle')?.checked);
+    const displayUnit = showMmol ? 'mmol/L' : 'mg/dL';
     card.setAttribute('dir', lang === 'ar' ? 'rtl' : 'ltr');
     card.setAttribute('lang', lang);
-    card.innerHTML = window.buildMedicalReportHtml(c, lang, { showMmol });
+    card.innerHTML = window.buildMedicalReportHtml(c, lang, { showMmol, displayUnit });
     if (sub) sub.textContent = `${c.title || '—'} · ${c.patientName || '—'}`;
   };
 
@@ -24187,8 +24863,9 @@ function fpLocalDateKey(date) {
     if (!c) return;
     const lang = window.getEffectiveMedicalReportLang();
     const showMmol = Boolean(document.getElementById('medreport-mmol-toggle')?.checked);
-    const bodyHtml = window.buildMedicalReportHtml(c, lang, { showMmol });
-    const fullDoc = `<!DOCTYPE html><html lang="${lang}" dir="${lang === 'ar' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${window.escapeHtml(c.title || 'Medical Report')}</title><style>body{font-family:system-ui,-apple-system,sans-serif;color:#0f172a;background:#fff;margin:0;padding:16px}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #cbd5e1;padding:6px 8px;text-align:start;font-size:12px}svg{max-width:100%;height:auto}.med-trend-chart-wrap{max-height:180px}@media print{@page{size:A4;margin:10mm}}</style></head><body>${bodyHtml}</body></html>`;
+    const displayUnit = showMmol ? 'mmol/L' : 'mg/dL';
+    const bodyHtml = window.buildMedicalReportHtml(c, lang, { showMmol, displayUnit });
+    const fullDoc = `<!DOCTYPE html><html lang="${lang}" dir="${lang === 'ar' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${window.escapeHtml(c.title || 'Medical Report')}</title><style>body{font-family:system-ui,-apple-system,sans-serif;color:#0f172a;background:#fff;margin:0;padding:16px;font-variant-numeric:tabular-nums}.tabular-nums{font-variant-numeric:tabular-nums}table{border-collapse:collapse;width:100%}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:start;font-size:11.5px;vertical-align:top}th{background:#f1f5f9;font-weight:700}svg{max-width:100%;height:auto}.med-trend-chart-wrap{max-height:180px}.med-report-section{break-inside:avoid;page-break-inside:avoid}@media print{@page{size:A4;margin:10mm}body{padding:0}button,.no-print{display:none!important}thead{display:table-header-group}th,td{border-color:#94a3b8;color:#000}}</style></head><body>${bodyHtml}</body></html>`;
     const blob = new Blob([fullDoc], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -24209,7 +24886,8 @@ function fpLocalDateKey(date) {
     const t = window.getMedicalI18n();
     const lang = window.getEffectiveMedicalReportLang();
     const showMmol = Boolean(document.getElementById('medreport-mmol-toggle')?.checked);
-    const text = window.buildMedicalReportPlainText(c, lang, { showMmol });
+    const displayUnit = showMmol ? 'mmol/L' : 'mg/dL';
+    const text = window.buildMedicalReportPlainText(c, lang, { showMmol, displayUnit });
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       navigator.clipboard.writeText(text).then(() => {
         if (typeof window.triggerToast === 'function') window.triggerToast(t.reportCopiedToast, 'success');
@@ -24331,12 +25009,14 @@ function fpLocalDateKey(date) {
       if (search) {
         const medsText = (c.medications || []).map(m => `${m.itemNameSnapshot || ''} ${m.note || ''}`).join(' ');
         const visitsText = (c.visits || []).map(v => {
+          const vtMeta = window.getMedicalVisitTypeMeta(v.visitType);
           const facLabel = window.getMedicalFacilityMeta(v.facilityType).label;
           const labsText = (v.labTests || []).map(lb => `${lb.name || ''}`).join(' ');
           const imagingText = (v.imagingTests || []).map(im => `${im.name || ''}`).join(' ');
           const rxText = (v.prescriptions || []).map(rx => `${rx.itemNameSnapshot || ''} ${rx.dosageInstructions || rx.dosageInstruction || ''} ${rx.note || ''}`).join(' ');
-          const vitalsText = v.vitals ? `${v.vitals.bp?.systolic || ''}/${v.vitals.bp?.diastolic || ''} ${v.vitals.bp?.context || ''} ${v.vitals.glucose?.value || ''} ${v.vitals.glucose?.unit || ''} ${v.vitals.glucose?.context || ''}` : '';
-          return `${v.doctorName || ''} ${v.specialty || ''} ${v.facilityType || ''} ${facLabel} ${v.notes || ''} ${v.billing?.insuranceProvider || ''} ${labsText} ${imagingText} ${rxText} ${vitalsText}`;
+          const effPulse = window.getEffectiveVisitPulse(v);
+          const vitalsText = `${v.vitals?.bp?.systolic || ''}/${v.vitals?.bp?.diastolic || ''} ${v.vitals?.bp?.context || ''} ${effPulse !== null ? effPulse : ''} ${v.vitals?.glucose?.value || ''} ${v.vitals?.glucose?.unit || ''} ${v.vitals?.glucose?.context || ''}`;
+          return `${vtMeta.value} ${vtMeta.en} ${vtMeta.ar} ${v.doctorName || ''} ${v.specialty || ''} ${v.facilityType || ''} ${facLabel} ${v.notes || ''} ${v.billing?.insuranceProvider || ''} ${labsText} ${imagingText} ${rxText} ${vitalsText}`;
         }).join(' ');
         const hay = `${c.title || ''} ${c.patientName || ''} ${c.notes || ''} ${medsText} ${visitsText}`.toLowerCase();
         if (!hay.includes(search)) return false;
@@ -24386,6 +25066,7 @@ function fpLocalDateKey(date) {
     container.innerHTML = filtered.map(c => {
       const badge = statusBadge(c.status || 'active');
       const visits = Array.isArray(c.visits) ? c.visits : [];
+      const visitCounts = window.computeCaseVisitCounts(visits);
       const totals = c.totals || window.computeCaseFinancialTotals(visits);
       const allDocs = window.getAllDocumentsForMedicalCase(c);
       const totalLabs = visits.reduce((acc, v) => acc + ((v && Array.isArray(v.labTests)) ? v.labTests.length : 0), 0);
@@ -24396,6 +25077,8 @@ function fpLocalDateKey(date) {
       const hasFinancials = (grossTotal > 0 || coveredTotal > 0 || netTotal > 0);
 
       const visitsHtml = visits.map((v, vIdx) => {
+        const vtMeta = window.getMedicalVisitTypeMeta(v.visitType);
+        const isHomeFollowup = vtMeta.value === 'home_followup';
         const facMeta = window.getMedicalFacilityMeta(v.facilityType);
         const labs = Array.isArray(v.labTests) ? v.labTests : [];
         const imgs = Array.isArray(v.imagingTests) ? v.imagingTests : [];
@@ -24516,23 +25199,34 @@ function fpLocalDateKey(date) {
           </div>
         `;
 
-        const visitVitalsRes = v.vitals ? window.validateVisitVitals(v.vitals) : null;
+        const explicitPulse = (v.pulse !== undefined && v.pulse !== null && v.pulse !== '' && Number.isFinite(Number(v.pulse)))
+          ? Math.round(Number(v.pulse))
+          : null;
+        const effectivePulse = window.getEffectiveVisitPulse(v);
+        const visitVitalsRes = (v.vitals || explicitPulse !== null) ? window.validateVisitVitals(v.vitals, explicitPulse !== null ? explicitPulse : undefined) : null;
         const visitVitals = visitVitalsRes ? visitVitalsRes.normalized : null;
         const visitVitalsWarnings = visitVitalsRes ? visitVitalsRes.warnings : [];
+        const hasAnyBp = Boolean(visitVitals && visitVitals.bp && (visitVitals.bp.systolic !== null || visitVitals.bp.diastolic !== null));
+        const hasAnyGlu = Boolean(visitVitals && visitVitals.glucose && visitVitals.glucose.value !== null);
         const vLang = window.getMedicalLang();
-        const visitVitalsHtml = !visitVitals ? '' : `
+        const visitVitalsHtml = (!hasAnyBp && effectivePulse === null && !hasAnyGlu) ? '' : `
           <div class="p-2 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700 space-y-1.5 text-[11px]">
             <div class="flex flex-wrap items-center justify-between gap-1.5">
               <div class="flex flex-wrap items-center gap-2 min-w-0">
                 <span class="text-[10px] font-extrabold text-slate-600 dark:text-slate-300">🩺 ${window.escapeHtml(t.vitalsSectionTitle)}</span>
-                ${visitVitals.bp ? `
+                ${hasAnyBp ? `
                   <span class="inline-flex flex-wrap items-center gap-1 px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border border-rose-200/80 dark:border-rose-800 text-[10px] font-bold">
-                    <span dir="ltr" class="tabular-nums">${visitVitals.bp.systolic ?? '—'}/${visitVitals.bp.diastolic ?? '—'} mmHg${visitVitals.bp.pulse !== null ? ` · ${visitVitals.bp.pulse} bpm` : ''}</span>
+                    <span dir="ltr" class="tabular-nums">${visitVitals.bp.systolic ?? '—'}/${visitVitals.bp.diastolic ?? '—'} mmHg</span>
                     <span class="opacity-80">(${window.escapeHtml(window.getBpVitalsContextLabel(visitVitals.bp.context, vLang))})</span>
                     ${visitVitals.bp.recordedAt ? `<span dir="ltr" class="opacity-70 text-[9px]">${window.escapeHtml(window.formatReadingTimestampShort(visitVitals.bp.recordedAt))}</span>` : ''}
                   </span>
                 ` : ''}
-                ${visitVitals.glucose ? `
+                ${effectivePulse !== null ? `
+                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border border-amber-200/80 dark:border-amber-800 text-[10px] font-bold">
+                    <span dir="ltr" class="tabular-nums">💓 ${effectivePulse} bpm</span>
+                  </span>
+                ` : ''}
+                ${hasAnyGlu ? `
                   <span class="inline-flex flex-wrap items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 border border-indigo-200/80 dark:border-indigo-800 text-[10px] font-bold">
                     <span dir="ltr" class="tabular-nums">${visitVitals.glucose.value} ${window.escapeHtml(visitVitals.glucose.unit)}${visitVitals.glucose.value > 0 ? ` (${visitVitals.glucose.unit === 'mmol/L' ? `${window.mmolLToMgDl(visitVitals.glucose.value)} mg/dL` : `${window.mgDlToMmolL(visitVitals.glucose.value)} mmol/L`})` : ''}</span>
                     <span class="opacity-80">(${window.escapeHtml(window.getGlucoseVitalsContextLabel(visitVitals.glucose.context, vLang))})</span>
@@ -24542,8 +25236,8 @@ function fpLocalDateKey(date) {
               </div>
               <div class="flex flex-wrap items-center gap-2 shrink-0">
                 <button type="button" onclick="window.editVisitVitalsShortcut('${window.escapeHtml(c.id)}', '${window.escapeHtml(v.visitId)}')" class="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">${window.escapeHtml(t.vitalsEditBtn)}</button>
-                ${visitVitals.bp ? `<button type="button" onclick="window.clearVisitVitalsEntry('${window.escapeHtml(c.id)}', '${window.escapeHtml(v.visitId)}', 'bp')" class="text-[10px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer">${window.escapeHtml(t.vitalsDeleteBpBtn)}</button>` : ''}
-                ${visitVitals.glucose ? `<button type="button" onclick="window.clearVisitVitalsEntry('${window.escapeHtml(c.id)}', '${window.escapeHtml(v.visitId)}', 'glucose')" class="text-[10px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer">${window.escapeHtml(t.vitalsDeleteGlucoseBtn)}</button>` : ''}
+                ${hasAnyBp ? `<button type="button" onclick="window.clearVisitVitalsEntry('${window.escapeHtml(c.id)}', '${window.escapeHtml(v.visitId)}', 'bp')" class="text-[10px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer">${window.escapeHtml(t.vitalsDeleteBpBtn)}</button>` : ''}
+                ${hasAnyGlu ? `<button type="button" onclick="window.clearVisitVitalsEntry('${window.escapeHtml(c.id)}', '${window.escapeHtml(v.visitId)}', 'glucose')" class="text-[10px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer">${window.escapeHtml(t.vitalsDeleteGlucoseBtn)}</button>` : ''}
               </div>
             </div>
             ${visitVitalsWarnings.length > 0 ? `
@@ -24555,23 +25249,26 @@ function fpLocalDateKey(date) {
         `;
 
         return `
-          <div class="p-3 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 space-y-2 min-w-0">
+          <div class="p-3 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 space-y-2 min-w-0" data-visit-type="${window.escapeHtml(vtMeta.value)}">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-1.5 text-[11px] min-w-0">
                 <span class="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-black">#${vIdx + 1}</span>
-                <span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold">${facMeta.icon} ${window.escapeHtml(facMeta.label)}</span>
-                <span class="font-bold text-slate-600 dark:text-slate-300">📅 ${window.escapeHtml(v.visitDate || '—')}${v.visitTime ? ` ${window.escapeHtml(v.visitTime)}` : ''}</span>
+                <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold ${vtMeta.badgeCls}" data-visit-type-badge="${window.escapeHtml(vtMeta.value)}">${vtMeta.icon} ${window.escapeHtml(vtMeta.label)}</span>
+                ${!isHomeFollowup ? `<span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-[10px]">${facMeta.icon} ${window.escapeHtml(facMeta.label)}</span>` : ''}
+                <span class="font-bold text-slate-600 dark:text-slate-300 tabular-nums" dir="ltr">📅 ${window.escapeHtml(v.visitDate || '—')}${v.visitTime ? ` ${window.escapeHtml(v.visitTime)}` : ''}</span>
               </div>
-              <div class="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                ${v.doctorName ? `<span>👨‍⚕️ ${window.escapeHtml(v.doctorName)}</span>` : ''}
-                ${v.specialty ? `<span class="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">${window.escapeHtml(v.specialty)}</span>` : ''}
-              </div>
+              ${!isHomeFollowup ? `
+                <div class="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  ${v.doctorName ? `<span>👨‍⚕️ ${window.escapeHtml(v.doctorName)}</span>` : ''}
+                  ${v.specialty ? `<span class="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">${window.escapeHtml(v.specialty)}</span>` : ''}
+                </div>
+              ` : ''}
             </div>
             ${v.notes ? `<p class="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-900/50 px-2.5 py-1.5 rounded-lg break-words">${window.escapeHtml(v.notes)}</p>` : ''}
             ${visitVitalsHtml}
-            ${renderBillingBadge(v.billing, t.billingSectionTitle)}
-            ${examsHtml}
-            ${rxsHtml}
+            ${!isHomeFollowup ? renderBillingBadge(v.billing, t.billingSectionTitle) : ''}
+            ${!isHomeFollowup ? examsHtml : ''}
+            ${!isHomeFollowup ? rxsHtml : ''}
             ${attsHtml}
           </div>
         `;
@@ -24684,7 +25381,8 @@ function fpLocalDateKey(date) {
               <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
                 <span>👤 ${window.escapeHtml(c.patientName || '—')}</span>
                 <span>· 📅 ${window.escapeHtml(c.latestVisitDate || c.date || '—')}</span>
-                <span>· 🏥 ${visits.length} ${window.escapeHtml(t.visitsCountWord)}</span>
+                <span>· 🏥 ${visitCounts.clinicalTotal} ${window.escapeHtml(t.visitsCountWord)}</span>
+                ${visitCounts.home_followup > 0 ? `<span class="text-emerald-700 dark:text-emerald-300">· 🏠 ${visitCounts.home_followup} ${window.escapeHtml(t.homeFollowupsWord)}</span>` : ''}
                 ${totalLabs > 0 ? `<span>· 🧪 ${totalLabs} ${window.escapeHtml(t.labsCountWord)}</span>` : ''}
                 ${totalImaging > 0 ? `<span>· 🩻 ${totalImaging} ${window.escapeHtml(t.imagingCountWord)}</span>` : ''}
                 ${condLabels.length > 0 ? `<span class="text-slate-700 dark:text-slate-200">· ${window.escapeHtml(condLabels.join(' · '))}</span>` : ''}
@@ -24693,8 +25391,9 @@ function fpLocalDateKey(date) {
             <div class="flex flex-wrap items-center gap-1.5">
               <button type="button" onclick="window.openMedicalReadingModal('${window.escapeHtml(c.id)}', '', 'bp')" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900 text-[11px] font-bold hover:opacity-90 transition cursor-pointer whitespace-nowrap">+ ${window.escapeHtml(t.addReadingBtn)}</button>
               <button type="button" onclick="window.toggleMedicalCaseReadings('${window.escapeHtml(c.id)}')" class="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-bold hover:bg-slate-100 transition cursor-pointer whitespace-nowrap">${window.escapeHtml(t.toggleReadingsBtn)} (${readSummary.all.length})</button>
-              <button type="button" onclick="window.openMedicalReportModal('${window.escapeHtml(c.id)}')" class="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-[11px] font-bold hover:bg-slate-100 transition cursor-pointer whitespace-nowrap">${window.escapeHtml(t.printReportBtn)}</button>
+              <button type="button" onclick="window.openMedicalReportModal('${window.escapeHtml(c.id)}')" class="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-[11px] font-bold hover:bg-slate-100 transition cursor-pointer whitespace-nowrap">🖨️ ${window.escapeHtml(t.printReportBtn)}</button>
               <button type="button" onclick="window.openMedicalDispenseModal('${window.escapeHtml(c.id)}')" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer">💊 ${window.escapeHtml(t.dispenseBtn)}</button>
+              <button type="button" onclick="window.addVisitToMedicalCase('${window.escapeHtml(c.id)}', 'home_followup')" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold hover:bg-emerald-100 transition cursor-pointer whitespace-nowrap">🏠 + ${window.escapeHtml(t.addHomeFollowupBtn)}</button>
               <button type="button" onclick="window.addVisitToMedicalCase('${window.escapeHtml(c.id)}')" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold hover:bg-indigo-100 transition cursor-pointer">+ ${window.escapeHtml(t.addVisitBtn)}</button>
               <button type="button" onclick="window.openMedicalDocumentsModal('${window.escapeHtml(c.id)}')" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[11px] font-bold hover:bg-slate-200 transition cursor-pointer">📂 ${window.escapeHtml(t.viewAllDocsBtn)} (${allDocs.length})</button>
               <button type="button" onclick="window.editMedicalCase('${window.escapeHtml(c.id)}')" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-bold hover:bg-blue-100 transition cursor-pointer">${window.escapeHtml(t.editBtn)}</button>
