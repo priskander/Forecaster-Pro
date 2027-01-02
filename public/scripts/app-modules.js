@@ -89,6 +89,7 @@
         try { window.ForecasterAuth.closeProfileDropdown(); } catch (_) {}
       }
       drawer.classList.remove('hidden');
+      drawer.setAttribute('aria-hidden', 'false');
       if (drawer.style) drawer.style.display = 'flex';
       document.body.classList.add('overflow-hidden');
       try {
@@ -96,10 +97,22 @@
       } catch (e) {}
     } else {
       drawer.classList.add('hidden');
+      drawer.setAttribute('aria-hidden', 'true');
       if (drawer.style) drawer.style.display = 'none';
       document.body.classList.remove('overflow-hidden');
     }
+    document.querySelectorAll('[aria-controls="mobile-more-drawer"]').forEach(btn => {
+      btn.setAttribute('aria-expanded', String(shouldOpen));
+    });
   };
+
+  document.addEventListener('keydown', function(event) {
+    if (event.key !== 'Escape') return;
+    const drawer = document.getElementById('mobile-more-drawer');
+    if (drawer && !drawer.classList.contains('hidden')) {
+      window.toggleMobileDrawer(false);
+    }
+  });
 
   /* -------------------------------------------------------------------------
    * 2. SETTINGS DROPDOWN & SANDBOX CONTROLLER
@@ -462,10 +475,6 @@
     const unread = list.querySelectorAll('.notification-item:not(.notification-read)').length;
     badge.textContent = unread > 99 ? '99+' : String(unread);
     badge.classList.toggle('hidden', unread === 0);
-
-    document.querySelectorAll('.mobile-unread-notif-count').forEach(el => {
-      el.textContent = unread > 99 ? '99+' : String(unread);
-    });
   };
 
   function renderNotificationCenter(alertHTML) {
@@ -477,7 +486,6 @@
       list.innerHTML = '<div class="text-center py-8 text-xs font-semibold text-slate-400">No active notifications.</div>';
       badge.classList.add('hidden');
       badge.textContent = '0';
-      document.querySelectorAll('.mobile-unread-notif-count').forEach(el => el.textContent = '0');
       return;
     }
 
@@ -509,7 +517,6 @@
       list.innerHTML = '<div class="text-center py-8 text-xs font-semibold text-slate-400">All caught up! No active notifications.</div>';
       badge.classList.add('hidden');
       badge.textContent = '0';
-      document.querySelectorAll('.mobile-unread-notif-count').forEach(el => el.textContent = '0');
       return;
     }
 
@@ -535,11 +542,21 @@
         readMeta = `<span class="inline-flex items-center gap-1 text-[9px] text-blue-600 dark:text-blue-400 font-bold"><span class="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse"></span> New Alert</span>`;
       }
 
+      const pendingRoot = temp.querySelector('[data-notif-kind="pending_confirmation"]');
+      const isPendingAlert = Boolean(pendingRoot);
+      const isOverduePending = Boolean(pendingRoot && pendingRoot.getAttribute('data-overdue') === 'true');
+      const unreadBorderCls = isPendingAlert
+        ? (isOverduePending ? 'border-s-4 border-s-rose-500' : 'border-s-4 border-s-amber-500')
+        : 'border-s-4 border-s-blue-500';
+      const pendingTxnAttr = pendingRoot?.getAttribute('data-pending-txn-id')
+        ? ` data-pending-txn-id="${pendingRoot.getAttribute('data-pending-txn-id').replace(/"/g, '&quot;')}"`
+        : '';
+
       return `
-        <div class="notification-item ${isRead ? 'notification-read opacity-65 bg-slate-50/80 dark:bg-slate-700/40' : 'bg-slate-50 dark:bg-slate-700/70 border-l-4 border-blue-500'} p-3 rounded-xl transition hover:shadow-sm cursor-pointer" data-notif-idx="${notifKey}" onclick="reviewNotification(event, this)">
+        <div class="notification-item ${isPendingAlert ? 'notification-pending-item ' : ''}${isRead ? 'notification-read opacity-65 bg-slate-50/80 dark:bg-slate-700/40' : `bg-slate-50 dark:bg-slate-700/70 ${unreadBorderCls}`} p-3 rounded-xl transition hover:shadow-sm cursor-pointer" data-notif-idx="${notifKey}"${pendingTxnAttr} onclick="reviewNotification(event, this)">
           <div class="flex items-center justify-between pb-1 mb-1 border-b border-slate-200/50 dark:border-slate-600/50">
             ${readMeta}
-            <span class="text-[9px] text-slate-400 font-semibold">${isRead ? 'Marked Read' : 'Tap to mark read'}</span>
+            <span class="text-[9px] text-slate-400 font-semibold">${isRead ? 'Marked Read' : (isPendingAlert ? 'Action Required' : 'Tap to mark read')}</span>
           </div>
           ${html}
         </div>
@@ -548,10 +565,6 @@
 
     badge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
     badge.classList.toggle('hidden', unreadCount === 0);
-
-    document.querySelectorAll('.mobile-unread-notif-count').forEach(el => {
-      el.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
-    });
   }
 
   document.addEventListener('click', function(event) {

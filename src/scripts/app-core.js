@@ -926,6 +926,10 @@ function fpLocalDateKey(date) {
     return s !== 'pending' && s !== 'pending_confirmation';
   };
 
+  window.isNotificationHandledItem = function(t) {
+    return Boolean(t && typeof t === 'object' && t.notificationHandled === true);
+  };
+
   window.isLedgerAccountedTransaction = function(t) {
     return window.isSettledTransaction(t) && !t.isHandoffClearing;
   };
@@ -9152,6 +9156,8 @@ function fpLocalDateKey(date) {
 
     txn.status = 'confirmed';
     txn.confirmedAt = new Date().toISOString();
+    txn.notificationHandled = true;
+    txn.notificationHandledAt = txn.confirmedAt;
     txn.amount = isDirectCc ? origCcAmt : nextAmt;
     if (isDirectCc) {
       if (Array.isArray(txn.billSettlements) && txn.billSettlements.length > 0 && ccBalBefore && ccBalBefore.unpaidAmount > 0.005) {
@@ -9184,6 +9190,8 @@ function fpLocalDateKey(date) {
         if (other && other.id !== txn.id && (other.orderGroupId === txn.orderGroupId || other.linkedMainTxnId === txn.id) && other.isOrderFee) {
           other.status = 'confirmed';
           other.confirmedAt = txn.confirmedAt;
+          other.notificationHandled = true;
+          other.notificationHandledAt = txn.confirmedAt;
           other.date = paidDate;
           other.accountId = nextAcc;
           other.paymentMethodId = nextAcc;
@@ -9284,11 +9292,16 @@ function fpLocalDateKey(date) {
     const missedPending = [];
     const allPending = [];
 
+    const handledNotificationIds = new Set();
     allTxns.forEach(t => {
       if (!t) return;
+      if (window.isNotificationHandledItem(t) && window.isSettledTransaction(t)) {
+        if (t.id) handledNotificationIds.add(t.id);
+      }
       const isDirectCc = typeof window.isDirectCreditCharge === 'function' && window.isDirectCreditCharge(t);
       const isUnsettledDirectCc = isDirectCc && t.isStatementSettled === false;
       if (!window.isPendingTransaction(t) && !isUnsettledDirectCc) return;
+      if (window.isNotificationHandledItem(t) && !(isDirectCc && t.isStatementSettled === false)) return;
       allPending.push(t);
       const isSnoozed = Boolean(t.snoozedUntil && String(t.snoozedUntil) > refDate);
 
@@ -9371,7 +9384,8 @@ function fpLocalDateKey(date) {
       withinGraceCc,
       missedPending,
       allPending,
-      actionItems
+      actionItems,
+      handledNotificationIds
     };
   };
 
@@ -9405,16 +9419,24 @@ function fpLocalDateKey(date) {
       return;
     }
     const res = window.evaluatePendingReminders();
-    if (!res.actionItems.length) {
+    const visibleActionItems = (res.actionItems || []).filter(item => {
+      const tx = item && item.txn;
+      if (!tx) return false;
+      if (window.isNotificationHandledItem(tx)) return false;
+      const isDirectCc = typeof window.isDirectCreditCharge === 'function' && window.isDirectCreditCharge(tx);
+      if (!window.isPendingTransaction(tx) && !(isDirectCc && tx.isStatementSettled === false)) return false;
+      return true;
+    });
+    if (!visibleActionItems.length) {
       banner.classList.add('hidden');
       banner.innerHTML = '';
       return;
     }
     const isAr = window.getAppLanguageSafe() === 'ar';
     const canEdit = !(window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit());
-    const hasOverdue = res.overdueCc.length > 0 || res.dueInstallments.some(i => i.overdue);
+    const hasOverdue = visibleActionItems.some(i => i.overdue);
 
-    const rowsHtml = res.actionItems.map(item => {
+    const rowsHtml = visibleActionItems.map(item => {
       const t = item.txn;
       const safeId = window.escapeHtml(t.id);
       const dispAmt = (item.kind === 'credit_card' && item.unpaidAmount !== undefined ? item.unpaidAmount : (parseFloat(t.amount) || 0)).toFixed(2);
@@ -9471,9 +9493,9 @@ function fpLocalDateKey(date) {
     }).join('');
 
     const titleText = isAr
-      ? `تنبيهات العمليات المعلقة (${res.actionItems.length})`
-      : `Pending Confirmations Due (${res.actionItems.length})`;
-    const confirmAllBtn = (canEdit && res.actionItems.length > 1)
+      ? `تنبيهات العمليات المعلقة (${visibleActionItems.length})`
+      : `Pending Confirmations Due (${visibleActionItems.length})`;
+    const confirmAllBtn = (canEdit && visibleActionItems.length > 1)
       ? `<button type="button" onclick="window.confirmAllDuePendingTransactions()" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer transition">${isAr ? 'تأكيد الكل المستحق' : 'Confirm All Due'}</button>`
       : '';
 
@@ -9493,26 +9515,91 @@ function fpLocalDateKey(date) {
     window.ForecasterPrivacy?.applyMasking?.(banner);
   };
 
+  window.settlePendingFromNotification = function(txnId, event) {
+    if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+    const menu = document.getElementById('notification-dropdown');
+    const bell = document.getElementById('notification-bell-btn');
+    if (menu) menu.classList.add('hidden');
+    if (bell) bell.setAttribute('aria-expanded', 'false');
+    window._pendingActionFromNotificationId = txnId || '';
+    if (typeof window.openConfirmPendingModal === 'function') {
+      window.openConfirmPendingModal(txnId);
+    }
+  };
+
+  window.quickConfirmPendingFromNotification = function(txnId, event) {
+    if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+    if (!txnId) return null;
+    const isAr = window.getAppLanguageSafe() === 'ar';
+    const confirmed = window.confirmPendingTransaction(txnId, { fromNotification: true });
+    if (confirmed) {
+      if (typeof window.triggerToast === 'function') {
+        window.triggerToast(
+          isAr
+            ? `تمت تسوية العملية وتحديث السجل (${(parseFloat(confirmed.amount) || 0).toFixed(2)} ج.م).`
+            : `Settled and updated ledger (EGP ${(parseFloat(confirmed.amount) || 0).toFixed(2)}).`,
+          'success'
+        );
+      }
+      if (typeof window.renderAllViews === 'function') window.renderAllViews();
+    }
+    return confirmed;
+  };
+
+  window.snoozePendingFromNotification = function(txnId, days, event) {
+    if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+    if (typeof window.snoozePendingTransaction === 'function') {
+      window.snoozePendingTransaction(txnId, days || 1);
+    }
+  };
+
   window.getPendingDueNotificationCardsHtml = function() {
     const res = window.evaluatePendingReminders();
     const isAr = window.getAppLanguageSafe() === 'ar';
-    return res.actionItems.map(item => {
+    const canEdit = !(window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit());
+    return res.actionItems.filter(item => {
+      const t = item && item.txn;
+      if (!t) return false;
+      const isDirectCc = typeof window.isDirectCreditCharge === 'function' && window.isDirectCreditCharge(t);
+      if (window.isNotificationHandledItem(t) && !(isDirectCc && t.isStatementSettled === false)) return false;
+      return true;
+    }).map(item => {
       const t = item.txn;
+      const safeId = window.escapeHtml(t.id);
       const isOverdue = Boolean(item.overdue);
-      const amt = (item.kind === 'credit_card' && item.unpaidAmount !== undefined ? item.unpaidAmount : (parseFloat(t.amount) || 0)).toFixed(2);
-      const sub = item.kind === 'credit_card'
+      const isCc = item.kind === 'credit_card';
+      const amt = (isCc && item.unpaidAmount !== undefined ? item.unpaidAmount : (parseFloat(t.amount) || 0)).toFixed(2);
+      const sub = isCc
         ? (isOverdue
             ? (isAr ? `متأخر / بعد فترة السماح بـ ${item.overdueBy} يوم (${item.dueDate}) — قد تُطبق فوائد بنكية • ${amt} ج.م` : `Overdue / Past Grace Period by ${item.overdueBy}d (${item.dueDate}) — interest may apply • EGP ${amt}`)
             : (item.dueToday
                 ? (isAr ? `مستحق اليوم (${item.dueDate}) • ${amt} ج.م` : `Due Today (${item.dueDate}) • EGP ${amt}`)
                 : (isAr ? `مستحق خلال ${item.daysRemaining} يوم (${item.dueDate}) • ${amt} ج.م` : `Due in ${item.daysRemaining} days (${item.dueDate}) • EGP ${amt}`)))
         : (isAr ? `قسط مستحق (${item.dueDate}) • ${amt} ج.م` : `Installment due (${item.dueDate}) • EGP ${amt}`);
+      const primaryBtnLabel = isCc
+        ? (isAr ? 'سداد / تسوية' : 'Settle / Pay')
+        : (isAr ? 'دفع / اختيار حساب' : 'Pay / Settle');
+      const quickBtnLabel = isCc
+        ? (isAr ? 'تسوية كاملة' : 'Full Settle')
+        : (isAr ? 'تأكيد الآن' : 'Confirm');
+      const snoozeLabel = isAr ? 'تأجيل 1ي' : 'Snooze 1d';
+      const actionsHtml = canEdit ? `
+        <div class="flex flex-wrap items-center gap-1.5 mt-2 pt-2 border-t ${isOverdue ? 'border-rose-200/70 dark:border-rose-800/70' : 'border-amber-200/70 dark:border-amber-800/70'}">
+          <button type="button" onclick="window.settlePendingFromNotification('${safeId}', event)" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer transition whitespace-nowrap" aria-label="${window.escapeHtml(primaryBtnLabel)}">${window.escapeHtml(primaryBtnLabel)}</button>
+          <button type="button" onclick="window.quickConfirmPendingFromNotification('${safeId}', event)" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer transition whitespace-nowrap" aria-label="${window.escapeHtml(quickBtnLabel)}">${window.escapeHtml(quickBtnLabel)}</button>
+          <button type="button" onclick="window.snoozePendingFromNotification('${safeId}', 1, event)" class="min-h-[34px] px-2 py-1 rounded-lg bg-white/80 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold cursor-pointer transition whitespace-nowrap">${window.escapeHtml(snoozeLabel)}</button>
+        </div>
+      ` : '';
       return `
-        <div class="flex items-start gap-3 p-4 rounded-xl border font-medium ${isOverdue ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-100 dark:border-rose-900 text-rose-800 dark:text-rose-200' : 'bg-amber-50 dark:bg-amber-950/40 border-amber-100 dark:border-amber-900 text-amber-800 dark:text-amber-200'}">
-          <span class="text-lg mt-0.5">${isOverdue ? '🚨' : '⏳'}</span>
-          <div class="min-w-0 flex-1">
-            <h5 class="text-sm font-extrabold truncate">${window.escapeHtml(t.description || t.category)}</h5>
-            <p class="text-xs opacity-90">${window.escapeHtml(sub)}</p>
+        <div data-notif-kind="pending_confirmation" data-pending-txn-id="${safeId}" data-overdue="${isOverdue ? 'true' : 'false'}" class="flex items-start gap-2.5 p-3 rounded-xl border font-medium ${isOverdue ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-200' : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-200'}">
+          <span class="text-base mt-0.5 shrink-0">${isOverdue ? '🚨' : '⏳'}</span>
+          <div class="min-w-0 flex-1 text-start">
+            <div class="flex items-center justify-between gap-2">
+              <h5 class="text-xs font-extrabold truncate">${window.escapeHtml(t.description || t.category)}</h5>
+              <span data-privacy-field="money" dir="ltr" class="text-[11px] font-black font-mono shrink-0">EGP ${amt}</span>
+            </div>
+            <p class="text-[11px] opacity-90 mt-0.5 break-words">${window.escapeHtml(sub)}</p>
+            ${actionsHtml}
           </div>
         </div>
       `;
@@ -9554,6 +9641,7 @@ function fpLocalDateKey(date) {
     }
 
     if (txnId) {
+      const fromNotification = Boolean(window._pendingActionFromNotificationId && window._pendingActionFromNotificationId === txnId);
       const confirmed = window.confirmPendingTransaction(txnId, {
         amount: instRound2(amount),
         date,
@@ -9561,8 +9649,10 @@ function fpLocalDateKey(date) {
         ...(paymentMethod ? { paymentMethod } : {}),
         instaPayFee: fee,
         isCollectionFee: isCollectionSplit,
-        isPartialOrBillSettlement: true
+        isPartialOrBillSettlement: true,
+        fromNotification
       });
+      window._pendingActionFromNotificationId = '';
       window.closeModal();
       if (confirmed && typeof window.triggerToast === 'function') {
         const feeNote = fee > 0 ? (isAr ? ` + رسوم ${fee.toFixed(2)} ج.م` : ` + EGP ${fee.toFixed(2)} ${isCollectionSplit ? 'collection fee' : 'fee'}`) : '';
@@ -13448,6 +13538,7 @@ function fpLocalDateKey(date) {
   window.closeModal = function() {
     window._activeMedicalDocsPreviewCaseId = '';
     window._activeMedicalDocsPreviewAttId = '';
+    window._pendingActionFromNotificationId = '';
     const modal = document.getElementById('custom-modal');
     if (modal) {
       modal.classList.add('hidden');
@@ -16573,9 +16664,9 @@ function fpLocalDateKey(date) {
     if (filterStatus === 'confirmed') {
       records = records.filter(r => r.isTransfer || window.isSettledTransaction(r));
     } else if (filterStatus === 'pending') {
-      records = records.filter(r => !r.isTransfer && window.isPendingTransaction(r));
+      records = records.filter(r => !r.isTransfer && window.isPendingTransaction(r) && !window.isNotificationHandledItem(r));
     } else if (filterStatus === 'overdue') {
-      records = records.filter(r => !r.isTransfer && window.isPendingTransaction(r) && overdueTxnIds.has(r.id));
+      records = records.filter(r => !r.isTransfer && window.isPendingTransaction(r) && !window.isNotificationHandledItem(r) && overdueTxnIds.has(r.id));
     }
     if (filterCat) {
       const cleanFilterCat = window.cleanCategoryLabel ? window.cleanCategoryLabel(filterCat) : filterCat;
@@ -18334,7 +18425,37 @@ function fpLocalDateKey(date) {
       reportRefLegendBp: 'Ref. band 80–120 mmHg',
       reportRefLegendGl: 'Fasting ref. 70–99 mg/dL',
       reportPostMealRef: '2h ref. 140',
-      reportHba1cNotePrefix: 'HbA1c'
+      reportHba1cNotePrefix: 'HbA1c',
+      vitalsSectionTitle: 'Vitals (BP & Glucose)',
+      vitalsLatestTitle: 'Latest Vitals',
+      vitalsBpHeading: 'Blood Pressure',
+      vitalsGlucoseHeading: 'Glucose',
+      vitalsUnitLabel: 'Unit',
+      vitalsRecordedAtLabel: 'Recorded At',
+      vitalsClearBpBtn: 'Clear BP',
+      vitalsClearGlucoseBtn: 'Clear Glucose',
+      vitalsDeleteBpBtn: 'Delete BP',
+      vitalsDeleteGlucoseBtn: 'Delete Glucose',
+      vitalsEditBtn: 'Edit Vitals',
+      vitalsCtxResting: 'Resting',
+      vitalsCtxMorning: 'Morning',
+      vitalsCtxEvening: 'Evening',
+      vitalsCtxClinic: 'Clinic',
+      vitalsCtxPostActivity: 'Post-activity',
+      vitalsGctxFasting: 'Fasting',
+      vitalsGctxPostMeal: 'Post-meal',
+      vitalsGctxRandom: 'Random',
+      vitalsGctxBedtime: 'Bedtime',
+      vitalsSoftWarningNote: 'Soft check only — saving is allowed:',
+      vitalsSavedWithWarningsToast: 'Saved with clinical note warning(s). Please double-check values.',
+      vitalsDeletedToast: 'Visit vitals reading removed.',
+      warn_bp_incomplete_pair: 'Enter both systolic & diastolic',
+      warn_bp_systolic_out_of_range: 'Systolic outside typical range (60–260)',
+      warn_bp_diastolic_out_of_range: 'Diastolic outside typical range (30–180)',
+      warn_bp_systolic_not_above_diastolic: 'Systolic should exceed diastolic',
+      warn_pulse_out_of_range: 'Pulse outside typical range (30–220)',
+      warn_glucose_non_positive: 'Glucose must be greater than 0',
+      warn_glucose_out_of_range: 'Glucose outside typical range (20–800 mg/dL)'
     },
     ar: {
       tabStock: 'مخزون الصيدلية',
@@ -18611,7 +18732,37 @@ function fpLocalDateKey(date) {
       reportRefLegendBp: 'النطاق المرجعي 80–120 mmHg',
       reportRefLegendGl: 'الصائم المرجعي 70–99 mg/dL',
       reportPostMealRef: 'مرجع بعد الأكل 140',
-      reportHba1cNotePrefix: 'HbA1c'
+      reportHba1cNotePrefix: 'HbA1c',
+      vitalsSectionTitle: 'العلامات الحيوية (الضغط والسكر)',
+      vitalsLatestTitle: 'أحدث العلامات الحيوية',
+      vitalsBpHeading: 'ضغط الدم',
+      vitalsGlucoseHeading: 'سكر الدم',
+      vitalsUnitLabel: 'الوحدة',
+      vitalsRecordedAtLabel: 'وقت القياس',
+      vitalsClearBpBtn: 'مسح الضغط',
+      vitalsClearGlucoseBtn: 'مسح السكر',
+      vitalsDeleteBpBtn: 'حذف الضغط',
+      vitalsDeleteGlucoseBtn: 'حذف السكر',
+      vitalsEditBtn: 'تعديل القياسات',
+      vitalsCtxResting: 'راحة',
+      vitalsCtxMorning: 'صباحاً',
+      vitalsCtxEvening: 'مساءً',
+      vitalsCtxClinic: 'بالعيادة',
+      vitalsCtxPostActivity: 'بعد مجهود',
+      vitalsGctxFasting: 'صائم',
+      vitalsGctxPostMeal: 'بعد الأكل',
+      vitalsGctxRandom: 'عشوائي',
+      vitalsGctxBedtime: 'قبل النوم',
+      vitalsSoftWarningNote: 'تنبيه إرشادي غير مانع للحفظ:',
+      vitalsSavedWithWarningsToast: 'تم الحفظ مع تنبيهات مرجعية للمراجعة.',
+      vitalsDeletedToast: 'تم حذف قراءة الزيارة.',
+      warn_bp_incomplete_pair: 'أدخل الانقباضي والانبساطي معاً',
+      warn_bp_systolic_out_of_range: 'الانقباضي خارج النطاق المعتاد (60–260)',
+      warn_bp_diastolic_out_of_range: 'الانبساطي خارج النطاق المعتاد (30–180)',
+      warn_bp_systolic_not_above_diastolic: 'يجب أن يكون الانقباضي أعلى من الانبساطي',
+      warn_pulse_out_of_range: 'النبض خارج النطاق المعتاد (30–220)',
+      warn_glucose_non_positive: 'يجب أن تكون قيمة السكر أكبر من صفر',
+      warn_glucose_out_of_range: 'السكر خارج النطاق المعتاد (20–800 mg/dL)'
     }
   };
 
@@ -19074,6 +19225,249 @@ function fpLocalDateKey(date) {
     return out;
   };
 
+  window.MEDICAL_BP_VITALS_CONTEXTS = ['resting', 'morning', 'evening', 'clinic', 'post_activity'];
+  window.MEDICAL_GLUCOSE_VITALS_CONTEXTS = ['fasting', 'post_meal', 'random', 'bedtime'];
+
+  window.mmolLToMgDl = function(mmol) {
+    const n = Number(mmol);
+    if (!Number.isFinite(n)) return null;
+    return Math.round(n * 18.0182);
+  };
+
+  window.getBpVitalsContextLabel = function(ctx, lang) {
+    const dict = MEDICAL_FILE_I18N[lang || window.getMedicalLang()] || MEDICAL_FILE_I18N.en;
+    const map = {
+      resting: dict.vitalsCtxResting,
+      morning: dict.vitalsCtxMorning,
+      evening: dict.vitalsCtxEvening,
+      clinic: dict.vitalsCtxClinic,
+      post_activity: dict.vitalsCtxPostActivity
+    };
+    return map[String(ctx || 'resting').toLowerCase()] || dict.vitalsCtxResting;
+  };
+
+  window.getGlucoseVitalsContextLabel = function(ctx, lang) {
+    const dict = MEDICAL_FILE_I18N[lang || window.getMedicalLang()] || MEDICAL_FILE_I18N.en;
+    const map = {
+      fasting: dict.vitalsGctxFasting,
+      post_meal: dict.vitalsGctxPostMeal,
+      post_meal_2h: dict.vitalsGctxPostMeal,
+      random: dict.vitalsGctxRandom,
+      bedtime: dict.vitalsGctxBedtime
+    };
+    return map[String(ctx || 'fasting').toLowerCase()] || dict.vitalsGctxFasting;
+  };
+
+  window.getVitalsWarningLabel = function(flag, lang) {
+    const dict = MEDICAL_FILE_I18N[lang || window.getMedicalLang()] || MEDICAL_FILE_I18N.en;
+    return dict['warn_' + flag] || String(flag || '');
+  };
+
+  window.validateVisitVitals = function(rawVitals) {
+    const warnings = [];
+    if (!rawVitals || typeof rawVitals !== 'object') {
+      return { normalized: null, warnings, hasAnyValid: false };
+    }
+
+    const parseOptNum = (v) => {
+      if (v === '' || v === null || v === undefined) return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    };
+
+    const normalizeTs = (rawTs) => {
+      const s = String(rawTs || '').trim();
+      if (!s) return '';
+      if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) return s.slice(0, 16);
+      const parsed = Date.parse(s);
+      return Number.isNaN(parsed) ? s.slice(0, 32) : s;
+    };
+
+    let bp = null;
+    let bpHasValidPair = false;
+    const rawBp = rawVitals.bp;
+    if (rawBp && typeof rawBp === 'object') {
+      const sys = parseOptNum(rawBp.systolic);
+      const dia = parseOptNum(rawBp.diastolic);
+      const pulse = parseOptNum(rawBp.pulse);
+      const hasAnyBp = sys !== null || dia !== null || pulse !== null;
+      if (hasAnyBp) {
+        if ((sys !== null && dia === null) || (sys === null && dia !== null)) {
+          warnings.push('bp_incomplete_pair');
+        }
+        if (sys !== null && (sys < 60 || sys > 260)) {
+          warnings.push('bp_systolic_out_of_range');
+        }
+        if (dia !== null && (dia < 30 || dia > 180)) {
+          warnings.push('bp_diastolic_out_of_range');
+        }
+        if (sys !== null && dia !== null && sys <= dia) {
+          warnings.push('bp_systolic_not_above_diastolic');
+        }
+        if (pulse !== null && (pulse < 30 || pulse > 220)) {
+          warnings.push('pulse_out_of_range');
+        }
+        if (sys !== null && dia !== null) bpHasValidPair = true;
+        const rawCtx = String(rawBp.context || 'resting').trim().toLowerCase();
+        const mappedCtx = (rawCtx === 'seated' || rawCtx === 'standing' || rawCtx === 'supine') ? 'resting' : rawCtx;
+        const context = window.MEDICAL_BP_VITALS_CONTEXTS.includes(mappedCtx) ? mappedCtx : 'resting';
+        bp = {
+          systolic: sys !== null ? Math.round(sys) : null,
+          diastolic: dia !== null ? Math.round(dia) : null,
+          pulse: pulse !== null ? Math.round(pulse) : null,
+          context,
+          recordedAt: normalizeTs(rawBp.recordedAt || rawBp.timestamp || '')
+        };
+      }
+    }
+
+    let glucose = null;
+    let glucoseHasValid = false;
+    const rawGlu = rawVitals.glucose;
+    if (rawGlu && typeof rawGlu === 'object') {
+      const val = parseOptNum(rawGlu.value !== undefined ? rawGlu.value : rawGlu.glucoseMgDl);
+      if (val !== null) {
+        const unit = String(rawGlu.unit || 'mg/dL').trim() === 'mmol/L' ? 'mmol/L' : 'mg/dL';
+        if (val <= 0) {
+          warnings.push('glucose_non_positive');
+        } else {
+          glucoseHasValid = true;
+          const mgDlEq = unit === 'mmol/L' ? val * 18.0182 : val;
+          if (mgDlEq < 20 || mgDlEq > 800) {
+            warnings.push('glucose_out_of_range');
+          }
+        }
+        const rawGctx = String(rawGlu.context || rawGlu.glucoseContext || 'fasting').trim().toLowerCase();
+        const mappedGctx = rawGctx === 'post_meal_2h' ? 'post_meal' : rawGctx;
+        const context = window.MEDICAL_GLUCOSE_VITALS_CONTEXTS.includes(mappedGctx) ? mappedGctx : 'fasting';
+        glucose = {
+          value: unit === 'mmol/L' ? Math.round(val * 10) / 10 : Math.round(val * 10) / 10,
+          unit,
+          context,
+          recordedAt: normalizeTs(rawGlu.recordedAt || rawGlu.timestamp || '')
+        };
+      }
+    }
+
+    const normalized = (bp || glucose) ? { bp, glucose } : null;
+    return { normalized, warnings, hasAnyValid: bpHasValidPair || glucoseHasValid };
+  };
+
+  window.normalizeVisitVitals = function(rawVitals) {
+    return window.validateVisitVitals(rawVitals).normalized;
+  };
+
+  window.updateVisitVitalsUI = function(visitDomId) {
+    const vCard = document.getElementById(visitDomId);
+    if (!vCard) return;
+    const lang = window.getMedicalLang();
+    const sys = vCard.querySelector('.medvisit-vital-bp-sys')?.value ?? '';
+    const dia = vCard.querySelector('.medvisit-vital-bp-dia')?.value ?? '';
+    const pulse = vCard.querySelector('.medvisit-vital-bp-pulse')?.value ?? '';
+    const bpCtx = vCard.querySelector('.medvisit-vital-bp-ctx')?.value || 'resting';
+    const bpTs = vCard.querySelector('.medvisit-vital-bp-ts')?.value || '';
+    const gluVal = vCard.querySelector('.medvisit-vital-glu-val')?.value ?? '';
+    const gluUnit = vCard.querySelector('.medvisit-vital-glu-unit')?.value || 'mg/dL';
+    const gluCtx = vCard.querySelector('.medvisit-vital-glu-ctx')?.value || 'fasting';
+    const gluTs = vCard.querySelector('.medvisit-vital-glu-ts')?.value || '';
+
+    const helperEl = vCard.querySelector('.medvisit-vital-glu-convert');
+    if (helperEl) {
+      const n = Number(gluVal);
+      if (gluVal !== '' && Number.isFinite(n) && n > 0) {
+        helperEl.textContent = gluUnit === 'mmol/L'
+          ? `≈ ${window.mmolLToMgDl(n)} mg/dL`
+          : `≈ ${window.mgDlToMmolL(n)} mmol/L`;
+      } else {
+        helperEl.textContent = '';
+      }
+    }
+
+    const res = window.validateVisitVitals({
+      bp: (sys !== '' || dia !== '' || pulse !== '') ? { systolic: sys, diastolic: dia, pulse, context: bpCtx, recordedAt: bpTs } : null,
+      glucose: gluVal !== '' ? { value: gluVal, unit: gluUnit, context: gluCtx, recordedAt: gluTs } : null
+    });
+
+    const warnBox = vCard.querySelector('.medvisit-vitals-warnings');
+    if (!warnBox) return;
+    if (res.warnings.length === 0) {
+      warnBox.classList.add('hidden');
+      warnBox.innerHTML = '';
+      return;
+    }
+    const dict = MEDICAL_FILE_I18N[lang] || MEDICAL_FILE_I18N.en;
+    warnBox.classList.remove('hidden');
+    warnBox.innerHTML = `
+      <div class="text-[10px] font-bold text-amber-700 dark:text-amber-300 mb-1">${window.escapeHtml(dict.vitalsSoftWarningNote)}</div>
+      <div class="flex flex-wrap gap-1">
+        ${res.warnings.map(flag => `<span data-vital-warning="${window.escapeHtml(flag)}" class="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100/90 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border border-amber-300/80 dark:border-amber-800 text-[10px] font-bold">⚠️ ${window.escapeHtml(window.getVitalsWarningLabel(flag, lang))}</span>`).join('')}
+      </div>
+    `;
+  };
+
+  window.clearVisitVitalsInputs = function(visitDomId, kind) {
+    const vCard = document.getElementById(visitDomId);
+    if (!vCard) return;
+    if (kind === 'bp' || kind === 'all') {
+      ['.medvisit-vital-bp-sys', '.medvisit-vital-bp-dia', '.medvisit-vital-bp-pulse', '.medvisit-vital-bp-ts'].forEach(sel => {
+        const el = vCard.querySelector(sel);
+        if (el) el.value = '';
+      });
+      const ctxEl = vCard.querySelector('.medvisit-vital-bp-ctx');
+      if (ctxEl) ctxEl.value = 'resting';
+    }
+    if (kind === 'glucose' || kind === 'all') {
+      ['.medvisit-vital-glu-val', '.medvisit-vital-glu-ts'].forEach(sel => {
+        const el = vCard.querySelector(sel);
+        if (el) el.value = '';
+      });
+      const unitEl = vCard.querySelector('.medvisit-vital-glu-unit');
+      if (unitEl) unitEl.value = 'mg/dL';
+      const gctxEl = vCard.querySelector('.medvisit-vital-glu-ctx');
+      if (gctxEl) gctxEl.value = 'fasting';
+    }
+    window.updateVisitVitalsUI(visitDomId);
+  };
+
+  window.clearVisitVitalsEntry = function(caseId, visitId, kind) {
+    const t = window.getMedicalI18n();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast(t.viewerBlockedMsg, 'error');
+      return;
+    }
+    const c = (window.medicalCases || []).find(x => x && x.id === caseId);
+    if (!c || !Array.isArray(c.visits)) return;
+    const v = c.visits.find(x => x && x.visitId === visitId);
+    if (!v || !v.vitals) return;
+    if (kind === 'bp') {
+      v.vitals = v.vitals.glucose ? { bp: null, glucose: v.vitals.glucose } : null;
+    } else if (kind === 'glucose') {
+      v.vitals = v.vitals.bp ? { bp: v.vitals.bp, glucose: null } : null;
+    } else {
+      v.vitals = null;
+    }
+    if (!v.vitals) delete v.vitals;
+    c.updatedAt = new Date().toISOString();
+    window.saveMedicalFileDatabases();
+    if (typeof window.triggerToast === 'function') window.triggerToast(t.vitalsDeletedToast, 'info');
+    window.renderMedicalCasesList();
+  };
+
+  window.editVisitVitalsShortcut = function(caseId, visitId) {
+    if (typeof window.editMedicalCase !== 'function') return;
+    window.editMedicalCase(caseId);
+    setTimeout(() => {
+      const blocks = Array.from(document.querySelectorAll('#medcase-visits-builder .medcase-visit-block'));
+      const target = blocks.find(b => _getDomMeta(b, 'visitId') === visitId) || blocks[0];
+      if (!target) return;
+      const details = target.querySelector('.medvisit-vitals-details');
+      if (details) details.open = true;
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const firstInput = target.querySelector('.medvisit-vital-bp-sys');
+      if (firstInput && typeof firstInput.focus === 'function') firstInput.focus();
+    }, 60);
+  };
+
   window.normalizeMedicalReading = function(raw, fallbackVisitId = '') {
     if (!raw || typeof raw !== 'object') return null;
     const type = String(raw.type || '').toLowerCase() === 'glucose' ? 'glucose' : (String(raw.type || '').toLowerCase() === 'bp' ? 'bp' : '');
@@ -19288,6 +19682,7 @@ function fpLocalDateKey(date) {
       };
     }).filter(Boolean);
 
+    const normalizedVitals = window.normalizeVisitVitals(v.vitals);
     return {
       visitId,
       visitDate,
@@ -19301,6 +19696,7 @@ function fpLocalDateKey(date) {
       imagingTests,
       prescriptions,
       attachments,
+      ...(normalizedVitals ? { vitals: normalizedVitals } : {}),
       readings: (Array.isArray(v.readings) ? v.readings : []).map(r => window.normalizeMedicalReading(r, visitId)).filter(Boolean)
     };
   };
@@ -20802,6 +21198,71 @@ function fpLocalDateKey(date) {
         <div class="space-y-1.5 medvisit-rx-list"></div>
       </div>
 
+      <!-- Visit Vitals (Blood Pressure & Glucose) -->
+      <details class="medvisit-vitals-details rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-2 space-y-2"${(v.vitals && (v.vitals.bp || v.vitals.glucose)) ? ' open' : ''}>
+        <summary class="text-[11px] font-extrabold text-slate-700 dark:text-slate-200 cursor-pointer select-none flex items-center justify-between gap-2">
+          <span>🩺 ${window.escapeHtml(t.vitalsSectionTitle)}</span>
+        </summary>
+        <div class="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-700">
+          <!-- Blood Pressure -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-black text-rose-700 dark:text-rose-300">❤️ ${window.escapeHtml(t.vitalsBpHeading)}</span>
+              <button type="button" onclick="window.clearVisitVitalsInputs('${visitDomId}', 'bp')" class="text-[10px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer">${window.escapeHtml(t.vitalsClearBpBtn)}</button>
+            </div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <div class="min-w-0">
+                <label class="block text-[9px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.systolicLabel)}</label>
+                <input type="number" inputmode="numeric" dir="ltr" step="1" value="${v.vitals?.bp?.systolic ?? ''}" placeholder="120" oninput="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-bp-sys w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold tabular-nums"/>
+              </div>
+              <div class="min-w-0">
+                <label class="block text-[9px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.diastolicLabel)}</label>
+                <input type="number" inputmode="numeric" dir="ltr" step="1" value="${v.vitals?.bp?.diastolic ?? ''}" placeholder="80" oninput="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-bp-dia w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold tabular-nums"/>
+              </div>
+              <div class="min-w-0">
+                <label class="block text-[9px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.pulseLabel)}</label>
+                <input type="number" inputmode="numeric" dir="ltr" step="1" value="${v.vitals?.bp?.pulse ?? ''}" placeholder="72" oninput="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-bp-pulse w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold tabular-nums"/>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              <select onchange="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-bp-ctx w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold">
+                ${window.MEDICAL_BP_VITALS_CONTEXTS.map(ctx => `<option value="${ctx}"${(v.vitals?.bp?.context || 'resting') === ctx ? ' selected' : ''}>${window.escapeHtml(window.getBpVitalsContextLabel(ctx, lang))}</option>`).join('')}
+              </select>
+              <input type="datetime-local" dir="ltr" value="${window.escapeHtml((v.vitals?.bp?.recordedAt || '').slice(0, 16))}" onchange="window.updateVisitVitalsUI('${visitDomId}')" aria-label="${window.escapeHtml(t.vitalsRecordedAtLabel)}" class="medvisit-vital-bp-ts w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-semibold"/>
+            </div>
+          </div>
+
+          <!-- Glucose -->
+          <div class="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-700">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-black text-indigo-700 dark:text-indigo-300">🩸 ${window.escapeHtml(t.vitalsGlucoseHeading)} <span class="medvisit-vital-glu-convert font-semibold text-slate-500 dark:text-slate-400 ms-1" dir="ltr"></span></span>
+              <button type="button" onclick="window.clearVisitVitalsInputs('${visitDomId}', 'glucose')" class="text-[10px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer">${window.escapeHtml(t.vitalsClearGlucoseBtn)}</button>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <div class="min-w-0">
+                <label class="block text-[9px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.vitalsGlucoseHeading)}</label>
+                <input type="number" inputmode="decimal" dir="ltr" step="any" value="${v.vitals?.glucose?.value ?? ''}" placeholder="95" oninput="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-glu-val w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold tabular-nums"/>
+              </div>
+              <div class="min-w-0">
+                <label class="block text-[9px] font-bold text-slate-500 mb-0.5">${window.escapeHtml(t.vitalsUnitLabel)}</label>
+                <select onchange="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-glu-unit w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold">
+                  <option value="mg/dL"${(v.vitals?.glucose?.unit || 'mg/dL') === 'mg/dL' ? ' selected' : ''}>mg/dL</option>
+                  <option value="mmol/L"${v.vitals?.glucose?.unit === 'mmol/L' ? ' selected' : ''}>mmol/L</option>
+                </select>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              <select onchange="window.updateVisitVitalsUI('${visitDomId}')" class="medvisit-vital-glu-ctx w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold">
+                ${window.MEDICAL_GLUCOSE_VITALS_CONTEXTS.map(ctx => `<option value="${ctx}"${(v.vitals?.glucose?.context || 'fasting') === ctx ? ' selected' : ''}>${window.escapeHtml(window.getGlucoseVitalsContextLabel(ctx, lang))}</option>`).join('')}
+              </select>
+              <input type="datetime-local" dir="ltr" value="${window.escapeHtml((v.vitals?.glucose?.recordedAt || '').slice(0, 16))}" onchange="window.updateVisitVitalsUI('${visitDomId}')" aria-label="${window.escapeHtml(t.vitalsRecordedAtLabel)}" class="medvisit-vital-glu-ts w-full min-h-[36px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-semibold"/>
+            </div>
+          </div>
+
+          <div class="medvisit-vitals-warnings hidden p-2 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/70" aria-live="polite"></div>
+        </div>
+      </details>
+
       <!-- Attachments -->
       <div class="space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-700">
         <span class="block text-[11px] font-extrabold text-slate-600 dark:text-slate-300">📎 ${window.escapeHtml(t.attachmentsSectionTitle)}</span>
@@ -20829,6 +21290,7 @@ function fpLocalDateKey(date) {
     window.renderDraftVisitAttachmentsList(visitDomId);
     window.refreshVisitExamAttachmentPickers(visitDomId);
     window.updateVisitBillingCalculations(visitDomId);
+    window.updateVisitVitalsUI(visitDomId);
     return card;
   };
 
@@ -21488,13 +21950,19 @@ function fpLocalDateKey(date) {
       });
     }
 
+    const vitalsWarningsCollected = [];
     for (let vIdx = 0; vIdx < rawVisits.length; vIdx++) {
       const rv = rawVisits[vIdx] || {};
       const preservedReadings = Array.isArray(rv.readings)
         ? rv.readings
         : (rv.visitId && existingVisitReadingsMap.has(rv.visitId) ? existingVisitReadingsMap.get(rv.visitId) : []);
+      const vitalsCheck = window.validateVisitVitals(rv.vitals);
+      if (vitalsCheck.warnings.length > 0) {
+        vitalsCheck.warnings.forEach(w => { if (!vitalsWarningsCollected.includes(w)) vitalsWarningsCollected.push(w); });
+      }
       const normV = window.normalizeMedicalVisitRecord({
         ...rv,
+        ...(vitalsCheck.normalized ? { vitals: vitalsCheck.normalized } : {}),
         readings: preservedReadings,
         prescriptions: [] // populated below after dosage validation & stock reconciliation
       }, { date: fallbackDate });
@@ -21819,7 +22287,7 @@ function fpLocalDateKey(date) {
       }
       return { ok: false, code: syncRes.code || 'STORAGE_QUOTA_EXCEEDED', error: syncRes.error || t.quotaExceededMsg };
     }
-    return { ok: true, medicalCase: caseObj, modifiedItemsCount: modifiedPharmacyItems.length };
+    return { ok: true, medicalCase: caseObj, modifiedItemsCount: modifiedPharmacyItems.length, vitalsWarnings: vitalsWarningsCollected };
   };
 
   window.collectMedicalCaseFormPayload = function() {
@@ -21948,6 +22416,26 @@ function fpLocalDateKey(date) {
         ? window._draftVisitAttachments[visitDomId].map(a => ({ ...a }))
         : [];
 
+      const vBpSys = vCard.querySelector('.medvisit-vital-bp-sys')?.value ?? '';
+      const vBpDia = vCard.querySelector('.medvisit-vital-bp-dia')?.value ?? '';
+      const vBpPulse = vCard.querySelector('.medvisit-vital-bp-pulse')?.value ?? '';
+      const vBpCtx = vCard.querySelector('.medvisit-vital-bp-ctx')?.value || 'resting';
+      const vBpTs = vCard.querySelector('.medvisit-vital-bp-ts')?.value || '';
+      const vGluVal = vCard.querySelector('.medvisit-vital-glu-val')?.value ?? '';
+      const vGluUnit = vCard.querySelector('.medvisit-vital-glu-unit')?.value || 'mg/dL';
+      const vGluCtx = vCard.querySelector('.medvisit-vital-glu-ctx')?.value || 'fasting';
+      const vGluTs = vCard.querySelector('.medvisit-vital-glu-ts')?.value || '';
+      const vitalsDraft = (vBpSys !== '' || vBpDia !== '' || vBpPulse !== '' || vGluVal !== '')
+        ? window.validateVisitVitals({
+            bp: (vBpSys !== '' || vBpDia !== '' || vBpPulse !== '')
+              ? { systolic: vBpSys, diastolic: vBpDia, pulse: vBpPulse, context: vBpCtx, recordedAt: vBpTs || `${visitDate}T${visitTime || '09:00'}` }
+              : null,
+            glucose: vGluVal !== ''
+              ? { value: vGluVal, unit: vGluUnit, context: vGluCtx, recordedAt: vGluTs || `${visitDate}T${visitTime || '09:00'}` }
+              : null
+          }).normalized
+        : null;
+
       visits.push({
         visitId,
         visitDate,
@@ -21960,7 +22448,8 @@ function fpLocalDateKey(date) {
         labTests,
         imagingTests,
         prescriptions,
-        attachments
+        attachments,
+        ...(vitalsDraft ? { vitals: vitalsDraft } : {})
       });
     });
 
@@ -22052,7 +22541,9 @@ function fpLocalDateKey(date) {
 
     window.resetMedicalCaseForm();
     if (typeof window.triggerToast === 'function') {
-      window.triggerToast(payload.id ? `${t.updateCaseBtn}: ${res.medicalCase.title}` : `${t.saveCaseBtn}: ${res.medicalCase.title}`, 'success');
+      const hasSoftWarns = Array.isArray(res.vitalsWarnings) && res.vitalsWarnings.length > 0;
+      const baseMsg = payload.id ? `${t.updateCaseBtn}: ${res.medicalCase.title}` : `${t.saveCaseBtn}: ${res.medicalCase.title}`;
+      window.triggerToast(hasSoftWarns ? `${baseMsg} · ${t.vitalsSavedWithWarningsToast}` : baseMsg, hasSoftWarns ? 'info' : 'success');
     }
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
   };
@@ -22785,6 +23276,33 @@ function fpLocalDateKey(date) {
     (Array.isArray(caseObj.visits) ? caseObj.visits : []).forEach((v, vIdx) => {
       if (!v) return;
       (Array.isArray(v.readings) ? v.readings : []).forEach(r => pushItem(r, 'visit', v.visitId || '', vIdx + 1));
+      if (v.vitals && typeof v.vitals === 'object') {
+        const bp = v.vitals.bp;
+        if (bp && Number.isFinite(Number(bp.systolic)) && Number.isFinite(Number(bp.diastolic)) && Number(bp.systolic) > 0 && Number(bp.diastolic) > 0) {
+          pushItem({
+            id: `vv_bp_${v.visitId}`,
+            type: 'bp',
+            visitId: v.visitId,
+            timestamp: bp.recordedAt || `${v.visitDate || fpLocalDateKey()}T${v.visitTime || '09:00'}`,
+            systolic: bp.systolic,
+            diastolic: bp.diastolic,
+            pulse: bp.pulse,
+            posture: bp.context === 'post_activity' ? 'post_activity' : 'resting'
+          }, 'visit_vitals', v.visitId || '', vIdx + 1);
+        }
+        const gl = v.vitals.glucose;
+        if (gl && Number.isFinite(Number(gl.value)) && Number(gl.value) > 0) {
+          const mgDl = gl.unit === 'mmol/L' ? window.mmolLToMgDl(gl.value) : Math.round(Number(gl.value));
+          pushItem({
+            id: `vv_glu_${v.visitId}`,
+            type: 'glucose',
+            visitId: v.visitId,
+            timestamp: gl.recordedAt || `${v.visitDate || fpLocalDateKey()}T${v.visitTime || '09:00'}`,
+            glucoseMgDl: mgDl,
+            glucoseContext: gl.context === 'post_meal' ? 'post_meal_2h' : (gl.context || 'fasting')
+          }, 'visit_vitals', v.visitId || '', vIdx + 1);
+        }
+      }
     });
     const visitNumMap = new Map();
     (Array.isArray(caseObj.visits) ? caseObj.visits : []).forEach((v, idx) => {
@@ -23915,7 +24433,8 @@ function fpLocalDateKey(date) {
           const labsText = (v.labTests || []).map(lb => `${lb.name || ''}`).join(' ');
           const imagingText = (v.imagingTests || []).map(im => `${im.name || ''}`).join(' ');
           const rxText = (v.prescriptions || []).map(rx => `${rx.itemNameSnapshot || ''} ${rx.dosageInstructions || rx.dosageInstruction || ''} ${rx.note || ''}`).join(' ');
-          return `${v.doctorName || ''} ${v.specialty || ''} ${v.facilityType || ''} ${facLabel} ${v.notes || ''} ${v.billing?.insuranceProvider || ''} ${labsText} ${imagingText} ${rxText}`;
+          const vitalsText = v.vitals ? `${v.vitals.bp?.systolic || ''}/${v.vitals.bp?.diastolic || ''} ${v.vitals.bp?.context || ''} ${v.vitals.glucose?.value || ''} ${v.vitals.glucose?.unit || ''} ${v.vitals.glucose?.context || ''}` : '';
+          return `${v.doctorName || ''} ${v.specialty || ''} ${v.facilityType || ''} ${facLabel} ${v.notes || ''} ${v.billing?.insuranceProvider || ''} ${labsText} ${imagingText} ${rxText} ${vitalsText}`;
         }).join(' ');
         const hay = `${c.title || ''} ${c.patientName || ''} ${c.notes || ''} ${medsText} ${visitsText}`.toLowerCase();
         if (!hay.includes(search)) return false;
@@ -24095,6 +24614,44 @@ function fpLocalDateKey(date) {
           </div>
         `;
 
+        const visitVitalsRes = v.vitals ? window.validateVisitVitals(v.vitals) : null;
+        const visitVitals = visitVitalsRes ? visitVitalsRes.normalized : null;
+        const visitVitalsWarnings = visitVitalsRes ? visitVitalsRes.warnings : [];
+        const vLang = window.getMedicalLang();
+        const visitVitalsHtml = !visitVitals ? '' : `
+          <div class="p-2 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700 space-y-1.5 text-[11px]">
+            <div class="flex flex-wrap items-center justify-between gap-1.5">
+              <div class="flex flex-wrap items-center gap-2 min-w-0">
+                <span class="text-[10px] font-extrabold text-slate-600 dark:text-slate-300">🩺 ${window.escapeHtml(t.vitalsSectionTitle)}</span>
+                ${visitVitals.bp ? `
+                  <span class="inline-flex flex-wrap items-center gap-1 px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border border-rose-200/80 dark:border-rose-800 text-[10px] font-bold">
+                    <span dir="ltr" class="tabular-nums">${visitVitals.bp.systolic ?? '—'}/${visitVitals.bp.diastolic ?? '—'} mmHg${visitVitals.bp.pulse !== null ? ` · ${visitVitals.bp.pulse} bpm` : ''}</span>
+                    <span class="opacity-80">(${window.escapeHtml(window.getBpVitalsContextLabel(visitVitals.bp.context, vLang))})</span>
+                    ${visitVitals.bp.recordedAt ? `<span dir="ltr" class="opacity-70 text-[9px]">${window.escapeHtml(window.formatReadingTimestampShort(visitVitals.bp.recordedAt))}</span>` : ''}
+                  </span>
+                ` : ''}
+                ${visitVitals.glucose ? `
+                  <span class="inline-flex flex-wrap items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 border border-indigo-200/80 dark:border-indigo-800 text-[10px] font-bold">
+                    <span dir="ltr" class="tabular-nums">${visitVitals.glucose.value} ${window.escapeHtml(visitVitals.glucose.unit)}${visitVitals.glucose.value > 0 ? ` (${visitVitals.glucose.unit === 'mmol/L' ? `${window.mmolLToMgDl(visitVitals.glucose.value)} mg/dL` : `${window.mgDlToMmolL(visitVitals.glucose.value)} mmol/L`})` : ''}</span>
+                    <span class="opacity-80">(${window.escapeHtml(window.getGlucoseVitalsContextLabel(visitVitals.glucose.context, vLang))})</span>
+                    ${visitVitals.glucose.recordedAt ? `<span dir="ltr" class="opacity-70 text-[9px]">${window.escapeHtml(window.formatReadingTimestampShort(visitVitals.glucose.recordedAt))}</span>` : ''}
+                  </span>
+                ` : ''}
+              </div>
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <button type="button" onclick="window.editVisitVitalsShortcut('${window.escapeHtml(c.id)}', '${window.escapeHtml(v.visitId)}')" class="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">${window.escapeHtml(t.vitalsEditBtn)}</button>
+                ${visitVitals.bp ? `<button type="button" onclick="window.clearVisitVitalsEntry('${window.escapeHtml(c.id)}', '${window.escapeHtml(v.visitId)}', 'bp')" class="text-[10px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer">${window.escapeHtml(t.vitalsDeleteBpBtn)}</button>` : ''}
+                ${visitVitals.glucose ? `<button type="button" onclick="window.clearVisitVitalsEntry('${window.escapeHtml(c.id)}', '${window.escapeHtml(v.visitId)}', 'glucose')" class="text-[10px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer">${window.escapeHtml(t.vitalsDeleteGlucoseBtn)}</button>` : ''}
+              </div>
+            </div>
+            ${visitVitalsWarnings.length > 0 ? `
+              <div class="flex flex-wrap gap-1 pt-0.5">
+                ${visitVitalsWarnings.map(flag => `<span data-vital-warning="${window.escapeHtml(flag)}" class="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100/90 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border border-amber-300/80 dark:border-amber-800 text-[9px] font-bold">⚠️ ${window.escapeHtml(window.getVitalsWarningLabel(flag, vLang))}</span>`).join('')}
+              </div>
+            ` : ''}
+          </div>
+        `;
+
         return `
           <div class="p-3 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 space-y-2 min-w-0">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -24109,6 +24666,7 @@ function fpLocalDateKey(date) {
               </div>
             </div>
             ${v.notes ? `<p class="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-900/50 px-2.5 py-1.5 rounded-lg break-words">${window.escapeHtml(v.notes)}</p>` : ''}
+            ${visitVitalsHtml}
             ${renderBillingBadge(v.billing, t.billingSectionTitle)}
             ${examsHtml}
             ${rxsHtml}
@@ -24131,7 +24689,7 @@ function fpLocalDateKey(date) {
           ${readSummary.bp.count > 0 ? `
             <div class="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
               <div class="min-w-0">
-                <span class="font-bold text-slate-600 dark:text-slate-300">${window.escapeHtml(t.readingTypeBp)}:</span>
+                <span class="font-bold text-slate-600 dark:text-slate-300">${window.escapeHtml(t.vitalsLatestTitle)} · ${window.escapeHtml(t.readingTypeBp)}:</span>
                 <span class="font-black text-slate-900 dark:text-white tabular-nums" dir="ltr">${readSummary.bp.latest.systolic}/${readSummary.bp.latest.diastolic} mmHg</span>
                 <span class="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums" dir="ltr"> · ${t.avgWord} ${readSummary.bp.avgSys}/${readSummary.bp.avgDia} · n=${readSummary.bp.count}</span>
               </div>
@@ -24141,8 +24699,8 @@ function fpLocalDateKey(date) {
           ${(readSummary.glucose.count > 0 || readSummary.hba1c.count > 0) ? `
             <div class="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
               <div class="min-w-0">
-                <span class="font-bold text-slate-600 dark:text-slate-300">${window.escapeHtml(t.readingTypeGlucose)}:</span>
-                ${readSummary.glucose.latest ? `<span class="font-black text-slate-900 dark:text-white tabular-nums" dir="ltr">${readSummary.glucose.latest.glucoseMgDl} mg/dL</span>` : ''}
+                <span class="font-bold text-slate-600 dark:text-slate-300">${window.escapeHtml(t.vitalsLatestTitle)} · ${window.escapeHtml(t.readingTypeGlucose)}:</span>
+                ${readSummary.glucose.latest ? `<span class="font-black text-slate-900 dark:text-white tabular-nums" dir="ltr">${readSummary.glucose.latest.glucoseMgDl} mg/dL (${window.mgDlToMmolL(readSummary.glucose.latest.glucoseMgDl)} mmol/L)</span>` : ''}
                 ${readSummary.hba1c.latest ? `<span class="font-bold text-slate-700 dark:text-slate-200 tabular-nums" dir="ltr"> · HbA1c ${readSummary.hba1c.latest.hba1cPct}%</span>` : ''}
                 ${readSummary.glucose.count > 0 ? `<span class="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums" dir="ltr"> · ${t.avgWord} ${readSummary.glucose.avg} · n=${readSummary.glucose.count}</span>` : ''}
               </div>

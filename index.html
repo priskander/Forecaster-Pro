@@ -1588,11 +1588,10 @@
             <h2 class="text-base font-bold text-slate-900 dark:text-white mb-4 flex items-center gap-2" id="stock-entry-title"><span>📦</span> Log New Stock Item</h2>
             <div>
               <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Stock Module</label>
-              <div class="grid grid-cols-2 gap-2">
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <button class="btn-switch-inventory py-2 px-3 border-2 border-blue-600 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" id="stock-module-btn" onclick="setStockPharmacyModule('inventory')" type="button">📦 Inventory</button>
                 <button class="btn-switch-pharmacy py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" id="pharmacy-module-btn" onclick="setStockPharmacyModule('pharmacy')" type="button">💊 Pharmacy</button>
-                <button class="btn-switch-medical py-2 px-3 border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" id="stock-medical-cases-btn" onclick="switchView('medical')" type="button">🩺 <span data-med-i18n="tabMedicalCases">Medical Cases</span></button>
-                <button class="btn-switch-spareparts py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" id="spare-parts-module-btn" onclick="setStockPharmacyModule('spareparts')" type="button">🧰 Spare Parts</button>
+                <button class="btn-switch-spareparts col-span-2 sm:col-span-1 py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" id="spare-parts-module-btn" onclick="setStockPharmacyModule('spareparts')" type="button">🧰 Spare Parts</button>
               </div>
             </div>
             <form class="space-y-4" id="stock-form" onsubmit="handleInventoryRegister(event)">
@@ -2105,11 +2104,10 @@
           <h2 class="text-base font-bold text-slate-900 dark:text-white mb-4 flex items-center gap-2"><span>🧰</span> Log Spare Part</h2>
           <div>
             <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Stock Module</label>
-            <div class="grid grid-cols-2 gap-2">
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
               <button class="btn-switch-inventory py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('inventory')" type="button">📦 Inventory</button>
               <button class="btn-switch-pharmacy py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('pharmacy')" type="button">💊 Pharmacy</button>
-              <button class="btn-switch-medical py-2 px-3 border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="switchView('medical')" type="button">🩺 <span data-med-i18n="tabMedicalCases">Medical Cases</span></button>
-              <button class="btn-switch-spareparts py-2 px-3 border-2 border-blue-600 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('spareparts')" type="button">🧰 Spare Parts</button>
+              <button class="btn-switch-spareparts col-span-2 sm:col-span-1 py-2 px-3 border-2 border-blue-600 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('spareparts')" type="button">🧰 Spare Parts</button>
             </div>
           </div>
           <form class="space-y-4" id="spareparts-form" onsubmit="handleSparePartRegister(event)">
@@ -3447,44 +3445,14 @@
   </button>
 
   <!-- =================== MOBILE "MORE" DRAWER =================== -->
-  <div id="mobile-more-drawer" class="hidden md:hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex flex-col justify-end" style="display: none;" onclick="if (event.target === this) window.toggleMobileDrawer(false)">
+  <div id="mobile-more-drawer" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="mobile-more-drawer-title" class="hidden md:hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex flex-col justify-end" style="display: none;" onclick="if (event.target === this) window.toggleMobileDrawer(false)">
     <div class="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 rounded-t-3xl p-6 space-y-4 max-h-[85vh] overflow-y-auto pb-safe">
       <div class="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-        <h3 class="font-extrabold text-base text-slate-900 dark:text-white flex items-center gap-2">
+        <h3 id="mobile-more-drawer-title" class="font-extrabold text-base text-slate-900 dark:text-white flex items-center gap-2">
           <span>⚡</span> Quick Navigation &amp; Tools
         </h3>
-        <button type="button" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-2xl leading-none cursor-pointer" onclick="window.toggleMobileDrawer(false)">&times;</button>
+        <button type="button" aria-label="Close quick navigation menu" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-2xl leading-none cursor-pointer" onclick="window.toggleMobileDrawer(false)">&times;</button>
       </div>
-
-      <!-- Direct Responsive Settings Modal Launch -->
-      <button type="button" class="w-full min-h-[48px] p-3 bg-gradient-to-r from-slate-900 to-slate-800 dark:from-slate-800 dark:to-slate-700 text-white rounded-2xl text-left flex items-center justify-between shadow-sm cursor-pointer transition" onclick="window.toggleMobileDrawer(false); window.ForecasterSettings?.openModal('general')">
-        <span class="flex items-center gap-2.5 text-xs font-extrabold">
-          <span class="text-base">⚙️</span> Open Settings &amp; Preferences
-        </span>
-        <span class="text-xs font-bold opacity-85">&rarr;</span>
-      </button>
-
-      <!-- Quick Theme Bar -->
-      <div class="pb-1">
-        <button type="button" class="w-full min-h-[48px] p-3 bg-slate-50 dark:bg-slate-800 rounded-xl text-left flex items-center justify-between border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer" onclick="toggleDarkMode()">
-          <span class="flex items-center gap-2">
-            <span class="moon-icon">🌙</span><span class="sun-icon hidden">☀️</span>
-            <span>Theme Mode</span>
-          </span>
-          <span class="text-[10px] text-slate-400 font-normal">Switch</span>
-        </button>
-      </div>
-
-      <!-- Quick Notifications Action in Drawer -->
-      <button type="button" class="w-full p-3 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950/40 dark:to-indigo-950/40 rounded-2xl text-left flex items-center justify-between border border-blue-200/80 dark:border-blue-800/60 hover:bg-blue-100/60 dark:hover:bg-blue-900/40 cursor-pointer transition" onclick="toggleNotificationCenter(event); window.toggleMobileDrawer(false)">
-        <span class="flex items-center gap-2.5 text-xs font-black text-slate-900 dark:text-white">
-          <span class="text-base">🔔</span> Notification Center
-        </span>
-        <div class="flex items-center gap-2">
-          <span class="mobile-unread-notif-count px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black">0</span>
-          <span class="text-xs text-blue-600 dark:text-blue-400 font-bold">&rarr;</span>
-        </div>
-      </button>
 
       <!-- Main Modules Navigation Grid -->
       <div class="grid grid-cols-2 gap-2.5 text-xs font-bold">

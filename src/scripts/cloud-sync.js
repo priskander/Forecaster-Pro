@@ -1013,6 +1013,7 @@
         window.stockData = parseArr('pro_stock', snapData.stockData);
         window.pharmacyData = parseArr('pro_pharmacy', snapData.pharmacyData);
         window.medicalCases = parseArr('pro_medical_cases_v1', snapData.medicalCases);
+        if (typeof window.normalizeAllMedicalCases === 'function') window.normalizeAllMedicalCases();
         window.medicalDeductionLogs = parseArr('pro_medical_deduction_logs_v1', snapData.medicalDeductionLogs);
         window.medicalFamilyMembers = parseArr('pro_family_members_v1', snapData.medicalFamilyMembers);
 

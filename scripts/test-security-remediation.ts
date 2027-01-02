@@ -7240,16 +7240,53 @@ async function runSecurityTestSuite() {
       `desktopOpened=${desktopOpened} rootOk=${checkCssOrderAndMarkup(rootHtml)} pubOk=${checkCssOrderAndMarkup(pubHtml)} pwa=${pwaSwFlagsOk}`
     );
 
-    // 18.8: Medical Cases restored directly in Stock/Pharmacy view with i18n integrity
-    const countMedicalSwitchers = (html: string) => (html.match(/class="[^"]*btn-switch-medical[^"]*"/g) || []).length;
-    const medHtmlValid =
-      countMedicalSwitchers(rootHtml) >= 3 &&
-      countMedicalSwitchers(pubHtml) >= 3 &&
-      rootHtml.includes('id="pharmacy-medical-subpanel"') &&
-      pubHtml.includes('id="pharmacy-medical-subpanel"');
+    // 18.8: Medical Cases links belong strictly to Pharmacy (absent from Stock & Spare Parts)
+    const countClassInSlice = (slice: string, cls: string) =>
+      (slice.match(new RegExp(`class="[^"]*\\b${cls}\\b[^"]*"`, 'g')) || []).length;
+    const extractPanelSlice = (html: string, startId: string, endMarkers: string[]) => {
+      const startMarker = `id="${startId}"`;
+      const startIdx = html.indexOf(startMarker);
+      if (startIdx === -1) return '';
+      let endIdx = html.length;
+      for (const m of endMarkers) {
+        const idx = html.indexOf(m, startIdx + startMarker.length);
+        if (idx !== -1 && idx < endIdx) endIdx = idx;
+      }
+      return html.slice(startIdx, endIdx);
+    };
+    const assertMedicalUiLinksScopedToPharmacy = (htmlByRoot: Record<string, string>) => {
+      const roots = Object.entries(htmlByRoot);
+      assert(roots.length > 0, 'MedicalUi 18.8: expected at least one HTML root (src/public)');
+      for (const [rootLabel, html] of roots) {
+        const stockSlice = extractPanelSlice(html, 'stock-module-panel', ['id="pharmacy-module-panel"']);
+        const pharmacySlice = extractPanelSlice(html, 'pharmacy-module-panel', ['id="spareparts-module-panel"', 'id="view-medical"']);
+        const pharmacyStockSlice = extractPanelSlice(html, 'pharmacy-stock-subpanel', ['id="pharmacy-history-subpanel"', 'id="spareparts-module-panel"']);
+        const sparePartsSlice = extractPanelSlice(html, 'spareparts-module-panel', ['id="view-medical"', 'id="view-rentals"']);
+
+        assert(pharmacySlice.length > 0, `${rootLabel}: missing #pharmacy-module-panel`);
+        assert(html.includes('id="pharm-subtab-btn-medical"'), `${rootLabel}: missing #pharm-subtab-btn-medical`);
+        assert(html.includes('id="pharmacy-medical-subpanel"'), `${rootLabel}: missing #pharmacy-medical-subpanel`);
+        assert(!html.includes('id="stock-medical-cases-btn"'), `${rootLabel}: legacy #stock-medical-cases-btn must be removed`);
+        assert(countClassInSlice(stockSlice, 'btn-switch-medical') === 0, `${rootLabel}: #stock-module-panel must not contain .btn-switch-medical`);
+        assert(countClassInSlice(sparePartsSlice, 'btn-switch-medical') === 0, `${rootLabel}: #spareparts-module-panel must not contain .btn-switch-medical`);
+
+        const pharmacySwitchCount = countClassInSlice(pharmacySlice, 'btn-switch-medical');
+        const pharmacyStockSwitchCount = countClassInSlice(pharmacyStockSlice, 'btn-switch-medical');
+        const totalSwitchCount = countClassInSlice(html, 'btn-switch-medical');
+        assert(pharmacySwitchCount >= 1, `${rootLabel}: #pharmacy-module-panel must retain at least one .btn-switch-medical link`);
+        assert(pharmacyStockSwitchCount >= 1, `${rootLabel}: #pharmacy-stock-subpanel must retain the Medical Cases .btn-switch-medical link`);
+        assert(
+          totalSwitchCount === pharmacySwitchCount,
+          `${rootLabel}: found ${totalSwitchCount - pharmacySwitchCount} .btn-switch-medical element(s) outside #pharmacy-module-panel`
+        );
+      }
+    };
+    assertMedicalUiLinksScopedToPharmacy({ 'index.html': rootHtml, 'public/index.html': pubHtml });
+
     const appCoreCode = fs.readFileSync(path.resolve(process.cwd(), 'src/scripts/app-core.js'), 'utf-8');
     const medUiDom = createMockDomEnv();
     const viewStockEl = medUiDom.getOrCreateEl('view-stock', 'section');
+    const viewMedEl = medUiDom.getOrCreateEl('view-medical', 'div');
     const stockPanelEl = medUiDom.getOrCreateEl('stock-module-panel', 'div');
     const pharmPanelEl = medUiDom.getOrCreateEl('pharmacy-module-panel', 'div');
     const sparePanelEl = medUiDom.getOrCreateEl('spareparts-module-panel', 'div');
@@ -7258,31 +7295,50 @@ async function runSecurityTestSuite() {
     const pharmHistSub = medUiDom.getOrCreateEl('pharmacy-history-subpanel', 'div');
     const btnMedSwitch = medUiDom.getOrCreateEl('btn-switch-med-mock', 'button');
     (medUiDom.sandbox.document as any).querySelectorAll = (sel: string) => (sel === '.btn-switch-medical' ? [btnMedSwitch] : []);
-    medUiDom.sandbox.window.switchView = (v: string) => { if (v === 'stock') viewStockEl.classList.remove('hidden'); };
+    let switchedToMedical = false;
     medUiDom.sandbox.window.renderPharmacyStock = () => {};
     medUiDom.sandbox.window.renderMedicalCasesList = () => {};
     medUiDom.sandbox.window.updateMedicalI18nLabels = () => {};
     vm.runInNewContext(appCoreCode, medUiDom.sandbox);
-    medUiDom.sandbox.window.setStockPharmacyModule('medical', { skipSync: true });
-    const medOpened =
+    const realSwitchView = medUiDom.sandbox.window.switchView;
+    medUiDom.sandbox.window.switchView = (v: string, el?: any) => {
+      if (v === 'medical') switchedToMedical = true;
+      return realSwitchView(v, el);
+    };
+    // Verify setStockPharmacyModule('pharmacy') activates Pharmacy and hides Stock/Spare Parts
+    medUiDom.sandbox.window.setStockPharmacyModule('pharmacy', { subTab: 'stock' });
+    const pharmOpened =
       !pharmPanelEl.classList.contains('hidden') &&
       pharmPanelEl.style.display === '' &&
       stockPanelEl.classList.contains('hidden') &&
-      stockPanelEl.style.display === 'none' &&
       sparePanelEl.classList.contains('hidden') &&
-      sparePanelEl.style.display === 'none' &&
+      !pharmStockSub.classList.contains('hidden') &&
+      pharmHistSub.classList.contains('hidden');
+    // Verify setStockPharmacyModule('medical') delegates cleanly to switchView('medical')
+    medUiDom.sandbox.window.setStockPharmacyModule('medical', { skipSync: true });
+    const medDelegated =
+      switchedToMedical &&
+      !viewMedEl.classList.contains('hidden') &&
       !pharmMedSub.classList.contains('hidden') &&
-      pharmMedSub.style.display === '' &&
-      pharmStockSub.classList.contains('hidden') &&
-      pharmHistSub.classList.contains('hidden') &&
-      btnMedSwitch.classList.contains('border-emerald-600');
+      pharmMedSub.style.display === 'block';
     const enMedI18n = medUiDom.sandbox.window.getMedicalI18n();
     medUiDom.storage.set('forecaster_lang', 'ar');
     const arMedI18n = medUiDom.sandbox.window.getMedicalI18n();
+    // Verify backward-compatible vitals soft validation
+    const legacyVitalsNorm = medUiDom.sandbox.window.normalizeVisitVitals(undefined);
+    const softWarnRes = medUiDom.sandbox.window.validateVisitVitals({
+      bp: { systolic: 90, diastolic: null, pulse: 250, context: 'clinic', recordedAt: '2027-01-02T10:00' },
+      glucose: { value: 0, unit: 'mg/dL', context: 'fasting', recordedAt: '2027-01-02T10:00' }
+    });
+    const vitalsOk =
+      legacyVitalsNorm === null &&
+      softWarnRes.warnings.includes('bp_incomplete_pair') &&
+      softWarnRes.warnings.includes('pulse_out_of_range') &&
+      softWarnRes.warnings.includes('glucose_non_positive');
     assert(
-      medHtmlValid && medOpened && enMedI18n.tabMedicalCases === 'Medical Cases' && arMedI18n.tabMedicalCases === 'الحالات الطبية' && arMedI18n.tabMedical === 'الملف الطبي',
-      'MedicalUi 18.8: Medical Cases quick-switcher restored across Stock/Pharmacy/Spare Parts and activates #pharmacy-medical-subpanel cleanly',
-      `medHtmlValid=${medHtmlValid} medOpened=${medOpened} enMed=${enMedI18n.tabMedicalCases} arMed=${arMedI18n.tabMedicalCases}`
+      pharmOpened && medDelegated && vitalsOk && enMedI18n.tabMedicalCases === 'Medical Cases' && arMedI18n.tabMedicalCases === 'الحالات الطبية' && arMedI18n.tabMedical === 'الملف الطبي',
+      'MedicalUi 18.8: Medical Cases links scoped strictly to Pharmacy, delegation works, vitals soft-validation passes, and EN/AR i18n holds',
+      `pharmOpened=${pharmOpened} medDelegated=${medDelegated} vitalsOk=${vitalsOk} enMed=${enMedI18n.tabMedicalCases} arMed=${arMedI18n.tabMedicalCases}`
     );
 
     // 18.9: Deleted transfers + paired fees do not resurrect across client sync pulls, server member syncs, or Demo Mode
