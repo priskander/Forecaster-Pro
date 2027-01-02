@@ -5030,6 +5030,12 @@ async function startServer() {
         if (item.visits !== undefined && !Array.isArray(item.visits)) {
           return { valid: false, reason: 'Medical case visits must be an array' };
         }
+        if (item.conditionTags !== undefined && !Array.isArray(item.conditionTags)) {
+          return { valid: false, reason: 'Medical case conditionTags must be an array' };
+        }
+        if (item.readings !== undefined && !Array.isArray(item.readings)) {
+          return { valid: false, reason: 'Medical case readings must be an array' };
+        }
         return { valid: true };
 
       case 'medicalDeductionLogs':

@@ -233,6 +233,7 @@
       setTxt('mobile-nav-ledger-label', 'السجل', 'Ledger');
       setTxt('mobile-nav-stock-label', 'المخزون', 'Stock');
       setTxt('desktop-nav-stock-label', 'المخزون', 'Stock');
+      setTxt('desktop-nav-medical-label', 'الحالات الطبية', 'Medical Cases');
       setTxt('mobile-nav-vehicles-label', 'المركبات', 'Vehicles');
       setTxt('mobile-nav-more-label', 'المزيد', 'More');
       setTxt('mobile-nav-profile-label', 'الحساب', 'Profile');
@@ -581,7 +582,7 @@
       const mods = this.getModules();
 
       const viewEnabled = function (viewKey) {
-        if (viewKey === 'stock') return true;
+        if (viewKey === 'stock' || viewKey === 'medical') return true;
         if (!presetAllowed.has(viewKey)) return false;
         if (viewKey === 'rentals') return mods.rentals;
         if (viewKey === 'vehicles') return mods.vehicles;

@@ -341,6 +341,7 @@ html[dir="rtl"] #profile-dropdown-menu[data-anchor="desktop-nav"]:not(.hidden) {
   display: flex !important;
 }
 
+#view-medical.active:not(.hidden),
 #stock-module-panel:not(.hidden),
 #pharmacy-module-panel:not(.hidden),
 #pharmacy-stock-subpanel:not(.hidden),
@@ -348,6 +349,44 @@ html[dir="rtl"] #profile-dropdown-menu[data-anchor="desktop-nav"]:not(.hidden) {
 #pharmacy-history-subpanel:not(.hidden),
 #spareparts-module-panel:not(.hidden) {
   display: block !important;
+}
+
+.med-trend-chart-wrap {
+  width: 100%;
+  min-height: 132px;
+  max-height: 185px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.med-trend-chart-wrap svg {
+  width: 100%;
+  height: auto;
+  max-height: 175px;
+  display: block;
+}
+
+.med-report-section {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+#printable-medical-report-card table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+#printable-medical-report-card th,
+#printable-medical-report-card td {
+  vertical-align: top;
+}
+
+#printable-medical-report-card tr {
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 
 #pharm-subtab-btn-medical,
@@ -568,6 +607,103 @@ html[dir="rtl"] .settings-chevron-collapsed {
     opacity: 1 !important;
     background: #f8fafc !important;
     color: #0f172a !important;
+  }
+
+  body[data-print-target="medical-report"] > *:not(#medical-report-modal-backdrop) {
+    display: none !important;
+  }
+
+  body[data-print-target="medical-report"] {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  body[data-print-target="medical-report"] #medical-report-modal-backdrop {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  body[data-print-target="medical-report"] #medical-report-modal-backdrop > div {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    overflow: visible !important;
+  }
+
+  body[data-print-target="medical-report"] #medical-report-modal-backdrop .no-print {
+    display: none !important;
+  }
+
+  body[data-print-target="medical-report"] #printable-medical-report-card {
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body[data-print-target="medical-report"] #printable-medical-report-card * {
+    visibility: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body[data-print-target="medical-report"] .med-report-charts-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  body[data-print-target="medical-report"] .med-trend-chart-wrap {
+    max-height: 165px !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  body[data-print-target="medical-report"] .med-trend-chart-wrap svg {
+    max-height: 160px !important;
+    width: 100% !important;
+    height: auto !important;
+  }
+
+  body[data-print-target="medical-report"] .med-report-section {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  body[data-print-target="medical-report"] thead {
+    display: table-header-group;
   }
 
   .contract-clause-block {

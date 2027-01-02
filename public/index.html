@@ -490,6 +490,7 @@
     <a class="nav-link hidden flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0" href="javascript:void(0)" data-desktop-auth-nav="true" onclick="switchView('rentals', this)"><span>🏠</span> Rentals</a>
     <a class="nav-link hidden flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0 cursor-pointer" href="javascript:void(0)" data-desktop-auth-nav="true" onclick="switchView('vehicles', this)" data-view="vehicles" data-tab="vehicles" id="nav-tab-vehicles"><span>🚗</span> Vehicles</a>
     <a class="nav-link hidden flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0" href="javascript:void(0)" data-desktop-auth-nav="true" onclick="switchView('stock', this); setStockPharmacyModule('inventory')" data-view="stock" id="nav-tab-stock"><span>📦</span> <span id="desktop-nav-stock-label">Stock</span></a>
+    <a class="nav-link hidden flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-emerald-600 px-3 py-2 rounded-lg transition-all flex-shrink-0 cursor-pointer" href="javascript:void(0)" data-desktop-auth-nav="true" onclick="switchView('medical', this)" data-view="medical" id="nav-tab-medical"><span>🩺</span> <span id="desktop-nav-medical-label" data-med-i18n="tabMedicalCases">Medical Cases</span></a>
     <a class="nav-link hidden flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0" href="javascript:void(0)" data-desktop-auth-nav="true" onclick="switchView('accounts', this)"><span>💳</span> Accounts</a>
     <a class="nav-link hidden flex items-center gap-2 text-slate-700 dark:text-slate-300 font-semibold hover:text-blue-600 px-3 py-2 rounded-lg transition-all flex-shrink-0" href="javascript:void(0)" data-desktop-auth-nav="true" onclick="switchView('reports', this)"><span>📄</span> Reports</a>
     <button id="desktop-nav-assistant-btn" type="button" data-desktop-auth-nav="true" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-200 dark:border-blue-800/80 bg-blue-50/90 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-200 text-xs font-bold transition shrink-0 shadow-sm cursor-pointer" onclick="window.ForecasterExpenseBot?.openDrawer()" title="Expense Assistant">
@@ -1590,7 +1591,7 @@
               <div class="grid grid-cols-2 gap-2">
                 <button class="btn-switch-inventory py-2 px-3 border-2 border-blue-600 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" id="stock-module-btn" onclick="setStockPharmacyModule('inventory')" type="button">📦 Inventory</button>
                 <button class="btn-switch-pharmacy py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" id="pharmacy-module-btn" onclick="setStockPharmacyModule('pharmacy')" type="button">💊 Pharmacy</button>
-                <button class="btn-switch-medical py-2 px-3 border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" id="stock-medical-cases-btn" onclick="setStockPharmacyModule('medical')" type="button">🩺 <span data-med-i18n="tabMedicalCases">Medical Cases</span></button>
+                <button class="btn-switch-medical py-2 px-3 border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" id="stock-medical-cases-btn" onclick="switchView('medical')" type="button">🩺 <span data-med-i18n="tabMedicalCases">Medical Cases</span></button>
                 <button class="btn-switch-spareparts py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" id="spare-parts-module-btn" onclick="setStockPharmacyModule('spareparts')" type="button">🧰 Spare Parts</button>
               </div>
             </div>
@@ -1773,7 +1774,7 @@
             <span>💊</span>
             <span data-med-i18n="tabStock">Pharmacy Stock</span>
           </button>
-          <button class="px-3.5 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer" id="pharm-subtab-btn-medical" onclick="if (typeof window.setPharmacySubTab === 'function') window.setPharmacySubTab('medical')" type="button">
+          <button class="px-3.5 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 cursor-pointer" id="pharm-subtab-btn-medical" onclick="switchView('medical')" type="button">
             <span>🩺</span>
             <span data-med-i18n="tabMedicalCases">Medical Cases</span>
             <span class="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300" id="medfile-tab-count">0</span>
@@ -1796,7 +1797,7 @@
             <div class="grid grid-cols-2 gap-2">
               <button class="btn-switch-inventory py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('inventory')" type="button">📦 Inventory</button>
               <button class="btn-switch-pharmacy py-2 px-3 border-2 border-blue-600 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('pharmacy')" type="button">💊 Pharmacy</button>
-              <button class="btn-switch-medical py-2 px-3 border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('medical')" type="button">🩺 <span data-med-i18n="tabMedicalCases">Medical Cases</span></button>
+              <button class="btn-switch-medical py-2 px-3 border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="switchView('medical')" type="button">🩺 <span data-med-i18n="tabMedicalCases">Medical Cases</span></button>
               <button class="btn-switch-spareparts py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('spareparts')" type="button">🧰 Spare Parts</button>
             </div>
           </div>
@@ -2066,114 +2067,7 @@
       </div>
       </div>
 
-      <!-- MEDICAL FILE SUB-PANEL (BILINGUAL EN/AR + RTL) -->
-      <div class="hidden" id="pharmacy-medical-subpanel">
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
-          <div class="bg-white dark:bg-slate-800 p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm h-fit space-y-4 min-w-0" id="medical-case-form-card">
-            <div>
-              <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Stock Module</label>
-              <div class="grid grid-cols-2 gap-2">
-                <button class="btn-switch-inventory py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('inventory')" type="button">📦 Inventory</button>
-                <button class="btn-switch-pharmacy py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('pharmacy')" type="button">💊 Pharmacy</button>
-                <button class="btn-switch-medical py-2 px-3 border-2 border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('medical')" type="button">🩺 <span data-med-i18n="tabMedicalCases">Medical Cases</span></button>
-                <button class="btn-switch-spareparts py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('spareparts')" type="button">🧰 Spare Parts</button>
-              </div>
-            </div>
-            <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-700">
-              <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2" id="medfile-form-heading">
-                <span>🩺</span>
-                <span data-med-i18n="newCaseTitle">New Medical Case</span>
-              </h2>
-              <button class="hidden text-[11px] font-bold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700" id="btn-medcase-cancel-edit" onclick="if (typeof window.resetMedicalCaseForm === 'function') window.resetMedicalCaseForm()" type="button">
-                <span data-med-i18n="cancelEdit">Cancel Edit</span>
-              </button>
-            </div>
-            <form class="space-y-3.5" id="medical-case-form" onsubmit="if (typeof window.handleMedicalCaseSubmit === 'function') window.handleMedicalCaseSubmit(event)">
-              <input id="medcase-edit-id" type="hidden" value=""/>
-              <div>
-                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" data-med-i18n="caseTitleLabel" for="medcase-title">Case Title / Symptoms</label>
-                <input class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="medcase-title" placeholder="E.g., Seasonal Flu, Migraine" required="" type="text"/>
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <div class="flex items-center justify-between gap-1 mb-1">
-                    <label class="block text-xs font-bold text-slate-500 dark:text-slate-400" data-med-i18n="patientLabel" for="medcase-patient">Patient / Family Member</label>
-                    <button class="text-[10px] font-extrabold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer" id="btn-medcase-manage-family" onclick="if (typeof window.openFamilyMembersModal === 'function') window.openFamilyMembersModal()" type="button">
-                      👥 <span data-med-i18n="manageFamilyBtn">Manage Family</span>
-                    </button>
-                  </div>
-                  <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="medcase-patient" required=""></select>
-                </div>
-                <div>
-                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" data-med-i18n="statusLabel" for="medcase-status">Status</label>
-                  <select class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="medcase-status">
-                    <option data-med-i18n="statusActive" value="active">Active</option>
-                    <option data-med-i18n="statusOngoing" value="ongoing">Ongoing / Follow-up</option>
-                    <option data-med-i18n="statusResolved" value="resolved">Resolved</option>
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" data-med-i18n="caseOverviewNotesLabel" for="medcase-notes">Case Overview / Notes</label>
-                <textarea class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-xs font-medium min-h-[56px]" id="medcase-notes" placeholder="Overall case background, chronic context, or summary..."></textarea>
-              </div>
-              <div class="pt-2 border-t border-slate-100 dark:border-slate-700 space-y-2.5" id="medcase-visits-section">
-                <div class="flex items-center justify-between gap-2">
-                  <label class="text-xs font-black text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                    <span>🏥</span>
-                    <span data-med-i18n="visitsSectionLabel">Medical Visits &amp; Billing</span>
-                  </label>
-                  <button class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-extrabold hover:bg-blue-100 transition cursor-pointer shrink-0" id="btn-medcase-add-visit" onclick="if (typeof window.addMedicalCaseVisitBlock === 'function') window.addMedicalCaseVisitBlock()" type="button">
-                    + <span data-med-i18n="addVisitBtn">Add Visit</span>
-                  </button>
-                </div>
-                <datalist id="medical-specialties-datalist"></datalist>
-                <datalist id="medical-imaging-datalist"></datalist>
-                <div class="space-y-3" id="medcase-visits-builder"></div>
-                <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 text-[11px] font-bold flex flex-wrap items-center justify-between gap-2" id="medcase-form-totals-preview"></div>
-              </div>
-              <button class="w-full bg-blue-600 text-white font-bold p-3 rounded-xl hover:bg-blue-700 transition shadow-sm cursor-pointer" id="btn-medcase-submit" type="submit">
-                <span data-med-i18n="saveCaseBtn">Save Medical Case</span>
-              </button>
-            </form>
-          </div>
-
-          <div class="lg:col-span-2 min-w-0 space-y-4">
-            <!-- MEDICAL FILE SUMMARY KPIS -->
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3" id="medical-file-kpis"></div>
-
-            <!-- MEDICAL CASES FILTERS & REGISTRY -->
-            <div class="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
-              <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700 pb-3">
-                <h3 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <span>📋</span>
-                  <span data-med-i18n="medicalFileHeading">Medical File</span>
-                </h3>
-                <button class="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline self-start md:self-auto cursor-pointer" id="btn-medcase-reset-filters" onclick="if (typeof window.resetMedicalCaseFilters === 'function') window.resetMedicalCaseFilters()" type="button">
-                  <span data-med-i18n="resetFilters">Reset Filters</span>
-                </button>
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                <input class="min-w-0 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="medcase-search" oninput="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()" placeholder="Search cases, notes, meds..." type="text"/>
-                <select class="min-w-0 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="medcase-filter-status" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()">
-                  <option data-med-i18n="allStatuses" value="all">All Statuses</option>
-                  <option data-med-i18n="statusActive" value="active">Active</option>
-                  <option data-med-i18n="statusOngoing" value="ongoing">Ongoing / Follow-up</option>
-                  <option data-med-i18n="statusResolved" value="resolved">Resolved</option>
-                </select>
-                <select class="min-w-0 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="medcase-filter-patient" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()">
-                  <option data-med-i18n="allPatients" value="all">All Patients</option>
-                </select>
-                <div class="grid grid-cols-2 gap-1.5 min-w-0">
-                  <input class="min-w-0 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-[11px] font-semibold" id="medcase-filter-from" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()" title="From Date" type="date"/>
-                  <input class="min-w-0 w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-[11px] font-semibold" id="medcase-filter-to" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()" title="To Date" type="date"/>
-                </div>
-              </div>
-              <div class="space-y-3" id="medical-cases-list"></div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <!-- Medical Cases elevated to standalone #view-medical route; Pharmacy tab links directly to it. -->
 
       <!-- LINKED STOCK DEDUCTION HISTORY SUB-PANEL -->
       <div class="hidden" id="pharmacy-history-subpanel">
@@ -2214,7 +2108,7 @@
             <div class="grid grid-cols-2 gap-2">
               <button class="btn-switch-inventory py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('inventory')" type="button">📦 Inventory</button>
               <button class="btn-switch-pharmacy py-2 px-3 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('pharmacy')" type="button">💊 Pharmacy</button>
-              <button class="btn-switch-medical py-2 px-3 border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('medical')" type="button">🩺 <span data-med-i18n="tabMedicalCases">Medical Cases</span></button>
+              <button class="btn-switch-medical py-2 px-3 border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="switchView('medical')" type="button">🩺 <span data-med-i18n="tabMedicalCases">Medical Cases</span></button>
               <button class="btn-switch-spareparts py-2 px-3 border-2 border-blue-600 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer" onclick="setStockPharmacyModule('spareparts')" type="button">🧰 Spare Parts</button>
             </div>
           </div>
@@ -2427,6 +2321,143 @@
       </div>
     </div>
   </div>
+
+    <!-- =================== STANDALONE MEDICAL CASES MODULE =================== -->
+    <div class="view-section hidden space-y-5" id="view-medical" style="display: none;">
+      <div class="bg-white dark:bg-slate-800 px-4 py-3.5 sm:px-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3" id="medical-workspace-header">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <h1 class="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight" data-med-i18n="standaloneModuleTitle">Medical Cases</h1>
+            <span class="text-xs text-slate-400" aria-hidden="true">·</span>
+            <span class="text-xs font-medium text-slate-500 dark:text-slate-400" data-med-i18n="standaloneModuleSubtitle">Visits, chronic readings &amp; linked pharmacy stock</span>
+          </div>
+          <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums" id="medical-standalone-header-stats"></div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <button type="button" onclick="if (typeof window.openPharmacyStockFromMedical === 'function') window.openPharmacyStockFromMedical()" class="min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer whitespace-nowrap shrink-0">
+            <span data-med-i18n="openPharmacyHubBtn">Pharmacy Stock</span>
+          </button>
+          <button type="button" onclick="if (typeof window.openPharmacyHistoryFromMedical === 'function') window.openPharmacyHistoryFromMedical()" class="min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer whitespace-nowrap shrink-0">
+            <span data-med-i18n="tabHistory">Stock Deduction History</span>
+          </button>
+          <button type="button" onclick="if (typeof window.openFamilyMembersModal === 'function') window.openFamilyMembersModal()" class="min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition cursor-pointer whitespace-nowrap shrink-0">
+            <span data-med-i18n="manageFamilyBtn">Manage Family</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- MEDICAL FILE PANEL (BILINGUAL EN/AR + RTL) -->
+      <div id="pharmacy-medical-subpanel">
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
+          <div class="bg-white dark:bg-slate-800 p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm h-fit space-y-4 min-w-0" id="medical-case-form-card">
+            <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-700">
+              <h2 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2" id="medfile-form-heading">
+                <span data-med-i18n="newCaseTitle">New Medical Case</span>
+              </h2>
+              <button class="hidden min-h-[36px] text-[11px] font-bold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 cursor-pointer" id="btn-medcase-cancel-edit" onclick="if (typeof window.resetMedicalCaseForm === 'function') window.resetMedicalCaseForm()" type="button">
+                <span data-med-i18n="cancelEdit">Cancel Edit</span>
+              </button>
+            </div>
+            <form class="space-y-3.5" id="medical-case-form" onsubmit="if (typeof window.handleMedicalCaseSubmit === 'function') window.handleMedicalCaseSubmit(event)">
+              <input id="medcase-edit-id" type="hidden" value=""/>
+              <div>
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" data-med-i18n="caseTitleLabel" for="medcase-title">Case Title / Symptoms</label>
+                <input class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="medcase-title" placeholder="E.g., Seasonal Flu, Migraine" required="" type="text"/>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <div class="flex items-center justify-between gap-1 mb-1">
+                    <label class="block text-xs font-bold text-slate-500 dark:text-slate-400" data-med-i18n="patientLabel" for="medcase-patient">Patient / Family Member</label>
+                    <button class="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer" id="btn-medcase-manage-family" onclick="if (typeof window.openFamilyMembersModal === 'function') window.openFamilyMembersModal()" type="button">
+                      <span data-med-i18n="manageFamilyBtn">Manage Family</span>
+                    </button>
+                  </div>
+                  <select class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="medcase-patient" required=""></select>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" data-med-i18n="statusLabel" for="medcase-status">Status</label>
+                  <select class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-sm font-semibold" id="medcase-status">
+                    <option data-med-i18n="statusActive" value="active">Active</option>
+                    <option data-med-i18n="statusOngoing" value="ongoing">Ongoing / Follow-up</option>
+                    <option data-med-i18n="statusResolved" value="resolved">Resolved</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <span class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1.5" data-med-i18n="conditionTagsLabel">Condition Focus (Optional)</span>
+                <div class="grid grid-cols-2 gap-2" id="medcase-condition-tags">
+                  <label class="min-h-[40px] flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                    <input type="checkbox" class="medcase-condition-cb rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" value="diabetes"/>
+                    <span data-med-i18n="conditionDiabetes">Diabetes</span>
+                  </label>
+                  <label class="min-h-[40px] flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                    <input type="checkbox" class="medcase-condition-cb rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" value="hypertension"/>
+                    <span data-med-i18n="conditionHypertension">Hypertension</span>
+                  </label>
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1" data-med-i18n="caseOverviewNotesLabel" for="medcase-notes">Case Overview / Notes</label>
+                <textarea class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-xs font-medium min-h-[56px]" id="medcase-notes" placeholder="Overall case background, chronic context, or summary..."></textarea>
+              </div>
+              <div class="pt-2 border-t border-slate-100 dark:border-slate-700 space-y-2.5" id="medcase-visits-section">
+                <div class="flex items-center justify-between gap-2">
+                  <label class="text-xs font-black text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <span data-med-i18n="visitsSectionLabel">Medical Visits &amp; Billing</span>
+                  </label>
+                  <button class="min-h-[36px] px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-extrabold hover:bg-blue-100 transition cursor-pointer shrink-0 whitespace-nowrap" id="btn-medcase-add-visit" onclick="if (typeof window.addMedicalCaseVisitBlock === 'function') window.addMedicalCaseVisitBlock()" type="button">
+                    + <span data-med-i18n="addVisitBtn">Add Visit</span>
+                  </button>
+                </div>
+                <datalist id="medical-specialties-datalist"></datalist>
+                <datalist id="medical-imaging-datalist"></datalist>
+                <div class="space-y-3" id="medcase-visits-builder"></div>
+                <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 text-[11px] font-bold flex flex-wrap items-center justify-between gap-2" id="medcase-form-totals-preview"></div>
+              </div>
+              <button class="w-full min-h-[44px] bg-blue-600 text-white font-bold p-3 rounded-xl hover:bg-blue-700 transition shadow-sm cursor-pointer" id="btn-medcase-submit" type="submit">
+                <span data-med-i18n="saveCaseBtn">Save Medical Case</span>
+              </button>
+            </form>
+          </div>
+
+          <div class="lg:col-span-2 min-w-0 space-y-4">
+            <!-- MEDICAL FILE SUMMARY KPIS -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3" id="medical-file-kpis"></div>
+
+            <!-- MEDICAL CASES FILTERS & REGISTRY -->
+            <div class="bg-white dark:bg-slate-800 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
+              <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700 pb-3">
+                <h3 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <span data-med-i18n="medicalFileHeading">Medical File</span>
+                </h3>
+                <button class="min-h-[36px] text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline self-start md:self-auto cursor-pointer" id="btn-medcase-reset-filters" onclick="if (typeof window.resetMedicalCaseFilters === 'function') window.resetMedicalCaseFilters()" type="button">
+                  <span data-med-i18n="resetFilters">Reset Filters</span>
+                </button>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <input class="min-w-0 min-h-[40px] w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="medcase-search" oninput="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()" placeholder="Search cases, notes, meds..." type="text"/>
+                <select class="min-w-0 min-h-[40px] w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="medcase-filter-status" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()">
+                  <option data-med-i18n="allStatuses" value="all">All Statuses</option>
+                  <option data-med-i18n="statusActive" value="active">Active</option>
+                  <option data-med-i18n="statusOngoing" value="ongoing">Ongoing / Follow-up</option>
+                  <option data-med-i18n="statusResolved" value="resolved">Resolved</option>
+                </select>
+                <select class="min-w-0 min-h-[40px] w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold" id="medcase-filter-patient" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()">
+                  <option data-med-i18n="allPatients" value="all">All Patients</option>
+                </select>
+                <div class="grid grid-cols-2 gap-1.5 min-w-0">
+                  <input class="min-w-0 min-h-[40px] w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-[11px] font-semibold" id="medcase-filter-from" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()" title="From Date" type="date"/>
+                  <input class="min-w-0 min-h-[40px] w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-2 text-[11px] font-semibold" id="medcase-filter-to" onchange="if (typeof window.renderMedicalCasesList === 'function') window.renderMedicalCasesList()" title="To Date" type="date"/>
+                </div>
+              </div>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400" data-med-i18n="infoDisclaimerShort">Reference ranges shown for readings are informational only and do not constitute medical advice.</p>
+              <div class="space-y-3" id="medical-cases-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
 
     <!-- =================== RENTAL MANAGEMENT TAB =================== -->
     <div class="view-section hidden space-y-6" id="view-rentals" style="display: none;">
@@ -3248,6 +3279,7 @@
             <button type="button" onclick="switchView('rentals')" class="text-left text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-blue-600 rounded-sm">Rentals &amp; Units</button>
             <button type="button" onclick="switchView('vehicles')" class="text-left text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-blue-600 rounded-sm">Vehicles Fleet</button>
             <button type="button" onclick="switchView('stock'); if (typeof setStockPharmacyModule === 'function') setStockPharmacyModule('inventory');" class="text-left text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-blue-600 rounded-sm">Inventory Hub</button>
+            <button type="button" onclick="switchView('medical')" class="text-left text-slate-600 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-emerald-600 rounded-sm" data-med-i18n="tabMedicalCases">Medical Cases</button>
             <button type="button" onclick="switchView('accounts')" class="text-left text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-blue-600 rounded-sm">Payment Accounts</button>
             <button type="button" onclick="switchView('reports')" class="text-left text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-blue-600 rounded-sm">Reports &amp; Exports</button>
           </nav>
@@ -3468,7 +3500,7 @@
         <button type="button" data-preset-module="stock" class="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl text-left flex items-center gap-2.5 border border-slate-100 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" onclick="switchView('pharmacy'); window.toggleMobileDrawer(false)">
           <span>💊</span> Pharmacy
         </button>
-        <button type="button" data-preset-module="stock" class="p-3 bg-emerald-50/70 dark:bg-emerald-950/30 rounded-2xl text-left flex items-center gap-2.5 border border-emerald-200/70 dark:border-emerald-800/50 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40 text-emerald-800 dark:text-emerald-200 cursor-pointer" onclick="switchView('medical'); window.toggleMobileDrawer(false)">
+        <button type="button" data-preset-module="medical" class="p-3 bg-emerald-50/70 dark:bg-emerald-950/30 rounded-2xl text-left flex items-center gap-2.5 border border-emerald-200/70 dark:border-emerald-800/50 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40 text-emerald-800 dark:text-emerald-200 cursor-pointer" onclick="switchView('medical'); window.toggleMobileDrawer(false)">
           <span>🩺</span> <span data-med-i18n="tabMedicalCases">Medical Cases</span>
         </button>
         <button type="button" data-preset-module="vehicles" class="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl text-left flex items-center gap-2.5 border border-slate-100 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" onclick="switchView('vehicles'); window.toggleMobileDrawer(false)">
@@ -4969,13 +5001,18 @@
 
     <!-- CASE-LEVEL MEDICAL DOCUMENTS VIEWER MODAL ("VIEW ALL DOCUMENTS") -->
     <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-3xl w-full p-4 sm:p-6 shadow-2xl relative text-slate-900 dark:text-white max-h-[88vh] overflow-y-auto" id="medical-documents-modal">
-      <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
         <div class="min-w-0">
           <span class="text-[10px] uppercase font-black tracking-wider text-indigo-600 dark:text-indigo-400" data-med-i18n="docsModalBadge">Case Documents Repository</span>
-          <h4 class="text-base font-black flex items-center gap-2 min-w-0"><span>📂</span> <span class="truncate" id="meddocs-case-title">—</span></h4>
+          <h4 class="text-base font-black flex items-center gap-2 min-w-0"><span class="truncate" id="meddocs-case-title">—</span></h4>
           <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" id="meddocs-case-meta">—</p>
         </div>
-        <button class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xl leading-none cursor-pointer shrink-0" onclick="window.closeModal()" type="button">&times;</button>
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" id="meddocs-print-report-btn" onclick="window.openMedicalReportModal?.(document.getElementById('meddocs-case-id')?.value || '')" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 text-xs font-bold transition cursor-pointer whitespace-nowrap">
+            <span data-med-i18n="printReportBtn">Print / Save PDF</span>
+          </button>
+          <button class="min-h-[38px] min-w-[38px] flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xl leading-none cursor-pointer shrink-0" onclick="window.closeModal()" type="button" aria-label="Close">&times;</button>
+        </div>
       </div>
       <div class="pt-4 space-y-4">
         <input id="meddocs-case-id" type="hidden" value=""/>
@@ -5000,6 +5037,152 @@
         </div>
         <div class="hidden p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 space-y-2" id="meddocs-preview-pane"></div>
         <div class="space-y-2.5" id="meddocs-list-container"></div>
+      </div>
+    </div>
+
+    <!-- ADD / EDIT BLOOD PRESSURE & GLUCOSE READING MODAL -->
+    <div class="hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-4 sm:p-6 shadow-2xl relative text-slate-900 dark:text-white max-h-[88vh] overflow-y-auto" id="medical-reading-modal">
+      <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
+        <div class="min-w-0">
+          <h4 class="text-base font-black truncate" id="medread-modal-title" data-med-i18n="addReadingTitle">Log Health Reading</h4>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" id="medread-case-label">—</p>
+        </div>
+        <button class="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xl leading-none shrink-0 cursor-pointer" onclick="window.closeModal()" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form class="space-y-3.5 pt-3" id="medical-reading-form" onsubmit="if (typeof window.handleMedicalReadingSubmit === 'function') window.handleMedicalReadingSubmit(event)">
+        <input id="medread-case-id" type="hidden" value=""/>
+        <input id="medread-edit-id" type="hidden" value=""/>
+        <input id="medread-origin-visit-id" type="hidden" value=""/>
+
+        <div class="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl" role="tablist">
+          <button type="button" id="medread-type-bp-btn" onclick="window.setMedicalReadingType('bp')" class="min-h-[40px] px-3 py-2 rounded-lg text-xs font-bold transition cursor-pointer bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs whitespace-nowrap" data-med-i18n="readingTypeBp">Blood Pressure</button>
+          <button type="button" id="medread-type-glucose-btn" onclick="window.setMedicalReadingType('glucose')" class="min-h-[40px] px-3 py-2 rounded-lg text-xs font-bold transition cursor-pointer text-slate-600 dark:text-slate-400 whitespace-nowrap" data-med-i18n="readingTypeGlucose">Blood Glucose</button>
+        </div>
+        <input id="medread-type" type="hidden" value="bp"/>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="min-w-0">
+            <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" for="medread-timestamp" data-med-i18n="readingTimestampLabel">Date &amp; Time</label>
+            <input id="medread-timestamp" type="datetime-local" required="" dir="ltr" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-semibold tabular-nums"/>
+          </div>
+          <div class="min-w-0">
+            <label class="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1" for="medread-visit-id" data-med-i18n="readingVisitLinkLabel">Linked Visit (Optional)</label>
+            <select id="medread-visit-id" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-semibold"></select>
+          </div>
+        </div>
+
+        <!-- BP Fields -->
+        <div id="medread-bp-fields" class="space-y-3">
+          <div class="grid grid-cols-3 gap-2">
+            <div class="min-w-0">
+              <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1" for="medread-systolic" data-med-i18n="systolicLabel">Systolic (mmHg)</label>
+              <input id="medread-systolic" type="number" min="40" max="300" step="1" dir="ltr" placeholder="120" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-sm font-bold tabular-nums"/>
+            </div>
+            <div class="min-w-0">
+              <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1" for="medread-diastolic" data-med-i18n="diastolicLabel">Diastolic (mmHg)</label>
+              <input id="medread-diastolic" type="number" min="25" max="200" step="1" dir="ltr" placeholder="80" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-sm font-bold tabular-nums"/>
+            </div>
+            <div class="min-w-0">
+              <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1" for="medread-pulse" data-med-i18n="pulseLabel">Pulse (bpm)</label>
+              <input id="medread-pulse" type="number" min="25" max="250" step="1" dir="ltr" placeholder="72" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-sm font-bold tabular-nums"/>
+            </div>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1" for="medread-posture" data-med-i18n="postureLabel">Posture / Context</label>
+            <select id="medread-posture" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-semibold">
+              <option value="seated" data-med-i18n="postureSeated">Seated (Resting)</option>
+              <option value="resting" data-med-i18n="postureResting">Morning Rest</option>
+              <option value="standing" data-med-i18n="postureStanding">Standing</option>
+              <option value="supine" data-med-i18n="postureSupine">Lying Down (Supine)</option>
+              <option value="post_activity" data-med-i18n="posturePostActivity">After Activity</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Glucose / HbA1c Fields -->
+        <div id="medread-glucose-fields" class="hidden space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div class="min-w-0">
+              <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1" for="medread-glucose" data-med-i18n="glucoseLabel">Glucose (mg/dL)</label>
+              <input id="medread-glucose" type="number" min="20" max="800" step="1" dir="ltr" placeholder="98" oninput="window.updateGlucoseMmolPreview?.()" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-sm font-bold tabular-nums"/>
+              <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 mt-1 tabular-nums" dir="ltr" id="medread-mmol-preview"></p>
+            </div>
+            <div class="min-w-0">
+              <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1" for="medread-glucose-context" data-med-i18n="glucoseContextLabel">Context</label>
+              <select id="medread-glucose-context" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-semibold">
+                <option value="fasting" data-med-i18n="gctxFasting">Fasting</option>
+                <option value="post_meal_2h" data-med-i18n="gctxPostMeal2h">Post-meal (2h)</option>
+                <option value="random" data-med-i18n="gctxRandom">Random</option>
+                <option value="bedtime" data-med-i18n="gctxBedtime">Bedtime</option>
+              </select>
+            </div>
+          </div>
+          <div class="min-w-0">
+            <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1" for="medread-hba1c" data-med-i18n="hba1cLabel">HbA1c (%, Optional)</label>
+            <input id="medread-hba1c" type="number" min="3" max="20" step="0.1" dir="ltr" placeholder="5.6" class="w-full min-h-[42px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-sm font-bold tabular-nums"/>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1" for="medread-note" data-med-i18n="readingNoteLabel">Note (Optional)</label>
+          <input id="medread-note" type="text" maxlength="240" placeholder="e.g., Left arm, after 5 min rest" class="w-full min-h-[40px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-medium"/>
+        </div>
+
+        <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-snug" data-med-i18n="infoDisclaimerShort">Reference ranges shown for readings are informational only and do not constitute medical advice.</p>
+
+        <div class="flex gap-2 justify-end pt-2 border-t border-slate-100 dark:border-slate-700">
+          <button class="min-h-[42px] bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-4 py-2 rounded-xl text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-600 transition cursor-pointer" onclick="window.closeModal()" type="button">
+            <span data-med-i18n="cancelBtn">Cancel</span>
+          </button>
+          <button class="min-h-[42px] bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer" id="btn-medread-submit" type="submit">
+            <span data-med-i18n="saveReadingBtn">Save Reading</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- =================== PRINT / SAVE-AS-PDF DOCTOR REPORT MODAL =================== -->
+  <div class="hidden fixed inset-0 z-[78] overflow-y-auto bg-slate-900/70 backdrop-blur-sm flex items-start justify-center p-2 sm:p-5" id="medical-report-modal-backdrop" style="display: none;" onclick="if (event.target === this) window.closeMedicalReportModal()" role="dialog" aria-modal="true" aria-labelledby="medreport-modal-title">
+    <div class="w-full max-w-4xl bg-slate-100 dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden my-1 sm:my-4">
+      <div class="no-print bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-3 sm:px-5 py-3 flex flex-col gap-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <h3 id="medreport-modal-title" class="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate" data-med-i18n="doctorReportTitle">Doctor Summary Report</h3>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" id="medreport-modal-subtitle">—</p>
+          </div>
+          <button type="button" onclick="window.closeMedicalReportModal()" class="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700 text-xl leading-none cursor-pointer shrink-0" aria-label="Close">&times;</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="medreport-lang-select" onchange="window.refreshMedicalReportPreview()" class="min-h-[38px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer" aria-label="Report Language">
+            <option value="app" data-med-i18n="reportLangApp">Match App Language</option>
+            <option value="en">English (LTR)</option>
+            <option value="ar">العربية (RTL)</option>
+          </select>
+          <select id="medreport-paper-select" onchange="window.refreshMedicalReportPreview()" class="min-h-[38px] bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer" aria-label="Paper Size">
+            <option value="A4">A4</option>
+            <option value="Letter">Letter</option>
+          </select>
+          <label class="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap">
+            <input type="checkbox" id="medreport-mmol-toggle" onchange="window.refreshMedicalReportPreview()" class="rounded border-slate-300 text-emerald-600"/>
+            <span>mmol/L</span>
+          </label>
+          <div class="flex flex-wrap items-center gap-2 ms-auto w-full sm:w-auto">
+            <button type="button" onclick="window.triggerMedicalReportPrint()" class="flex-1 sm:flex-initial min-h-[40px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 text-xs font-bold transition cursor-pointer whitespace-nowrap">
+              <span data-med-i18n="printReportBtn">Print / Save PDF</span>
+            </button>
+            <button type="button" onclick="window.downloadMedicalReportHtml()" class="flex-1 sm:flex-initial min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 text-xs font-bold transition cursor-pointer whitespace-nowrap">
+              <span data-med-i18n="downloadHtmlReportBtn">Save HTML</span>
+            </button>
+            <button type="button" onclick="window.copyMedicalReportText()" class="min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 text-xs font-bold transition cursor-pointer whitespace-nowrap">
+              <span data-med-i18n="copyReportSummaryBtn">Copy</span>
+            </button>
+          </div>
+        </div>
+        <div id="medreport-mobile-fallback-notice" class="hidden px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] font-medium text-amber-900 dark:text-amber-200" data-med-i18n="reportMobileFallbackHint">If your browser or WebView blocks printing, use Save HTML or Copy to share this report without losing your data.</div>
+      </div>
+      <div class="p-2.5 sm:p-5 overflow-x-auto">
+        <div id="printable-medical-report-card" dir="ltr" lang="en" class="bg-white text-slate-900 border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4 shadow-xs mx-auto"></div>
       </div>
     </div>
   </div>

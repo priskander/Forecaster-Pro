@@ -1974,14 +1974,22 @@ function fpLocalDateKey(date) {
       try { event.preventDefault(); } catch(e) {}
     }
     const normalizedInput = String(viewId || 'dashboard').toLowerCase();
+    const isStandaloneMedical =
+      normalizedInput === 'medical' ||
+      normalizedInput === 'medical-cases' ||
+      normalizedInput === 'medical-file' ||
+      normalizedInput === 'medicalcases' ||
+      normalizedInput === 'medicalfile' ||
+      normalizedInput === 'view-medical';
     const requestedStockModule =
-      (normalizedInput === 'medical' || normalizedInput === 'medical-cases' || normalizedInput === 'medical-file' || normalizedInput === 'medicalcases' || normalizedInput === 'medicalfile')
-        ? 'medical'
+      isStandaloneMedical
+        ? null
         : (normalizedInput === 'pharmacy' || normalizedInput === 'medicines')
           ? 'pharmacy'
           : (normalizedInput === 'inventory' || normalizedInput === 'spareparts')
             ? normalizedInput
             : null;
+    if (isStandaloneMedical) viewId = 'medical';
     if (requestedStockModule) viewId = 'stock';
 
     const requestedInsightsReport = (normalizedInput === 'insights' || normalizedInput === 'view-insights') ? 'insights' : null;
@@ -2076,6 +2084,30 @@ function fpLocalDateKey(date) {
       try { window.renderVehicleManagement(); } catch(err) {}
     }
 
+    if (cleanId === 'medical') {
+      const medSub = document.getElementById('pharmacy-medical-subpanel');
+      if (medSub) {
+        medSub.classList.remove('hidden');
+        if (medSub.style) medSub.style.display = 'block';
+      }
+      if (typeof window.applyMedicalFileI18n === 'function') {
+        try { window.applyMedicalFileI18n(); } catch (_) {}
+      }
+      if (typeof window.renderMedicalPatientSelect === 'function') {
+        try { window.renderMedicalPatientSelect(); } catch (_) {}
+      }
+      const builder = document.getElementById('medcase-visits-builder');
+      if (builder && builder.children.length === 0 && typeof window.addMedicalCaseVisitBlock === 'function') {
+        try { window.addMedicalCaseVisitBlock(); } catch (_) {}
+      }
+      if (typeof window.syncMedicalCaseBuilderOptions === 'function') {
+        try { window.syncMedicalCaseBuilderOptions(); } catch (_) {}
+      }
+      if (typeof window.renderMedicalFileViews === 'function') {
+        try { window.renderMedicalFileViews(); } catch (_) {}
+      }
+    }
+
     if (requestedStockModule && typeof window.setStockPharmacyModule === 'function') {
       try {
         window.setStockPharmacyModule(requestedStockModule);
@@ -2109,6 +2141,10 @@ function fpLocalDateKey(date) {
   window.switchTab = window.switchView;
 
   window.openInventoryAndMedicinesView = function(preferredSubModule) {
+    if (preferredSubModule === 'medical') {
+      window.switchView('medical');
+      return;
+    }
     try {
       if (window.ForecasterModules && typeof window.ForecasterModules.setModules === 'function') {
         window.ForecasterModules.setModules({ pharmacy: true }, { silent: true });
@@ -2121,19 +2157,34 @@ function fpLocalDateKey(date) {
     document.querySelectorAll('.btn-switch-pharmacy, .btn-switch-medical, #pharm-subtab-btn-medical').forEach(btn => btn.classList.remove('hidden'));
     window.switchView('stock', stockNav || undefined);
     if (typeof window.setStockPharmacyModule === 'function') {
-      const sub = (preferredSubModule === 'pharmacy' || preferredSubModule === 'spareparts' || preferredSubModule === 'medical') ? preferredSubModule : 'inventory';
+      const sub = (preferredSubModule === 'pharmacy' || preferredSubModule === 'spareparts') ? preferredSubModule : 'inventory';
       window.setStockPharmacyModule(sub);
+    }
+  };
+
+  window.openPharmacyStockFromMedical = function() {
+    window.switchView('stock');
+    if (typeof window.setStockPharmacyModule === 'function') {
+      window.setStockPharmacyModule('pharmacy', { subTab: 'stock' });
+    }
+  };
+
+  window.openPharmacyHistoryFromMedical = function() {
+    window.switchView('stock');
+    if (typeof window.setStockPharmacyModule === 'function') {
+      window.setStockPharmacyModule('pharmacy', { subTab: 'history' });
     }
   };
 
   /* STOCK, PHARMACY & SPARE PARTS SWITCHER */
   window.setStockPharmacyModule = function(module, opts) {
     module = module || 'inventory';
-    const isMedicalShortcut = module === 'medical';
-    const panelKey = isMedicalShortcut ? 'pharmacy' : module;
-    const requestedSubTab = isMedicalShortcut
-      ? 'medical'
-      : (opts && typeof opts === 'object' && opts.subTab ? opts.subTab : null);
+    if (module === 'medical') {
+      window.switchView('medical');
+      return;
+    }
+    const panelKey = module;
+    const requestedSubTab = (opts && typeof opts === 'object' && opts.subTab ? opts.subTab : null);
 
     const inventoryPanel = document.getElementById('stock-module-panel');
     const pharmacyPanel = document.getElementById('pharmacy-module-panel');
@@ -13409,7 +13460,7 @@ function fpLocalDateKey(date) {
       typeof addTxnEl.classList.contains === 'function' &&
       !addTxnEl.classList.contains('hidden')
     );
-    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'pay-installment-modal', 'edit-installment-plan-modal', 'accept-handoff-modal', 'medical-dispense-modal', 'medical-reconcile-modal', 'medical-family-modal', 'medical-documents-modal'].forEach(id => {
+    ['edit-expense-modal', 'edit-income-modal', 'edit-stock-modal', 'edit-pharmacy-modal', 'edit-transfer-modal', 'add-batch-modal', 'unhide-items-modal', 'add-txn-modal', 'rental-payment-modal', 'confirm-scheduled-intake-modal', 'pay-installment-modal', 'edit-installment-plan-modal', 'accept-handoff-modal', 'medical-dispense-modal', 'medical-reconcile-modal', 'medical-family-modal', 'medical-documents-modal', 'medical-reading-modal'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('hidden');
     });
@@ -18195,7 +18246,95 @@ function fpLocalDateKey(date) {
       beforeAfterLabel: 'Stock Before → After',
       viewerBlockedMsg: 'Read-only access: Viewer role cannot modify Medical File records.',
       deleteBlockedMsg: 'Restricted: only Owners, Managers, or Admins can delete Medical File cases.',
-      invalidCaseInput: 'Please provide a Case Title and select a Patient.'
+      invalidCaseInput: 'Please provide a Case Title and select a Patient.',
+      standaloneModuleTitle: 'Medical Cases',
+      standaloneModuleSubtitle: 'Track patient cases, visits, blood pressure & glucose trends, documents, and linked pharmacy deductions.',
+      openPharmacyHubBtn: 'Pharmacy Stock',
+      conditionTagsLabel: 'Tracked Conditions',
+      conditionDiabetes: 'Diabetes',
+      conditionHypertension: 'Hypertension',
+      infoDisclaimerShort: 'Reference ranges shown for readings are informational only and do not constitute medical advice.',
+      printReportBtn: 'Print / Save PDF',
+      addReadingBtn: 'Add Reading',
+      addReadingTitle: 'Log Health Reading',
+      editReadingTitle: 'Edit Health Reading',
+      readingTypeBp: 'Blood Pressure',
+      readingTypeGlucose: 'Blood Glucose',
+      readingTimestampLabel: 'Date & Time',
+      readingVisitLinkLabel: 'Linked Visit (Optional)',
+      readingCaseLevelOption: 'Case-level (no specific visit)',
+      systolicLabel: 'Systolic (mmHg)',
+      diastolicLabel: 'Diastolic (mmHg)',
+      pulseLabel: 'Pulse (bpm)',
+      postureLabel: 'Posture / Context',
+      postureSeated: 'Seated (Resting)',
+      postureResting: 'Morning Rest',
+      postureStanding: 'Standing',
+      postureSupine: 'Lying Down (Supine)',
+      posturePostActivity: 'After Activity',
+      glucoseLabel: 'Glucose (mg/dL)',
+      glucoseContextLabel: 'Context',
+      gctxFasting: 'Fasting',
+      gctxPostMeal2h: 'Post-meal (2h)',
+      gctxRandom: 'Random',
+      gctxBedtime: 'Bedtime',
+      hba1cLabel: 'HbA1c (%, Optional)',
+      readingNoteLabel: 'Note (Optional)',
+      saveReadingBtn: 'Save Reading',
+      updateReadingBtn: 'Update Reading',
+      readingsSectionTitle: 'Test Readings & Trends',
+      toggleReadingsBtn: 'Readings & Trends',
+      bpTrendTitle: 'Blood Pressure Trend (mmHg)',
+      glucoseTrendTitle: 'Blood Glucose Trend (mg/dL)',
+      noBpReadingsChart: 'No blood pressure readings recorded yet.',
+      noGlucoseReadingsChart: 'No blood glucose readings recorded yet.',
+      latestWord: 'Latest',
+      avgWord: 'Avg',
+      rangeWord: 'Min–Max',
+      countWord: 'Count',
+      refFlagWord: 'Outside ref.',
+      inRefWord: 'In ref.',
+      bpStatusLow: 'Low ref.',
+      bpStatusTypical: 'Typical ref.',
+      bpStatusElevated: 'Elevated ref.',
+      bpStatusHigh1: 'Above ref. (I)',
+      bpStatusHigh2: 'Above ref. (II)',
+      bpStatusVeryHigh: 'Very high ref.',
+      glStatusLow: 'Low ref.',
+      glStatusTypical: 'Typical ref.',
+      glStatusElevated: 'Above ref.',
+      glStatusHigh: 'High ref.',
+      a1cStatusTypical: 'Typical ref.',
+      a1cStatusElevated: 'Above ref.',
+      a1cStatusHigh: 'High ref.',
+      invalidBpMsg: 'Please enter valid Systolic and Diastolic values (Systolic must be higher than Diastolic).',
+      invalidGlucoseMsg: 'Please enter a valid Blood Glucose (mg/dL) or HbA1c (%) value.',
+      readingSavedToast: 'Health reading saved.',
+      readingDeletedToast: 'Health reading deleted.',
+      confirmDeleteReadingTitle: 'Delete Reading?',
+      confirmDeleteReadingMsg: 'Remove this reading and recalculate the case summary?',
+      doctorReportTitle: 'Doctor Summary Report',
+      reportLangApp: 'Match App Language',
+      downloadHtmlReportBtn: 'Save HTML',
+      copyReportSummaryBtn: 'Copy',
+      reportMobileFallbackHint: 'If your browser or WebView blocks printing, use Save HTML or Copy to share this report without losing your data.',
+      reportCopiedToast: 'Report summary copied.',
+      reportCopyFailedToast: 'Could not copy automatically. Use Save HTML instead.',
+      reportDownloadedToast: 'Report HTML saved.',
+      reportGeneratedLabel: 'Generated',
+      reportCaseIdLabel: 'Case ID',
+      reportDateRangeLabel: 'Date Range',
+      reportSpecialtyLabel: 'Doctor / Specialty',
+      reportConditionsLabel: 'Conditions',
+      reportAttachmentsLabel: 'Attachments & Notes',
+      reportMedsTableTitle: 'Linked Pharmacy Stock & Active Medications',
+      reportBpTableTitle: 'Blood Pressure Readings',
+      reportGlucoseTableTitle: 'Blood Glucose & HbA1c Readings',
+      reportNoData: 'None recorded',
+      reportRefLegendBp: 'Ref. band 80–120 mmHg',
+      reportRefLegendGl: 'Fasting ref. 70–99 mg/dL',
+      reportPostMealRef: '2h ref. 140',
+      reportHba1cNotePrefix: 'HbA1c'
     },
     ar: {
       tabStock: 'مخزون الصيدلية',
@@ -18384,7 +18523,95 @@ function fpLocalDateKey(date) {
       beforeAfterLabel: 'الرصيد قبل ← بعد',
       viewerBlockedMsg: 'وصول للقراءة فقط: دور المشاهد لا يمكنه تعديل سجلات الملف الطبي.',
       deleteBlockedMsg: 'صلاحية مقيدة: المالك أو المدير فقط يمكنه حذف الحالات الطبية.',
-      invalidCaseInput: 'يرجى إدخال عنوان الحالة واختيار المريض.'
+      invalidCaseInput: 'يرجى إدخال عنوان الحالة واختيار المريض.',
+      standaloneModuleTitle: 'الحالات الطبية',
+      standaloneModuleSubtitle: 'متابعة ملفات المرضى والزيارات ومؤشرات الضغط والسكر والمستندات وخصم الصيدلية المرتبط.',
+      openPharmacyHubBtn: 'مخزون الصيدلية',
+      conditionTagsLabel: 'الحالات المتابعة',
+      conditionDiabetes: 'السكري',
+      conditionHypertension: 'ارتفاع ضغط الدم',
+      infoDisclaimerShort: 'النطاقات المرجعية المعروضة للقراءات لأغراض إرشادية فقط ولا تُعد تشخيصاً أو نصيحة طبية.',
+      printReportBtn: 'طباعة / حفظ PDF',
+      addReadingBtn: 'إضافة قراءة',
+      addReadingTitle: 'تسجيل قراءة صحية',
+      editReadingTitle: 'تعديل القراءة الصحية',
+      readingTypeBp: 'ضغط الدم',
+      readingTypeGlucose: 'سكر الدم',
+      readingTimestampLabel: 'التاريخ والوقت',
+      readingVisitLinkLabel: 'زيارة مرتبطة (اختياري)',
+      readingCaseLevelOption: 'على مستوى الحالة (بدون زيارة محددة)',
+      systolicLabel: 'الانقباضي (mmHg)',
+      diastolicLabel: 'الانبساطي (mmHg)',
+      pulseLabel: 'النبض (bpm)',
+      postureLabel: 'الوضعية / السياق',
+      postureSeated: 'جالس (راحة)',
+      postureResting: 'راحة صباحية',
+      postureStanding: 'واقف',
+      postureSupine: 'مستلقي',
+      posturePostActivity: 'بعد مجهود',
+      glucoseLabel: 'السكر (mg/dL)',
+      glucoseContextLabel: 'السياق',
+      gctxFasting: 'صائم',
+      gctxPostMeal2h: 'بعد الأكل (ساعتان)',
+      gctxRandom: 'عشوائي',
+      gctxBedtime: 'قبل النوم',
+      hba1cLabel: 'السكر التراكمي HbA1c (%، اختياري)',
+      readingNoteLabel: 'ملاحظة (اختياري)',
+      saveReadingBtn: 'حفظ القراءة',
+      updateReadingBtn: 'تحديث القراءة',
+      readingsSectionTitle: 'القراءات والاتجاهات',
+      toggleReadingsBtn: 'القراءات والرسوم البيانية',
+      bpTrendTitle: 'اتجاه ضغط الدم (mmHg)',
+      glucoseTrendTitle: 'اتجاه سكر الدم (mg/dL)',
+      noBpReadingsChart: 'لا توجد قراءات لضغط الدم مسجلة بعد.',
+      noGlucoseReadingsChart: 'لا توجد قراءات لسكر الدم مسجلة بعد.',
+      latestWord: 'آخر قراءة',
+      avgWord: 'المتوسط',
+      rangeWord: 'الأدنى–الأعلى',
+      countWord: 'العدد',
+      refFlagWord: 'خارج المرجع',
+      inRefWord: 'ضمن المرجع',
+      bpStatusLow: 'أقل من المرجع',
+      bpStatusTypical: 'ضمن المرجع',
+      bpStatusElevated: 'مرتفع نسبياً',
+      bpStatusHigh1: 'فوق المرجع (1)',
+      bpStatusHigh2: 'فوق المرجع (2)',
+      bpStatusVeryHigh: 'مرتفع جداً',
+      glStatusLow: 'أقل من المرجع',
+      glStatusTypical: 'ضمن المرجع',
+      glStatusElevated: 'فوق المرجع',
+      glStatusHigh: 'مرتفع',
+      a1cStatusTypical: 'ضمن المرجع',
+      a1cStatusElevated: 'فوق المرجع',
+      a1cStatusHigh: 'مرتفع',
+      invalidBpMsg: 'يرجى إدخال قيم صالحة للضغط الانقباضي والانبساطي (يجب أن يكون الانقباضي أعلى من الانبساطي).',
+      invalidGlucoseMsg: 'يرجى إدخال قيمة صالحة لسكر الدم (mg/dL) أو السكر التراكمي (%).',
+      readingSavedToast: 'تم حفظ القراءة الصحية.',
+      readingDeletedToast: 'تم حذف القراءة الصحية.',
+      confirmDeleteReadingTitle: 'حذف القراءة؟',
+      confirmDeleteReadingMsg: 'هل تريد حذف هذه القراءة وإعادة احتساب ملخص الحالة؟',
+      doctorReportTitle: 'تقرير ملخص للطبيب',
+      reportLangApp: 'مطابقة لغة التطبيق',
+      downloadHtmlReportBtn: 'حفظ HTML',
+      copyReportSummaryBtn: 'نسخ',
+      reportMobileFallbackHint: 'إذا حظر المتصفح أو تطبيق الويب الطباعة، استخدم «حفظ HTML» أو «نسخ» لمشاركة التقرير دون فقدان البيانات.',
+      reportCopiedToast: 'تم نسخ ملخص التقرير.',
+      reportCopyFailedToast: 'تعذر النسخ التلقائي. يرجى استخدام حفظ HTML.',
+      reportDownloadedToast: 'تم حفظ ملف التقرير HTML.',
+      reportGeneratedLabel: 'تاريخ التقرير',
+      reportCaseIdLabel: 'رقم الحالة',
+      reportDateRangeLabel: 'الفترة الزمنية',
+      reportSpecialtyLabel: 'الطبيب / التخصص',
+      reportConditionsLabel: 'الحالات المتابعة',
+      reportAttachmentsLabel: 'المرفقات والملاحظات',
+      reportMedsTableTitle: 'الأدوية النشطة وحركات خصم الصيدلية المرتبطة',
+      reportBpTableTitle: 'سجل قراءات ضغط الدم',
+      reportGlucoseTableTitle: 'سجل قراءات سكر الدم والسكر التراكمي',
+      reportNoData: 'لا يوجد بيانات مسجلة',
+      reportRefLegendBp: 'النطاق المرجعي 80–120 mmHg',
+      reportRefLegendGl: 'الصائم المرجعي 70–99 mg/dL',
+      reportPostMealRef: 'مرجع بعد الأكل 140',
+      reportHba1cNotePrefix: 'HbA1c'
     }
   };
 
@@ -18834,6 +19061,76 @@ function fpLocalDateKey(date) {
     };
   };
 
+  window.normalizeMedicalConditionTags = function(rawTags) {
+    const arr = Array.isArray(rawTags) ? rawTags : (typeof rawTags === 'string' && rawTags.trim() ? rawTags.split(',') : []);
+    const seen = new Set();
+    const out = [];
+    arr.forEach(tag => {
+      const clean = String(tag || '').trim().toLowerCase();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      out.push(clean);
+    });
+    return out;
+  };
+
+  window.normalizeMedicalReading = function(raw, fallbackVisitId = '') {
+    if (!raw || typeof raw !== 'object') return null;
+    const type = String(raw.type || '').toLowerCase() === 'glucose' ? 'glucose' : (String(raw.type || '').toLowerCase() === 'bp' ? 'bp' : '');
+    if (!type) return null;
+    const id = String(raw.id || raw.readingId || ('medread_' + Date.now() + '_' + Math.floor(Math.random() * 10000))).trim();
+    const visitId = String(raw.visitId !== undefined ? raw.visitId : fallbackVisitId).trim();
+    const tsRaw = String(raw.timestamp || raw.recordedAt || raw.date || '').trim();
+    const timestamp = tsRaw && !Number.isNaN(Date.parse(tsRaw)) ? tsRaw : new Date().toISOString().slice(0, 16);
+    const note = String(raw.note || '').trim().slice(0, 240);
+
+    if (type === 'bp') {
+      const systolic = Number(raw.systolic);
+      const diastolic = Number(raw.diastolic);
+      if (!Number.isFinite(systolic) || !Number.isFinite(diastolic) || systolic < 40 || systolic > 300 || diastolic < 25 || diastolic > 200) {
+        return null;
+      }
+      const pulseNum = raw.pulse !== '' && raw.pulse !== null && raw.pulse !== undefined ? Number(raw.pulse) : null;
+      const pulse = pulseNum !== null && Number.isFinite(pulseNum) && pulseNum >= 25 && pulseNum <= 250 ? Math.round(pulseNum) : null;
+      const allowedPostures = new Set(['seated', 'resting', 'standing', 'supine', 'post_activity']);
+      const posture = allowedPostures.has(String(raw.posture || '').toLowerCase()) ? String(raw.posture).toLowerCase() : 'seated';
+      return {
+        id,
+        type: 'bp',
+        visitId,
+        timestamp,
+        systolic: Math.round(systolic),
+        diastolic: Math.round(diastolic),
+        pulse,
+        posture,
+        note
+      };
+    }
+
+    const gVal = raw.glucoseMgDl !== '' && raw.glucoseMgDl !== null && raw.glucoseMgDl !== undefined
+      ? Number(raw.glucoseMgDl)
+      : (raw.value !== '' && raw.value !== null && raw.value !== undefined ? Number(raw.value) : null);
+    const glucoseMgDl = gVal !== null && Number.isFinite(gVal) && gVal >= 20 && gVal <= 800 ? Math.round(gVal) : null;
+    const a1cVal = raw.hba1cPct !== '' && raw.hba1cPct !== null && raw.hba1cPct !== undefined
+      ? Number(raw.hba1cPct)
+      : (raw.hba1c !== '' && raw.hba1c !== null && raw.hba1c !== undefined ? Number(raw.hba1c) : null);
+    const hba1cPct = a1cVal !== null && Number.isFinite(a1cVal) && a1cVal >= 3 && a1cVal <= 20 ? Math.round(a1cVal * 10) / 10 : null;
+    if (glucoseMgDl === null && hba1cPct === null) return null;
+    const allowedCtx = new Set(['fasting', 'post_meal_2h', 'random', 'bedtime']);
+    const rawCtx = String(raw.glucoseContext || raw.context || 'fasting').toLowerCase();
+    const glucoseContext = allowedCtx.has(rawCtx) ? rawCtx : 'fasting';
+    return {
+      id,
+      type: 'glucose',
+      visitId,
+      timestamp,
+      glucoseMgDl,
+      glucoseContext,
+      hba1cPct,
+      note
+    };
+  };
+
   window.normalizeMedicalVisitRecord = function(rawVisit = {}, fallbackCase = {}) {
     const v = rawVisit && typeof rawVisit === 'object' ? rawVisit : {};
     const visitId = String(v.visitId || v.id || ('medvis_' + Date.now() + '_' + Math.floor(Math.random() * 10000))).trim();
@@ -19003,7 +19300,8 @@ function fpLocalDateKey(date) {
       labTests,
       imagingTests,
       prescriptions,
-      attachments
+      attachments,
+      readings: (Array.isArray(v.readings) ? v.readings : []).map(r => window.normalizeMedicalReading(r, visitId)).filter(Boolean)
     };
   };
 
@@ -19094,6 +19392,8 @@ function fpLocalDateKey(date) {
     rawCase.notes = String(rawCase.notes || '').trim();
     rawCase.visits = normalizedVisits;
     rawCase.medications = flatMeds;
+    rawCase.conditionTags = window.normalizeMedicalConditionTags(rawCase.conditionTags);
+    rawCase.readings = (Array.isArray(rawCase.readings) ? rawCase.readings : []).map(r => window.normalizeMedicalReading(r, r?.visitId || '')).filter(Boolean);
     rawCase.totals = totals;
     rawCase.createdAt = rawCase.createdAt || nowIso;
     rawCase.updatedAt = rawCase.updatedAt || nowIso;
@@ -19735,7 +20035,11 @@ function fpLocalDateKey(date) {
   };
 
   window.setPharmacySubTab = function(subTab) {
-    const tab = (subTab === 'medical' || subTab === 'history') ? subTab : 'stock';
+    if (subTab === 'medical') {
+      window.switchView('medical');
+      return;
+    }
+    const tab = (subTab === 'history') ? 'history' : 'stock';
     window.activePharmacySubTab = tab;
 
     const stockSub = document.getElementById('pharmacy-stock-subpanel');
@@ -20630,6 +20934,7 @@ function fpLocalDateKey(date) {
     }
     const cancelBtn = document.getElementById('btn-medcase-cancel-edit');
     if (cancelBtn) cancelBtn.classList.add('hidden');
+    document.querySelectorAll('.medcase-condition-cb').forEach(cb => { cb.checked = false; });
     if (typeof window.renderMedicalPatientSelect === 'function') window.renderMedicalPatientSelect();
     window.applyMedicalFileI18n();
     window.updateCaseFormTotalsPreview();
@@ -20639,7 +20944,7 @@ function fpLocalDateKey(date) {
     const raw = (window.medicalCases || []).find(x => x && x.id === caseId);
     if (!raw) return;
     const c = window.normalizeMedicalCaseRecord(raw);
-    window.setPharmacySubTab('medical');
+    window.switchView('medical');
 
     const editIdEl = document.getElementById('medcase-edit-id');
     const titleEl = document.getElementById('medcase-title');
@@ -20655,6 +20960,10 @@ function fpLocalDateKey(date) {
     }
     if (statusEl) statusEl.value = c.status || 'active';
     if (notesEl) notesEl.value = c.notes || '';
+    const activeTags = new Set(window.normalizeMedicalConditionTags(c.conditionTags));
+    document.querySelectorAll('.medcase-condition-cb').forEach(cb => {
+      cb.checked = activeTags.has(String(cb.value || '').toLowerCase());
+    });
     if (cancelBtn) cancelBtn.classList.remove('hidden');
 
     window._draftVisitAttachments = {};
@@ -21170,10 +21479,23 @@ function fpLocalDateKey(date) {
     const resolvedSubmitted = [];
     const normalizedVisitsDraft = [];
 
+    const existingVisitReadingsMap = new Map();
+    if (existingCase && Array.isArray(existingCase.visits)) {
+      existingCase.visits.forEach(ev => {
+        if (ev && ev.visitId && Array.isArray(ev.readings) && ev.readings.length > 0) {
+          existingVisitReadingsMap.set(ev.visitId, ev.readings);
+        }
+      });
+    }
+
     for (let vIdx = 0; vIdx < rawVisits.length; vIdx++) {
       const rv = rawVisits[vIdx] || {};
+      const preservedReadings = Array.isArray(rv.readings)
+        ? rv.readings
+        : (rv.visitId && existingVisitReadingsMap.has(rv.visitId) ? existingVisitReadingsMap.get(rv.visitId) : []);
       const normV = window.normalizeMedicalVisitRecord({
         ...rv,
+        readings: preservedReadings,
         prescriptions: [] // populated below after dosage validation & stock reconciliation
       }, { date: fallbackDate });
 
@@ -21338,6 +21660,12 @@ function fpLocalDateKey(date) {
     caseObj.date = primaryVisitDate;
     caseObj.status = status;
     caseObj.notes = notes;
+    caseObj.conditionTags = payload?.conditionTags !== undefined
+      ? window.normalizeMedicalConditionTags(payload.conditionTags)
+      : window.normalizeMedicalConditionTags(existingCase?.conditionTags || caseObj.conditionTags);
+    caseObj.readings = Array.isArray(payload?.readings)
+      ? payload.readings.map(r => window.normalizeMedicalReading(r, r?.visitId || '')).filter(Boolean)
+      : (Array.isArray(existingCase?.readings) ? existingCase.readings : (Array.isArray(caseObj.readings) ? caseObj.readings : []));
     caseObj.updatedAt = nowIso;
 
     const modifiedPharmacyItems = [];
@@ -21636,6 +21964,10 @@ function fpLocalDateKey(date) {
       });
     });
 
+    const conditionTags = Array.from(document.querySelectorAll('.medcase-condition-cb:checked'))
+      .map(cb => String(cb.value || '').trim().toLowerCase())
+      .filter(Boolean);
+
     return {
       id,
       title,
@@ -21644,6 +21976,7 @@ function fpLocalDateKey(date) {
       date: visits[0]?.visitDate || fpLocalDateKey(),
       status,
       notes,
+      conditionTags,
       visits
     };
   };
@@ -22326,7 +22659,12 @@ function fpLocalDateKey(date) {
       if (!window.expandedMedGroups) window.expandedMedGroups = {};
       window.expandedMedGroups[item.name] = true;
     }
-    window.setPharmacySubTab('stock');
+    window.switchView('stock');
+    if (typeof window.setStockPharmacyModule === 'function') {
+      window.setStockPharmacyModule('pharmacy', { subTab: 'stock' });
+    } else if (typeof window.setPharmacySubTab === 'function') {
+      window.setPharmacySubTab('stock');
+    }
     if (typeof window.renderPharmacyLedger === 'function') window.renderPharmacyLedger();
     if (item && item.name) {
       const domId = _hashMedDomId(item.name);
@@ -22341,7 +22679,7 @@ function fpLocalDateKey(date) {
 
   window.openMedicalCaseFromPharmacy = function(caseId) {
     window.resetMedicalCaseFilters({ skipRender: true });
-    window.setPharmacySubTab('medical');
+    window.switchView('medical');
     const card = document.getElementById(`medcase-card-${caseId}`);
     if (card) {
       card.classList.add('ring-2', 'ring-emerald-500');
@@ -22362,6 +22700,1105 @@ function fpLocalDateKey(date) {
     if (fr) fr.value = '';
     if (to) to.value = '';
     if (!opts.skipRender) window.renderMedicalCasesList();
+  };
+
+  /* --------------------------------------------------------------------------
+   * BLOOD PRESSURE, BLOOD GLUCOSE & HbA1c READINGS + SVG TREND CHARTS + REPORT
+   * -------------------------------------------------------------------------- */
+  window._expandedMedicalReadingCases = window._expandedMedicalReadingCases || new Set();
+  window._activeMedicalReportCaseId = '';
+
+  window.mgDlToMmolL = function(mgDl) {
+    const n = Number(mgDl);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    return (n / 18.0182).toFixed(1);
+  };
+
+  window.getMedicalPostureLabel = function(posture, lang) {
+    const dict = MEDICAL_FILE_I18N[lang || window.getMedicalLang()] || MEDICAL_FILE_I18N.en;
+    const map = {
+      seated: dict.postureSeated,
+      resting: dict.postureResting,
+      standing: dict.postureStanding,
+      supine: dict.postureSupine,
+      post_activity: dict.posturePostActivity
+    };
+    return map[String(posture || 'seated').toLowerCase()] || dict.postureSeated;
+  };
+
+  window.getMedicalGlucoseContextLabel = function(ctx, lang) {
+    const dict = MEDICAL_FILE_I18N[lang || window.getMedicalLang()] || MEDICAL_FILE_I18N.en;
+    const map = {
+      fasting: dict.gctxFasting,
+      post_meal_2h: dict.gctxPostMeal2h,
+      random: dict.gctxRandom,
+      bedtime: dict.gctxBedtime
+    };
+    return map[String(ctx || 'fasting').toLowerCase()] || dict.gctxFasting;
+  };
+
+  window.getMedicalConditionLabel = function(tag, lang) {
+    const dict = MEDICAL_FILE_I18N[lang || window.getMedicalLang()] || MEDICAL_FILE_I18N.en;
+    const clean = String(tag || '').trim().toLowerCase();
+    if (clean === 'diabetes') return dict.conditionDiabetes;
+    if (clean === 'hypertension') return dict.conditionHypertension;
+    return String(tag || '').trim();
+  };
+
+  window.formatReadingTimestampShort = function(ts) {
+    const s = String(ts || '').trim();
+    if (!s) return '—';
+    const d = new Date(s);
+    if (Number.isNaN(d.getTime())) return s.slice(0, 16).replace('T', ' ');
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${y}-${m}-${day} ${hh}:${mm}`;
+  };
+
+  window.formatReadingDateTick = function(ts) {
+    const s = String(ts || '').trim();
+    if (!s) return '';
+    const d = new Date(s);
+    if (Number.isNaN(d.getTime())) return s.slice(5, 10);
+    return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  window.getCaseAllReadings = function(caseObj) {
+    if (!caseObj || typeof caseObj !== 'object') return [];
+    const out = [];
+    const seen = new Set();
+    const pushItem = (raw, origin, visitId, visitNumber) => {
+      const norm = window.normalizeMedicalReading(raw, visitId || raw?.visitId || '');
+      if (!norm || seen.has(norm.id)) return;
+      seen.add(norm.id);
+      out.push({
+        ...norm,
+        origin,
+        visitId: norm.visitId || visitId || '',
+        visitNumber: visitNumber || 0
+      });
+    };
+    (Array.isArray(caseObj.readings) ? caseObj.readings : []).forEach(r => pushItem(r, 'case', r?.visitId || '', 0));
+    (Array.isArray(caseObj.visits) ? caseObj.visits : []).forEach((v, vIdx) => {
+      if (!v) return;
+      (Array.isArray(v.readings) ? v.readings : []).forEach(r => pushItem(r, 'visit', v.visitId || '', vIdx + 1));
+    });
+    const visitNumMap = new Map();
+    (Array.isArray(caseObj.visits) ? caseObj.visits : []).forEach((v, idx) => {
+      if (v && v.visitId) visitNumMap.set(v.visitId, idx + 1);
+    });
+    out.forEach(item => {
+      if (!item.visitNumber && item.visitId && visitNumMap.has(item.visitId)) {
+        item.visitNumber = visitNumMap.get(item.visitId);
+      }
+    });
+    return out.sort((a, b) => {
+      const ta = Date.parse(a.timestamp) || 0;
+      const tb = Date.parse(b.timestamp) || 0;
+      return ta - tb;
+    });
+  };
+
+  window.classifyBpReading = function(sys, dia, lang) {
+    const dict = MEDICAL_FILE_I18N[lang || window.getMedicalLang()] || MEDICAL_FILE_I18N.en;
+    const s = Number(sys);
+    const d = Number(dia);
+    if (!Number.isFinite(s) || !Number.isFinite(d)) {
+      return { code: 'unknown', label: '—', cls: 'text-slate-600 bg-slate-100 border-slate-200', isOutOfRange: false };
+    }
+    if (s >= 180 || d >= 120) {
+      return { code: 'very_high', label: dict.bpStatusVeryHigh, cls: 'text-rose-800 bg-rose-50 border-rose-300 dark:bg-rose-950/50 dark:text-rose-200 dark:border-rose-800', isOutOfRange: true };
+    }
+    if (s >= 140 || d >= 90) {
+      return { code: 'high2', label: dict.bpStatusHigh2, cls: 'text-rose-700 bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800', isOutOfRange: true };
+    }
+    if (s >= 130 || d >= 80) {
+      return { code: 'high1', label: dict.bpStatusHigh1, cls: 'text-amber-800 bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800', isOutOfRange: true };
+    }
+    if (s >= 120 && d < 80) {
+      return { code: 'elevated', label: dict.bpStatusElevated, cls: 'text-amber-700 bg-amber-50/70 border-amber-200 dark:bg-amber-950/30 dark:text-amber-300 dark:border-amber-800', isOutOfRange: true };
+    }
+    if (s < 90 || d < 60) {
+      return { code: 'low', label: dict.bpStatusLow, cls: 'text-sky-700 bg-sky-50 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800', isOutOfRange: true };
+    }
+    return { code: 'typical', label: dict.bpStatusTypical, cls: 'text-emerald-700 bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800', isOutOfRange: false };
+  };
+
+  window.classifyGlucoseReading = function(mgDl, context, lang) {
+    const dict = MEDICAL_FILE_I18N[lang || window.getMedicalLang()] || MEDICAL_FILE_I18N.en;
+    const g = Number(mgDl);
+    const ctx = String(context || 'fasting').toLowerCase();
+    if (!Number.isFinite(g)) {
+      return { code: 'unknown', label: '—', cls: 'text-slate-600 bg-slate-100 border-slate-200', isOutOfRange: false };
+    }
+    if (g < 70) {
+      return { code: 'low', label: dict.glStatusLow, cls: 'text-sky-700 bg-sky-50 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800', isOutOfRange: true };
+    }
+    if (ctx === 'fasting') {
+      if (g >= 126) return { code: 'high', label: dict.glStatusHigh, cls: 'text-rose-700 bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800', isOutOfRange: true };
+      if (g >= 100) return { code: 'elevated', label: dict.glStatusElevated, cls: 'text-amber-800 bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800', isOutOfRange: true };
+      return { code: 'typical', label: dict.glStatusTypical, cls: 'text-emerald-700 bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800', isOutOfRange: false };
+    }
+    if (ctx === 'post_meal_2h') {
+      if (g >= 200) return { code: 'high', label: dict.glStatusHigh, cls: 'text-rose-700 bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800', isOutOfRange: true };
+      if (g >= 140) return { code: 'elevated', label: dict.glStatusElevated, cls: 'text-amber-800 bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800', isOutOfRange: true };
+      return { code: 'typical', label: dict.glStatusTypical, cls: 'text-emerald-700 bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800', isOutOfRange: false };
+    }
+    if (g >= 200) return { code: 'high', label: dict.glStatusHigh, cls: 'text-rose-700 bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800', isOutOfRange: true };
+    if (g >= 140) return { code: 'elevated', label: dict.glStatusElevated, cls: 'text-amber-800 bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800', isOutOfRange: true };
+    return { code: 'typical', label: dict.glStatusTypical, cls: 'text-emerald-700 bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800', isOutOfRange: false };
+  };
+
+  window.classifyHbA1cReading = function(pct, lang) {
+    const dict = MEDICAL_FILE_I18N[lang || window.getMedicalLang()] || MEDICAL_FILE_I18N.en;
+    const v = Number(pct);
+    if (!Number.isFinite(v)) {
+      return { code: 'unknown', label: '—', cls: 'text-slate-600 bg-slate-100 border-slate-200', isOutOfRange: false };
+    }
+    if (v >= 6.5) return { code: 'high', label: dict.a1cStatusHigh, cls: 'text-rose-700 bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800', isOutOfRange: true };
+    if (v >= 5.7) return { code: 'elevated', label: dict.a1cStatusElevated, cls: 'text-amber-800 bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800', isOutOfRange: true };
+    return { code: 'typical', label: dict.a1cStatusTypical, cls: 'text-emerald-700 bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800', isOutOfRange: false };
+  };
+
+  window.computeMedicalReadingsSummary = function(caseObj) {
+    const all = window.getCaseAllReadings(caseObj);
+    const bpList = all.filter(r => r.type === 'bp');
+    const glList = all.filter(r => r.type === 'glucose' && r.glucoseMgDl !== null && Number.isFinite(Number(r.glucoseMgDl)));
+    const a1cList = all.filter(r => r.type === 'glucose' && r.hba1cPct !== null && Number.isFinite(Number(r.hba1cPct)));
+
+    const bpSummary = { count: bpList.length, latest: null, minSys: null, maxSys: null, avgSys: null, minDia: null, maxDia: null, avgDia: null, minPulse: null, maxPulse: null, avgPulse: null, outOfRangeCount: 0 };
+    if (bpList.length > 0) {
+      const syss = bpList.map(r => Number(r.systolic));
+      const dias = bpList.map(r => Number(r.diastolic));
+      const pulses = bpList.map(r => r.pulse).filter(p => p !== null && Number.isFinite(Number(p))).map(Number);
+      bpSummary.latest = bpList[bpList.length - 1];
+      bpSummary.minSys = Math.min(...syss);
+      bpSummary.maxSys = Math.max(...syss);
+      bpSummary.avgSys = Math.round(syss.reduce((a, b) => a + b, 0) / syss.length);
+      bpSummary.minDia = Math.min(...dias);
+      bpSummary.maxDia = Math.max(...dias);
+      bpSummary.avgDia = Math.round(dias.reduce((a, b) => a + b, 0) / dias.length);
+      if (pulses.length > 0) {
+        bpSummary.minPulse = Math.min(...pulses);
+        bpSummary.maxPulse = Math.max(...pulses);
+        bpSummary.avgPulse = Math.round(pulses.reduce((a, b) => a + b, 0) / pulses.length);
+      }
+      bpSummary.outOfRangeCount = bpList.filter(r => window.classifyBpReading(r.systolic, r.diastolic).isOutOfRange).length;
+    }
+
+    const glSummary = { count: glList.length, latest: null, min: null, max: null, avg: null, outOfRangeCount: 0 };
+    if (glList.length > 0) {
+      const vals = glList.map(r => Number(r.glucoseMgDl));
+      glSummary.latest = glList[glList.length - 1];
+      glSummary.min = Math.min(...vals);
+      glSummary.max = Math.max(...vals);
+      glSummary.avg = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+      glSummary.outOfRangeCount = glList.filter(r => window.classifyGlucoseReading(r.glucoseMgDl, r.glucoseContext).isOutOfRange).length;
+    }
+
+    const a1cSummary = { count: a1cList.length, latest: null, min: null, max: null, avg: null, outOfRangeCount: 0 };
+    if (a1cList.length > 0) {
+      const vals = a1cList.map(r => Number(r.hba1cPct));
+      a1cSummary.latest = a1cList[a1cList.length - 1];
+      a1cSummary.min = Math.min(...vals);
+      a1cSummary.max = Math.max(...vals);
+      a1cSummary.avg = Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10;
+      a1cSummary.outOfRangeCount = a1cList.filter(r => window.classifyHbA1cReading(r.hba1cPct).isOutOfRange).length;
+    }
+
+    return {
+      all,
+      bpList,
+      glucoseAllList: all.filter(r => r.type === 'glucose'),
+      glList,
+      a1cList,
+      bp: bpSummary,
+      glucose: glSummary,
+      hba1c: a1cSummary
+    };
+  };
+
+  window.toggleMedicalCaseReadings = function(caseId) {
+    if (!caseId) return;
+    if (!(window._expandedMedicalReadingCases instanceof Set)) {
+      window._expandedMedicalReadingCases = new Set();
+    }
+    if (window._expandedMedicalReadingCases.has(caseId)) {
+      window._expandedMedicalReadingCases.delete(caseId);
+    } else {
+      window._expandedMedicalReadingCases.add(caseId);
+    }
+    window.renderMedicalCasesList();
+  };
+
+  window.setMedicalReadingType = function(type) {
+    const clean = type === 'glucose' ? 'glucose' : 'bp';
+    const typeEl = document.getElementById('medread-type');
+    if (typeEl) typeEl.value = clean;
+    const bpFields = document.getElementById('medread-bp-fields');
+    const glFields = document.getElementById('medread-glucose-fields');
+    const bpBtn = document.getElementById('medread-type-bp-btn');
+    const glBtn = document.getElementById('medread-type-glucose-btn');
+    if (bpFields) bpFields.classList.toggle('hidden', clean !== 'bp');
+    if (glFields) glFields.classList.toggle('hidden', clean !== 'glucose');
+    const activeCls = 'min-h-[40px] px-3 py-2 rounded-lg text-xs font-bold transition cursor-pointer bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs whitespace-nowrap';
+    const inactiveCls = 'min-h-[40px] px-3 py-2 rounded-lg text-xs font-bold transition cursor-pointer text-slate-600 dark:text-slate-400 whitespace-nowrap';
+    if (bpBtn) bpBtn.className = clean === 'bp' ? activeCls : inactiveCls;
+    if (glBtn) glBtn.className = clean === 'glucose' ? activeCls : inactiveCls;
+    window.updateGlucoseMmolPreview();
+  };
+
+  window.updateGlucoseMmolPreview = function() {
+    const previewEl = document.getElementById('medread-mmol-preview');
+    const inputEl = document.getElementById('medread-glucose');
+    if (!previewEl || !inputEl) return;
+    const v = Number(inputEl.value);
+    if (!Number.isFinite(v) || v < 20) {
+      previewEl.textContent = '';
+      return;
+    }
+    previewEl.textContent = `≈ ${window.mgDlToMmolL(v)} mmol/L`;
+  };
+
+  window.openMedicalReadingModal = function(caseId, editReadingId = '', defaultType = 'bp', defaultVisitId = '') {
+    const t = window.getMedicalI18n();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast(t.viewerBlockedMsg, 'error');
+      return;
+    }
+    const c = (window.medicalCases || []).find(x => x && x.id === caseId);
+    if (!c) return;
+    window.normalizeMedicalCaseRecord(c);
+
+    if (typeof window.closeModal === 'function') window.closeModal();
+    const customModal = document.getElementById('custom-modal');
+    const modal = document.getElementById('medical-reading-modal');
+    if (!customModal || !modal) return;
+    customModal.classList.remove('hidden');
+    if (customModal.style) customModal.style.display = 'flex';
+    modal.classList.remove('hidden');
+
+    const titleEl = document.getElementById('medread-modal-title');
+    const caseLabelEl = document.getElementById('medread-case-label');
+    const caseIdEl = document.getElementById('medread-case-id');
+    const editIdEl = document.getElementById('medread-edit-id');
+    const originVisitEl = document.getElementById('medread-origin-visit-id');
+    const tsEl = document.getElementById('medread-timestamp');
+    const visitSel = document.getElementById('medread-visit-id');
+    const submitBtn = document.getElementById('btn-medread-submit');
+
+    const existing = editReadingId ? window.getCaseAllReadings(c).find(r => r.id === editReadingId) : null;
+
+    if (caseIdEl) caseIdEl.value = c.id;
+    if (editIdEl) editIdEl.value = existing ? existing.id : '';
+    if (originVisitEl) originVisitEl.value = existing && existing.origin === 'visit' ? (existing.visitId || '') : '';
+    if (caseLabelEl) caseLabelEl.textContent = `${c.title}${c.patientName ? ` · ${c.patientName}` : ''}`;
+    if (titleEl) titleEl.textContent = existing ? t.editReadingTitle : t.addReadingTitle;
+    if (submitBtn) submitBtn.textContent = existing ? t.updateReadingBtn : t.saveReadingBtn;
+
+    if (visitSel) {
+      const visits = Array.isArray(c.visits) ? c.visits : [];
+      visitSel.innerHTML = `<option value="">${window.escapeHtml(t.readingCaseLevelOption)}</option>` +
+        visits.map((v, idx) => `<option value="${window.escapeHtml(v.visitId)}">#${idx + 1} · ${window.escapeHtml(v.visitDate || '—')}${v.specialty ? ` · ${window.escapeHtml(v.specialty)}` : ''}</option>`).join('');
+      visitSel.value = existing ? (existing.visitId || '') : (defaultVisitId || '');
+    }
+
+    const nowLocal = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const defaultTs = `${nowLocal.getFullYear()}-${pad(nowLocal.getMonth() + 1)}-${pad(nowLocal.getDate())}T${pad(nowLocal.getHours())}:${pad(nowLocal.getMinutes())}`;
+    if (tsEl) {
+      tsEl.value = existing ? String(existing.timestamp || defaultTs).slice(0, 16) : defaultTs;
+    }
+
+    const sysEl = document.getElementById('medread-systolic');
+    const diaEl = document.getElementById('medread-diastolic');
+    const pulseEl = document.getElementById('medread-pulse');
+    const postureEl = document.getElementById('medread-posture');
+    const gluEl = document.getElementById('medread-glucose');
+    const gctxEl = document.getElementById('medread-glucose-context');
+    const a1cEl = document.getElementById('medread-hba1c');
+    const noteEl = document.getElementById('medread-note');
+
+    if (sysEl) sysEl.value = existing && existing.type === 'bp' ? existing.systolic : '';
+    if (diaEl) diaEl.value = existing && existing.type === 'bp' ? existing.diastolic : '';
+    if (pulseEl) pulseEl.value = existing && existing.type === 'bp' && existing.pulse !== null ? existing.pulse : '';
+    if (postureEl) postureEl.value = existing && existing.type === 'bp' ? (existing.posture || 'seated') : 'seated';
+    if (gluEl) gluEl.value = existing && existing.type === 'glucose' && existing.glucoseMgDl !== null ? existing.glucoseMgDl : '';
+    if (gctxEl) gctxEl.value = existing && existing.type === 'glucose' ? (existing.glucoseContext || 'fasting') : 'fasting';
+    if (a1cEl) a1cEl.value = existing && existing.type === 'glucose' && existing.hba1cPct !== null ? existing.hba1cPct : '';
+    if (noteEl) noteEl.value = existing ? (existing.note || '') : '';
+
+    window.applyMedicalFileI18n();
+    if (titleEl) titleEl.textContent = existing ? t.editReadingTitle : t.addReadingTitle;
+    if (submitBtn) submitBtn.textContent = existing ? t.updateReadingBtn : t.saveReadingBtn;
+    window.setMedicalReadingType(existing ? existing.type : defaultType);
+  };
+
+  window.handleMedicalReadingSubmit = function(e) {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    const t = window.getMedicalI18n();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast(t.viewerBlockedMsg, 'error');
+      return;
+    }
+    const caseId = document.getElementById('medread-case-id')?.value || '';
+    const editId = document.getElementById('medread-edit-id')?.value || '';
+    const type = document.getElementById('medread-type')?.value === 'glucose' ? 'glucose' : 'bp';
+    const timestamp = document.getElementById('medread-timestamp')?.value || new Date().toISOString().slice(0, 16);
+    const visitId = document.getElementById('medread-visit-id')?.value || '';
+    const note = String(document.getElementById('medread-note')?.value || '').trim();
+
+    const c = (window.medicalCases || []).find(x => x && x.id === caseId);
+    if (!c) return;
+    window.normalizeMedicalCaseRecord(c);
+
+    let draft;
+    if (type === 'bp') {
+      const sys = Number(document.getElementById('medread-systolic')?.value);
+      const dia = Number(document.getElementById('medread-diastolic')?.value);
+      const pulseRaw = document.getElementById('medread-pulse')?.value;
+      const posture = document.getElementById('medread-posture')?.value || 'seated';
+      if (!Number.isFinite(sys) || !Number.isFinite(dia) || sys < 40 || sys > 300 || dia < 25 || dia > 200 || sys <= dia) {
+        if (typeof window.triggerToast === 'function') window.triggerToast(t.invalidBpMsg, 'error');
+        return;
+      }
+      draft = window.normalizeMedicalReading({
+        id: editId || ('medread_' + Date.now() + '_' + Math.floor(Math.random() * 10000)),
+        type: 'bp',
+        visitId,
+        timestamp,
+        systolic: sys,
+        diastolic: dia,
+        pulse: pulseRaw !== '' ? Number(pulseRaw) : null,
+        posture,
+        note
+      }, visitId);
+    } else {
+      const gluRaw = document.getElementById('medread-glucose')?.value;
+      const a1cRaw = document.getElementById('medread-hba1c')?.value;
+      const glucoseContext = document.getElementById('medread-glucose-context')?.value || 'fasting';
+      draft = window.normalizeMedicalReading({
+        id: editId || ('medread_' + Date.now() + '_' + Math.floor(Math.random() * 10000)),
+        type: 'glucose',
+        visitId,
+        timestamp,
+        glucoseMgDl: gluRaw !== '' ? Number(gluRaw) : null,
+        glucoseContext,
+        hba1cPct: a1cRaw !== '' ? Number(a1cRaw) : null,
+        note
+      }, visitId);
+    }
+
+    if (!draft) {
+      if (typeof window.triggerToast === 'function') window.triggerToast(type === 'bp' ? t.invalidBpMsg : t.invalidGlucoseMsg, 'error');
+      return;
+    }
+
+    const prevClone = JSON.parse(JSON.stringify(c));
+    if (editId) {
+      c.readings = (Array.isArray(c.readings) ? c.readings : []).filter(r => r && r.id !== editId);
+      (Array.isArray(c.visits) ? c.visits : []).forEach(v => {
+        if (v && Array.isArray(v.readings)) {
+          v.readings = v.readings.filter(r => r && r.id !== editId);
+        }
+      });
+    }
+
+    if (visitId) {
+      const targetVisit = (Array.isArray(c.visits) ? c.visits : []).find(v => v && v.visitId === visitId);
+      if (targetVisit) {
+        if (!Array.isArray(targetVisit.readings)) targetVisit.readings = [];
+        targetVisit.readings.push(draft);
+      } else {
+        if (!Array.isArray(c.readings)) c.readings = [];
+        c.readings.push(draft);
+      }
+    } else {
+      if (!Array.isArray(c.readings)) c.readings = [];
+      c.readings.push(draft);
+    }
+
+    c.updatedAt = new Date().toISOString();
+    const saveRes = window.saveMedicalFileDatabases();
+    if (saveRes && saveRes.ok === false) {
+      const idx = window.medicalCases.indexOf(c);
+      if (idx !== -1) window.medicalCases[idx] = prevClone;
+      if (typeof window.triggerToast === 'function') window.triggerToast(saveRes.error || t.quotaExceededMsg, 'error');
+      return;
+    }
+
+    window._expandedMedicalReadingCases.add(c.id);
+    if (typeof window.closeModal === 'function') window.closeModal();
+    if (typeof window.triggerToast === 'function') window.triggerToast(t.readingSavedToast, 'success');
+    window.renderMedicalFileViews();
+  };
+
+  window.deleteMedicalReading = function(caseId, readingId) {
+    const t = window.getMedicalI18n();
+    if (window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit()) {
+      if (typeof window.triggerToast === 'function') window.triggerToast(t.viewerBlockedMsg, 'error');
+      return;
+    }
+    const c = (window.medicalCases || []).find(x => x && x.id === caseId);
+    if (!c) return;
+    const performDelete = () => {
+      const prevClone = JSON.parse(JSON.stringify(c));
+      c.readings = (Array.isArray(c.readings) ? c.readings : []).filter(r => r && r.id !== readingId);
+      (Array.isArray(c.visits) ? c.visits : []).forEach(v => {
+        if (v && Array.isArray(v.readings)) {
+          v.readings = v.readings.filter(r => r && r.id !== readingId);
+        }
+      });
+      c.updatedAt = new Date().toISOString();
+      const saveRes = window.saveMedicalFileDatabases();
+      if (saveRes && saveRes.ok === false) {
+        const idx = window.medicalCases.indexOf(c);
+        if (idx !== -1) window.medicalCases[idx] = prevClone;
+        if (typeof window.triggerToast === 'function') window.triggerToast(saveRes.error || t.quotaExceededMsg, 'error');
+        return;
+      }
+      if (typeof window.triggerToast === 'function') window.triggerToast(t.readingDeletedToast, 'info');
+      window.renderMedicalFileViews();
+    };
+
+    if (typeof window.openMedicalReconcileModal === 'function') {
+      window.openMedicalReconcileModal({
+        title: t.confirmDeleteReadingTitle,
+        message: t.confirmDeleteReadingMsg,
+        actions: [
+          {
+            label: t.cancelBtn,
+            className: 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer',
+            onSelect: () => {}
+          },
+          {
+            label: t.deleteBtn,
+            className: 'bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer',
+            onSelect: performDelete
+          }
+        ]
+      });
+    } else {
+      performDelete();
+    }
+  };
+
+  /* --------------------------------------------------------------------------
+   * COMPACT INLINE SVG TREND CHARTS (Zero external libraries, print-safe B&W)
+   * -------------------------------------------------------------------------- */
+  window.buildBpTrendSvg = function(bpReadings, lang) {
+    const useLang = lang || window.getMedicalLang();
+    const dict = MEDICAL_FILE_I18N[useLang] || MEDICAL_FILE_I18N.en;
+    const isRtl = useLang === 'ar';
+    const data = (Array.isArray(bpReadings) ? bpReadings : []).filter(r => Number.isFinite(Number(r.systolic)) && Number.isFinite(Number(r.diastolic)));
+
+    if (data.length === 0) {
+      return `<div class="med-trend-chart-wrap rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-5 text-center text-[11px] font-medium text-slate-500">${window.escapeHtml(dict.noBpReadingsChart)}</div>`;
+    }
+
+    const W = 560;
+    const H = 160;
+    const padL = 42;
+    const padR = 18;
+    const padT = 18;
+    const padB = 34;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const allVals = [...data.map(d => Number(d.systolic)), ...data.map(d => Number(d.diastolic)), 80, 120];
+    const minY = Math.max(30, Math.floor((Math.min(...allVals) - 10) / 10) * 10);
+    const maxY = Math.min(280, Math.ceil((Math.max(...allVals) + 10) / 10) * 10);
+    const ySpan = Math.max(20, maxY - minY);
+    const toY = v => padT + plotH - ((v - minY) / ySpan) * plotH;
+    const toX = idx => data.length === 1 ? padL + plotW / 2 : padL + (idx / (data.length - 1)) * plotW;
+
+    const refTop = toY(120);
+    const refBot = toY(80);
+    const sysPts = data.map((d, i) => `${toX(i).toFixed(1)},${toY(Number(d.systolic)).toFixed(1)}`).join(' ');
+    const diaPts = data.map((d, i) => `${toX(i).toFixed(1)},${toY(Number(d.diastolic)).toFixed(1)}`).join(' ');
+
+    const yTicks = [minY, Math.round((minY + maxY) / 2), maxY];
+    const tickIdxs = data.length <= 5
+      ? data.map((_, i) => i)
+      : [...new Set([0, Math.floor((data.length - 1) * 0.25), Math.floor((data.length - 1) * 0.5), Math.floor((data.length - 1) * 0.75), data.length - 1])];
+
+    const gridSvg = yTicks.map(v => {
+      const y = toY(v).toFixed(1);
+      return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>` +
+             `<text x="${padL - 6}" y="${(Number(y) + 3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="#475569" font-family="ui-sans-serif, system-ui, sans-serif">${v}</text>`;
+    }).join('');
+
+    const xTicksSvg = tickIdxs.map(i => {
+      const x = toX(i).toFixed(1);
+      const lbl = window.escapeHtml(window.formatReadingDateTick(data[i].timestamp));
+      return `<text x="${x}" y="${H - 12}" text-anchor="middle" font-size="9.5" fill="#475569" font-family="ui-sans-serif, system-ui, sans-serif">${lbl}</text>`;
+    }).join('');
+
+    const sysDots = data.map((d, i) => {
+      const cx = toX(i).toFixed(1);
+      const cy = toY(Number(d.systolic)).toFixed(1);
+      const label = data.length === 1 ? `<text x="${cx}" y="${(Number(cy) - 8).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">${d.systolic}</text>` : '';
+      return `<circle cx="${cx}" cy="${cy}" r="3.4" fill="#0f172a" stroke="#ffffff" stroke-width="1"/>${label}`;
+    }).join('');
+
+    const diaDots = data.map((d, i) => {
+      const cx = toX(i).toFixed(1);
+      const cy = toY(Number(d.diastolic)).toFixed(1);
+      const label = data.length === 1 ? `<text x="${cx}" y="${(Number(cy) + 14).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="#475569">${d.diastolic}</text>` : '';
+      return `<rect x="${(Number(cx) - 3).toFixed(1)}" y="${(Number(cy) - 3).toFixed(1)}" width="6" height="6" fill="#ffffff" stroke="#334155" stroke-width="1.6"/>${label}`;
+    }).join('');
+
+    return `
+      <div class="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1.5" style="break-inside: avoid; page-break-inside: avoid;">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]" dir="${isRtl ? 'rtl' : 'ltr'}">
+          <span class="font-bold text-slate-900">${window.escapeHtml(dict.bpTrendTitle)}</span>
+          <span class="flex flex-wrap items-center gap-2 text-[10px] text-slate-600">
+            <span class="inline-flex items-center gap-1"><span style="display:inline-block;width:10px;height:2px;background:#0f172a;"></span>${window.escapeHtml(dict.systolicLabel.split(' ')[0])}</span>
+            <span class="inline-flex items-center gap-1"><span style="display:inline-block;width:10px;height:0;border-top:2px dashed #334155;"></span>${window.escapeHtml(dict.diastolicLabel.split(' ')[0])}</span>
+            <span class="inline-flex items-center gap-1"><span style="display:inline-block;width:10px;height:6px;background:#e2e8f0;border:1px solid #cbd5e1;"></span>${window.escapeHtml(dict.reportRefLegendBp)}</span>
+          </span>
+        </div>
+        <div class="med-trend-chart-wrap" dir="ltr">
+          <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${window.escapeHtml(dict.bpTrendTitle)}" direction="ltr">
+            <rect x="${padL}" y="${refTop.toFixed(1)}" width="${plotW}" height="${Math.max(2, refBot - refTop).toFixed(1)}" fill="#e2e8f0" fill-opacity="0.55"/>
+            <line x1="${padL}" y1="${refTop.toFixed(1)}" x2="${W - padR}" y2="${refTop.toFixed(1)}" stroke="#94a3b8" stroke-width="0.8" stroke-dasharray="3,3"/>
+            <line x1="${padL}" y1="${refBot.toFixed(1)}" x2="${W - padR}" y2="${refBot.toFixed(1)}" stroke="#94a3b8" stroke-width="0.8" stroke-dasharray="3,3"/>
+            ${gridSvg}
+            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#94a3b8" stroke-width="1"/>
+            <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#94a3b8" stroke-width="1"/>
+            ${data.length > 1 ? `<polyline fill="none" stroke="#0f172a" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${sysPts}"/>` : ''}
+            ${data.length > 1 ? `<polyline fill="none" stroke="#334155" stroke-width="1.8" stroke-dasharray="5,3" stroke-linejoin="round" stroke-linecap="round" points="${diaPts}"/>` : ''}
+            ${sysDots}
+            ${diaDots}
+            ${xTicksSvg}
+          </svg>
+        </div>
+      </div>
+    `;
+  };
+
+  window.buildGlucoseTrendSvg = function(glucoseReadings, lang, opts = {}) {
+    const useLang = lang || window.getMedicalLang();
+    const dict = MEDICAL_FILE_I18N[useLang] || MEDICAL_FILE_I18N.en;
+    const isRtl = useLang === 'ar';
+    const rawList = Array.isArray(glucoseReadings) ? glucoseReadings : [];
+    const data = rawList.filter(r => r.glucoseMgDl !== null && Number.isFinite(Number(r.glucoseMgDl)));
+    const a1cList = rawList.filter(r => r.hba1cPct !== null && Number.isFinite(Number(r.hba1cPct)));
+    const latestA1c = a1cList.length > 0 ? a1cList[a1cList.length - 1] : null;
+    const showMmol = Boolean(opts.showMmol);
+
+    if (data.length === 0) {
+      const a1cNote = latestA1c
+        ? `<div class="mt-1 text-[10px] font-bold text-slate-700" dir="ltr">${window.escapeHtml(dict.reportHba1cNotePrefix)}: ${latestA1c.hba1cPct}% (${window.escapeHtml(window.formatReadingDateTick(latestA1c.timestamp))})</div>`
+        : '';
+      return `<div class="med-trend-chart-wrap rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-5 text-center text-[11px] font-medium text-slate-500 flex-col">${window.escapeHtml(dict.noGlucoseReadingsChart)}${a1cNote}</div>`;
+    }
+
+    const W = 560;
+    const H = 160;
+    const padL = 42;
+    const padR = 18;
+    const padT = 18;
+    const padB = 34;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const allVals = [...data.map(d => Number(d.glucoseMgDl)), 70, 99, 140];
+    const minY = Math.max(20, Math.floor((Math.min(...allVals) - 10) / 10) * 10);
+    const maxY = Math.min(800, Math.ceil((Math.max(...allVals) + 15) / 10) * 10);
+    const ySpan = Math.max(30, maxY - minY);
+    const toY = v => padT + plotH - ((v - minY) / ySpan) * plotH;
+    const toX = idx => data.length === 1 ? padL + plotW / 2 : padL + (idx / (data.length - 1)) * plotW;
+
+    const refTop = toY(99);
+    const refBot = toY(70);
+    const y140 = toY(140);
+    const linePts = data.map((d, i) => `${toX(i).toFixed(1)},${toY(Number(d.glucoseMgDl)).toFixed(1)}`).join(' ');
+
+    const yTicks = [minY, Math.round((minY + maxY) / 2), maxY];
+    const tickIdxs = data.length <= 5
+      ? data.map((_, i) => i)
+      : [...new Set([0, Math.floor((data.length - 1) * 0.25), Math.floor((data.length - 1) * 0.5), Math.floor((data.length - 1) * 0.75), data.length - 1])];
+
+    const gridSvg = yTicks.map(v => {
+      const y = toY(v).toFixed(1);
+      return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>` +
+             `<text x="${padL - 6}" y="${(Number(y) + 3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="#475569" font-family="ui-sans-serif, system-ui, sans-serif">${v}</text>`;
+    }).join('');
+
+    const xTicksSvg = tickIdxs.map(i => {
+      const x = toX(i).toFixed(1);
+      const lbl = window.escapeHtml(window.formatReadingDateTick(data[i].timestamp));
+      return `<text x="${x}" y="${H - 12}" text-anchor="middle" font-size="9.5" fill="#475569" font-family="ui-sans-serif, system-ui, sans-serif">${lbl}</text>`;
+    }).join('');
+
+    const markersSvg = data.map((d, i) => {
+      const cx = toX(i);
+      const cy = toY(Number(d.glucoseMgDl));
+      const ctx = String(d.glucoseContext || 'fasting').toLowerCase();
+      let shape = `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.8" fill="#0f766e" stroke="#ffffff" stroke-width="1"/>`;
+      if (ctx === 'post_meal_2h') {
+        shape = `<polygon points="${cx.toFixed(1)},${(cy - 4.4).toFixed(1)} ${(cx + 4.4).toFixed(1)},${cy.toFixed(1)} ${cx.toFixed(1)},${(cy + 4.4).toFixed(1)} ${(cx - 4.4).toFixed(1)},${cy.toFixed(1)}" fill="#b45309" stroke="#ffffff" stroke-width="0.9"/>`;
+      } else if (ctx === 'random') {
+        shape = `<polygon points="${cx.toFixed(1)},${(cy - 4.5).toFixed(1)} ${(cx + 4.2).toFixed(1)},${(cy + 3.4).toFixed(1)} ${(cx - 4.2).toFixed(1)},${(cy + 3.4).toFixed(1)}" fill="#475569" stroke="#ffffff" stroke-width="0.9"/>`;
+      } else if (ctx === 'bedtime') {
+        shape = `<rect x="${(cx - 3.3).toFixed(1)}" y="${(cy - 3.3).toFixed(1)}" width="6.6" height="6.6" fill="#ffffff" stroke="#0f172a" stroke-width="1.6"/>`;
+      }
+      const valText = showMmol ? `${d.glucoseMgDl} (${window.mgDlToMmolL(d.glucoseMgDl)})` : `${d.glucoseMgDl}`;
+      const label = data.length === 1 ? `<text x="${cx.toFixed(1)}" y="${(cy - 9).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">${valText}</text>` : '';
+      return shape + label;
+    }).join('');
+
+    const a1cBadge = latestA1c
+      ? `<span class="font-bold text-slate-800" dir="ltr">${window.escapeHtml(dict.reportHba1cNotePrefix)}: ${latestA1c.hba1cPct}% (${window.escapeHtml(window.formatReadingDateTick(latestA1c.timestamp))})</span>`
+      : '';
+
+    return `
+      <div class="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1.5" style="break-inside: avoid; page-break-inside: avoid;">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]" dir="${isRtl ? 'rtl' : 'ltr'}">
+          <span class="font-bold text-slate-900">${window.escapeHtml(dict.glucoseTrendTitle)}</span>
+          <span class="flex flex-wrap items-center gap-2 text-[10px] text-slate-600">
+            <span>● ${window.escapeHtml(dict.gctxFasting)}</span>
+            <span>◆ ${window.escapeHtml(dict.gctxPostMeal2h)}</span>
+            <span>▲ ${window.escapeHtml(dict.gctxRandom)}</span>
+            <span>□ ${window.escapeHtml(dict.gctxBedtime)}</span>
+            ${a1cBadge}
+          </span>
+        </div>
+        <div class="med-trend-chart-wrap" dir="ltr">
+          <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${window.escapeHtml(dict.glucoseTrendTitle)}" direction="ltr">
+            <rect x="${padL}" y="${refTop.toFixed(1)}" width="${plotW}" height="${Math.max(2, refBot - refTop).toFixed(1)}" fill="#cbd5e1" fill-opacity="0.45"/>
+            <line x1="${padL}" y1="${y140.toFixed(1)}" x2="${W - padR}" y2="${y140.toFixed(1)}" stroke="#64748b" stroke-width="0.9" stroke-dasharray="4,3"/>
+            <text x="${W - padR - 2}" y="${(y140 - 3).toFixed(1)}" text-anchor="end" font-size="8.5" fill="#475569">140</text>
+            ${gridSvg}
+            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#94a3b8" stroke-width="1"/>
+            <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#94a3b8" stroke-width="1"/>
+            ${data.length > 1 ? `<polyline fill="none" stroke="#334155" stroke-width="1.5" stroke-opacity="0.65" points="${linePts}"/>` : ''}
+            ${markersSvg}
+            ${xTicksSvg}
+          </svg>
+        </div>
+      </div>
+    `;
+  };
+
+  /* --------------------------------------------------------------------------
+   * PRINT / SAVE-AS-PDF DOCTOR SUMMARY REPORT + MOBILE FALLBACK
+   * -------------------------------------------------------------------------- */
+  window.getEffectiveMedicalReportLang = function() {
+    const sel = document.getElementById('medreport-lang-select')?.value || 'app';
+    if (sel === 'ar') return 'ar';
+    if (sel === 'en') return 'en';
+    return window.getMedicalLang();
+  };
+
+  window.getCaseDeductionLogsForReport = function(caseObj) {
+    const allLogs = Array.isArray(window.medicalDeductionLogs) ? window.medicalDeductionLogs : [];
+    const caseId = String(caseObj?.id || '');
+    return allLogs
+      .filter(l => l && (String(l.caseId || '') === caseId || (caseObj?.title && String(l.caseTitleSnapshot || '') === String(caseObj.title))))
+      .sort((a, b) => String(b.deductedAt || b.restoredAt || '').localeCompare(String(a.deductedAt || a.restoredAt || '')));
+  };
+
+  window.buildMedicalReportHtml = function(caseObj, lang, opts = {}) {
+    const useLang = lang === 'ar' ? 'ar' : 'en';
+    const isRtl = useLang === 'ar';
+    const dict = MEDICAL_FILE_I18N[useLang] || MEDICAL_FILE_I18N.en;
+    const showMmol = Boolean(opts.showMmol);
+    const visits = Array.isArray(caseObj.visits) ? caseObj.visits : [];
+    const docs = window.getAllDocumentsForMedicalCase(caseObj);
+    const summary = window.computeMedicalReadingsSummary(caseObj);
+    const logs = window.getCaseDeductionLogsForReport(caseObj);
+    const conditions = window.normalizeMedicalConditionTags(caseObj.conditionTags)
+      .map(tag => window.getMedicalConditionLabel(tag, useLang));
+    const specialties = [...new Set(visits.map(v => {
+      const dr = String(v?.doctorName || '').trim();
+      const sp = String(v?.specialty || '').trim();
+      if (dr && sp) return `${dr} (${sp})`;
+      return dr || sp;
+    }).filter(Boolean))];
+    const visitDates = visits.map(v => v?.visitDate).filter(Boolean);
+    const readingDates = summary.all.map(r => String(r.timestamp || '').slice(0, 10)).filter(Boolean);
+    const allDates = [...visitDates, ...readingDates].sort();
+    const dateRange = allDates.length > 0
+      ? (allDates[0] === allDates[allDates.length - 1] ? allDates[0] : `${allDates[0]} → ${allDates[allDates.length - 1]}`)
+      : (caseObj.date || '—');
+    const noteCount = (caseObj.notes ? 1 : 0) + visits.filter(v => v && v.notes).length + summary.all.filter(r => r && r.note).length;
+    const generatedDate = new Date().toISOString().slice(0, 10);
+
+    const bpRows = summary.bpList.map(r => {
+      const cls = window.classifyBpReading(r.systolic, r.diastolic, useLang);
+      return `
+        <tr class="border-b border-slate-200">
+          <td class="py-1.5 px-2 whitespace-nowrap tabular-nums" dir="ltr">${window.escapeHtml(window.formatReadingTimestampShort(r.timestamp))}</td>
+          <td class="py-1.5 px-2 font-bold tabular-nums" dir="ltr">${r.systolic}/${r.diastolic} mmHg</td>
+          <td class="py-1.5 px-2 tabular-nums" dir="ltr">${r.pulse !== null ? `${r.pulse} bpm` : '—'}</td>
+          <td class="py-1.5 px-2">${window.escapeHtml(window.getMedicalPostureLabel(r.posture, useLang))}</td>
+          <td class="py-1.5 px-2"><span class="font-semibold ${cls.isOutOfRange ? 'text-rose-700' : 'text-emerald-700'}">${window.escapeHtml(cls.label)}</span></td>
+          <td class="py-1.5 px-2 text-slate-600">${window.escapeHtml(r.note || '—')}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const glRows = summary.glucoseAllList.map(r => {
+      const glCls = r.glucoseMgDl !== null ? window.classifyGlucoseReading(r.glucoseMgDl, r.glucoseContext, useLang) : null;
+      const a1cCls = r.hba1cPct !== null ? window.classifyHbA1cReading(r.hba1cPct, useLang) : null;
+      const statusText = [
+        glCls ? glCls.label : '',
+        a1cCls ? `${dict.reportHba1cNotePrefix}: ${a1cCls.label}` : ''
+      ].filter(Boolean).join(' · ') || '—';
+      const isOut = Boolean((glCls && glCls.isOutOfRange) || (a1cCls && a1cCls.isOutOfRange));
+      const valDisplay = r.glucoseMgDl !== null
+        ? `${r.glucoseMgDl} mg/dL${showMmol ? ` (${window.mgDlToMmolL(r.glucoseMgDl)} mmol/L)` : ''}`
+        : '—';
+      return `
+        <tr class="border-b border-slate-200">
+          <td class="py-1.5 px-2 whitespace-nowrap tabular-nums" dir="ltr">${window.escapeHtml(window.formatReadingTimestampShort(r.timestamp))}</td>
+          <td class="py-1.5 px-2 font-bold tabular-nums" dir="ltr">${valDisplay}</td>
+          <td class="py-1.5 px-2">${window.escapeHtml(window.getMedicalGlucoseContextLabel(r.glucoseContext, useLang))}</td>
+          <td class="py-1.5 px-2 tabular-nums" dir="ltr">${r.hba1cPct !== null ? `${r.hba1cPct}%` : '—'}</td>
+          <td class="py-1.5 px-2"><span class="font-semibold ${isOut ? 'text-rose-700' : 'text-emerald-700'}">${window.escapeHtml(statusText)}</span></td>
+          <td class="py-1.5 px-2 text-slate-600">${window.escapeHtml(r.note || '—')}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const activeRxs = [];
+    visits.forEach(v => {
+      (Array.isArray(v?.prescriptions) ? v.prescriptions : []).forEach(rx => {
+        if (!rx) return;
+        activeRxs.push({
+          date: v.visitDate || '—',
+          name: rx.itemNameSnapshot || 'Medication',
+          source: rx.source === 'external_purchase' ? dict.rxSourceExternal : dict.rxSourceHome,
+          qty: rx.source === 'external_purchase' ? '—' : `${window.formatStockQty(rx.stockDeducted ?? rx.quantityDeducted ?? 0)} ${rx.unit || ''}`,
+          status: rx.source === 'external_purchase' ? 'External' : dict.logStatusDeducted,
+          note: rx.dosageInstructions || rx.note || ''
+        });
+      });
+    });
+
+    const logRows = logs.map(l => {
+      const st = String(l.status || 'deducted').toLowerCase();
+      const stLabel = st === 'restored' ? dict.logStatusRestored : (st === 'cancelled' ? dict.logStatusCancelled : dict.logStatusDeducted);
+      const q = Number(l.stockDeducted ?? l.quantityDeducted ?? 0);
+      const sign = st === 'restored' ? '+' : '-';
+      return `
+        <tr class="border-b border-slate-200">
+          <td class="py-1.5 px-2 whitespace-nowrap tabular-nums" dir="ltr">${window.escapeHtml(String(l.deductedAt || l.restoredAt || '').slice(0, 10) || '—')}</td>
+          <td class="py-1.5 px-2 font-semibold">${window.escapeHtml(l.itemNameSnapshot || 'Medication')}</td>
+          <td class="py-1.5 px-2 tabular-nums" dir="ltr">${sign}${window.formatStockQty(q)} ${window.escapeHtml(l.unit || '')}</td>
+          <td class="py-1.5 px-2">${window.escapeHtml(stLabel)}</td>
+          <td class="py-1.5 px-2 text-slate-600">${window.escapeHtml(l.note || '—')}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const rxFallbackRows = logRows ? '' : activeRxs.map(rx => `
+      <tr class="border-b border-slate-200">
+        <td class="py-1.5 px-2 whitespace-nowrap tabular-nums" dir="ltr">${window.escapeHtml(rx.date)}</td>
+        <td class="py-1.5 px-2 font-semibold">${window.escapeHtml(rx.name)}</td>
+        <td class="py-1.5 px-2 tabular-nums" dir="ltr">${window.escapeHtml(rx.qty)}</td>
+        <td class="py-1.5 px-2">${window.escapeHtml(rx.source)}</td>
+        <td class="py-1.5 px-2 text-slate-600">${window.escapeHtml(rx.note || '—')}</td>
+      </tr>
+    `).join('');
+
+    const medsTableBody = logRows || rxFallbackRows;
+    const attachmentNames = docs.map(d => `${d.fileName || 'Document'} (${d.visitDate || '—'})`).slice(0, 12);
+
+    return `
+      <div class="space-y-4 text-slate-900" dir="${isRtl ? 'rtl' : 'ltr'}" lang="${useLang}">
+        <header class="border-b-2 border-slate-900 pb-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+          <div class="space-y-0.5">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Forecaster Pro · ${window.escapeHtml(dict.doctorReportTitle)}</div>
+            <h1 class="text-lg sm:text-xl font-black text-slate-900 leading-tight">${window.escapeHtml(caseObj.title || 'Medical Case')}</h1>
+            <div class="text-xs font-semibold text-slate-700">${window.escapeHtml(caseObj.patientName || '—')}${conditions.length > 0 ? ` · ${window.escapeHtml(conditions.join(' · '))}` : ''}</div>
+          </div>
+          <div class="text-[11px] text-slate-600 space-y-0.5 sm:text-end tabular-nums">
+            <div><strong>${window.escapeHtml(dict.reportCaseIdLabel)}:</strong> <span dir="ltr">${window.escapeHtml(caseObj.id || '—')}</span></div>
+            <div><strong>${window.escapeHtml(dict.reportDateRangeLabel)}:</strong> <span dir="ltr">${window.escapeHtml(dateRange)}</span></div>
+            <div><strong>${window.escapeHtml(dict.reportGeneratedLabel)}:</strong> <span dir="ltr">${generatedDate}</span></div>
+          </div>
+        </header>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] border border-slate-200 rounded-lg p-2.5 bg-slate-50">
+          <div><span class="text-slate-500 font-semibold">${window.escapeHtml(dict.reportSpecialtyLabel)}:</span> <strong class="text-slate-900">${window.escapeHtml(specialties.join(', ') || '—')}</strong></div>
+          <div><span class="text-slate-500 font-semibold">${window.escapeHtml(dict.reportConditionsLabel)}:</span> <strong class="text-slate-900">${window.escapeHtml(conditions.join(', ') || '—')}</strong></div>
+          <div><span class="text-slate-500 font-semibold">${window.escapeHtml(dict.reportAttachmentsLabel)}:</span> <strong class="text-slate-900 tabular-nums">${docs.length} / ${noteCount}</strong></div>
+        </div>
+
+        <p class="text-[10px] text-slate-600 border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white">${window.escapeHtml(dict.infoDisclaimerShort)}</p>
+
+        <section class="med-report-section grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+          <div class="border border-slate-200 rounded-lg p-2.5 bg-white">
+            <div class="text-[10px] font-semibold text-slate-500">${window.escapeHtml(dict.readingTypeBp)} (${dict.latestWord})</div>
+            <div class="text-sm font-black text-slate-900 mt-0.5 tabular-nums" dir="ltr">${summary.bp.latest ? `${summary.bp.latest.systolic}/${summary.bp.latest.diastolic}` : '—'}</div>
+            <div class="text-[10px] text-slate-500 tabular-nums" dir="ltr">${summary.bp.count > 0 ? `${dict.avgWord}: ${summary.bp.avgSys}/${summary.bp.avgDia} · n=${summary.bp.count}` : dict.reportNoData}</div>
+          </div>
+          <div class="border border-slate-200 rounded-lg p-2.5 bg-white">
+            <div class="text-[10px] font-semibold text-slate-500">${window.escapeHtml(dict.readingTypeBp)} (${dict.rangeWord})</div>
+            <div class="text-xs font-bold text-slate-900 mt-1 tabular-nums" dir="ltr">${summary.bp.count > 0 ? `${summary.bp.minSys}–${summary.bp.maxSys} / ${summary.bp.minDia}–${summary.bp.maxDia}` : '—'}</div>
+            <div class="text-[10px] text-slate-500 tabular-nums">${summary.bp.count > 0 ? `${dict.refFlagWord}: ${summary.bp.outOfRangeCount}` : ''}</div>
+          </div>
+          <div class="border border-slate-200 rounded-lg p-2.5 bg-white">
+            <div class="text-[10px] font-semibold text-slate-500">${window.escapeHtml(dict.readingTypeGlucose)} (${dict.latestWord})</div>
+            <div class="text-sm font-black text-slate-900 mt-0.5 tabular-nums" dir="ltr">${summary.glucose.latest ? `${summary.glucose.latest.glucoseMgDl} mg/dL` : '—'}</div>
+            <div class="text-[10px] text-slate-500 tabular-nums" dir="ltr">${summary.glucose.count > 0 ? `${dict.avgWord}: ${summary.glucose.avg} · n=${summary.glucose.count}` : dict.reportNoData}</div>
+          </div>
+          <div class="border border-slate-200 rounded-lg p-2.5 bg-white">
+            <div class="text-[10px] font-semibold text-slate-500">HbA1c / ${window.escapeHtml(dict.readingTypeGlucose)}</div>
+            <div class="text-sm font-black text-slate-900 mt-0.5 tabular-nums" dir="ltr">${summary.hba1c.latest ? `${summary.hba1c.latest.hba1cPct}%` : (summary.glucose.count > 0 ? `${summary.glucose.min}–${summary.glucose.max}` : '—')}</div>
+            <div class="text-[10px] text-slate-500 tabular-nums">${summary.glucose.count > 0 ? `${dict.refFlagWord}: ${summary.glucose.outOfRangeCount}` : ''}</div>
+          </div>
+        </section>
+
+        <section class="med-report-charts-grid grid grid-cols-1 md:grid-cols-2 gap-3">
+          ${window.buildBpTrendSvg(summary.bpList, useLang)}
+          ${window.buildGlucoseTrendSvg(summary.glucoseAllList, useLang, { showMmol })}
+        </section>
+
+        ${summary.bpList.length > 0 ? `
+          <section class="med-report-section space-y-1.5">
+            <h2 class="text-xs font-black text-slate-900 border-b border-slate-300 pb-1">${window.escapeHtml(dict.reportBpTableTitle)} (${summary.bpList.length})</h2>
+            <div class="overflow-x-auto">
+              <table class="w-full text-[10.5px] text-start">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-300">
+                  <tr>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.readingTimestampLabel)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">SYS / DIA</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.pulseLabel)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.postureLabel)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.statusLabel)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.readingNoteLabel)}</th>
+                  </tr>
+                </thead>
+                <tbody>${bpRows}</tbody>
+              </table>
+            </div>
+          </section>
+        ` : ''}
+
+        ${summary.glucoseAllList.length > 0 ? `
+          <section class="med-report-section space-y-1.5">
+            <h2 class="text-xs font-black text-slate-900 border-b border-slate-300 pb-1">${window.escapeHtml(dict.reportGlucoseTableTitle)} (${summary.glucoseAllList.length})</h2>
+            <div class="overflow-x-auto">
+              <table class="w-full text-[10.5px] text-start">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-300">
+                  <tr>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.readingTimestampLabel)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.glucoseLabel)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.glucoseContextLabel)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">HbA1c</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.statusLabel)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.readingNoteLabel)}</th>
+                  </tr>
+                </thead>
+                <tbody>${glRows}</tbody>
+              </table>
+            </div>
+          </section>
+        ` : ''}
+
+        <section class="med-report-section space-y-1.5">
+          <h2 class="text-xs font-black text-slate-900 border-b border-slate-300 pb-1">${window.escapeHtml(dict.reportMedsTableTitle)}</h2>
+          ${medsTableBody ? `
+            <div class="overflow-x-auto">
+              <table class="w-full text-[10.5px] text-start">
+                <thead class="bg-slate-100 text-slate-700 border-b border-slate-300">
+                  <tr>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.visitDateLabel)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.selectMedicineLabel)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">Qty</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.statusLabel)}</th>
+                    <th class="py-1.5 px-2 text-start font-bold">${window.escapeHtml(dict.readingNoteLabel)}</th>
+                  </tr>
+                </thead>
+                <tbody>${medsTableBody}</tbody>
+              </table>
+            </div>
+          ` : `<p class="text-[11px] text-slate-500">${window.escapeHtml(dict.reportNoData)}</p>`}
+        </section>
+
+        <section class="med-report-section border-t border-slate-200 pt-2.5 text-[10.5px] text-slate-600 space-y-1">
+          <div class="font-bold text-slate-800">${window.escapeHtml(dict.reportAttachmentsLabel)}: ${docs.length} · ${visits.length} ${window.escapeHtml(dict.visitsCountWord)} · ${noteCount} notes</div>
+          ${attachmentNames.length > 0 ? `<div>${attachmentNames.map(n => window.escapeHtml(n)).join(' · ')}${docs.length > 12 ? ` (+${docs.length - 12})` : ''}</div>` : ''}
+        </section>
+      </div>
+    `;
+  };
+
+  window.buildMedicalReportPlainText = function(caseObj, lang, opts = {}) {
+    const useLang = lang === 'ar' ? 'ar' : 'en';
+    const dict = MEDICAL_FILE_I18N[useLang] || MEDICAL_FILE_I18N.en;
+    const summary = window.computeMedicalReadingsSummary(caseObj);
+    const docs = window.getAllDocumentsForMedicalCase(caseObj);
+    const lines = [
+      `${dict.doctorReportTitle}: ${caseObj.title || 'Medical Case'}`,
+      `${dict.patientLabel}: ${caseObj.patientName || '—'}`,
+      `${dict.reportCaseIdLabel}: ${caseObj.id || '—'}`,
+      dict.infoDisclaimerShort,
+      ''
+    ];
+    if (summary.bp.count > 0) {
+      lines.push(`${dict.reportBpTableTitle} (${summary.bp.count}):`);
+      lines.push(`  ${dict.latestWord}: ${summary.bp.latest.systolic}/${summary.bp.latest.diastolic} mmHg | ${dict.avgWord}: ${summary.bp.avgSys}/${summary.bp.avgDia} | ${dict.rangeWord}: ${summary.bp.minSys}-${summary.bp.maxSys}/${summary.bp.minDia}-${summary.bp.maxDia}`);
+      summary.bpList.forEach(r => {
+        lines.push(`  - ${window.formatReadingTimestampShort(r.timestamp)}: ${r.systolic}/${r.diastolic} mmHg${r.pulse !== null ? `, ${r.pulse} bpm` : ''} (${window.getMedicalPostureLabel(r.posture, useLang)})`);
+      });
+      lines.push('');
+    }
+    if (summary.glucoseAllList.length > 0) {
+      lines.push(`${dict.reportGlucoseTableTitle} (${summary.glucoseAllList.length}):`);
+      if (summary.glucose.count > 0) {
+        lines.push(`  ${dict.latestWord}: ${summary.glucose.latest.glucoseMgDl} mg/dL | ${dict.avgWord}: ${summary.glucose.avg} | ${dict.rangeWord}: ${summary.glucose.min}-${summary.glucose.max}`);
+      }
+      summary.glucoseAllList.forEach(r => {
+        const gTxt = r.glucoseMgDl !== null ? `${r.glucoseMgDl} mg/dL${opts.showMmol ? ` (${window.mgDlToMmolL(r.glucoseMgDl)} mmol/L)` : ''}` : '—';
+        const aTxt = r.hba1cPct !== null ? ` | HbA1c ${r.hba1cPct}%` : '';
+        lines.push(`  - ${window.formatReadingTimestampShort(r.timestamp)}: ${gTxt} (${window.getMedicalGlucoseContextLabel(r.glucoseContext, useLang)})${aTxt}`);
+      });
+      lines.push('');
+    }
+    lines.push(`${dict.reportAttachmentsLabel}: ${docs.length}`);
+    return lines.join('\n');
+  };
+
+  window.openMedicalReportModal = function(caseId) {
+    const id = caseId || window._activeMedicalReportCaseId || '';
+    const c = (window.medicalCases || []).find(x => x && x.id === id);
+    if (!c) return;
+    window.normalizeMedicalCaseRecord(c);
+    window._activeMedicalReportCaseId = c.id;
+
+    const backdrop = document.getElementById('medical-report-modal-backdrop');
+    const notice = document.getElementById('medreport-mobile-fallback-notice');
+    if (notice) notice.classList.add('hidden');
+    if (!backdrop) return;
+    backdrop.classList.remove('hidden');
+    backdrop.style.display = 'flex';
+    window.applyMedicalFileI18n();
+    window.refreshMedicalReportPreview();
+  };
+
+  window.closeMedicalReportModal = function() {
+    const backdrop = document.getElementById('medical-report-modal-backdrop');
+    if (backdrop) {
+      backdrop.classList.add('hidden');
+      backdrop.style.display = 'none';
+    }
+    if (document.body.getAttribute('data-print-target') === 'medical-report') {
+      document.body.removeAttribute('data-print-target');
+    }
+    const pageStyle = document.getElementById('medical-report-page-style');
+    if (pageStyle) pageStyle.remove();
+  };
+
+  window.refreshMedicalReportPreview = function() {
+    const id = window._activeMedicalReportCaseId || '';
+    const c = (window.medicalCases || []).find(x => x && x.id === id);
+    const card = document.getElementById('printable-medical-report-card');
+    const sub = document.getElementById('medreport-modal-subtitle');
+    if (!c || !card) return;
+    const lang = window.getEffectiveMedicalReportLang();
+    const showMmol = Boolean(document.getElementById('medreport-mmol-toggle')?.checked);
+    card.setAttribute('dir', lang === 'ar' ? 'rtl' : 'ltr');
+    card.setAttribute('lang', lang);
+    card.innerHTML = window.buildMedicalReportHtml(c, lang, { showMmol });
+    if (sub) sub.textContent = `${c.title || '—'} · ${c.patientName || '—'}`;
+  };
+
+  window.triggerMedicalReportPrint = function() {
+    const backdrop = document.getElementById('medical-report-modal-backdrop');
+    const notice = document.getElementById('medreport-mobile-fallback-notice');
+    if (!backdrop) return;
+    window.refreshMedicalReportPreview();
+    const paperSize = document.getElementById('medreport-paper-select')?.value === 'Letter' ? 'Letter' : 'A4';
+
+    let pageStyle = document.getElementById('medical-report-page-style');
+    if (!pageStyle) {
+      pageStyle = document.createElement('style');
+      pageStyle.id = 'medical-report-page-style';
+      document.head.appendChild(pageStyle);
+    }
+    pageStyle.textContent = `@media print { @page { size: ${paperSize}; margin: 10mm; } }`;
+
+    document.body.setAttribute('data-print-target', 'medical-report');
+    const cleanup = () => {
+      document.body.removeAttribute('data-print-target');
+      const ps = document.getElementById('medical-report-page-style');
+      if (ps) ps.remove();
+    };
+    window.addEventListener('afterprint', cleanup, { once: true });
+
+    const startTs = Date.now();
+    try {
+      if (typeof window.print !== 'function') {
+        if (notice) notice.classList.remove('hidden');
+        cleanup();
+        return;
+      }
+      setTimeout(() => {
+        try {
+          window.print();
+          if (Date.now() - startTs < 220 && notice && /Android|iPhone|iPad|wv|WebView/i.test(navigator.userAgent || '')) {
+            notice.classList.remove('hidden');
+          }
+        } catch (_) {
+          if (notice) notice.classList.remove('hidden');
+          cleanup();
+        }
+        setTimeout(() => {
+          if (document.body.getAttribute('data-print-target') === 'medical-report') cleanup();
+        }, 4000);
+      }, 60);
+    } catch (_) {
+      if (notice) notice.classList.remove('hidden');
+      cleanup();
+    }
+  };
+
+  window.downloadMedicalReportHtml = function() {
+    const id = window._activeMedicalReportCaseId || '';
+    const c = (window.medicalCases || []).find(x => x && x.id === id);
+    if (!c) return;
+    const lang = window.getEffectiveMedicalReportLang();
+    const showMmol = Boolean(document.getElementById('medreport-mmol-toggle')?.checked);
+    const bodyHtml = window.buildMedicalReportHtml(c, lang, { showMmol });
+    const fullDoc = `<!DOCTYPE html><html lang="${lang}" dir="${lang === 'ar' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${window.escapeHtml(c.title || 'Medical Report')}</title><style>body{font-family:system-ui,-apple-system,sans-serif;color:#0f172a;background:#fff;margin:0;padding:16px}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #cbd5e1;padding:6px 8px;text-align:start;font-size:12px}svg{max-width:100%;height:auto}.med-trend-chart-wrap{max-height:180px}@media print{@page{size:A4;margin:10mm}}</style></head><body>${bodyHtml}</body></html>`;
+    const blob = new Blob([fullDoc], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `medical-report-${String(c.id || 'case').replace(/[^a-zA-Z0-9_-]/g, '')}.html`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    const t = window.getMedicalI18n();
+    if (typeof window.triggerToast === 'function') window.triggerToast(t.reportDownloadedToast, 'success');
+  };
+
+  window.copyMedicalReportText = function() {
+    const id = window._activeMedicalReportCaseId || '';
+    const c = (window.medicalCases || []).find(x => x && x.id === id);
+    if (!c) return;
+    const t = window.getMedicalI18n();
+    const lang = window.getEffectiveMedicalReportLang();
+    const showMmol = Boolean(document.getElementById('medreport-mmol-toggle')?.checked);
+    const text = window.buildMedicalReportPlainText(c, lang, { showMmol });
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(text).then(() => {
+        if (typeof window.triggerToast === 'function') window.triggerToast(t.reportCopiedToast, 'success');
+      }).catch(() => {
+        if (typeof window.triggerToast === 'function') window.triggerToast(t.reportCopyFailedToast, 'error');
+      });
+    } else if (typeof window.triggerToast === 'function') {
+      window.triggerToast(t.reportCopyFailedToast, 'error');
+    }
   };
 
   window.renderMedicalFileViews = function() {
@@ -22386,13 +23823,16 @@ function fpLocalDateKey(date) {
     const totalOutOfPocket = window.roundCurrency2(cases.reduce((sum, c) => sum + (Number(c?.totals?.totalOutOfPocket ?? c?.totals?.netOutOfPocket) || 0), 0));
     const totalInsuranceSaved = window.roundCurrency2(cases.reduce((sum, c) => sum + (Number(c?.totals?.totalCovered ?? c?.totals?.coveredAmount) || 0), 0));
 
-    const headerStats = document.getElementById('medical-file-header-stats');
-    if (headerStats) {
-      headerStats.innerHTML = `
+    const headerStatsHtml = `
         <span class="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">${window.escapeHtml(t.kpiActiveOngoing)}: ${activeCount}</span>
         <span data-privacy-field="money" class="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">${window.escapeHtml(t.kpiOutOfPocket)}: EGP ${totalOutOfPocket.toFixed(2)}</span>
         <span class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">${window.escapeHtml(t.kpiTotalDeductions)}: ${activeDeductionMovements}</span>
       `;
+    const headerStats = document.getElementById('medical-file-header-stats');
+    if (headerStats) headerStats.innerHTML = headerStatsHtml;
+    const standaloneHeaderStats = document.getElementById('medical-standalone-header-stats');
+    if (standaloneHeaderStats) {
+      standaloneHeaderStats.innerHTML = `${window.escapeHtml(t.kpiActiveOngoing)}: ${activeCount} · <span data-privacy-field="money">${window.escapeHtml(t.kpiOutOfPocket)}: EGP ${totalOutOfPocket.toFixed(2)}</span> · ${window.escapeHtml(t.kpiTotalDeductions)}: ${activeDeductionMovements}`;
     }
 
     const kpis = document.getElementById('medical-file-kpis');
@@ -22677,6 +24117,102 @@ function fpLocalDateKey(date) {
         `;
       }).join('');
 
+      const readSummary = window.computeMedicalReadingsSummary(c);
+      const condLabels = window.normalizeMedicalConditionTags(c.conditionTags).map(tag => window.getMedicalConditionLabel(tag));
+      const isReadExpanded = window._expandedMedicalReadingCases instanceof Set && window._expandedMedicalReadingCases.has(c.id);
+      const activeLang = window.getMedicalLang();
+
+      const bpFlag = readSummary.bp.latest ? window.classifyBpReading(readSummary.bp.latest.systolic, readSummary.bp.latest.diastolic, activeLang) : null;
+      const glFlag = readSummary.glucose.latest ? window.classifyGlucoseReading(readSummary.glucose.latest.glucoseMgDl, readSummary.glucose.latest.glucoseContext, activeLang) : null;
+      const a1cFlag = readSummary.hba1c.latest ? window.classifyHbA1cReading(readSummary.hba1c.latest.hba1cPct, activeLang) : null;
+
+      const readingsSummaryStrip = readSummary.all.length === 0 ? '' : `
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 px-3 py-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 text-[11px]">
+          ${readSummary.bp.count > 0 ? `
+            <div class="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+              <div class="min-w-0">
+                <span class="font-bold text-slate-600 dark:text-slate-300">${window.escapeHtml(t.readingTypeBp)}:</span>
+                <span class="font-black text-slate-900 dark:text-white tabular-nums" dir="ltr">${readSummary.bp.latest.systolic}/${readSummary.bp.latest.diastolic} mmHg</span>
+                <span class="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums" dir="ltr"> · ${t.avgWord} ${readSummary.bp.avgSys}/${readSummary.bp.avgDia} · n=${readSummary.bp.count}</span>
+              </div>
+              ${bpFlag ? `<span class="text-[10px] font-bold ${bpFlag.isOutOfRange ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'}">${window.escapeHtml(bpFlag.label)}</span>` : ''}
+            </div>
+          ` : ''}
+          ${(readSummary.glucose.count > 0 || readSummary.hba1c.count > 0) ? `
+            <div class="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+              <div class="min-w-0">
+                <span class="font-bold text-slate-600 dark:text-slate-300">${window.escapeHtml(t.readingTypeGlucose)}:</span>
+                ${readSummary.glucose.latest ? `<span class="font-black text-slate-900 dark:text-white tabular-nums" dir="ltr">${readSummary.glucose.latest.glucoseMgDl} mg/dL</span>` : ''}
+                ${readSummary.hba1c.latest ? `<span class="font-bold text-slate-700 dark:text-slate-200 tabular-nums" dir="ltr"> · HbA1c ${readSummary.hba1c.latest.hba1cPct}%</span>` : ''}
+                ${readSummary.glucose.count > 0 ? `<span class="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums" dir="ltr"> · ${t.avgWord} ${readSummary.glucose.avg} · n=${readSummary.glucose.count}</span>` : ''}
+              </div>
+              ${glFlag ? `<span class="text-[10px] font-bold ${glFlag.isOutOfRange ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'}">${window.escapeHtml(glFlag.label)}</span>` : (a1cFlag ? `<span class="text-[10px] font-bold ${a1cFlag.isOutOfRange ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'}">${window.escapeHtml(a1cFlag.label)}</span>` : '')}
+            </div>
+          ` : ''}
+        </div>
+      `;
+
+      const readingsPanelHtml = !isReadExpanded ? '' : `
+        <div class="p-3 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-xs font-extrabold text-slate-800 dark:text-slate-100">${window.escapeHtml(t.readingsSectionTitle)} (${readSummary.all.length})</div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" onclick="window.openMedicalReadingModal('${window.escapeHtml(c.id)}', '', 'bp')" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-100 text-[11px] font-bold hover:bg-slate-200 transition cursor-pointer">+ ${window.escapeHtml(t.readingTypeBp)}</button>
+              <button type="button" onclick="window.openMedicalReadingModal('${window.escapeHtml(c.id)}', '', 'glucose')" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-100 text-[11px] font-bold hover:bg-slate-200 transition cursor-pointer">+ ${window.escapeHtml(t.readingTypeGlucose)}</button>
+            </div>
+          </div>
+          <p class="text-[10px] text-slate-500 dark:text-slate-400">${window.escapeHtml(t.infoDisclaimerShort)}</p>
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+            ${window.buildBpTrendSvg(readSummary.bpList, activeLang)}
+            ${window.buildGlucoseTrendSvg(readSummary.glucoseAllList, activeLang, { showMmol: true })}
+          </div>
+          ${readSummary.all.length > 0 ? `
+            <div class="space-y-1.5 max-h-64 overflow-y-auto">
+              ${readSummary.all.slice().reverse().map(r => {
+                if (r.type === 'bp') {
+                  const fl = window.classifyBpReading(r.systolic, r.diastolic, activeLang);
+                  return `
+                    <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700 text-[11px]">
+                      <div class="min-w-0 space-y-0.5">
+                        <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span class="font-black text-slate-900 dark:text-white tabular-nums" dir="ltr">${r.systolic}/${r.diastolic} mmHg</span>
+                          ${r.pulse !== null ? `<span class="text-slate-500 tabular-nums" dir="ltr">${r.pulse} bpm</span>` : ''}
+                          <span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${fl.cls}">${window.escapeHtml(fl.label)}</span>
+                        </div>
+                        <div class="text-[10px] text-slate-500 dark:text-slate-400">${window.escapeHtml(window.formatReadingTimestampShort(r.timestamp))} · ${window.escapeHtml(window.getMedicalPostureLabel(r.posture, activeLang))}${r.visitNumber ? ` · #${r.visitNumber}` : ''}${r.note ? ` · ${window.escapeHtml(r.note)}` : ''}</div>
+                      </div>
+                      <div class="flex items-center gap-2 shrink-0">
+                        <button type="button" onclick="window.openMedicalReadingModal('${window.escapeHtml(c.id)}', '${window.escapeHtml(r.id)}')" class="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">${window.escapeHtml(t.editBtn)}</button>
+                        <button type="button" onclick="window.deleteMedicalReading('${window.escapeHtml(c.id)}', '${window.escapeHtml(r.id)}')" class="text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer">${window.escapeHtml(t.deleteBtn)}</button>
+                      </div>
+                    </div>
+                  `;
+                }
+                const gFl = r.glucoseMgDl !== null ? window.classifyGlucoseReading(r.glucoseMgDl, r.glucoseContext, activeLang) : null;
+                const aFl = r.hba1cPct !== null ? window.classifyHbA1cReading(r.hba1cPct, activeLang) : null;
+                const badgeObj = gFl || aFl;
+                return `
+                  <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700 text-[11px]">
+                    <div class="min-w-0 space-y-0.5">
+                      <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        ${r.glucoseMgDl !== null ? `<span class="font-black text-slate-900 dark:text-white tabular-nums" dir="ltr">${r.glucoseMgDl} mg/dL (${window.mgDlToMmolL(r.glucoseMgDl)} mmol/L)</span>` : ''}
+                        ${r.hba1cPct !== null ? `<span class="font-bold text-slate-700 dark:text-slate-200 tabular-nums" dir="ltr">HbA1c ${r.hba1cPct}%</span>` : ''}
+                        ${badgeObj ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${badgeObj.cls}">${window.escapeHtml(badgeObj.label)}</span>` : ''}
+                      </div>
+                      <div class="text-[10px] text-slate-500 dark:text-slate-400">${window.escapeHtml(window.formatReadingTimestampShort(r.timestamp))} · ${window.escapeHtml(window.getMedicalGlucoseContextLabel(r.glucoseContext, activeLang))}${r.visitNumber ? ` · #${r.visitNumber}` : ''}${r.note ? ` · ${window.escapeHtml(r.note)}` : ''}</div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                      <button type="button" onclick="window.openMedicalReadingModal('${window.escapeHtml(c.id)}', '${window.escapeHtml(r.id)}')" class="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer">${window.escapeHtml(t.editBtn)}</button>
+                      <button type="button" onclick="window.deleteMedicalReading('${window.escapeHtml(c.id)}', '${window.escapeHtml(r.id)}')" class="text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer">${window.escapeHtml(t.deleteBtn)}</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+        </div>
+      `;
+
       return `
         <div id="medcase-card-${window.escapeHtml(c.id)}" class="p-3 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 space-y-3 transition min-w-0">
           <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
@@ -22685,22 +24221,28 @@ function fpLocalDateKey(date) {
                 <h4 class="text-sm font-black text-slate-900 dark:text-white break-words">🩺 ${window.escapeHtml(c.title)}</h4>
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badge.cls} shrink-0">${window.escapeHtml(badge.label)}</span>
               </div>
-              <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap gap-2 sm:gap-3">
+              <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
                 <span>👤 ${window.escapeHtml(c.patientName || '—')}</span>
-                <span>📅 ${window.escapeHtml(c.latestVisitDate || c.date || '—')}</span>
-                <span>🏥 ${visits.length} ${window.escapeHtml(t.visitsCountWord)}</span>
-                ${totalLabs > 0 ? `<span>🧪 ${totalLabs} ${window.escapeHtml(t.labsCountWord)}</span>` : ''}
-                ${totalImaging > 0 ? `<span>🩻 ${totalImaging} ${window.escapeHtml(t.imagingCountWord)}</span>` : ''}
+                <span>· 📅 ${window.escapeHtml(c.latestVisitDate || c.date || '—')}</span>
+                <span>· 🏥 ${visits.length} ${window.escapeHtml(t.visitsCountWord)}</span>
+                ${totalLabs > 0 ? `<span>· 🧪 ${totalLabs} ${window.escapeHtml(t.labsCountWord)}</span>` : ''}
+                ${totalImaging > 0 ? `<span>· 🩻 ${totalImaging} ${window.escapeHtml(t.imagingCountWord)}</span>` : ''}
+                ${condLabels.length > 0 ? `<span class="text-slate-700 dark:text-slate-200">· ${window.escapeHtml(condLabels.join(' · '))}</span>` : ''}
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
-              <button type="button" onclick="window.openMedicalDispenseModal('${window.escapeHtml(c.id)}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer">💊 ${window.escapeHtml(t.dispenseBtn)}</button>
-              <button type="button" onclick="window.addVisitToMedicalCase('${window.escapeHtml(c.id)}')" class="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold hover:bg-indigo-100 transition cursor-pointer">+ ${window.escapeHtml(t.addVisitBtn)}</button>
-              <button type="button" onclick="window.openMedicalDocumentsModal('${window.escapeHtml(c.id)}')" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[11px] font-bold hover:bg-slate-200 transition cursor-pointer">📂 ${window.escapeHtml(t.viewAllDocsBtn)} (${allDocs.length})</button>
-              <button type="button" onclick="window.editMedicalCase('${window.escapeHtml(c.id)}')" class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-bold hover:bg-blue-100 transition cursor-pointer">${window.escapeHtml(t.editBtn)}</button>
-              <button type="button" onclick="window.requestDeleteMedicalCase('${window.escapeHtml(c.id)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[11px] font-bold hover:bg-rose-100 transition cursor-pointer">${window.escapeHtml(t.deleteBtn)}</button>
+              <button type="button" onclick="window.openMedicalReadingModal('${window.escapeHtml(c.id)}', '', 'bp')" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900 text-[11px] font-bold hover:opacity-90 transition cursor-pointer whitespace-nowrap">+ ${window.escapeHtml(t.addReadingBtn)}</button>
+              <button type="button" onclick="window.toggleMedicalCaseReadings('${window.escapeHtml(c.id)}')" class="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-bold hover:bg-slate-100 transition cursor-pointer whitespace-nowrap">${window.escapeHtml(t.toggleReadingsBtn)} (${readSummary.all.length})</button>
+              <button type="button" onclick="window.openMedicalReportModal('${window.escapeHtml(c.id)}')" class="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-[11px] font-bold hover:bg-slate-100 transition cursor-pointer whitespace-nowrap">${window.escapeHtml(t.printReportBtn)}</button>
+              <button type="button" onclick="window.openMedicalDispenseModal('${window.escapeHtml(c.id)}')" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer">💊 ${window.escapeHtml(t.dispenseBtn)}</button>
+              <button type="button" onclick="window.addVisitToMedicalCase('${window.escapeHtml(c.id)}')" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold hover:bg-indigo-100 transition cursor-pointer">+ ${window.escapeHtml(t.addVisitBtn)}</button>
+              <button type="button" onclick="window.openMedicalDocumentsModal('${window.escapeHtml(c.id)}')" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[11px] font-bold hover:bg-slate-200 transition cursor-pointer">📂 ${window.escapeHtml(t.viewAllDocsBtn)} (${allDocs.length})</button>
+              <button type="button" onclick="window.editMedicalCase('${window.escapeHtml(c.id)}')" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] font-bold hover:bg-blue-100 transition cursor-pointer">${window.escapeHtml(t.editBtn)}</button>
+              <button type="button" onclick="window.requestDeleteMedicalCase('${window.escapeHtml(c.id)}')" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[11px] font-bold hover:bg-rose-100 transition cursor-pointer">${window.escapeHtml(t.deleteBtn)}</button>
             </div>
           </div>
+          ${readingsSummaryStrip}
+          ${readingsPanelHtml}
           ${hasFinancials ? `
             <div class="flex flex-wrap items-center gap-2 sm:gap-3 px-3 py-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 text-[11px] font-bold">
               <span data-privacy-field="money" class="text-slate-600 dark:text-slate-300">${window.escapeHtml(t.totalsGross)}: EGP ${grossTotal.toFixed(2)}</span>

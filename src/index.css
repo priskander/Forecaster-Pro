@@ -30,18 +30,18 @@
     margin: 10mm;
   }
 
-  body:not([data-print-target="contract"]):not([data-print-target="rental-receipt"]) * {
+  body:not([data-print-target="contract"]):not([data-print-target="rental-receipt"]):not([data-print-target="medical-report"]) * {
     visibility: hidden;
   }
 
-  body:not([data-print-target="contract"]):not([data-print-target="rental-receipt"]) #printable-receipt-sheet,
-  body:not([data-print-target="contract"]):not([data-print-target="rental-receipt"]) #printable-receipt-sheet * {
+  body:not([data-print-target="contract"]):not([data-print-target="rental-receipt"]):not([data-print-target="medical-report"]) #printable-receipt-sheet,
+  body:not([data-print-target="contract"]):not([data-print-target="rental-receipt"]):not([data-print-target="medical-report"]) #printable-receipt-sheet * {
     visibility: visible !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
-  body:not([data-print-target="contract"]):not([data-print-target="rental-receipt"]) #printable-receipt-sheet {
+  body:not([data-print-target="contract"]):not([data-print-target="rental-receipt"]):not([data-print-target="medical-report"]) #printable-receipt-sheet {
     position: fixed !important;
     inset: 0 !important;
     z-index: 99999 !important;
@@ -57,7 +57,7 @@
     box-shadow: none !important;
   }
 
-  body:not([data-print-target="contract"]):not([data-print-target="rental-receipt"]) #receipt-row-coverage {
+  body:not([data-print-target="contract"]):not([data-print-target="rental-receipt"]):not([data-print-target="medical-report"]) #receipt-row-coverage {
     display: table-row !important;
     visibility: visible !important;
     opacity: 1 !important;
