@@ -2907,7 +2907,6 @@
         if (typeof window.renderAccountsView === 'function') window.renderAccountsView();
         if (typeof window.renderDashboardAccountsAnalysis === 'function') window.renderDashboardAccountsAnalysis();
         if (typeof window.renderSpend7DaysWidget === 'function') window.renderSpend7DaysWidget();
-        if (typeof window.renderPendingDueBanner === 'function') window.renderPendingDueBanner();
         if (typeof window.renderRentalManagement === 'function') window.renderRentalManagement();
         if (typeof window.renderVehicleManagement === 'function') window.renderVehicleManagement();
         if (window.ForecasterPrivacy && typeof window.ForecasterPrivacy.applyMasking === 'function') {
@@ -2918,40 +2917,46 @@
       }
 
       // Merge pending due reminders, financial alerts, immediate reorders & predictive alerts into notification center
-      try {
-        let combinedAlerts = [];
-        if (typeof window.getPendingDueNotificationCardsHtml === 'function') {
-          const pendingAlerts = window.getPendingDueNotificationCardsHtml();
-          if (Array.isArray(pendingAlerts) && pendingAlerts.length > 0) {
-            combinedAlerts = combinedAlerts.concat(pendingAlerts);
-          }
-        }
-        if (typeof window.getFinancialAllocationAlertsHtml === 'function') {
-          const financialAlerts = window.getFinancialAllocationAlertsHtml();
-          if (Array.isArray(financialAlerts) && financialAlerts.length > 0) {
-            combinedAlerts = combinedAlerts.concat(financialAlerts);
-          }
-        } else {
-          const alertsSource = document.getElementById('alerts-container');
-          if (alertsSource && alertsSource.children) {
-            const financialAlerts = Array.from(alertsSource.children)
-              .filter(child => child && (child.querySelector('h5')?.innerText || '').trim() !== 'All calculations on track')
-              .map(child => child.outerHTML);
-            combinedAlerts = combinedAlerts.concat(financialAlerts);
-          }
-        }
-
-        if (typeof window.getImmediateReordersAndPredictiveAlerts === 'function') {
-          const reorderAlerts = window.getImmediateReordersAndPredictiveAlerts();
-          combinedAlerts = combinedAlerts.concat(reorderAlerts);
-        }
-
-        renderNotificationCenter(combinedAlerts);
-      } catch(err) {
-        console.warn('[Forecaster Modules] alerts extraction error:', err?.name || 'ALERTS_WARN');
+      if (typeof window.refreshNotificationCenter === 'function') {
+        window.refreshNotificationCenter();
       }
     } finally {
       _isRenderingAllViews = false;
+    }
+  };
+
+  window.refreshNotificationCenter = function() {
+    try {
+      let combinedAlerts = [];
+      if (typeof window.getPendingDueNotificationCardsHtml === 'function') {
+        const pendingAlerts = window.getPendingDueNotificationCardsHtml();
+        if (Array.isArray(pendingAlerts) && pendingAlerts.length > 0) {
+          combinedAlerts = combinedAlerts.concat(pendingAlerts);
+        }
+      }
+      if (typeof window.getFinancialAllocationAlertsHtml === 'function') {
+        const financialAlerts = window.getFinancialAllocationAlertsHtml();
+        if (Array.isArray(financialAlerts) && financialAlerts.length > 0) {
+          combinedAlerts = combinedAlerts.concat(financialAlerts);
+        }
+      } else {
+        const alertsSource = document.getElementById('alerts-container');
+        if (alertsSource && alertsSource.children) {
+          const financialAlerts = Array.from(alertsSource.children)
+            .filter(child => child && (child.querySelector('h5')?.innerText || '').trim() !== 'All calculations on track')
+            .map(child => child.outerHTML);
+          combinedAlerts = combinedAlerts.concat(financialAlerts);
+        }
+      }
+
+      if (typeof window.getImmediateReordersAndPredictiveAlerts === 'function') {
+        const reorderAlerts = window.getImmediateReordersAndPredictiveAlerts();
+        combinedAlerts = combinedAlerts.concat(reorderAlerts);
+      }
+
+      renderNotificationCenter(combinedAlerts);
+    } catch(err) {
+      console.warn('[Forecaster Modules] alerts extraction error:', err?.name || 'ALERTS_WARN');
     }
   };
 

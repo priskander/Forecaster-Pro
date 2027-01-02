@@ -1988,10 +1988,10 @@ function fpLocalDateKey(date) {
     const requestedStockModule =
       isStandaloneMedical
         ? null
-        : (normalizedInput === 'pharmacy' || normalizedInput === 'medicines')
+        : (normalizedInput === 'pharmacy' || normalizedInput === 'medicines' || normalizedInput === 'view-pharmacy')
           ? 'pharmacy'
-          : (normalizedInput === 'inventory' || normalizedInput === 'spareparts')
-            ? normalizedInput
+          : (normalizedInput === 'inventory' || normalizedInput === 'spareparts' || normalizedInput === 'view-inventory' || normalizedInput === 'view-spareparts')
+            ? normalizedInput.replace(/^view-/, '')
             : null;
     if (isStandaloneMedical) viewId = 'medical';
     if (requestedStockModule) viewId = 'stock';
@@ -9410,109 +9410,12 @@ function fpLocalDateKey(date) {
   };
 
   window.renderPendingDueBanner = function() {
+    // Pending Confirmation (Due) items are rendered exclusively inside the Notification Center.
     const banner = document.getElementById('pending-due-alert-banner');
-    if (!banner) return;
-    const isDemo = (typeof window.isDemoUser === 'function' && window.isDemoUser());
-    if (!isDemo && typeof hasActiveClientSession === 'function' && !hasActiveClientSession()) {
+    if (banner) {
       banner.classList.add('hidden');
       banner.innerHTML = '';
-      return;
     }
-    const res = window.evaluatePendingReminders();
-    const visibleActionItems = (res.actionItems || []).filter(item => {
-      const tx = item && item.txn;
-      if (!tx) return false;
-      if (window.isNotificationHandledItem(tx)) return false;
-      const isDirectCc = typeof window.isDirectCreditCharge === 'function' && window.isDirectCreditCharge(tx);
-      if (!window.isPendingTransaction(tx) && !(isDirectCc && tx.isStatementSettled === false)) return false;
-      return true;
-    });
-    if (!visibleActionItems.length) {
-      banner.classList.add('hidden');
-      banner.innerHTML = '';
-      return;
-    }
-    const isAr = window.getAppLanguageSafe() === 'ar';
-    const canEdit = !(window.ForecasterAuth && typeof window.ForecasterAuth.canEdit === 'function' && !window.ForecasterAuth.canEdit());
-    const hasOverdue = visibleActionItems.some(i => i.overdue);
-
-    const rowsHtml = visibleActionItems.map(item => {
-      const t = item.txn;
-      const safeId = window.escapeHtml(t.id);
-      const dispAmt = (item.kind === 'credit_card' && item.unpaidAmount !== undefined ? item.unpaidAmount : (parseFloat(t.amount) || 0)).toFixed(2);
-      const provBadge = (t.installmentMeta && t.installmentMeta.provider)
-        ? `<span class="px-1.5 py-0.5 rounded bg-white/70 dark:bg-slate-800 text-[10px] font-bold">${window.escapeHtml(t.installmentMeta.provider)}</span>`
-        : '';
-      let badgeHtml = '';
-      let interestHintHtml = '';
-      if (item.kind === 'credit_card') {
-        const dueTag = item.dueDate ? ` <span dir="ltr">(${window.escapeHtml(item.dueDate)})</span>` : '';
-        if (item.overdue) {
-          const txt = isAr ? `متأخر بـ ${item.overdueBy} يوم` : `Overdue by ${item.overdueBy}d`;
-          badgeHtml = `<span class="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 dark:bg-rose-900/70 dark:text-rose-200 text-[10px] font-black">${txt}${dueTag}</span>`;
-          interestHintHtml = `<div class="w-full text-[10px] font-bold text-rose-700 dark:text-rose-300 mt-0.5">⚠️ ${isAr ? 'انتهت فترة السماح — قد تُطبق فوائد بنكية.' : 'Past grace period — bank interest may apply.'}</div>`;
-        } else if (item.dueToday) {
-          const txt = isAr ? 'مستحق اليوم' : 'Due Today';
-          badgeHtml = `<span class="px-2 py-0.5 rounded-md bg-orange-100 text-orange-800 dark:bg-orange-900/70 dark:text-orange-200 text-[10px] font-black">${txt}${dueTag}</span>`;
-        } else {
-          const txt = isAr ? `مستحق خلال ${item.daysRemaining} يوم` : `Due in ${item.daysRemaining}d`;
-          badgeHtml = `<span class="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-900/70 dark:text-amber-200 text-[10px] font-black">${txt}${dueTag}</span>`;
-        }
-      } else {
-        const winS = item.reminderStartDay || 1;
-        const winE = item.reminderEndDay || 5;
-        const instTag = item.overdue
-          ? (isAr ? 'قسط مستحق متأخر' : 'Overdue Installment')
-          : (isAr ? `نافذة ${winS}–${winE} الشهر` : `Due Days ${winS}–${winE}`);
-        badgeHtml = `<span class="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 dark:bg-blue-900/70 dark:text-blue-200 text-[10px] font-black">${instTag} (<span dir="ltr">${window.escapeHtml(item.dueDate)}</span>)</span>`;
-      }
-      const partialNote = (item.kind === 'credit_card' && item.settledAmount > 0.005)
-        ? `<span class="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">${isAr ? 'مسدد' : 'Paid'}: <span dir="ltr">${item.settledAmount.toFixed(2)}</span></span>`
-        : '';
-
-      return `
-        <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700/70">
-          <div class="flex items-center gap-2 min-w-0 flex-wrap">
-            <span>${window.getCategoryIcon(t.category, t.icon)}</span>
-            <span class="text-xs font-bold text-slate-900 dark:text-white truncate">${window.escapeHtml(t.description || t.category)}</span>
-            ${provBadge}
-            ${badgeHtml}
-            ${partialNote}
-          </div>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <span data-privacy-field="money" dir="ltr" class="text-xs font-black text-slate-900 dark:text-white font-mono">EGP ${dispAmt}</span>
-            ${canEdit ? `
-              <button type="button" onclick="window.confirmPendingTransaction('${safeId}') && window.renderAllViews()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer transition">${isAr ? (item.kind === 'credit_card' ? 'تسوية' : 'تأكيد') : (item.kind === 'credit_card' ? 'Settle' : 'Confirm')}</button>
-              <button type="button" onclick="window.openConfirmPendingModal('${safeId}')" class="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[11px] font-bold cursor-pointer transition" title="${isAr ? 'سداد جزئي / تعديل' : 'Partial Pay / Adjust'}">✏️</button>
-            ` : ''}
-            <button type="button" onclick="window.snoozePendingTransaction('${safeId}', 1)" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold cursor-pointer transition">${isAr ? 'تأجيل' : 'Snooze'}</button>
-          </div>
-          ${interestHintHtml}
-        </div>
-      `;
-    }).join('');
-
-    const titleText = isAr
-      ? `تنبيهات العمليات المعلقة (${visibleActionItems.length})`
-      : `Pending Confirmations Due (${visibleActionItems.length})`;
-    const confirmAllBtn = (canEdit && visibleActionItems.length > 1)
-      ? `<button type="button" onclick="window.confirmAllDuePendingTransactions()" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer transition">${isAr ? 'تأكيد الكل المستحق' : 'Confirm All Due'}</button>`
-      : '';
-
-    banner.innerHTML = `
-      <div class="p-4 rounded-2xl border shadow-sm space-y-2.5 ${hasOverdue ? 'bg-rose-50/90 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800' : 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800'}">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2 text-xs font-black ${hasOverdue ? 'text-rose-900 dark:text-rose-200' : 'text-amber-900 dark:text-amber-200'}">
-            <span>${hasOverdue ? '🚨' : '⏳'}</span>
-            <span>${titleText}</span>
-          </div>
-          ${confirmAllBtn}
-        </div>
-        <div class="space-y-1.5">${rowsHtml}</div>
-      </div>
-    `;
-    banner.classList.remove('hidden');
-    window.ForecasterPrivacy?.applyMasking?.(banner);
   };
 
   window.settlePendingFromNotification = function(txnId, event) {
@@ -14489,7 +14392,6 @@ function fpLocalDateKey(date) {
     }
     window.closeModal();
     if (typeof window.renderAllViews === 'function') window.renderAllViews();
-    if (typeof window.renderPendingDueBanner === 'function') window.renderPendingDueBanner();
   };
 
   window.handleEditIncomeSubmit = function(e) {
@@ -27906,7 +27808,6 @@ function fpLocalDateKey(date) {
     window.selectInsight('spending');
     window.switchView('dashboard');
     window.renderAllViews();
-    if (typeof window.renderPendingDueBanner === 'function') window.renderPendingDueBanner();
     if (typeof window.bindQuickTransactionLauncher === 'function') window.bindQuickTransactionLauncher();
 
     if (!window.__forecasterRoleLangListenersBound) {
@@ -27919,7 +27820,7 @@ function fpLocalDateKey(date) {
         if (typeof window.applyPurchaseFlowI18n === 'function') window.applyPurchaseFlowI18n();
         if (typeof window.applyHandoffI18n === 'function') window.applyHandoffI18n();
         if (typeof window.applyQuickLauncherI18n === 'function') window.applyQuickLauncherI18n();
-        if (typeof window.renderPendingDueBanner === 'function') window.renderPendingDueBanner();
+        if (typeof window.refreshNotificationCenter === 'function') window.refreshNotificationCenter();
         if (typeof window.renderConsolidatedTableRegistry === 'function') window.renderConsolidatedTableRegistry();
         if (typeof window.renderInstallmentPlansLedger === 'function') window.renderInstallmentPlansLedger();
       });

@@ -45,7 +45,13 @@
       if (typeof event !== 'undefined' && event) {
         try { event.preventDefault(); } catch(e) {}
       }
-      const requestedStockModule = (viewId === 'pharmacy' || viewId === 'inventory' || viewId === 'spareparts') ? viewId : null;
+      const normalizedView = String(viewId || 'dashboard').toLowerCase();
+      const requestedStockModule =
+        (normalizedView === 'pharmacy' || normalizedView === 'medicines' || normalizedView === 'view-pharmacy')
+          ? 'pharmacy'
+          : (normalizedView === 'inventory' || normalizedView === 'spareparts' || normalizedView === 'view-inventory' || normalizedView === 'view-spareparts')
+            ? normalizedView.replace(/^view-/, '')
+            : null;
       if (requestedStockModule) viewId = 'stock';
 
       const requestedInsightsReport = (viewId === 'insights' || viewId === 'view-insights') ? 'insights' : null;
@@ -579,9 +585,6 @@
 
   <!-- MAIN APP SCREEN WRAPPERS -->
   <main id="app-main-shell" class="hidden max-w-7xl w-full mx-auto p-4 md:p-8 flex-grow space-y-6">
-
-    <!-- OFFLINE PENDING INSTALLMENT & CREDIT CARD ALERT BANNER -->
-    <div id="pending-due-alert-banner" class="hidden"></div>
 
     <!-- =================== DASHBOARD VIEW =================== -->
     <div class="view-section active space-y-6" id="view-dashboard" style="display: block;">
@@ -3464,9 +3467,6 @@
         </button>
         <button type="button" data-preset-module="stock" class="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl text-left flex items-center gap-2.5 border border-slate-100 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" onclick="switchView('stock'); setStockPharmacyModule('inventory'); window.toggleMobileDrawer(false)">
           <span>📦</span> Stock &amp; Inventory
-        </button>
-        <button type="button" data-preset-module="stock" class="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl text-left flex items-center gap-2.5 border border-slate-100 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" onclick="switchView('pharmacy'); window.toggleMobileDrawer(false)">
-          <span>💊</span> Pharmacy
         </button>
         <button type="button" data-preset-module="medical" class="p-3 bg-emerald-50/70 dark:bg-emerald-950/30 rounded-2xl text-left flex items-center gap-2.5 border border-emerald-200/70 dark:border-emerald-800/50 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40 text-emerald-800 dark:text-emerald-200 cursor-pointer" onclick="switchView('medical'); window.toggleMobileDrawer(false)">
           <span>🩺</span> <span data-med-i18n="tabMedicalCases">Medical Cases</span>

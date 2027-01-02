@@ -7474,6 +7474,138 @@ async function runSecurityTestSuite() {
       `server=${serverNoResurrect} client=${clientNoResurrect} demo=${demoTrIsolated}`
     );
 
+    // 18.10: Pending Confirmation (Due) scoped to Notification Center only & Pharmacy consolidated under Stock / Inventory
+    const uiParityFiles = [
+      ['index.html', 'public/index.html'],
+      ['src/scripts/app-core.js', 'public/scripts/app-core.js'],
+      ['src/scripts/app-modules.js', 'public/scripts/app-modules.js'],
+      ['src/scripts/workspace-controls.js', 'public/scripts/workspace-controls.js']
+    ];
+    const uiParityOk = uiParityFiles.every(([a, b]) =>
+      fs.readFileSync(path.resolve(process.cwd(), a), 'utf-8') ===
+      fs.readFileSync(path.resolve(process.cwd(), b), 'utf-8')
+    );
+
+    const htmlRootsFor18_10: Array<[string, string]> = [['index.html', rootHtml], ['public/index.html', pubHtml]];
+    let bannerRemovedAll = true;
+    let notifCenterPresentAll = true;
+    let moreDrawerCleanAll = true;
+    for (const [, html] of htmlRootsFor18_10) {
+      if (html.includes('id="pending-due-alert-banner"')) bannerRemovedAll = false;
+      if (
+        !html.includes('id="notification-center"') ||
+        !html.includes('id="notification-dropdown"') ||
+        !html.includes('id="notification-list"') ||
+        !html.includes('id="notification-unread-badge"')
+      ) {
+        notifCenterPresentAll = false;
+      }
+      const moreSlice = extractPanelSlice(html, 'mobile-more-drawer', ['id="custom-modal"']);
+      if (
+        !moreSlice ||
+        moreSlice.includes("switchView('pharmacy'") ||
+        moreSlice.includes('switchView("pharmacy"') ||
+        /<span>💊<\/span>\s*Pharmacy/.test(moreSlice) ||
+        !moreSlice.includes('data-preset-module="stock"') ||
+        !moreSlice.includes("switchView('stock'); setStockPharmacyModule('inventory')")
+      ) {
+        moreDrawerCleanAll = false;
+      }
+    }
+
+    const uiScopeDom = createMockDomEnv();
+    const legacyBannerEl = uiScopeDom.getOrCreateEl('pending-due-alert-banner', 'div');
+    legacyBannerEl.classList.remove('hidden');
+    legacyBannerEl.innerHTML = '<div>stale banner</div>';
+    const scopeStockViewEl = uiScopeDom.getOrCreateEl('view-stock', 'section');
+    const scopeStockPanelEl = uiScopeDom.getOrCreateEl('stock-module-panel', 'div');
+    const scopePharmPanelEl = uiScopeDom.getOrCreateEl('pharmacy-module-panel', 'div');
+    const scopeSparePanelEl = uiScopeDom.getOrCreateEl('spareparts-module-panel', 'div');
+    const scopePharmStockSub = uiScopeDom.getOrCreateEl('pharmacy-stock-subpanel', 'div');
+    const scopePharmHistSub = uiScopeDom.getOrCreateEl('pharmacy-history-subpanel', 'div');
+    uiScopeDom.sandbox.window.renderPharmacyStock = () => {};
+    uiScopeDom.sandbox.window.renderPharmacyScheduleManager = () => {};
+    uiScopeDom.sandbox.window.renderAllViews = () => {};
+    vm.runInNewContext(appCoreCode, uiScopeDom.sandbox);
+
+    uiScopeDom.sandbox.window.accounts = [
+      { id: 'acc_cc_1810', name: 'Test Card', type: 'credit_card', isCreditCard: true, graceDays: 55 }
+    ];
+    uiScopeDom.sandbox.window.transactions = [
+      {
+        id: 'tx_cc_due_1810',
+        date: '2026-10-01',
+        type: 'expense',
+        category: 'Groceries',
+        description: 'Overdue Card Purchase',
+        amount: 250,
+        status: 'pending_confirmation',
+        purchaseMode: 'direct',
+        chargeMode: 'credit',
+        accountId: 'acc_cc_1810',
+        paymentMethodId: 'acc_cc_1810',
+        isStatementSettled: false,
+        dueDate: '2026-12-20'
+      },
+      {
+        id: 'tx_cc_settled_1810',
+        date: '2026-10-01',
+        type: 'expense',
+        category: 'Groceries',
+        description: 'Settled Card Purchase',
+        amount: 120,
+        status: 'confirmed',
+        purchaseMode: 'direct',
+        chargeMode: 'credit',
+        accountId: 'acc_cc_1810',
+        paymentMethodId: 'acc_cc_1810',
+        isStatementSettled: true,
+        handledFromNotification: true,
+        dueDate: '2026-12-20'
+      }
+    ];
+    uiScopeDom.sandbox.window.isDemoUser = () => true;
+    uiScopeDom.sandbox.window.renderPendingDueBanner();
+    const bannerGatedOff = legacyBannerEl.classList.contains('hidden') && legacyBannerEl.innerHTML === '';
+
+    uiScopeDom.storage.set('forecaster_lang', 'en');
+    const notifCardsEn = uiScopeDom.sandbox.window.getPendingDueNotificationCardsHtml();
+    uiScopeDom.storage.set('forecaster_lang', 'ar');
+    const notifCardsAr = uiScopeDom.sandbox.window.getPendingDueNotificationCardsHtml();
+    const notifCardsOk =
+      Array.isArray(notifCardsEn) &&
+      notifCardsEn.length === 1 &&
+      notifCardsEn[0].includes('data-notif-kind="pending_confirmation"') &&
+      notifCardsEn[0].includes('tx_cc_due_1810') &&
+      notifCardsEn[0].includes('Settle / Pay') &&
+      !notifCardsEn[0].includes('tx_cc_settled_1810') &&
+      Array.isArray(notifCardsAr) &&
+      notifCardsAr.length === 1 &&
+      notifCardsAr[0].includes('سداد / تسوية');
+
+    let pharmacyRedirectOk = true;
+    for (const route of ['pharmacy', 'medicines', 'view-pharmacy']) {
+      scopePharmPanelEl.classList.add('hidden');
+      scopeStockPanelEl.classList.remove('hidden');
+      uiScopeDom.sandbox.window.switchView(route);
+      if (
+        scopeStockViewEl.classList.contains('hidden') ||
+        scopePharmPanelEl.classList.contains('hidden') ||
+        !scopeStockPanelEl.classList.contains('hidden') ||
+        !scopeSparePanelEl.classList.contains('hidden') ||
+        scopePharmStockSub.classList.contains('hidden') ||
+        !scopePharmHistSub.classList.contains('hidden')
+      ) {
+        pharmacyRedirectOk = false;
+      }
+    }
+
+    assert(
+      uiParityOk && bannerRemovedAll && notifCenterPresentAll && moreDrawerCleanAll && bannerGatedOff && notifCardsOk && pharmacyRedirectOk,
+      'UiScope 18.10: Pending confirmations scoped solely to Notification Center, More drawer removes duplicate Pharmacy, deep-links redirect to Stock > Pharmacy, and src/public stay synced',
+      `parity=${uiParityOk} noBanner=${bannerRemovedAll} notifCenter=${notifCenterPresentAll} moreClean=${moreDrawerCleanAll} bannerGated=${bannerGatedOff} cards=${notifCardsOk} pharmRedirect=${pharmacyRedirectOk}`
+    );
+
     console.log('\n======================================================');
     console.log(`🏆 ALL SECURITY REMEDIATION TESTS PASSED: ${passedTests}/${totalTests}`);
     console.log('======================================================\n');

@@ -186,8 +186,8 @@
           if (typeof window.renderAccountsView === 'function') {
             try { window.renderAccountsView(); } catch (_) {}
           }
-          if (typeof window.renderPendingDueBanner === 'function') {
-            try { window.renderPendingDueBanner(); } catch (_) {}
+          if (typeof window.refreshNotificationCenter === 'function') {
+            try { window.refreshNotificationCenter(); } catch (_) {}
           }
         }
       }
